@@ -1,21 +1,23 @@
 //! The camera preview (UI-72): the user always sees their picture first,
 //! picks the camera, and shows it to the call with "Turn on camera".
 
+mod cameras;
+
+pub(crate) use cameras::camera_arrow;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, WindowId, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::SettingValue;
-use owncord_client::settings::registry;
 use owncord_client::types::{
-    CameraProblem, ChannelId, DeviceInfo, DeviceKind, SessionId, VideoState, VideoViews,
+    CameraProblem, ChannelId, DeviceInfo, SessionId, VideoState, VideoViews,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, MenuSide, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
 use crate::surface::{Surface, Unseen, open_own};
@@ -76,9 +78,15 @@ impl CameraPreview {
         actions: Rc<dyn CallActions>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let voice = models.read(cx).voice.clone();
+        let m = models.read(cx);
+        let (voice, navigator) = (m.voice.clone(), m.navigator.clone());
         let me = cx.weak_entity();
         let subs = vec![
+            cx.observe(&navigator, |this: &mut Self, _, cx| {
+                if this.place().is_some_and(|p| this.covered(p, cx)) {
+                    this.close(cx);
+                }
+            }),
             cx.observe(&voice, |this: &mut Self, voice, cx| {
                 // No call to show the camera to, another one, or it is on
                 // already.
@@ -114,6 +122,13 @@ impl CameraPreview {
         self.open.as_ref().map(|o| o.place)
     }
 
+    /// Whether the settings lie over `place`: a camera must not go on, or
+    /// stay on, where its picture cannot be seen.
+    fn covered(&self, place: PreviewPlace, cx: &App) -> bool {
+        let navigator = self.models.read(cx).navigator.read(cx);
+        place != PreviewPlace::CallWindow && navigator.settings().is_some()
+    }
+
     /// The preview goes with the window it was in.
     fn window_closed(&mut self, window: WindowId, cx: &mut Context<Self>) {
         self.windows.retain(|_, w| w.window_id() != window);
@@ -144,6 +159,9 @@ impl CameraPreview {
         }
         if self.place() == Some(place) {
             self.close(cx);
+            return;
+        }
+        if self.covered(place, cx) {
             return;
         }
         let Some(window) = self.windows.get(&place).copied() else {
@@ -194,91 +212,6 @@ impl CameraPreview {
         }
         self.actions.set_camera(true, cx);
         self.close(cx);
-    }
-
-    /// Reads the list of cameras again.
-    pub fn reload_cameras(&mut self, cx: &mut Context<Self>) {
-        let read = self.actions.cameras(cx);
-        cx.spawn(async move |this, cx| {
-            let cameras = read.await;
-            this.update(cx, |p, cx| {
-                p.cameras = cameras;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// The menu with every camera, the one in use ticked.
-    pub fn camera_items(&self) -> Vec<MenuItem> {
-        let store = self.actions.store();
-        let now = picked(&self.actions);
-        let entry = |label: Option<&str>, id: &str| {
-            let (store, id) = (store.clone(), id.to_owned());
-            let name = label.map(str::to_owned);
-            let on = *id == *now;
-            let pick = move |_: &mut Window, _: &mut App| {
-                store.pick_device(DeviceKind::Camera, &id, name.as_deref());
-            };
-            match label {
-                Some(name) => MenuItem::user(UserText::new(name.to_owned()), pick),
-                None => MenuItem::new(Text::new(Key::CallCameraDefault), pick),
-            }
-            .picked(on)
-        };
-        if self.cameras.is_empty() {
-            return vec![MenuItem::new(Text::new(Key::CallCameraNone), |_, _| {}).disabled(true)];
-        }
-        std::iter::once(entry(None, ""))
-            .chain(self.cameras.iter().map(|d| entry(Some(&d.name), &d.id.0)))
-            .collect()
-    }
-
-    fn camera_name(&self) -> SharedString {
-        let now = picked(&self.actions);
-        match self.cameras.iter().find(|d| *d.id.0 == *now) {
-            Some(d) => UserText::new(d.name.to_string()).0,
-            None => Text::new(Key::CallCameraDefault).resolve(),
-        }
-    }
-}
-
-/// The arrow on a camera button: lists the cameras above it.
-pub fn camera_arrow(preview: &Entity<CameraPreview>) -> AnyElement {
-    let (items, reload) = (preview.downgrade(), preview.downgrade());
-    div()
-        .debug_selector(|| "camera-arrow".into())
-        .child(
-            Button::icon(
-                "camera-arrow",
-                IconName::ChevronUp,
-                Text::new(Key::CallCameraPick),
-            )
-            .tiny()
-            .with_menu_at(
-                MenuSide::Above,
-                move |cx| {
-                    items
-                        .read_with(cx, |p, _| p.camera_items())
-                        .unwrap_or_default()
-                },
-                move |open, _, cx| {
-                    // The next opening shows what is there now.
-                    if open {
-                        reload.update(cx, |p, cx| p.reload_cameras(cx)).ok();
-                    }
-                },
-            ),
-        )
-        .into_any_element()
-}
-
-/// The id of the camera the settings name; empty for the default one.
-fn picked(actions: &Rc<dyn CallActions>) -> std::sync::Arc<str> {
-    match actions.store().get(registry::CAMERA_DEVICE) {
-        Some(SettingValue::Text(id)) => id,
-        _ => std::sync::Arc::from(""),
     }
 }
 

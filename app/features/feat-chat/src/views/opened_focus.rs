@@ -1,25 +1,28 @@
 //! Where the keyboard goes when a conversation opens.
 
 use gpui::{App, Entity, FocusHandle, Window};
-use owncord_ui::{ComposerEditor, OverlayHost};
+use owncord_ui::OverlayHost;
 use owncord_viewmodel::ViewModels;
 
-/// Focuses the message box of a conversation that opened. It may open by
+use super::upload_tray::UploadTray;
+
+/// Focuses the message box of a conversation that opened, or the voice message
+/// in its place. It may open by
 /// itself (the one shown was deleted): while the settings window or a dialog
 /// covers it, what the user types there stays there, and the box gets the
 /// focus when the dialogs close.
 pub(super) fn focus_opened(
-    message_box: &ComposerEditor,
+    tray: &Entity<UploadTray>,
     models: &Entity<ViewModels>,
     overlay: &Entity<OverlayHost>,
     window: &mut Window,
     cx: &mut App,
 ) {
     if !covered(models, overlay, cx) {
-        message_box.focus(window, cx);
+        tray.update(cx, |t, cx| t.focus_box(window, cx));
         return;
     }
-    let focus = message_box.focus_handle(cx);
+    let focus = tray.read(cx).box_focus(cx);
     overlay.update(cx, |o, _| o.back_to(focus));
 }
 

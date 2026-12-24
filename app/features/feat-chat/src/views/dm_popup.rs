@@ -168,11 +168,11 @@ impl DirectDock {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = owncord_services::Clips::player(cx) {
-            media.push(cx.observe(&player, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
+        media.extend(owncord_services::Clips::follow_rows(
+            &list,
+            (session, channel),
+            cx,
+        ));
         let pane = {
             let parts = ConversationParts {
                 models: self.models.clone(),
@@ -207,7 +207,7 @@ impl DirectDock {
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
-        focus_opened(&self.composer, &self.models, &self.overlay, window, cx);
+        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
     }
 
     /// Turns the list's paging asks into client commands, and keeps the

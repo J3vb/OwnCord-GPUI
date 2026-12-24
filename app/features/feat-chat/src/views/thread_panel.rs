@@ -224,6 +224,11 @@ impl ThreadPanel {
         self.focus.is_focused(window)
     }
 
+    /// Whether the keyboard is anywhere in the panel.
+    pub(super) fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
     /// The message box and list, while `channel` is the thread shown.
     pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
         let open = self.open.as_ref().filter(|o| o.thread == channel)?;
@@ -472,11 +477,11 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = owncord_services::Clips::player(cx) {
-            media.push(cx.observe(&player, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
+        media.extend(owncord_services::Clips::follow_rows(
+            &list,
+            (session, thread),
+            cx,
+        ));
         let (pane, reading) = self.conversation((session, thread), list.clone(), line, cx);
         self.set_at_bottom(pane.read(cx).reading(), cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
@@ -498,7 +503,7 @@ impl ThreadPanel {
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
         self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
-        focus_opened(&self.composer, &self.models, &self.overlay, window, cx);
+        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
         self.read_starter(cx);
     }
 

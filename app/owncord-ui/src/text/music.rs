@@ -37,6 +37,14 @@ keys! {
     MusicSharing = "{name} is sharing music";
     /// The note on their row in the channel list.
     MusicMark = "Sharing music";
+    /// The button on their row, while the user does not listen.
+    MusicRowListen = "Listen";
+    /// The button on their row, while the user listens.
+    MusicRowListening = "Listening";
+    /// The tooltip of "Listen".
+    MusicListenTo = "Listen to {name}'s music";
+    /// The tooltip of "Listening".
+    MusicStopListeningTo = "Stop listening to {name}";
     /// While the user listens.
     MusicListening = "Listening to {name}";
     /// Starts listening.

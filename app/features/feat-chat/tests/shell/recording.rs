@@ -48,10 +48,14 @@ impl Drop for Stream {
 
 impl Mic {
     fn hear(&self, ms: usize) {
+        self.give(ms, 8_000);
+    }
+
+    fn give(&self, ms: usize, sample: i16) {
         let mut w = self.0.lock().unwrap();
         let sound = w.sound.as_mut().unwrap();
         for _ in 0..ms / 10 {
-            sound(&[8_000; 480]);
+            sound(&[sample; 480]);
         }
     }
 
@@ -89,6 +93,33 @@ impl Rig {
 
     fn voices(&self) -> Vec<(ChannelId, u32, Option<MessageId>)> {
         self.up.with(|s| s.voices.clone())
+    }
+
+    /// Opens the DM popup, with the keyboard in its message box.
+    fn popup(&mut self) {
+        self.vcx.update(|_, cx| {
+            let dms = vec![fixtures::dm(70, "jonas", 9, "hey")];
+            fixtures::set_dms(&self.models, session(), dms, cx);
+            let navigator = self.models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                n.open_dm_popup(ch(70));
+                cx.notify();
+            });
+        });
+        self.vcx.run_until_parked();
+        let dock = self.vcx.read_entity(&self.shell, |s, _| s.dock().clone());
+        self.vcx.update(|window, cx| {
+            let composer = dock.read(cx).composer().clone();
+            composer.focus(window, cx);
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn popup_text(&mut self) -> String {
+        self.vcx.read_entity(&self.shell, |s, cx| {
+            let dock = s.dock().read(cx);
+            dock.composer().value(cx).to_string()
+        })
     }
 
     fn reply(&mut self) -> MessageId {
@@ -173,6 +204,70 @@ fn a_recording_that_is_not_wanted_closes_the_microphone(cx: &mut TestAppContext)
     assert_eq!(r.voices(), []);
 }
 
+/// Edge case: the user writes in another box when the recording gets full, or
+/// when a slow microphone opens. The keyboard stays there, so nothing goes
+/// out by a space.
+#[gpui::test]
+fn a_recording_leaves_the_keyboard_to_another_box(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    r.popup();
+    r.vcx.simulate_input("a");
+    mic.hear(300_000);
+    r.tick();
+    assert!(!mic.is_open(), "it is full");
+    r.vcx.simulate_input(" b");
+    assert_eq!(r.popup_text(), "a b");
+    assert_eq!(r.voices(), []);
+    assert!(r.drawn("voice-bar-line"));
+    // The popup lies over the end of the bar.
+    r.vcx.simulate_keystrokes("escape");
+    click(&mut r.vcx, "voice-bar-send");
+    assert_eq!(r.voices().len(), 1);
+
+    mic.set(MicState::Opening);
+    click(&mut r.vcx, "voice-record");
+    r.popup();
+    mic.set(MicState::Open);
+    mic.hear(2_000);
+    r.tick();
+    assert!(r.drawn("voice-bar"));
+    r.vcx.simulate_input(" c");
+    assert_eq!(r.popup_text(), "a b c");
+    assert_eq!(r.voices().len(), 1);
+}
+
+/// Escape in the popup closes the popup, not a recording beside it.
+#[gpui::test]
+fn escape_elsewhere_keeps_the_recording(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    r.popup();
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("dm-popup"));
+    assert!(r.drawn("voice-bar") && mic.is_open());
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("voice-bar") && !mic.is_open());
+}
+
+/// The system gives silence instead of the microphone: the bar says so until
+/// something is heard.
+#[gpui::test]
+fn a_microphone_that_gives_nothing_is_told(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    click(&mut r.vcx, "voice-record");
+    mic.give(2_000, 0);
+    r.tick();
+    assert!(r.drawn("voice-bar") && !r.drawn("voice-bar-line"));
+    mic.give(1_500, 0);
+    r.tick();
+    assert!(r.drawn("voice-bar-line"));
+    assert!(!r.drawn("voice-bar-retry"));
+    mic.hear(200);
+    r.tick();
+    assert!(!r.drawn("voice-bar-line"));
+}
+
 /// The microphone goes away in the middle: the box is back and says so.
 #[gpui::test]
 fn a_microphone_that_goes_away_gives_the_box_back(cx: &mut TestAppContext) {
@@ -243,4 +338,36 @@ fn the_microphone_can_be_hidden(cx: &mut TestAppContext) {
     r.vcx.update(|_, cx| bar.set(cx));
     r.vcx.run_until_parked();
     assert!(!r.drawn("voice-record"));
+}
+
+/// Edge case: the window closes to the tray while it records. The microphone
+/// closes, and the next window has the recording, to send or to discard.
+#[gpui::test]
+fn a_recording_outlives_a_closed_window(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    let Rig {
+        shell,
+        models,
+        up,
+        sent,
+        mut vcx,
+    } = r;
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    assert!(!mic.is_open());
+
+    let (shell, vcx) = super::reopen::reopen(cx, &models, size(px(1280.), px(720.)));
+    let mut r = Rig {
+        shell,
+        models,
+        up,
+        sent,
+        vcx,
+    };
+    assert!(r.drawn("voice-bar"));
+    // It has the keyboard, as the box it is in place of would.
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices(), [(ch(fixtures::GENERAL), 2_000, None)]);
 }

@@ -6,25 +6,24 @@
 //! The rules are those of J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/voice-messages/player.ts`.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, prelude::FluentBuilder as _, px,
-    relative,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px, relative,
 };
 use owncord_client::clips::{Speed, VoiceClip};
 use owncord_client::types::{Attachment, SessionId};
-use owncord_services::clips::{ClipView, Clips, VoiceView};
+use owncord_services::clips::{ClipPlace, ClipView, Clips, VoiceView};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 use owncord_ui::kit::{IconName, icon, spinner_of, tooltip};
 use owncord_ui::{Button, Key, Text, Theme, pressable};
 use owncord_viewmodel::files::clip_time;
 use owncord_viewmodel::media_layout::MAX_WIDTH;
+
+use super::press_bar::press_bar;
 
 const WAVE_H: f32 = 32.;
 
@@ -45,7 +44,7 @@ fn time_left(length: Duration, at: f32) -> String {
 
 /// The card of the voice message `a`, file `ix` of `row`.
 pub(crate) fn card(
-    session: SessionId,
+    (session, place): (SessionId, Option<ClipPlace>),
     a: &Attachment,
     clip: &VoiceClip,
     (row, ix): (usize, usize),
@@ -104,7 +103,7 @@ pub(crate) fn card(
                 .when(!loading, |d| {
                     pressable(d, cx)
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| Clips::toggle(session, &on_play, cx))
+                        .on_click(move |_, _, cx| Clips::toggle(session, &on_play, place, cx))
                 })
                 .child(glyph),
         )
@@ -162,8 +161,7 @@ pub(crate) fn card(
         .into_any_element()
 }
 
-/// The bars, filled up to `at`. Their bounds come from a canvas painted with
-/// them, since a press gives only the window position.
+/// The bars, filled up to `at`.
 fn wave(
     session: SessionId,
     id: Arc<str>,
@@ -174,14 +172,6 @@ fn wave(
 ) -> AnyElement {
     let t = Theme::of(cx);
     let (played, rest) = (t.colors.accent, t.colors.text_muted);
-    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-    let (painted, pressed, dragged) = (Rc::clone(&bounds), Rc::clone(&bounds), bounds);
-    let on_drag = Arc::clone(&id);
-    let go = move |b: Bounds<Pixels>, x: Pixels, id: &str, cx: &mut App| {
-        if b.size.width > px(0.) {
-            Clips::seek_voice(session, id, (x - b.origin.x) / b.size.width, cx);
-        }
-    };
     let filled = (at * clip.bars.len() as f32).round() as usize;
     let bars = clip.bars.iter().enumerate().map(move |(i, level)| {
         div()
@@ -203,22 +193,11 @@ fn wave(
         .items_center()
         .gap(px(2.))
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-            go(pressed.get(), e.position.x, &id, cx);
-            // A drag here moves through the message, it selects no text.
-            cx.stop_propagation();
-        })
-        .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
-            if e.pressed_button == Some(MouseButton::Left) {
-                go(dragged.get(), e.position.x, &on_drag, cx);
-            }
-        })
         .children(bars)
-        .child(
-            canvas(move |b, _, _| painted.set(b), |_, (), _, _| {})
-                .absolute()
-                .size_full(),
-        )
+        // A drag here moves through the message.
+        .child(press_bar(move |at, cx| {
+            Clips::seek_voice(session, &id, at, cx);
+        }))
         .into_any_element()
 }
 

@@ -17,6 +17,8 @@ keys! {
     VoiceRecordDiscard = "Discard voice message";
     /// The send button of the recording bar.
     VoiceRecordSend = "Send voice message";
+    /// The microphone gives nothing at all.
+    VoiceRecordSilent = "Nothing is heard: check that the microphone is on and that this app may use it";
     /// It stopped by itself.
     VoiceRecordFull = "Reached the 5 minute limit: send it or discard it.";
     /// There is no microphone.

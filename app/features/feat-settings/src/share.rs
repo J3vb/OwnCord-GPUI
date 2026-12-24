@@ -44,6 +44,14 @@ const QUALITIES: &[(&str, Key)] = &[
     ("source", Key::ShareSource),
 ];
 
+/// The same words as sizes.
+const SIZES: &[(&str, ShareQuality)] = &[
+    ("low", ShareQuality::Low),
+    ("medium", ShareQuality::Medium),
+    ("high", ShareQuality::High),
+    ("source", ShareQuality::Source),
+];
+
 const RATES: &[(&str, Key)] = &[
     ("15", Key::ShareFps15),
     ("30", Key::ShareFps30),
@@ -76,21 +84,18 @@ impl SettingsWindow {
                 0 => (ShareMode::Detail, MODES[0].0),
                 _ => (ShareMode::Motion, MODES[1].0),
             };
-            let (quality, fps) = mode.preset();
-            let quality = match quality {
-                ShareQuality::Low => "low",
-                ShareQuality::Medium => "medium",
-                ShareQuality::High => "high",
-                ShareQuality::Source => "source",
-            };
             let text = |word: &str| SettingValue::Text(Arc::from(word));
             me.update(cx, |this, cx| {
+                let now = this.text_setting(registry::SHARE_QUALITY);
+                let now = SIZES.iter().find(|(word, _)| **word == *now);
+                let quality = mode.quality(now.map_or(ShareQuality::High, |(_, q)| *q));
+                let size = SIZES.iter().find(|(_, q)| *q == quality);
                 let store = this.actions.store();
                 store
                     .set_many(&[
                         (registry::SHARE_MODE, text(word)),
-                        (registry::SHARE_QUALITY, text(quality)),
-                        (registry::SHARE_FPS, text(&fps.to_string())),
+                        (registry::SHARE_QUALITY, text(size.map_or("high", |s| s.0))),
+                        (registry::SHARE_FPS, text(&mode.fps().to_string())),
                     ])
                     .ok();
                 cx.notify();

@@ -48,6 +48,8 @@ keys! {
     ModeratorReconnecting = "Reconnecting. These work again once you are connected.";
     /// Why the lines are grey without a connection.
     ModeratorNotConnected = "Not connected. These need a connection to the server.";
+    /// The lock behind the name of a voice channel with a password.
+    RoomLocked = "Password protected";
     /// The AFK channel's tooltip.
     RoomAfkHint = "AFK channel: people who are idle are moved here and can only listen";
     /// "Set a channel status" (voice channel without one, UI-65).

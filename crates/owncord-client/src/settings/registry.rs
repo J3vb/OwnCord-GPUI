@@ -402,6 +402,9 @@ pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
 /// `notifications.sound_push_to_talk`: the push-to-talk key opening and
 /// closing the microphone; off at first.
 pub const SOUND_TALK: &str = "notifications.sound_push_to_talk";
+/// `notifications.sound_stream`: shared screens in the call, and who watches
+/// the user's own.
+pub const SOUND_STREAM: &str = "notifications.sound_stream";
 /// `notifications.sound_connection`: the call dropping and coming back.
 pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
@@ -461,6 +464,12 @@ const fn def(
         default,
         keywords,
     }
+}
+
+/// The switch of a sound (UI-37).
+const fn sound(key: &'static str, on: bool, keywords: &'static [&'static str]) -> SettingDef {
+    let (group, on) = (SettingGroup::Notifications, SettingValue::Bool(on));
+    def(key, group, SettingKind::Bool, on, keywords)
 }
 
 fn text(s: &'static str) -> SettingValue {
@@ -959,62 +968,19 @@ pub fn all() -> &'static [SettingDef] {
                 text("modern"),
                 &["modern", "classic", "tones"],
             ),
-            def(
-                SOUND_MESSAGE,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["ping", "chime"],
+            sound(SOUND_MESSAGE, true, &["ping", "chime"]),
+            sound(SOUND_MENTION, true, &["ping", "chime"]),
+            sound(SOUND_RING, true, &["call", "ringtone", "phone"]),
+            sound(SOUND_RINGBACK, true, &["call", "calling", "phone"]),
+            sound(SOUND_JOIN_LEAVE, true, &["voice", "call"]),
+            sound(SOUND_MUTE_DEAFEN, true, &["voice", "microphone"]),
+            sound(SOUND_TALK, false, &["ptt", "voice", "microphone"]),
+            sound(
+                SOUND_STREAM,
+                true,
+                &["voice", "call", "share", "screen", "viewers"],
             ),
-            def(
-                SOUND_MENTION,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["ping", "chime"],
-            ),
-            def(
-                SOUND_RING,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["call", "ringtone", "phone"],
-            ),
-            def(
-                SOUND_RINGBACK,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["call", "calling", "phone"],
-            ),
-            def(
-                SOUND_JOIN_LEAVE,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["voice", "call"],
-            ),
-            def(
-                SOUND_MUTE_DEAFEN,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["voice", "microphone"],
-            ),
-            def(
-                SOUND_TALK,
-                Notifications,
-                Bool,
-                SettingValue::Bool(false),
-                &["ptt", "voice", "microphone"],
-            ),
-            def(
-                SOUND_CONNECTION,
-                Notifications,
-                Bool,
-                SettingValue::Bool(true),
-                &["voice", "call"],
-            ),
+            sound(SOUND_CONNECTION, true, &["voice", "call"]),
             def(
                 ALLOW_PLAIN_LOOPBACK,
                 Network,

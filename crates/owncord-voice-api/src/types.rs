@@ -391,13 +391,22 @@ pub enum ShareMode {
 }
 
 impl ShareMode {
-    /// The size and the pictures a second that go with it (the current
-    /// client's presets).
+    /// The size a new share gets when this mode is picked while it had
+    /// `quality`: moving pictures keep it, but are not sent in the lowest.
     #[must_use]
-    pub const fn preset(self) -> (ShareQuality, u32) {
+    pub const fn quality(self, quality: ShareQuality) -> ShareQuality {
+        match (self, quality) {
+            (Self::Detail, _) | (_, ShareQuality::Low) => ShareQuality::High,
+            (Self::Motion, quality) => quality,
+        }
+    }
+
+    /// The pictures a second that go with it.
+    #[must_use]
+    pub const fn fps(self) -> u32 {
         match self {
-            Self::Detail => (ShareQuality::High, 30),
-            Self::Motion => (ShareQuality::Medium, 60),
+            Self::Detail => 30,
+            Self::Motion => 60,
         }
     }
 }

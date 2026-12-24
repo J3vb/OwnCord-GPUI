@@ -33,6 +33,7 @@ use crate::peer_volumes::{self, PeerVolumeStore};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
 use crate::settings::{SettingValue, SettingsStore, registry};
+use crate::sounds::SoundSwitch;
 use crate::themes::{self, ThemeStore};
 use crate::trusted_sites::{self, TrustedSites};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
@@ -758,35 +759,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "notifications.sound_style",
             pref("soundStyle").and_then(|v| v.as_str().map(text)),
         ),
-        (
-            "notifications.sound_message",
-            sound("notificationSounds", "soundMessage"),
-        ),
-        (
-            "notifications.sound_mention",
-            sound("notificationSounds", "soundMention"),
-        ),
-        ("notifications.sound_ring", sound("callSounds", "soundRing")),
-        (
-            "notifications.sound_ringback",
-            sound("callSounds", "soundRingback"),
-        ),
-        (
-            "notifications.sound_join_leave",
-            sound("voiceSounds", "soundJoinLeave"),
-        ),
-        (
-            "notifications.sound_mute_deafen",
-            sound("voiceSounds", "soundMuteDeafen"),
-        ),
-        (
-            "notifications.sound_push_to_talk",
-            sound("voiceSounds", "soundPtt"),
-        ),
-        (
-            "notifications.sound_connection",
-            sound("voiceSounds", "soundConnection"),
-        ),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
         ("notifications.unread_badge", flag("unreadBadge")),
         (
@@ -801,8 +773,11 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("app.streamer_on_obs", flag("streamerModeAutoObs")),
         ("app.share_game", flag("shareGameActivity")),
     ];
-    candidates
-        .into_iter()
+    let sounds = SoundSwitch::ALL.map(|s| {
+        let (group, own) = s.in_current_client();
+        (s.key(), sound(group, own))
+    });
+    (candidates.into_iter().chain(sounds))
         .filter_map(|(key, value)| {
             let def = registry::find(key)?;
             Some((def.key, def.check(value?)?))

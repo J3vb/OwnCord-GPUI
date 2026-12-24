@@ -450,7 +450,7 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
     }
 }
 
-fn main_window(cx: &App) -> Option<AnyWindowHandle> {
+pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().and_then(|w| w.handle)
 }
 
@@ -801,7 +801,7 @@ fn open_channel(
 
 /// Brings the main window forward, or opens it again when it was closed
 /// to the tray (G-261: the OS may only flash it).
-fn bring_forward(cx: &mut App) {
+pub(crate) fn bring_forward(cx: &mut App) {
     match main_window(cx) {
         Some(handle) => {
             let _ = handle.update(cx, |_, window, _| window.activate_window());

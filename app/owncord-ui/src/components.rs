@@ -5,6 +5,8 @@
 //! `Client/src/styles/app/sidebar.css` `.category`, `.channel-item`;
 //! `messages.css` `.message`, `.msg-avatar`, `.msg-author`, `.msg-time`).
 
+mod rows;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -232,6 +234,7 @@ pub struct ChannelRowView {
     mentions: u32,
     muted: bool,
     in_call: bool,
+    after_name: Option<AnyElement>,
     trailing: Vec<AnyElement>,
     hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
@@ -251,6 +254,7 @@ impl ChannelRowView {
             mentions: 0,
             muted: false,
             in_call: false,
+            after_name: None,
             trailing: Vec::new(),
             hint: None,
             on_click: None,
@@ -410,7 +414,7 @@ impl RenderOnce for ChannelRowView {
                         .bg(c.accent),
                 )
             })
-            .child(div().flex_1().truncate().child(self.name))
+            .child(rows::channel_name(self.name, self.after_name, t))
             .children(self.trailing)
             .when(self.mentions > 0, |d| {
                 d.child(mention_pill(self.mentions, cx))
@@ -438,8 +442,9 @@ pub struct VoiceParticipantRow {
     id: ElementId,
     name: SharedString,
     speaking: bool,
+    line: Option<(IconName, SharedString)>,
     marks: Vec<ParticipantMark>,
-    end: Option<AnyElement>,
+    end: Vec<AnyElement>,
     menu: Option<OpenMenu>,
     camera: bool,
     live: bool,
@@ -459,8 +464,9 @@ impl VoiceParticipantRow {
             id: id.into(),
             name: name.0,
             speaking,
+            line: None,
             marks: Vec::new(),
-            end: None,
+            end: Vec::new(),
             menu: None,
             camera: false,
             live: false,
@@ -482,13 +488,6 @@ impl VoiceParticipantRow {
     #[must_use]
     pub fn mark(mut self, mark: ParticipantMark) -> Self {
         self.marks.push(mark);
-        self
-    }
-
-    /// What stands at the far right, after the icons.
-    #[must_use]
-    pub fn end(mut self, end: AnyElement) -> Self {
-        self.end = Some(end);
         self
     }
 
@@ -581,7 +580,7 @@ impl RenderOnce for VoiceParticipantRow {
             })
             .when_some(self.focus, |d, focus| focus.on(d, cx))
             .child(avatar)
-            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .child(rows::person_name(self.name, self.line, t))
             .children(self.marks.into_iter().enumerate().map(|(n, m)| {
                 div()
                     .id(("participant-mark", n))

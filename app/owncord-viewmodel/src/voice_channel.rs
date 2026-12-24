@@ -213,6 +213,8 @@ mod tests {
                 camera: false,
                 live: false,
                 music: false,
+                heard: false,
+                doing: None,
             })
             .collect();
         t.set_voice(HashMap::from([(ch(2), list)]));

@@ -266,7 +266,7 @@ pub(super) struct Rig {
     pub(super) shell: Entity<ServerShell>,
     pub(super) models: Entity<ViewModels>,
     pub(super) up: Fake,
-    sent: Rc<Sent>,
+    pub(super) sent: Rc<Sent>,
     pub(super) vcx: VisualTestContext,
 }
 
