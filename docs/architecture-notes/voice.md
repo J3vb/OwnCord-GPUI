@@ -702,8 +702,7 @@ the engine's, as it needs state.
 `tests/interop` (`owncord-interop-tests`, a dev crate) proves the pass mark
 of the spike: an E2EE call between this client's real stack and the current
 web client, each side decoding the other's audio, and a call that moves
-between the two clients. It supersedes the week-1 probe for that purpose;
-`probes/voice-interop` and its workflow stay as they were.
+between the two clients. It replaced the week-1 probe.
 
 - **What runs.** `interop_peer` (`tests/interop/src/bin/interop_peer.rs`) is
   one client in one process: `TransportOptions` and a `PinStore`, the

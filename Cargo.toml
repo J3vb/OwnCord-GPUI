@@ -10,7 +10,7 @@ members = [
     "tests/interop",
     "xtask",
 ]
-# Throwaway probes are standalone packages with their own lockfiles.
+# Probes and patched crates are not members of the workspace.
 exclude = ["probes", "patches"]
 
 [workspace.package]
