@@ -6978,6 +6978,7 @@ dependencies = [
  "cssparser",
  "cssparser-color",
  "fastrand",
+ "gif",
  "image",
  "jiff 1.1.1",
  "minisign",
