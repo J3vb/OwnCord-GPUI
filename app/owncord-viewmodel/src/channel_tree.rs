@@ -437,7 +437,7 @@ impl ChannelTree {
     }
 
     /// Sets the participants of a voice channel. Returns whether anything
-    /// changed. The voice lane feeds this from roster deltas.
+    /// changed. Roster deltas feed this.
     pub fn set_voice_participants(
         &mut self,
         channel: ChannelId,

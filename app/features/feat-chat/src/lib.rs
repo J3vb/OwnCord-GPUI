@@ -650,5 +650,5 @@ pub fn register_with_content(
     });
 }
 
-// The bridge arrives in this crate with the typing and send-queue lanes.
+// Imported so that the declared layer edge counts as used.
 use owncord_bridge as _;
