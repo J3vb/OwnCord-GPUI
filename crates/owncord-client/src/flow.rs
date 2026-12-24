@@ -581,7 +581,7 @@ impl SignInFlow {
         // A token that was held was never in the keychain.
         let in_keychain = token_saved || (kept_as_remembered && held.is_none());
         for old in held.into_iter().chain(before) {
-            if old.expose_secret() != token.expose_secret() {
+            if !same_token(&old, token) {
                 end(old);
             }
         }
@@ -1168,8 +1168,7 @@ async fn kept_session(
         KeptSession::Ended => {
             // Another window may have signed in and saved its token by now.
             let now = keychain.get(account).await;
-            let same = |t: &SecretString| t.expose_secret() == token.expose_secret();
-            if !matches!(now, Ok(Some(t)) if same(&t)) {
+            if !matches!(now, Ok(Some(t)) if same_token(&t, &token)) {
                 return Ok(None);
             }
             if let Err(e) = keychain.delete(account).await {
@@ -1178,6 +1177,11 @@ async fn kept_session(
             Ok(None)
         }
     }
+}
+
+/// Whether both are the token of one session.
+fn same_token(a: &SecretString, b: &SecretString) -> bool {
+    a.expose_secret() == b.expose_secret()
 }
 
 /// `connect`, then (only on `Ok`) the keychain write of `token` under
