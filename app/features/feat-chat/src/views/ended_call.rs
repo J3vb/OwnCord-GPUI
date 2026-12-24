@@ -78,7 +78,9 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
     let name = streamer::server_text(&server.key, &server.name, cx);
-    let on = Text::new(Key::CallOnServer).arg("server", name).resolve();
+    let on = Text::new(Key::EndedCallServer)
+        .arg("server", name)
+        .resolve();
     let face = ServerIcon::new(server.key.to_string(), server.name.to_string(), px(26.));
     let (phase, tone) = phase_text(call.phase);
     let (chat, session) = (Rc::clone(&shell.chat), call.session);

@@ -132,6 +132,32 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
     assert_eq!(sent.voice.borrow().as_slice(), [VoiceAsk::Leave(session())]);
 }
 
+/// UI-11: the panel names the call's server once the user is signed in to
+/// another, also when that happens during the call.
+#[gpui::test]
+fn the_voice_panel_names_the_server_when_there_are_more(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(761), cx);
+    });
+    vcx.run_until_parked();
+    let before = bounds(&mut vcx, "voice-panel");
+    assert!(vcx.debug_bounds("call-server").is_none(), "one server");
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", SessionId::new(2).unwrap());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    let line = bounds(&mut vcx, "call-server");
+    let after = bounds(&mut vcx, "voice-panel");
+    assert!(after.size.height > before.size.height);
+    assert!(line.top() > bounds(&mut vcx, "voice-timer").bottom());
+    assert!(line.right() <= after.right() && line.bottom() < after.bottom());
+}
+
 /// UI-10: below 900 px a held call is a strip in the bottom bar, between
 /// the user bar and Direct; widening brings the panel back.
 #[gpui::test]
