@@ -39,7 +39,8 @@ upstream code.
   crates.io, checks its SHA-256 against `patches.toml`, applies the `.patch`
   and compares the result with the vendored directory.
 - CI runs the unit tests we added (`cargo test -p gpui_platform_linux --lib`,
-  `cargo test -p cosmic-text --lib`).
+  `cargo test -p cosmic-text --lib`, and on Windows those of
+  `gpui_platform_windows` that its step names).
   The published `gpui-base` test suite does not build (its test helpers are
   not in the package), so its change is checked by the app's tests and the
   IME runs. The zoom change in `gpui` is covered by

@@ -24,7 +24,7 @@ diff -ruN a/gpui_platform_windows-0.3.0/Cargo.toml b/gpui_platform_windows-0.3.0
 diff -ruN a/gpui_platform_windows-0.3.0/src/by_explorer.rs b/gpui_platform_windows-0.3.0/src/by_explorer.rs
 --- a/gpui_platform_windows-0.3.0/src/by_explorer.rs
 +++ b/gpui_platform_windows-0.3.0/src/by_explorer.rs
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,110 @@
 +// Modified for OwnCord-GPUI: this file is ours (patches/README.md).
 +//! Opens links and files through Explorer, so that what starts is no child of
 +//! this process.
@@ -112,6 +112,27 @@ diff -ruN a/gpui_platform_windows-0.3.0/src/by_explorer.rs b/gpui_platform_windo
 +            &VARIANT::from("open"),
 +            &VARIANT::from(SW_SHOWNORMAL.0),
 +        )
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_link_with_a_user_name_in_it_is_told_apart() {
++        for link in ["https://me@example.org/a", "https://me:key@example.org"] {
++            assert!(names_a_user(OsStr::new(link)), "{link}");
++        }
++        for target in [
++            "https://example.org/@me?mail=me@example.org",
++            "https://example.org#me@here",
++            "mailto:me@example.org",
++            "ms-settings:notifications",
++            "C:\\Users\\me@home\\picture.png",
++        ] {
++            assert!(!names_a_user(OsStr::new(target)), "{target}");
++        }
 +    }
 +}
 diff -ruN a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs

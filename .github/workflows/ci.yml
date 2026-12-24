@@ -153,7 +153,7 @@ jobs:
         run: cargo test --locked -p gpui_platform_linux -p cosmic-text --lib
       - name: Patched crate tests (Windows)
         if: matrix.part == 'tests'
-        run: cargo test --locked -p gpui_platform_windows --lib native_view
+        run: cargo test --locked -p gpui_platform_windows --lib -- native_view by_explorer
 
   # One job, because the machines are what a busy day runs out of: as five jobs
   # these took as many places in the queue for half a minute of work each. A

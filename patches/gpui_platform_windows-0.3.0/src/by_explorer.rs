@@ -87,3 +87,24 @@ fn ask(target: &OsStr) -> Result<()> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_with_a_user_name_in_it_is_told_apart() {
+        for link in ["https://me@example.org/a", "https://me:key@example.org"] {
+            assert!(names_a_user(OsStr::new(link)), "{link}");
+        }
+        for target in [
+            "https://example.org/@me?mail=me@example.org",
+            "https://example.org#me@here",
+            "mailto:me@example.org",
+            "ms-settings:notifications",
+            "C:\\Users\\me@home\\picture.png",
+        ] {
+            assert!(!names_a_user(OsStr::new(target)), "{target}");
+        }
+    }
+}
