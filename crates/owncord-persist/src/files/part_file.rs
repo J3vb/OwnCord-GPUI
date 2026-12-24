@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
-use crate::files::clean_up::{PART_PREFIX, PART_SUFFIX, PartNote};
 use crate::error::PersistError;
+use crate::files::clean_up::{PART_PREFIX, PART_SUFFIX, PartNote};
 
 /// What errors call the file. Its own name is the user's, or somebody
 /// else's, and errors go into the log.

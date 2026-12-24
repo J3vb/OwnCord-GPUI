@@ -3,9 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::libraries::{
-    Libraries, Vdf, parse_app_manifest, parse_epic_item, parse_vdf, read_epic, read_steam,
-    steam_library_paths,
+    Libraries, parse_app_manifest, parse_epic_item, read_epic, read_steam, steam_library_paths,
 };
+use super::vdf::{Vdf, parse_vdf};
 use super::*;
 
 // -- fixtures --------------------------------------------------------------------

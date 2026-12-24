@@ -39,6 +39,7 @@ mod libraries_tests;
 mod steam_sandbox_tests;
 #[cfg(test)]
 mod tests;
+mod vdf;
 #[cfg(any(target_os = "linux", test))]
 mod wine;
 

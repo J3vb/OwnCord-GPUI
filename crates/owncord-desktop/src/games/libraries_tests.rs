@@ -1,8 +1,9 @@
 //! What the launchers' files may hold: how deep and how large they are read,
 //! and which library folders are looked at.
 
-use super::libraries::{Vdf, is_on_a_drive, parse_vdf, read_epic, read_steam};
+use super::libraries::{is_on_a_drive, read_epic, read_steam};
 use super::tests::{TempDir, acf, write};
+use super::vdf::{Vdf, parse_vdf};
 
 /// How many groups lie inside each other in `entries`.
 fn depth(entries: &[(String, Vdf)]) -> usize {

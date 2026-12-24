@@ -29,9 +29,9 @@ pub use blobs::{
     BLOBS_DIR, BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, OPENED_DIR, clear_blob_folders,
     clear_opened_folders, valid_blob_key,
 };
-pub use files::clean_up::clean_up;
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
+pub use files::clean_up::clean_up;
 pub use games::{
     AddedGame, GamesFile, MAX_ADDED_GAMES, MAX_GAME_CHOICES, MAX_GAME_NAME_CHARS,
     MAX_GAME_PATH_CHARS, MAX_SEEN_GAMES,
