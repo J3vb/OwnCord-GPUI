@@ -26,8 +26,8 @@ pub use atomic::{
     remove_stale_temps, write_atomic,
 };
 pub use blobs::{
-    BLOBS_DIR, BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, clear_blob_folders,
-    valid_blob_key,
+    BLOBS_DIR, BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, OPENED_DIR, clear_blob_folders,
+    clear_opened_folders, valid_blob_key,
 };
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;

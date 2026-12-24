@@ -1517,7 +1517,10 @@ async fn sign_out_and_forget_remove_the_account_data() {
         let [_, idle] = paths.account_dirs("aa", 9).unwrap();
         std::fs::create_dir_all(idle.join("blobs")).unwrap();
         std::fs::write(idle.join("blobs").join("f-9"), b"picture").unwrap();
+        std::fs::create_dir_all(idle.join("opened")).unwrap();
+        std::fs::write(idle.join("opened").join("a1-clip.mp4"), b"video").unwrap();
         assert!(h.clear_image_cache(Some(&paths)));
+        assert!(!idle.join("opened").exists());
         assert!(!idle.join("blobs").join("f-9").exists());
         assert_eq!(blobs.get("f-1"), None, "a live session's pictures go");
         blobs.put("f-1", b"picture").unwrap();

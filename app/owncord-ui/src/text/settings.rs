@@ -458,7 +458,7 @@ keys! {
     ClearImages = "Clear image cache";
     /// What Clear image cache does.
     ClearImagesDesc =
-        "Remove cached images and link previews. They will be re-downloaded as needed.";
+        "Remove cached images, link previews and opened videos. They will be re-downloaded as needed.";
     /// Row label.
     ClearLogs = "Clear log files";
     /// What Clear log files does.
@@ -467,7 +467,7 @@ keys! {
     ClearAll = "Clear all cache & restart";
     /// What Clear all cache & restart does.
     ClearAllDesc =
-        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
+        "Remove cached images, opened videos and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.

@@ -919,8 +919,9 @@ impl ClientHandle {
 
     /// Removes the pictures kept on disk: those of the live sessions, whose
     /// caches stay open, and those of every other account under `paths`.
-    /// Pictures already on screen stay in memory. Reports whether every
-    /// file went. Blocking file I/O: call it off the UI thread.
+    /// Pictures already on screen stay in memory. The videos opened in
+    /// another app, which lie beside them, go too. Reports whether every file
+    /// went. Blocking file I/O: call it off the UI thread.
     pub fn clear_image_cache(&self, paths: Option<&AppPaths>) -> bool {
         let live: Vec<Arc<BlobCache>> = lock(&self.inner.registry)
             .sessions
@@ -934,6 +935,7 @@ impl ClientHandle {
         if let Some(paths) = paths {
             // Every folder, also a live one: its cache may have closed since.
             all &= owncord_persist::clear_blob_folders(paths);
+            all &= owncord_persist::clear_opened_folders(paths);
         }
         all
     }
@@ -1934,7 +1936,7 @@ impl crate::downloads::FileSaver for SessionMedia {
             .blobs
             .clone()?;
         // The blob cache sits in the account's cache folder (D-153).
-        Some(blobs.parent()?.join("opened"))
+        Some(blobs.parent()?.join(owncord_persist::OPENED_DIR))
     }
 }
 
