@@ -157,6 +157,7 @@ fn message(
         VoiceNotice::Device(report) => device(*report)?,
         VoiceNotice::MicrophoneNotSent => (Warning, Text::new(Key::VoiceMicNotSent)),
         VoiceNotice::Camera(problem) => (Error, problem_text(*problem)),
+        VoiceNotice::CameraKept => (Warning, Text::new(Key::CameraKept)),
         VoiceNotice::CameraRefused { code, .. } => {
             let own = [
                 (WsErrorCode::VideoLimit, Key::CameraLimit),
@@ -169,6 +170,7 @@ fn message(
             (Error, Text::new(key))
         }
         VoiceNotice::ScreenShare(problem) => (Error, share_problem(*problem)),
+        VoiceNotice::ScreenShareKept => (Warning, Text::new(Key::ShareKept)),
         VoiceNotice::SoundShare(SharedSound::Stream, _) => {
             (Warning, Text::new(Key::ShareSoundFailed))
         }

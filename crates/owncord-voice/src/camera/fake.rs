@@ -25,7 +25,17 @@ struct State {
     silent: bool,
     /// Opening does not answer.
     stuck: bool,
+    /// The only camera all of the above is about.
+    about: Option<Option<String>>,
+    /// No second one opens beside an open one.
+    alone: bool,
     opened: Vec<CameraRequest>,
+}
+
+impl State {
+    fn is_about(&self, request: &CameraRequest) -> bool {
+        self.about.as_ref().is_none_or(|d| *d == request.device)
+    }
 }
 
 /// Cameras that show a plain colour in the size asked for.
@@ -65,6 +75,17 @@ impl FakeCameras {
         self.state().stuck = stuck;
     }
 
+    /// What is set here concerns only this camera from now on; `None` is the
+    /// one opened without a choice.
+    pub fn only(&self, device: Option<&str>) {
+        self.state().about = Some(device.map(str::to_owned));
+    }
+
+    /// Two cameras cannot be open at the same time from now on.
+    pub fn one_at_a_time(&self) {
+        self.state().alone = true;
+    }
+
     /// Every opening asked for so far.
     pub fn opened(&self) -> Vec<CameraRequest> {
         self.state().opened.clone()
@@ -87,12 +108,16 @@ impl Cameras for FakeCameras {
     )]
     fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
         self.state().opened.push(request.clone());
-        while self.state().stuck {
+        let hangs = |state: &State| state.stuck && state.is_about(request);
+        while hangs(&self.state()) {
             std::thread::sleep(Duration::from_millis(5));
         }
         let state = self.state();
-        if let Some(error) = state.refuse {
+        if let Some(error) = state.refuse.filter(|_| state.is_about(request)) {
             return Err(error);
+        }
+        if state.alone && self.open_now() > 0 {
+            return Err(CameraError::Busy);
         }
         self.open.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Reader {
@@ -123,7 +148,8 @@ impl CameraReader for Reader {
         std::thread::sleep(every.min(wait));
         let (end, silent) = {
             let state = self.cameras.state();
-            (state.end, state.silent)
+            let about = state.is_about(&self.request);
+            (state.end.filter(|_| about), state.silent && about)
         };
         if let Some(error) = end {
             return Err(error);

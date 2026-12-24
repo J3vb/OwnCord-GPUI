@@ -10,8 +10,8 @@
 use owncord_core::{OwnVideo, VoiceFrame, new_request_id};
 use owncord_proto::{RequestId, WsErrorCode};
 use owncord_voice_api::{
-    CameraState, ScreenShare, ScreenShareState, SharedSound, SoundTarget, VoiceDirective,
-    VoiceOwner,
+    CameraState, ScreenShare, ScreenShareState, ScreenSource, SharedSound, SoundTarget,
+    VoiceDirective, VoiceOwner,
 };
 use tokio::time::Instant;
 
@@ -50,6 +50,9 @@ pub(super) struct OwnVideos {
     camera: ToldVideo,
     screen: ToldVideo,
     share: Option<Shared>,
+    /// What was shared before it without a break, by source: the engine goes
+    /// back to one of them when the next does not work.
+    earlier: Vec<Shared>,
     /// The camera was on in the call being joined again after it was lost
     /// with the connection.
     camera_back: bool,
@@ -85,6 +88,20 @@ impl OwnVideos {
     /// A screen is shared, or once the lost call is back.
     pub(super) fn shares(&self) -> bool {
         self.share.as_ref().is_some_and(|s| !s.ended)
+    }
+
+    /// Shares `next` in place of what is shared now.
+    fn replace(&mut self, next: Option<Shared>) {
+        let before = self.share.take().filter(|s| !s.ended && next.is_some());
+        match before {
+            Some(before) => {
+                let source = before.screen.source;
+                self.earlier.retain(|s| s.screen.source != source);
+                self.earlier.push(before);
+            }
+            None => self.earlier.clear(),
+        }
+        self.share = next;
     }
 
     /// Another call is held: the server knows nothing of it.
@@ -126,11 +143,12 @@ impl VoiceOrchestrator {
         if st.held.is_some() || st.videos.back {
             let screen = share.as_ref().map(|(screen, _)| *screen);
             let sound = share.as_ref().and_then(|(_, sound)| sound.clone());
-            st.videos.share = share.map(|(screen, sound)| Shared {
+            st.videos.replace(share.map(|(screen, sound)| Shared {
                 screen,
                 sound,
                 ended: false,
-            });
+            }));
+            st.media.share_kept = None;
             if let Some(owner) = st.held {
                 let share = screen;
                 self.submit(&mut st, VoiceDirective::ShareScreen { owner, share });
@@ -150,6 +168,31 @@ impl VoiceOrchestrator {
         share.ended = !runs;
         let sound = share.sound.clone().filter(|_| runs);
         self.set_shared(st, SharedSound::Stream, sound);
+    }
+
+    /// The engine goes on with the source `kept`, as the one `picked` in its
+    /// place does not work. Its sound follows.
+    pub(super) fn share_kept(
+        &self,
+        st: &mut State,
+        owner: VoiceOwner,
+        picked: ScreenSource,
+        kept: ScreenSource,
+    ) {
+        let videos = &mut st.videos;
+        if videos.share.as_ref().map(|s| s.screen.source) != Some(picked) {
+            // The user picked something else meanwhile.
+            return;
+        }
+        let Some(at) = videos.earlier.iter().position(|s| s.screen.source == kept) else {
+            return;
+        };
+        let share = videos.earlier.remove(at);
+        let sound = share.sound.clone();
+        videos.share = Some(share);
+        self.set_shared(st, SharedSound::Stream, sound);
+        Self::media_of(st, owner).share_kept = Some((picked, kept));
+        self.notify_user(VoiceNotice::ScreenShareKept);
     }
 
     /// A new call starts: with the videos of the one before when that was

@@ -452,6 +452,22 @@ impl SettingsStore {
         ])
     }
 
+    /// The camera `wanted` does not work and `kept` is still used: that is
+    /// the chosen one again, unless another was picked meanwhile.
+    pub(crate) fn camera_kept(&self, wanted: Option<&DeviceId>, kept: Option<DeviceId>) {
+        let voice = self.voice();
+        if voice.camera.as_ref() != wanted {
+            return;
+        }
+        let kept = DeviceSelection {
+            camera: kept,
+            ..voice
+        };
+        if let Err(e) = self.set_voice(&kept) {
+            tracing::warn!(target: "owncord_client", error = %e, "the camera in use was not saved");
+        }
+    }
+
     /// The network group.
     #[must_use]
     pub fn network(&self) -> NetworkSettings {

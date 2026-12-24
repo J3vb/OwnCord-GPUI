@@ -182,6 +182,17 @@ struct Receivers {
 }
 
 async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
+    let (room, events, rights) = open(request).await?;
+    Ok(Joined {
+        room: Box::new(room),
+        events,
+        rights,
+    })
+}
+
+async fn open(
+    request: RoomRequest,
+) -> Result<(LiveKitRoom, mpsc::Receiver<RoomSignal>, Rights), JoinFailed> {
     let RoomRequest {
         url,
         token,
@@ -243,18 +254,15 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         checked.clone(),
         receivers.clone(),
     ));
-    Ok(Joined {
-        room: Box::new(LiveKitRoom {
-            room,
-            provider,
-            send,
-            checked,
-            receivers,
-            forward: Mutex::new(Some(forward)),
-        }),
-        events: rx,
-        rights,
-    })
+    let room = LiveKitRoom {
+        room,
+        provider,
+        send,
+        checked,
+        receivers,
+        forward: Mutex::new(Some(forward)),
+    };
+    Ok((room, rx, rights))
 }
 
 /// The publications of this client that may take captured media: those known
@@ -350,6 +358,21 @@ fn subscribe(
     None
 }
 
+/// Asks once more for every track that was asked for and does not arrive.
+/// The SDK shows the publications of a new session before it can send on it,
+/// so what [`subscribe`] asked meanwhile went to the old one (G-861). For a
+/// track that is on its way the media server takes the second request as
+/// nothing new.
+fn ask_again(room: &Room) {
+    for participant in room.remote_participants().into_values() {
+        for publication in participant.track_publications().into_values() {
+            if publication.is_desired() && !publication.is_subscribed() {
+                publication.set_subscribed(true);
+            }
+        }
+    }
+}
+
 /// Ends a publication for its owner; nothing captured reaches it any more.
 pub(super) async fn withdraw(room: &Room, checked: &Checked, publication: TrackSid) {
     checked.withdraw(publication.clone());
@@ -410,6 +433,7 @@ async fn forward(
         let signal = match event {
             RoomEvent::Reconnecting => RoomSignal::Reconnecting,
             RoomEvent::Reconnected => {
+                ask_again(&room);
                 flags.reconnected(speaking(&room));
                 RoomSignal::Reconnected
             }
@@ -945,6 +969,13 @@ impl Drop for LiveKitRoom {
         }
     }
 }
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod real_server_tests;
 
 #[cfg(test)]
 #[expect(

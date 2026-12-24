@@ -1,9 +1,12 @@
 //! The engine's state handling against a scripted room (no LiveKit server).
 
 mod camera;
+mod camera_switch;
+mod share_change;
 mod share_screen;
 mod share_sound;
 mod sounds;
+mod switch_call;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -159,6 +162,9 @@ enum Plan {
 #[derive(Default)]
 struct Script {
     log: Mutex<Vec<Log>>,
+    /// How long the graphics driver takes to say what it decodes, and as
+    /// long again what it encodes.
+    slow_driver: Mutex<Option<Duration>>,
     not_ready: AtomicBool,
     refuse_keys: AtomicBool,
     rooms: AtomicU64,
@@ -199,6 +205,15 @@ struct Script {
 }
 
 impl Script {
+    fn driver_answers(&self) -> impl Future<Output = ()> + Send + 'static {
+        let slow = *self.slow_driver.lock().unwrap();
+        async move {
+            if let Some(slow) = slow {
+                tokio::time::sleep(slow).await;
+            }
+        }
+    }
+
     fn log(&self) -> Vec<Log> {
         self.log.lock().unwrap().clone()
     }
@@ -268,12 +283,20 @@ impl RoomConnector for FakeConnector {
     }
 
     fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>> {
-        Box::pin(async { vec!["vp8".into(), "vp9".into()] })
+        let answer = self.0.driver_answers();
+        Box::pin(async move {
+            answer.await;
+            vec!["vp8".into(), "vp9".into()]
+        })
     }
 
     fn encoders(&self) -> BoxFuture<Encoders> {
         let encoders = *self.0.encoders.lock().unwrap();
-        Box::pin(async move { encoders })
+        let answer = self.0.driver_answers();
+        Box::pin(async move {
+            answer.await;
+            encoders
+        })
     }
 
     fn connect(

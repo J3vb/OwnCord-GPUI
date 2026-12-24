@@ -108,9 +108,9 @@ use owncord_voice_api::{
     CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceReport, DeviceSelection,
     DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole, OutboundSignal,
     PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, ScreenShareProblem,
-    ScreenShareState, SharedSound, SoundShareProblem, SoundShareState, SoundSource, Traffic,
-    VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOwner, VoiceParticipant, VoiceToken,
+    ScreenShareState, ScreenSource, SharedSound, SoundShareProblem, SoundShareState, SoundSource,
+    Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -173,6 +173,9 @@ pub struct CallMedia {
     pub screen: ScreenShareState,
     /// The sound of this user's shared screen.
     pub share_sound: SoundShareState,
+    /// The screen or window this user picked last does not work, and the one
+    /// before it is still shared: both, until they share something anew.
+    pub share_kept: Option<(ScreenSource, ScreenSource)>,
     /// The music this user shares.
     pub music: SoundShareState,
     /// The music and screen sounds the others share, in order.
@@ -311,8 +314,14 @@ pub enum VoiceNotice {
     },
     /// The camera went off by itself.
     Camera(CameraProblem),
+    /// The camera picked during the call does not work: the one before it
+    /// stays, and is the chosen one again.
+    CameraKept,
     /// The shared screen stopped by itself.
     ScreenShare(ScreenShareProblem),
+    /// The screen or window picked in place of another does not work: the one
+    /// before it is still shared.
+    ScreenShareKept,
     /// The server did not take the shared screen, which is off again; the
     /// call goes on.
     ScreenShareRefused {
@@ -2304,12 +2313,18 @@ impl VoiceOrchestrator {
                 VoiceOutputKind::Error(VoiceError::Camera(problem)) => {
                     self.notify_user(VoiceNotice::Camera(*problem));
                 }
+                VoiceOutputKind::Error(VoiceError::CameraKept { .. }) => {
+                    self.notify_user(VoiceNotice::CameraKept);
+                }
                 VoiceOutputKind::Error(VoiceError::ScreenShare(problem)) => {
                     self.screen_runs(&mut st, false);
                     // The user knows what they pressed.
                     if *problem != ScreenShareProblem::Declined {
                         self.notify_user(VoiceNotice::ScreenShare(*problem));
                     }
+                }
+                VoiceOutputKind::Error(VoiceError::ScreenShareKept { picked, kept }) => {
+                    self.share_kept(&mut st, output.owner, *picked, *kept);
                 }
                 VoiceOutputKind::ScreenShare(state) => {
                     if *state != ScreenShareState::Off {

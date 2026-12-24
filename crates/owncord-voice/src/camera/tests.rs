@@ -194,3 +194,38 @@ fn both_kinds_of_colour_planes_come_out_alike() {
         assert_eq!(to_v[v_to as usize..][..3], [8, 10, 12]);
     }
 }
+
+#[test]
+fn the_list_tells_cameras_apart_and_leaves_infrared_sensors_out() {
+    let device = |id: &str, name: &str, infrared| owncord_platform::camera::CameraDevice {
+        id: id.into(),
+        name: name.into(),
+        infrared,
+    };
+    let listed = |found| -> Vec<(String, String, bool)> {
+        let list: Vec<DeviceInfo> = infos(found);
+        list.iter()
+            .map(|d| (d.id.0.to_string(), d.name.to_string(), d.is_default))
+            .collect()
+    };
+    let is = |id: &str, name: &str, first| (id.to_owned(), name.to_owned(), first);
+    let laptop = "Integrated_Webcam_FHD: Integrat";
+    assert_eq!(
+        listed(vec![
+            device("a", laptop, false),
+            device("b", "C920", false),
+            device("c", "C920", false),
+            device("d", laptop, true),
+        ]),
+        [
+            is("a", laptop, true),
+            is("b", "C920 (1)", false),
+            is("c", "C920 (2)", false),
+        ]
+    );
+    // Better than no camera at all.
+    assert_eq!(
+        listed(vec![device("d", laptop, true)]),
+        [is("d", laptop, true)]
+    );
+}

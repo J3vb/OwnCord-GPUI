@@ -172,6 +172,9 @@ pub struct ScreenShares {
     models: Entity<ViewModels>,
     actions: Rc<dyn CallActions>,
     shared: Option<Shared>,
+    /// What was shared before that without a break: one of them is shared
+    /// again when the next one does not work.
+    earlier: Vec<Shared>,
     picker: Option<(WindowId, Entity<SharePicker>)>,
     card: Option<(PreviewPlace, WindowId, Entity<ShareCard>)>,
     /// The call: its server and channel.
@@ -192,10 +195,14 @@ impl ScreenShares {
         let me = cx.weak_entity();
         let subs = vec![
             cx.observe(&voice, |this: &mut Self, voice, cx| {
-                let (place, on) = {
+                let (place, on, kept) = {
                     let voice = voice.read(cx);
-                    (voice.place(), voice.screen() != ScreenShareState::Off)
+                    let on = voice.screen() != ScreenShareState::Off;
+                    (voice.place(), on, voice.share_kept())
                 };
+                if let Some((picked, kept)) = kept {
+                    this.go_back(picked, kept, cx);
+                }
                 if std::mem::replace(&mut this.place, place) != place {
                     this.close_picker(cx);
                 }
@@ -219,6 +226,7 @@ impl ScreenShares {
             models,
             actions,
             shared: None,
+            earlier: Vec::new(),
             picker: None,
             card: None,
             left: None,
@@ -322,13 +330,32 @@ impl ScreenShares {
         cx: &mut Context<Self>,
     ) {
         let share = choice.share(source, &self.actions.store());
-        self.shared = Some(Shared {
+        let next = Shared {
             source,
             name,
             choice,
-        });
+        };
+        let on = self.on(cx);
+        let before = self.shared.replace(next).filter(|_| on);
+        match before {
+            Some(before) => {
+                self.earlier.retain(|s| s.source != before.source);
+                self.earlier.push(before);
+            }
+            None => self.earlier.clear(),
+        }
         self.actions.share_screen(Some(share), choice.sound, cx);
         cx.notify();
+    }
+
+    /// The source `picked` does not work, and `kept` is still shared.
+    fn go_back(&mut self, picked: ScreenSource, kept: ScreenSource, cx: &mut Context<Self>) {
+        if self.shared.as_ref().map(|s| s.source) == Some(picked)
+            && let Some(at) = self.earlier.iter().position(|s| s.source == kept)
+        {
+            self.shared = Some(self.earlier.remove(at));
+            cx.notify();
+        }
     }
 
     /// Goes on with what is shared in another way.

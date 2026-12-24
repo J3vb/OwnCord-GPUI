@@ -1140,6 +1140,15 @@ pub enum VoiceError {
     /// The camera went off by itself; a [`CameraState::Off`] follows.
     #[error("the camera is off: {0:?}")]
     Camera(CameraProblem),
+    /// The camera the user picked during a call does not work. The one
+    /// before it stays, and is the one to use from now on.
+    #[error("the chosen camera does not work, the one before it stays")]
+    CameraKept {
+        /// The one picked; `None` is the system's default, here and below.
+        wanted: Option<DeviceId>,
+        /// The one that stays.
+        kept: Option<DeviceId>,
+    },
     /// A shared sound stopped by itself; a [`SoundShareState::Off`] follows.
     #[error("the shared sound stopped: {1:?}")]
     SoundShare(SharedSound, SoundShareProblem),
@@ -1147,6 +1156,15 @@ pub enum VoiceError {
     /// follows.
     #[error("the shared screen stopped: {0:?}")]
     ScreenShare(ScreenShareProblem),
+    /// The screen or window the user picked in place of another does not
+    /// work, and the one before it is still shared.
+    #[error("the chosen screen cannot be shared, the one before it still is")]
+    ScreenShareKept {
+        /// The one picked.
+        picked: ScreenSource,
+        /// The one that is shared.
+        kept: ScreenSource,
+    },
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
     Superseded,

@@ -215,10 +215,11 @@ the engine's, as it needs state.
   join given up or timed out drops the SDK's connect, whose room the SDK
   closes in a task of its own with no bound; the join stays counted for
   2 s after that, which usually covers that close, or 250 ms when the
-  engine is stopping (G-214). A new room is joined only when every
-  earlier room of this client is closed or counted out that way,
-  including one whose join finished after its call ended: two rooms with
-  one identity would drop each other (G-213).
+  engine is stopping (G-214). A room is joined only when every earlier
+  one of the same channel is closed or counted out that way, including one
+  whose join finished after its call ended: two rooms with one identity
+  would drop each other (G-213). Another channel is another room, and is
+  joined at once.
 - Media reconnect (section 9.2; the engine only ever holds a call held
   here): the SDK's own reconnects show as `Reconnecting` and `Connected`.
   One the SDK has not restored after 10 s is given up. A lost room,
@@ -262,7 +263,9 @@ the engine's, as it needs state.
 - Receiving (D-257): automatic subscribing is off. The room asks for each
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
-  only while a view wants them (see "Video"). Music is not received.
+  only while a view wants them (see "Video"). Music is not received. When
+  the SDK made the connection anew, everything asked for that does not
+  arrive is asked for once more (G-861).
 - libwebrtc starts with the first call, which asks it for its video formats
   before it joins; building the engine and `devices` never touch it.
 
@@ -308,8 +311,18 @@ the engine's, as it needs state.
   pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
   picture to the chosen quality when it is larger, and gives it to the
   publication, the user's own tile and the preview. The first picture may
-  take 10 s; after it, 2 s without one are logged. A new capture first waits for the thread of the one before it, since most
-  cameras open once. The capture runs on while the window is hidden.
+  take 10 s; after it, 2 s without one are logged. A new capture first waits
+  for the threads of those before it, since most cameras open once, but 3 s at
+  most: a driver that hangs holds up no other camera. The capture runs on
+  while the window is hidden.
+- **Another camera during a call** opens beside the one that is sent, and
+  takes over with its first picture (`LocalCamera::switch`, after the current
+  client's `cameraDeviceSwitch.ts`). One that gives none changes nothing. One
+  that is refused is opened once more alone, as it may be the same camera
+  under another name, and the first one comes back when that fails. In both
+  cases `VoiceError::CameraKept` tells it: the client puts the setting back
+  and the user reads it. Another quality of the same camera, and a choice in
+  the preview without a call, close the camera first.
 - **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
   after every step of the engine and compares what is wanted (on, a preview
   open, the settings, the right to send it) with what is there (the capture,
