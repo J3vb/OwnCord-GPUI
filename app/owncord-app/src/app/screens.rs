@@ -55,7 +55,7 @@ pub(super) fn destinations(
         &mut registry,
         models.clone(),
         Rc::new(chat.clone()),
-        Some(crate::voice::actions::parts(models, client, chat, cx)),
+        Some(crate::actions::call::parts(models, client, chat, cx)),
         content,
         cx,
     );

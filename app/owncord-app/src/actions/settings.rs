@@ -81,7 +81,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn can_share_screens(&self) -> bool {
-        crate::voice::actions::CAN_SHARE_SCREENS
+        crate::actions::call::CAN_SHARE_SCREENS
     }
 
     fn reset_external_content(&self, cx: &mut App) {

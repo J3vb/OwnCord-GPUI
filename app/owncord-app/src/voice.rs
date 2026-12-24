@@ -1,7 +1,6 @@
 //! Calls: the voice engine and its devices, and what the app does for and
 //! about a call.
 
-pub mod actions;
 mod devices;
 pub mod dm_alerts;
 mod engine;

@@ -1,5 +1,6 @@
 //! The features' actions over the client, one file per feature.
 
+pub mod call;
 pub mod chat;
 pub mod connect;
 pub mod forums;
