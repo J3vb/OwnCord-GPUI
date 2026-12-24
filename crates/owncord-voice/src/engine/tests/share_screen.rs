@@ -21,6 +21,7 @@ struct Life {
     shape: Mutex<Shape>,
     cursor: Mutex<bool>,
     silent: Arc<Mutex<Duration>>,
+    end_panics: Arc<AtomicBool>,
 }
 
 struct Captured {
@@ -34,9 +35,18 @@ struct Captured {
 pub(super) struct FakeScreens {
     captures: Arc<Mutex<Vec<Captured>>>,
     silent: Arc<Mutex<Duration>>,
+    /// The next capture that ends panics.
+    pub(super) end_panics: Arc<AtomicBool>,
 }
 
 struct Running(Arc<Life>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let fails = self.0.end_panics.swap(false, Ordering::SeqCst);
+        assert!(!fails, "screen capture failure");
+    }
+}
 
 impl RunningScreen for Running {
     fn set_shape(&self, shape: Shape) {
@@ -65,6 +75,7 @@ impl Screens for FakeScreens {
             shape: Mutex::new(request.shape),
             cursor: Mutex::new(request.cursor),
             silent: self.silent.clone(),
+            end_panics: self.end_panics.clone(),
         });
         self.captures.lock().unwrap().push(Captured {
             request,
