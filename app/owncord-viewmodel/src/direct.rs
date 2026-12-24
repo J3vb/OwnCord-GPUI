@@ -141,6 +141,7 @@ mod tests {
             owner: None,
             icon: Arc::from(""),
             last_message: None,
+            last_author: None,
             preview: owncord_client::types::rich_of(""),
             last_at: Arc::from(""),
         })

@@ -21,7 +21,8 @@ pub(super) struct RequestsRead {
     list: Result<DmRequestList, ApiError>,
 }
 
-/// What a decision's reply carries: the request's DM for an accept.
+/// What a decision's reply carries: the request's DM for an accept, `None`
+/// when it was accepted but the DM is not in the list yet.
 pub(super) type DecisionReply = oneshot::Sender<Result<Option<ChannelId>, ApiError>>;
 
 /// A decision was answered.
@@ -163,9 +164,13 @@ impl Task {
                         Ok(done.channel)
                     }
                     // The accept went through but the DM list could not be
-                    // read: say so, as an opened DM does (G-400), rather
-                    // than answer a DM the list does not hold.
-                    Some(Err(e)) => Err(e),
+                    // read. Its `dm_channel_open` may have brought the DM;
+                    // if not, answer without one rather than name a DM the
+                    // list does not hold (G-400).
+                    Some(Err(e)) => {
+                        tracing::warn!(error = %e, "no DM list after an accepted request");
+                        Ok(done.channel.filter(|c| self.domain.is_open_dm(*c)))
+                    }
                     None => Ok(done.channel),
                 };
                 self.emit(d);

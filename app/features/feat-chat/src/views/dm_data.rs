@@ -228,17 +228,19 @@ pub(super) fn peer_status(
         .unwrap_or(UserStatus::Offline)
 }
 
-/// Whether a DM's newest message is a blocked person's. The list names no
-/// author, so when the loaded messages do not either, it is one when
-/// everybody else in the DM is blocked.
+/// Whether a DM's newest message is a blocked person's. The server's list
+/// names no author, so when neither a live message nor the loaded ones do,
+/// it is one when everybody else in the DM is blocked.
 fn blocked_preview(m: &ViewModels, session: SessionId, row: &DmRow, cx: &App) -> bool {
     let blocks = m.blocks.read(cx);
     if blocks.users(session).is_empty() || row.preview.text().is_empty() {
         return false;
     }
     let loaded = m.open_window(WindowKey(row.id)).map(|w| w.read(cx));
-    let author = (loaded.filter(|w| w.session() == Some(session)))
-        .and_then(|w| Some(w.row_by_id(row.last_message?)?.row.author));
+    let author = row.last_author.or_else(|| {
+        let w = loaded.filter(|w| w.session() == Some(session))?;
+        Some(w.row_by_id(row.last_message?)?.row.author)
+    });
     match author {
         Some(author) => blocks.is_blocked(session, author),
         None => !row.peers.is_empty() && row.peers.iter().all(|p| blocks.is_blocked(session, p.id)),

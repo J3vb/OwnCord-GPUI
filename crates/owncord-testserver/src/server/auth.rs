@@ -30,9 +30,11 @@ impl State {
             .filter(|(ch, _)| self.conns.values().any(|c| c.call == Some(**ch)))
             .map(|(_, s)| s.clone())
             .collect();
+        // The one opened last is first, as in `GET /dms`.
         ready["dm_channels"] = self
             .dms
             .values()
+            .rev()
             .cloned()
             .map(rows::listed_dm)
             .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))

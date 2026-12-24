@@ -458,21 +458,23 @@ impl DirectDock {
                 self.requests_ui.outcome = Some(Text::new(how.done()).arg("name", name.clone()));
             }
             Some(e) => {
-                let stale = e == DmError::Stale;
-                let key = if stale {
-                    Key::RequestStale
-                } else {
-                    Key::RequestFailed
+                // A request handled elsewhere leaves the list on the next
+                // read, and an accepted one is gone already although its
+                // conversation could not be read: the words for those stand
+                // above the list.
+                let key = match e {
+                    DmError::Stale => Key::RequestStale,
+                    DmError::NotOpenYet => Key::RequestAcceptedNotOpen,
+                    _ => Key::RequestFailed,
                 };
                 let words = Text::new(key).arg("name", name.clone());
-                // A request handled elsewhere leaves the list on the next
-                // read, so its words stand above the list.
-                if stale {
+                let above = key != Key::RequestFailed;
+                if above {
                     self.requests_ui.outcome = Some(words.clone());
                 }
                 if let Some(row) = row {
                     row.busy = None;
-                    row.error = (!stale).then_some(words);
+                    row.error = (!above).then_some(words);
                 }
             }
         }

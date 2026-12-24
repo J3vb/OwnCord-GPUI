@@ -171,6 +171,8 @@ pub struct PageTicket {
     pub from: MessageId,
     /// The threads' live-change count when the read started.
     pub threads_from: u64,
+    /// The newest message the unread counter had heard of at the start.
+    pub heard: Option<MessageId>,
 }
 
 /// The DM close and `dm_channel_open` counts at one moment
@@ -337,6 +339,9 @@ enum Placed {
     },
     /// The window is detached: held until it reattaches.
     Held,
+    /// Nowhere: it belongs to older history that is not loaded, and comes
+    /// with its page.
+    Unread,
 }
 
 impl Window {
@@ -461,6 +466,14 @@ pub struct DomainState {
     clock_offset_ms: i64,
     /// A jump to a window that is not open yet: applied when it opens.
     pending_jump: Option<(WindowKey, MessageId)>,
+}
+
+/// The rows of the messages of `w` not delivered yet, which stand at its end.
+fn echo_rows(outbox: &Outbox, me: Option<&Me>, w: WindowKey) -> Vec<Arc<MessageRow>> {
+    me.map_or_else(Vec::new, |me| {
+        let rows = outbox.echoes_for(w.0, me.id, &me.name);
+        rows.into_iter().map(Arc::new).collect()
+    })
 }
 
 fn sorted_tree(channels: &BTreeMap<ChannelId, Arc<ChannelRow>>) -> Arc<[Arc<ChannelRow>]> {
@@ -606,14 +619,24 @@ impl DomainState {
         self.read_sync()
     }
 
-    /// Marks every channel of the server as read; DMs keep their counters.
+    /// Another server is on screen: nothing of this one is being read, and
+    /// a channel marked unread is no longer held.
+    pub fn leave_reading(&mut self) {
+        self.read.release_all();
+    }
+
+    /// Marks every channel of the server and every followed thread as read;
+    /// DMs keep their counters.
     pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
         let read = &mut self.read;
-        self.channels.keys().filter_map(|c| read.mark(*c)).collect()
+        let followed: Vec<ChannelId> = read.followed().collect();
+        (self.channels.keys().copied().chain(followed))
+            .filter_map(|c| read.mark(c))
+            .collect()
     }
 
     /// Reads each conversation being read up to the newest row its window
-    /// shows, once the window is live.
+    /// shows, once the window is live and misses nothing below that row.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
         let reading: Vec<ChannelId> = self.read.reading().collect();
         let mut out = Vec::new();
@@ -622,6 +645,7 @@ impl DomainState {
                 .windows
                 .get(&WindowKey(c))
                 .filter(|w| !w.stale && w.newer == HistoryEdge::End)
+                .filter(|w| w.coverage == Coverage::Whole)
             else {
                 continue;
             };
@@ -631,8 +655,14 @@ impl DomainState {
         out
     }
 
-    /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]).
-    pub fn seen(&mut self, channel: ChannelId, id: owncord_proto::MessageId) -> Option<DeltaKind> {
+    /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]). Past a
+    /// place where messages may be missing nothing counts as seen.
+    pub fn seen(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        let id = match self.windows.get(&WindowKey(channel)).map(|w| w.coverage) {
+            Some(Coverage::Through(whole)) => id.min(whole),
+            Some(Coverage::Never) => return None,
+            Some(Coverage::Whole) | None => id,
+        };
         self.read.seen(channel, id)
     }
 
@@ -1057,7 +1087,7 @@ impl DomainState {
         if self.dms.opened_since(s.channel_id, marks.opens) {
             return Vec::new();
         }
-        self.apply_dm_list(std::slice::from_ref(s), marks.closes)
+        self.merge_dms(std::slice::from_ref(s), marks.closes, false)
     }
 
     /// `GET /api/v1/dms`, read while frames kept arriving: merged, not
@@ -1066,6 +1096,10 @@ impl DomainState {
     /// `closes_before` stays closed, and nothing is removed (closes arrive
     /// as frames; `ready` replaces the list).
     pub fn apply_dm_list(&mut self, list: &[DmSummary], closes_before: u64) -> Vec<DeltaKind> {
+        self.merge_dms(list, closes_before, true)
+    }
+
+    fn merge_dms(&mut self, list: &[DmSummary], closes_before: u64, whole: bool) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut changed = false;
         for s in list {
@@ -1077,6 +1111,9 @@ impl DomainState {
             if added || self.read.get(s.channel_id).is_none() {
                 out.extend(self.read.seed(s.channel_id, crate::dms::unread_of(s)));
             }
+        }
+        if whole {
+            changed |= self.dms.place(list);
         }
         if changed {
             out.push(DeltaKind::DmsChanged {
@@ -1407,6 +1444,24 @@ impl DomainState {
         }
     }
 
+    /// Forgets who is in the call of the group `channel`, which the viewer
+    /// just left or came back to: nobody told this session who left the call
+    /// in between. The call the viewer is in stays. Returns whether anybody
+    /// was forgotten.
+    pub fn forget_call(&mut self, channel: ChannelId) -> bool {
+        let me = self.me.as_ref().map(|m| m.id);
+        if me.is_some_and(|me| self.voice_channel_of(me) == Some(channel)) {
+            return false;
+        }
+        let before = self.voice.len();
+        self.voice.retain(|_, v| v.channel_id != channel);
+        let forgot = self.voice.len() != before;
+        if forgot {
+            self.retain_voice_keys();
+        }
+        forgot
+    }
+
     // ----- windows --------------------------------------------------------
 
     /// Opens `w` if needed and marks it visible now.
@@ -1639,7 +1694,27 @@ impl DomainState {
         self.windows.get(&w).is_some_and(Window::is_stale)
     }
 
-    /// Whether no revalidation of `w` has completed since it opened.
+    /// Whether `w` shows rows that may miss messages, at the live tail, and
+    /// nothing is reading them.
+    pub fn is_behind(&self, w: WindowKey) -> bool {
+        self.windows.get(&w).is_some_and(|win| {
+            !win.fetching
+                && !(win.needs_fetch && win.rows.is_empty())
+                && !win.detached()
+                && win.coverage != Coverage::Whole
+        })
+    }
+
+    /// `w` shows old history and the reader wants the present, which nothing
+    /// can read now: the next connection does.
+    pub fn owe_present(&mut self, w: WindowKey) {
+        if let Some(win) = self.windows.get_mut(&w).filter(|win| win.detached()) {
+            win.needs_fetch = true;
+        }
+    }
+
+    /// Whether no revalidation of `w` has completed since it opened, or one
+    /// is owed since.
     pub fn needs_fetch(&self, w: WindowKey) -> bool {
         self.windows.get(&w).is_some_and(|win| win.needs_fetch)
     }
@@ -1790,15 +1865,14 @@ impl DomainState {
         let unchanged = before.is_some_and(|(rows, older, newer, stale)| {
             (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
         });
-        // The newest message heard of before the read is not in the newest
-        // page: it was deleted.
-        if let Some(heard) = ticket.heard
-            && live
-            && win.newer == HistoryEdge::End
-            && !pages.is_empty()
-            && newest_fetched.is_none_or(|n| heard > n)
-        {
-            self.read.gone(ticket.window.0, heard);
+        if live && !pages.is_empty() {
+            Self::note_gone(
+                &mut self.read,
+                ticket.window,
+                win,
+                ticket.heard,
+                newest_fetched,
+            );
         }
         let mut out = Vec::new();
         if !unchanged {
@@ -1806,6 +1880,23 @@ impl DomainState {
         }
         out.extend(self.read_sync());
         out
+    }
+
+    /// The newest message heard of before a read that reached the end is not
+    /// in it: it was deleted.
+    fn note_gone(
+        read: &mut ReadTracker,
+        w: WindowKey,
+        win: &Window,
+        heard: Option<MessageId>,
+        newest_fetched: Option<MessageId>,
+    ) {
+        if let Some(heard) = heard
+            && win.newer == HistoryEdge::End
+            && newest_fetched.is_none_or(|n| heard > n)
+        {
+            read.gone(w.0, heard);
+        }
     }
 
     /// The window as a snapshot followed by its history edges: what a view
@@ -1860,6 +1951,7 @@ impl DomainState {
             dir,
             from,
             threads_from: self.threads.mark(),
+            heard: self.read.last_message(w.0),
         };
         Some((ticket, vec![win.edges(w)]))
     }
@@ -1998,8 +2090,19 @@ impl DomainState {
                         }
                     }
                 }
+                if !page.has_more && !revalidate {
+                    let last = win.rows.keys().next_back().copied();
+                    Self::note_gone(&mut self.read, w, win, ticket.heard, last);
+                }
                 let gone = win.evict_oldest();
                 if !rows.is_empty() {
+                    // Unsent messages stay below what the page brings.
+                    let unsent = echo_rows(&self.outbox, self.me.as_ref(), w);
+                    deltas.extend(unsent.iter().map(|r| DeltaKind::MessageRemoved {
+                        window: w,
+                        key: r.key,
+                    }));
+                    rows.extend(unsent);
                     deltas.push(DeltaKind::MessagesAppended { window: w, rows });
                 }
                 if !gone.is_empty() {
@@ -2070,14 +2173,7 @@ impl DomainState {
             rows.extend(win.rows.values().cloned());
             stale = win.stale;
         }
-        if let Some(me) = &self.me {
-            rows.extend(
-                self.outbox
-                    .echoes_for(w.0, me.id, &me.name)
-                    .into_iter()
-                    .map(Arc::new),
-            );
-        }
+        rows.extend(echo_rows(&self.outbox, self.me.as_ref(), w));
         DeltaKind::WindowSnapshot {
             window: w,
             rev,
@@ -2099,6 +2195,12 @@ impl DomainState {
                 }
             }
             return Placed::Held;
+        }
+        // Below rows whose older history is not loaded: the next page would
+        // start under it and leave out everything between.
+        if win.older != HistoryEdge::End && win.rows.keys().next().is_some_and(|first| id < *first)
+        {
+            return Placed::Unread;
         }
         let at_end = win.rows.keys().next_back().is_none_or(|last| *last < id);
         win.rows.insert(id, row);
@@ -2207,8 +2309,8 @@ impl DomainState {
             };
         }
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), m.id) {
-            Placed::Held => {
-                // The row waits with the live tail; its echo goes.
+            Placed::Held | Placed::Unread => {
+                // The row is not on screen; its echo goes.
                 return match ack {
                     Ack::Reconciled { local, .. } => vec![DeltaKind::MessageRemoved {
                         window: w,
@@ -2305,8 +2407,8 @@ impl DomainState {
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
             Placed::Rows { at_end: false, .. } => return vec![self.snapshot(w, rev)],
             Placed::Rows { unloaded, .. } => unloaded,
-            // The row waits with the live tail; its echo goes.
-            Placed::Held => {
+            // The row is not on screen; its echo goes.
+            Placed::Held | Placed::Unread => {
                 return vec![DeltaKind::MessageRemoved {
                     window: w,
                     key: MessageKey::Local(local),
@@ -2542,6 +2644,8 @@ pub use jump::{AroundOutcome, JumpStart};
 
 #[cfg(test)]
 mod dm_tests;
+#[cfg(test)]
+mod gap_tests;
 #[cfg(test)]
 mod paging_tests;
 
