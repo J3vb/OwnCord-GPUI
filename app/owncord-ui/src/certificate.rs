@@ -175,13 +175,13 @@ impl CertificateCard {
         let (glyph, tint, heading) = if self.is_change() {
             (
                 IconName::TriangleAlert,
-                t.colors.yellow,
+                t.colors.text_warning,
                 Key::CertMismatchHeading,
             )
         } else {
             (
                 IconName::ShieldCheck,
-                t.colors.accent,
+                t.colors.accent_text,
                 Key::CertFirstUseHeading,
             )
         };

@@ -777,7 +777,7 @@ impl Ctx {
             order.saturating_mul(BLOCK_ORDERS).saturating_add(block),
             b.text.clone(),
             layout,
-            Theme::of(cx).colors.accent.opacity(0.35),
+            Theme::of(cx).colors.selection(),
             child,
         )
         .copied_as(copied)
@@ -963,7 +963,7 @@ fn code_block(
                     .left(px(10.))
                     .font_family(MONO_FONT)
                     .text_size(t.text.xxs)
-                    .text_color(c.text_micro)
+                    .text_color(c.text_muted)
                     .child(UserText::new(lang.to_uppercase()).0),
             )
         })
@@ -1016,20 +1016,24 @@ fn code_block(
 /// `normal`.
 pub(crate) fn chip_colors(chip: Chip, normal: Hsla, cx: &App) -> (Hsla, Option<Hsla>) {
     let c = Theme::of(cx).colors;
+    let boxed = |ink, tint, most| {
+        let (ink, ground) = c.chip(ink, tint, most);
+        (ink, Some(ground))
+    };
     match chip {
-        Chip::Mention { me: true } => (c.text_warning, Some(c.yellow.opacity(0.28))),
-        Chip::Mention { me: false } => (c.text_link, Some(c.accent.opacity(0.3))),
-        Chip::Channel => (c.text_link, Some(c.accent.opacity(0.26))),
-        Chip::MessageLink | Chip::Invite => (c.text_link, Some(c.accent.opacity(0.18))),
+        Chip::Mention { me: true } => boxed(c.text_warning, c.yellow, 0.28),
+        Chip::Mention { me: false } => boxed(c.text_link, c.accent, 0.3),
+        Chip::Channel => boxed(c.text_link, c.accent, 0.26),
+        Chip::MessageLink | Chip::Invite => boxed(c.text_link, c.accent, 0.18),
         Chip::Role { me, color } => {
             let color = Theme::name_color(color, cx);
             let role = color.unwrap_or(if me { c.text_warning } else { c.text_link });
-            let ground = if me {
-                c.yellow.opacity(0.28)
+            let (tint, most) = if me {
+                (c.yellow, 0.28)
             } else {
-                color.unwrap_or(c.accent).opacity(0.25)
+                (color.unwrap_or(c.accent), 0.25)
             };
-            (mix(role, c.text_normal, 0.65), Some(ground))
+            boxed(mix(role, c.text_normal, 0.65), tint, most)
         }
         Chip::Timestamp => (normal, Some(c.modifier_hover)),
         Chip::Edited => (c.text_muted, None),

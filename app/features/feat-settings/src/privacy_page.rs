@@ -242,7 +242,7 @@ impl PrivacyPage {
                 vec![Self::status_line(Key::PrivacyDmLoading, c.text_muted, cx)]
             }
             Load::Failed => vec![
-                Self::status_line(Key::PrivacyDmLoadFailed, c.red, cx),
+                Self::status_line(Key::PrivacyDmLoadFailed, c.text_danger, cx),
                 Self::retry("settings-dm-retry", cx, Self::fetch_dm),
             ],
             Load::Ready(v) => {
@@ -290,7 +290,7 @@ impl PrivacyPage {
                     ),
                 ];
                 if let Some(k) = self.state.dm_problem {
-                    rows.push(Self::status_line(k, c.red, cx));
+                    rows.push(Self::status_line(k, c.text_danger, cx));
                 }
                 rows
             }
@@ -339,7 +339,7 @@ impl PrivacyPage {
                 cx,
             )],
             Load::Failed => vec![
-                Self::status_line(Key::PrivacyBlockedLoadFailed, c.red, cx),
+                Self::status_line(Key::PrivacyBlockedLoadFailed, c.text_danger, cx),
                 Self::retry("settings-blocked-retry", cx, Self::fetch_blocks),
             ],
             Load::Ready(users) if users.is_empty() => {
@@ -411,7 +411,7 @@ impl PrivacyPage {
                     })
                     .collect();
                 if let Some(k) = self.state.blocks_problem {
-                    rows.push(Self::status_line(k, c.red, cx));
+                    rows.push(Self::status_line(k, c.text_danger, cx));
                 }
                 rows
             }

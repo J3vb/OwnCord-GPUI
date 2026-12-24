@@ -218,7 +218,7 @@ fn key_line(shell: &ServerShell, cx: &App) -> gpui::Div {
     if shell.search_short {
         let least = Text::new(Key::SearchTooShort).arg("count", MIN_QUERY_CHARS.to_string());
         line.debug_selector(|| "search-too-short".into())
-            .text_color(c.yellow)
+            .text_color(c.text_warning)
             .child(least.resolve())
     } else {
         line.text_color(c.text_muted)

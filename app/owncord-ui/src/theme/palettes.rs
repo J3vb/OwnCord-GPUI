@@ -31,7 +31,8 @@ pub(super) fn dark() -> Colors {
         border_control: c(0x7a7f89),
         text_normal: c(0xdbdee1),
         text_muted: c(0xa9aeb6),
-        text_faint: c(0x80848e),
+        // `tokens.css` has #80848e, which does not read as text.
+        text_faint: c(0x989ca4),
         text_micro: c(0x6d6f78),
         header_primary: c(0xf2f3f5),
         header_secondary: c(0xb5bac1),
@@ -78,6 +79,7 @@ pub(super) fn neon_glow() -> Colors {
         scrollbar_thumb: c(0x5f6773),
         text_normal: c(0xdfe2e6),
         text_muted: c(0xa3a9b2),
+        text_faint: c(0x80848e),
         header_primary: c(0xf4f5f7),
         // `--text-link` is `var(--accent-text)`.
         text_link: c(0x2fd0ff),
@@ -107,6 +109,7 @@ pub(super) fn midnight() -> Colors {
         bg_input: c(0x232845),
         text_normal: c(0xe2e4ef),
         text_muted: c(0xa9b0c8),
+        text_faint: c(0x858993),
         header_primary: c(0xf4f5fa),
         text_link: c(0x5cc8ff),
         border_control: c(0x6a7194),
@@ -183,7 +186,8 @@ pub(super) fn light() -> Colors {
         border_control: c(0x7d838d),
         text_normal: c(0x2a2c31),
         text_muted: c(0x51545c),
-        text_faint: c(0x747f8d),
+        // `tokens.css` has #747f8d, which does not read as text.
+        text_faint: c(0x5e6773),
         text_micro: c(0x949ba4),
         header_primary: c(0x060607),
         header_secondary: c(0x4e5058),

@@ -203,7 +203,7 @@ pub fn offer(
     frame("import-card", c.accent, cx)
         .child(heading(
             IconName::Download,
-            c.accent,
+            c.accent_text,
             Text::new(Key::ImportTitle).resolve(),
             cx,
         ))
@@ -230,13 +230,13 @@ pub fn offer(
         })
         .child(note(
             IconName::ShieldCheck,
-            c.green,
+            c.text_positive,
             Key::ImportPinsCome,
             cx,
         ))
         .child(note(
             IconName::KeyRound,
-            c.yellow,
+            c.text_warning,
             Key::ImportNoPasswords,
             cx,
         ))
@@ -290,13 +290,13 @@ pub fn done(
     frame("import-done", c.green, cx)
         .child(heading(
             IconName::CircleCheck,
-            c.green,
+            c.text_positive,
             SharedString::from(title),
             cx,
         ))
         .children(done.rows.iter().map(|(server, state)| {
             let mark = match state {
-                ImportRowState::Imported => (Key::ImportRowImported, c.green),
+                ImportRowState::Imported => (Key::ImportRowImported, c.text_positive),
                 ImportRowState::AlreadyHere => (Key::ImportRowAlready, c.text_muted),
                 ImportRowState::Skipped => (Key::ImportRowSkipped, c.text_warning),
             };

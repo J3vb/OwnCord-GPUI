@@ -882,7 +882,7 @@ fn status_mark(status: Option<StageStatus>, cx: &App) -> (IconName, Hsla) {
     match status {
         Some(StageStatus::Passed) => (IconName::CircleCheck, c.text_positive),
         Some(StageStatus::Failed) => (IconName::CircleX, c.text_danger),
-        Some(StageStatus::Running) => (IconName::CircleDashed, c.accent),
+        Some(StageStatus::Running) => (IconName::CircleDashed, c.accent_text),
         Some(StageStatus::NotTested) | None => (IconName::CircleDashed, c.text_muted),
     }
 }

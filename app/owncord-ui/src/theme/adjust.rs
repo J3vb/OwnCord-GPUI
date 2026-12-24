@@ -23,7 +23,7 @@ pub const BASE_TEXT_PX: i64 = 16;
 pub const LARGE_TEXT_PX: i64 = 18;
 /// Tint of a row that mentions the reader, one point over what is drawn so
 /// that rounding never takes a name under the limit.
-const MENTION_TINT: f64 = 0.13;
+pub(super) const MENTION_TINT: f64 = 0.13;
 
 /// Contrast a focus ring needs on every surface it is drawn on.
 const RING_MIN: f64 = 3.;
@@ -171,15 +171,23 @@ impl ThemeTokens {
     fn raise_contrast(&mut self) {
         let k = &mut self.colors;
         let light = k.is_light();
-        if light {
+        let muted = if light {
             k.text_normal = c(0x000000);
-            k.text_muted = c(0x2e3035);
             k.bg_active = ca(0x0000_0026);
+            c(0x2e3035)
         } else {
             k.text_normal = c(0xffffff);
-            k.text_muted = c(0xcccccc);
             k.bg_active = ca(0xffff_ff26);
+            c(0xcccccc)
+        };
+        // The quiet text of an own theme may be clearer already.
+        let on_chat = |ink: Hsla| ratio(rgb8(ink), rgb8(k.bg_primary));
+        if on_chat(muted) > on_chat(k.text_muted) {
+            k.text_muted = muted;
         }
+        // A step below, so that a muted channel still differs.
+        k.text_faint = k.quieter();
+        k.text_micro = k.text_faint;
         k.scrollbar_thumb = k.text_muted;
         if self.name == OWN_THEME {
             let strong = k.accent_as_text().unwrap_or(k.text_normal);

@@ -135,7 +135,7 @@ pub(super) fn message_search(
             div()
                 .flex_none()
                 .text_size(t.text.xs)
-                .text_color(c.text_faint)
+                .text_color(c.text_muted)
                 .child(Text::new(Key::SearchInServer).resolve()),
         )
         .child(
@@ -147,7 +147,7 @@ pub(super) fn message_search(
                 .border_1()
                 .border_color(c.border_control)
                 .text_size(t.text.xs)
-                .text_color(c.text_faint)
+                .text_color(c.text_muted)
                 .child(Text::new(Key::SearchMessagesKey).resolve()),
         );
     let filters = FILTERS.map(|filter| {

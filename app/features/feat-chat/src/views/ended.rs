@@ -130,7 +130,7 @@ pub(super) fn title(end: SessionEnd) -> Key {
 fn tint(end: SessionEnd, t: &ThemeTokens) -> Hsla {
     match end {
         SessionEnd::Banned => t.colors.text_danger,
-        SessionEnd::SignedOut | SessionEnd::Elsewhere => t.colors.accent,
+        SessionEnd::SignedOut | SessionEnd::Elsewhere => t.colors.accent_text,
         _ => t.colors.text_warning,
     }
 }

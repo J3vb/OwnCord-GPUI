@@ -175,7 +175,11 @@ impl UploadTray {
             .items_center()
             .justify_center()
             .rounded(Theme::of(cx).radius.sm)
-            .text_color(if ready { c.accent } else { c.interactive_muted })
+            .text_color(if ready {
+                c.accent_text
+            } else {
+                c.interactive_muted
+            })
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .tooltip(tooltip(Text::new(Key::ComposerSend).resolve()))
             .when(ready, |d| {

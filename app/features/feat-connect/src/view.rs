@@ -2187,7 +2187,11 @@ impl ConnectView {
                 .border_1()
                 .border_color(c.yellow)
                 .bg(c.yellow.opacity(0.1))
-                .child(icon(IconName::KeyRound).size(px(20.)).text_color(c.yellow))
+                .child(
+                    icon(IconName::KeyRound)
+                        .size(px(20.))
+                        .text_color(c.text_warning),
+                )
                 .child(text)
                 .into_any_element(),
         )
@@ -2215,7 +2219,7 @@ impl ConnectView {
                     .items_center()
                     .justify_center()
                     .bg(t.colors.accent.opacity(0.14))
-                    .text_color(t.colors.accent)
+                    .text_color(t.colors.accent_text)
                     .child(icon(IconName::ShieldCheck).size(px(24.))),
             )
             .child(

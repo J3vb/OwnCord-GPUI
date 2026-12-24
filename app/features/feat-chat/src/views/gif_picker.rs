@@ -372,7 +372,7 @@ impl GifPicker {
             .child(
                 div()
                     .text_size(t.text.xs)
-                    .text_color(c.text_micro)
+                    .text_color(c.text_faint)
                     .child(Text::new(Key::GifAttribution).resolve()),
             )
             .into_any_element()

@@ -225,7 +225,7 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.input = c.border_control;
     k.ring = c.focus_ring;
     k.caret = c.text_normal;
-    k.selection = c.modifier_selected;
+    k.selection = c.selection();
     k.muted = c.bg_secondary;
     k.muted_foreground = c.text_muted;
     k.popover = c.bg_secondary;
@@ -1491,19 +1491,25 @@ impl MenuItem {
 
     /// The icon the kit draws before the label.
     fn kit_icon(&self, cx: &App) -> Option<KitIcon> {
-        let accent = Theme::of(cx).colors.accent;
+        let c = Theme::of(cx).colors;
         match self.picked {
-            Some(true) => Some(icon(IconName::CircleDot).text_color(accent)),
+            Some(true) => Some(icon(IconName::CircleDot).text_color(c.accent_text)),
             Some(false) => Some(icon(IconName::Circle)),
             None => self.icon.map(|name| {
                 let glyph = icon(name);
-                if self.danger && !self.disabled {
-                    glyph.text_color(Theme::of(cx).colors.red)
+                if self.is_red() {
+                    glyph.text_color(c.text_danger)
                 } else {
                     glyph
                 }
             }),
         }
+    }
+
+    /// Whether the entry is written in the danger colour; one that cannot be
+    /// used is grey like the others.
+    fn is_red(&self) -> bool {
+        self.danger && !self.disabled
     }
 }
 
@@ -1540,7 +1546,7 @@ impl MenuKey {
 /// An entry with its key at the end; the kit draws only keys that are
 /// bound everywhere, and these work in the open menu alone.
 fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
-    let (label, danger) = (item.label.clone(), item.danger);
+    let (label, red) = (item.label.clone(), item.is_red());
     PopupMenuItem::element(move |_, cx| {
         let t = Theme::of(cx);
         let c = t.colors;
@@ -1550,11 +1556,7 @@ fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
             .items_center()
             .justify_between()
             .gap(t.space.s4)
-            .child(
-                div()
-                    .when(danger, |d| d.text_color(c.red))
-                    .child(label.clone()),
-            )
+            .child(entry_label(&label, red, cx))
             .child(
                 div()
                     .debug_selector(move || format!("menu-key-{}", key.label()))
@@ -1568,6 +1570,20 @@ fn keyed_entry(item: &MenuItem, key: MenuKey) -> PopupMenuItem {
             )
     })
     .accessibility_label(item.label.clone())
+}
+
+/// The label of an entry. The kit writes a red entry in the colour it fills a
+/// red button with, which is too dark for words, so red ones are drawn here.
+fn entry_label(label: &SharedString, red: bool, cx: &App) -> gpui::Div {
+    div()
+        .when(red, |d| d.text_color(Theme::of(cx).colors.text_danger))
+        .child(label.clone())
+}
+
+/// A red entry without a key.
+fn red_entry(label: SharedString) -> PopupMenuItem {
+    let name = label.clone();
+    PopupMenuItem::element(move |_, cx| entry_label(&label, true, cx)).accessibility_label(name)
 }
 
 /// An entry with the mark of one that leaves the app at its end.
@@ -1614,7 +1630,7 @@ fn server_entry(name: SharedString, server: ServerRow) -> PopupMenuItem {
                     .flex_1()
                     .max_w(px(260.))
                     .truncate()
-                    .when(server.away.is_some(), |d| d.text_color(t.colors.text_faint))
+                    .when(server.away.is_some(), |d| d.text_color(t.colors.text_muted))
                     .child(name.clone()),
             )
             .when(server.mentions > 0, |d| {
@@ -1676,14 +1692,18 @@ fn header_row(kind: SharedString, name: SharedString, icons: bool, cx: &App) -> 
         )
 }
 
-fn detailed_row(label: SharedString, detail: SharedString, cx: &App) -> gpui::Div {
+fn detailed_row(label: &SharedString, detail: SharedString, red: bool, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
-    div().flex().flex_col().child(label).child(
-        div()
-            .text_size(t.text.xs)
-            .text_color(t.colors.text_muted)
-            .child(detail),
-    )
+    div()
+        .flex()
+        .flex_col()
+        .child(entry_label(label, red, cx))
+        .child(
+            div()
+                .text_size(t.text.xs)
+                .text_color(t.colors.text_muted)
+                .child(detail),
+        )
 }
 
 /// The room a menu keeps to the top and the bottom of the window.
@@ -1724,20 +1744,19 @@ fn fill_menu(
                 })
             }
             EntryKind::Action(f) => {
+                let red = item.is_red();
                 let mut entry = match (item.key, item.detail.clone()) {
                     _ if let Some(server) = item.server.clone() => server_entry(label, server),
                     (Some(key), _) => keyed_entry(item, key),
                     (None, None) if item.browser => browser_entry(label),
+                    (None, None) if red => red_entry(label),
                     (None, None) => PopupMenuItem::new(label),
                     (None, Some(detail)) => PopupMenuItem::element(move |_, cx| {
-                        detailed_row(label.clone(), detail.clone(), cx)
+                        detailed_row(&label, detail.clone(), red, cx)
                     }),
                 };
                 if let Some(icon) = icon {
                     entry = entry.icon(icon);
-                }
-                if item.danger {
-                    entry = entry.danger();
                 }
                 if let Some(on) = item.checked {
                     entry = entry.checked(on);
@@ -2063,6 +2082,24 @@ mod tests {
             assert_eq!(k.tokens.button, c.bg_input.into());
             assert_eq!(k.tokens.button_hover, c.bg_active.into());
             assert_eq!(k.button_foreground, c.text_normal);
+        });
+    }
+
+    /// A red entry is written in the colour for words, not in the one that
+    /// fills a button; one that cannot be used is grey like the others.
+    #[gpui::test]
+    fn a_red_entry_has_the_colour_for_words(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(cx);
+            let entry = || MenuItem::new(Text::new(Key::MenuKeyDelete), |_, _| {}).danger();
+            assert!(entry().is_red());
+            assert!(!entry().disabled(true).is_red());
+            let ink = |red| {
+                let mut label = entry_label(&"Delete".into(), red, cx);
+                label.style().text.color
+            };
+            assert_eq!(ink(true), Some(Theme::of(cx).colors.text_danger));
+            assert_eq!(ink(false), None);
         });
     }
 

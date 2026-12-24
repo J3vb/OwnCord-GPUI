@@ -471,10 +471,10 @@ impl Toasts {
         let c = t.colors;
         let id = e.id;
         let (glyph, tint) = match e.toast.kind {
-            ToastKind::Info => (IconName::Info, c.accent),
-            ToastKind::Success => (IconName::CircleCheck, c.green),
-            ToastKind::Warning => (IconName::TriangleAlert, c.yellow),
-            ToastKind::Error => (IconName::CircleX, c.red),
+            ToastKind::Info => (IconName::Info, c.accent_text),
+            ToastKind::Success => (IconName::CircleCheck, c.text_positive),
+            ToastKind::Warning => (IconName::TriangleAlert, c.text_warning),
+            ToastKind::Error => (IconName::CircleX, c.text_danger),
         };
         let text = div()
             .flex_1()

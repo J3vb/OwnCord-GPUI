@@ -222,7 +222,7 @@ impl MusicPicker {
         let c = t.colors;
         let on = self.picked.as_ref() == Some(&app.id);
         let (state, ink) = if app.playing {
-            (Key::MusicPlaying, c.green)
+            (Key::MusicPlaying, c.text_positive)
         } else {
             (Key::MusicQuiet, c.text_muted)
         };

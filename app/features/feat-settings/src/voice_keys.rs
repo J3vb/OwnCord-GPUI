@@ -626,7 +626,7 @@ impl VoiceKeys {
             };
         let (dot, light, light_text) = match (usable, down) {
             (false, _) => (c.bg_active, Key::VoiceKeyUnavailable, c.text_muted),
-            (true, true) => (c.green, Key::VoiceKeyHeld, c.green),
+            (true, true) => (c.green, Key::VoiceKeyHeld, c.text_positive),
             (true, false) => (c.bg_active, Key::VoiceKeyNotPressed, c.text_muted),
         };
         let links = if usable && !theirs {
@@ -774,7 +774,7 @@ impl VoiceKeys {
                 div()
                     .debug_selector(|| "voice-keys-problem".into())
                     .text_size(t.text.xs)
-                    .text_color(c.red)
+                    .text_color(c.text_danger)
                     .child(why)
             }))
             .children((talk_off && self.key(Slot::Talk).is_some()).then(|| {

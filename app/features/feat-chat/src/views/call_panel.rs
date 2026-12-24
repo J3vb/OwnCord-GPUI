@@ -511,7 +511,7 @@ fn call_button(
     let c = t.colors;
     let (bg, hover, text) = match look {
         Look::Bare => (gpui::transparent_black(), c.bg_hover, c.interactive_normal),
-        Look::Running => (c.bg_active, c.bg_active, c.green),
+        Look::Running => (c.bg_active, c.bg_active, c.text_positive),
         Look::Plain | Look::Off => (c.bg_input, c.bg_hover, c.text_normal),
         Look::Lit => (c.accent, c.accent_hover, c.on_accent),
         Look::On => (c.bg_input, c.bg_hover, c.text_danger),

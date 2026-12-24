@@ -149,7 +149,7 @@ impl VoicePanelView {
     fn ping(&self, ms: u32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let ping = self.models.read(cx).voice.read(cx).ping();
-        let color = ping.map_or(t.colors.green, |p| quality_look(p.quality, cx).0);
+        let color = ping.map_or(t.colors.text_positive, |p| quality_look(p.quality, cx).0);
         let (at, hover) = (Rc::clone(&self.ping_at), t.colors.bg_hover);
         owncord_ui::pressable(div().id("voice-ping"), cx)
             .debug_selector(|| "voice-ping".into())
@@ -290,7 +290,7 @@ impl VoicePanelView {
                             div()
                                 .debug_selector(|| "voice-strip-secured".into())
                                 .flex_none()
-                                .text_color(c.green)
+                                .text_color(c.text_positive)
                                 .child(icon(IconName::Lock).size(px(12.))),
                         )
                     }),
@@ -339,7 +339,7 @@ pub(super) fn secured_chip(id: &'static str, cx: &App) -> impl IntoElement + use
         .border_1()
         .border_color(c.green.opacity(0.6))
         .text_size(t.text.xs)
-        .text_color(c.green)
+        .text_color(c.text_positive)
         .child(icon(IconName::Lock).size(px(11.)))
         .child(Text::new(Key::VoiceSecured).resolve())
         .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve()))

@@ -251,7 +251,11 @@ impl Standing {
                 t.colors.text_warning,
                 Text::new(Key::StandTimedOut).arg("time", time),
             ),
-            None => (IconName::Check, t.colors.green, Text::new(Key::StandGood)),
+            None => (
+                IconName::Check,
+                t.colors.text_positive,
+                Text::new(Key::StandGood),
+            ),
         };
         div()
             .debug_selector(move || {

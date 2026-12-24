@@ -247,7 +247,11 @@ impl NotificationsPage {
             (Key::SettingsPermissionAllowed, t.colors.text_muted, None)
         } else {
             let desc = Text::new(Key::SettingsPermissionBlockedDesc).resolve();
-            (Key::SettingsPermissionBlocked, t.colors.red, Some(desc))
+            (
+                Key::SettingsPermissionBlocked,
+                t.colors.text_danger,
+                Some(desc),
+            )
         };
         let actions = Rc::clone(&self.actions);
         let control = div()
@@ -575,7 +579,7 @@ impl NotificationsPage {
             .child(
                 div()
                     .flex_none()
-                    .text_color(if on { c.accent } else { c.text_muted })
+                    .text_color(if on { c.accent_text } else { c.text_muted })
                     .child(icon(picture).size(px(16.))),
             )
             .child(
@@ -590,7 +594,7 @@ impl NotificationsPage {
             )
             .child(play)
             .child(div().size(px(16.)).flex_none().when(on, |d| {
-                d.text_color(c.accent)
+                d.text_color(c.accent_text)
                     .child(icon(IconName::Check).size(px(16.)))
             }))
             .into_any_element()

@@ -642,7 +642,7 @@ impl RenderOnce for VoiceParticipantRow {
                     .debug_selector(|| "participant-mark".into())
                     .flex_none()
                     .text_color(if m.danger {
-                        t.colors.red
+                        t.colors.text_danger
                     } else {
                         t.colors.text_muted
                     })
@@ -715,7 +715,7 @@ pub fn progress_ring(
     let c = t.colors;
     let (line, text) = match tone {
         RingTone::Accent => (c.accent, c.text_normal),
-        RingTone::Danger => (c.red, c.red),
+        RingTone::Danger => (c.red, c.text_danger),
     };
     let fill = fill.clamp(0., 1.);
     let full = fill >= 1.;

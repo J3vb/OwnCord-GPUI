@@ -1199,7 +1199,7 @@ impl SettingsWindow {
                 .rounded(t.radius.sm)
                 .cursor_pointer()
                 .text_size(t.text.sm)
-                .text_color(c.red)
+                .text_color(c.text_danger)
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.fold_menu(window, cx);

@@ -312,7 +312,7 @@ fn choice(
         (false, false) => icon(IconName::Circle),
     };
     let mark_color = if picked {
-        t.colors.accent
+        t.colors.accent_text
     } else {
         t.colors.text_muted
     };
@@ -380,7 +380,7 @@ fn result(
             .id(ElementId::Name(format!("poll-mine-{ix}-{id}").into()))
             .debug_selector(move || format!("poll-mine-{ix}-{id}"))
             .flex_none()
-            .text_color(t.colors.accent)
+            .text_color(t.colors.accent_text)
             .tooltip(tooltip(Text::new(Key::PollYourVote).resolve()))
             .child(icon(IconName::Check).size(px(14.)))
     });

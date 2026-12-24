@@ -234,7 +234,7 @@ fn server_tabs(
                         )
                 } else {
                     let (text, over) = match away {
-                        Some(_) => (c.text_faint, c.text_faint),
+                        Some(_) => (c.text_faint, c.text_muted),
                         None => (c.text_muted, c.text_normal),
                     };
                     d.text_color(text)

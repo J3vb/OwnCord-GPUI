@@ -414,9 +414,9 @@ impl ProfilePage {
         let saving = self.editor.state == SaveState::Saving;
         let status = match self.editor.state {
             SaveState::Saving => Some((Key::ProfileSaving, c.text_muted)),
-            SaveState::Saved => Some((Key::ProfileSaved, c.green)),
-            SaveState::Failed(k) => Some((k, c.red)),
-            SaveState::Idle => problem.map(|k| (k, c.red)),
+            SaveState::Saved => Some((Key::ProfileSaved, c.text_positive)),
+            SaveState::Failed(k) => Some((k, c.text_danger)),
+            SaveState::Idle => problem.map(|k| (k, c.text_danger)),
         };
         let me = cx.entity().downgrade();
         let save = Button::new(

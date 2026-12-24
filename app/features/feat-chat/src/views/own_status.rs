@@ -560,7 +560,11 @@ fn status_entry(
                 .children(ends.map(|text| line(text).debug_selector(|| "status-until".into()))),
         )
         .when(current, |d| {
-            d.child(icon(IconName::Check).size(px(16.)).text_color(c.accent))
+            d.child(
+                icon(IconName::Check)
+                    .size(px(16.))
+                    .text_color(c.accent_text),
+            )
         });
     let fold = timed.then(|| {
         let me = cx.entity().downgrade();

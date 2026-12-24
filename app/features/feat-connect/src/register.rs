@@ -482,7 +482,7 @@ impl RegisterDialog {
 
     fn received_card(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
-        let green = Theme::of(cx).colors.green;
+        let green = Theme::of(cx).colors.text_positive;
         frame(
             Key::RegisterTitle,
             vec![Self::notice(
@@ -538,7 +538,7 @@ impl Render for RegisterDialog {
         let found = self.registrations();
         let mode = found.map_or(RegistrationMode::Unknown, |r| r.mode);
         let closed = mode == RegistrationMode::Closed;
-        let yellow = Theme::of(cx).colors.yellow;
+        let yellow = Theme::of(cx).colors.text_warning;
         let mut body = vec![
             label(Key::HostLabel, cx).into_any_element(),
             self.host.render("register-host".into()).into_any_element(),

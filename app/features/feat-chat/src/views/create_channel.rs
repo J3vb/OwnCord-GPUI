@@ -276,7 +276,7 @@ impl CreateChannel {
                         .flex()
                         .justify_center()
                         .text_size(t.text.lg)
-                        .text_color(if on { c.accent } else { c.text_muted })
+                        .text_color(if on { c.accent_text } else { c.text_muted })
                         .child(glyph.mark(16.)),
                 )
                 .child(
@@ -484,7 +484,7 @@ fn draft_row(draft: &ChannelDraft, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(c.accent)
                 .text_size(t.text.xs)
-                .text_color(c.accent)
+                .text_color(c.accent_text)
                 .child(Text::new(Key::ChannelPreviewNew).resolve()),
         )
         .into_any_element()

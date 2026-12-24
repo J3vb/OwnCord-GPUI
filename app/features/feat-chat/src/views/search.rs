@@ -435,7 +435,7 @@ fn jump_row(
                 .max_w(px(120.))
                 .truncate()
                 .text_size(t.text.xs)
-                .text_color(c.text_faint)
+                .text_color(c.text_muted)
                 .child(UserText::new(d).0)
         }))
         .when(item.mentions > 0, |d| {

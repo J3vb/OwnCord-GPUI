@@ -22,11 +22,11 @@ use owncord_viewmodel::CallMark;
 use super::direct::DirectDock;
 use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right};
 
-/// The colour of a conversation's name: faint while it is muted.
+/// The colour of a conversation's name: quiet while it is muted.
 pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
     let c = Theme::of(cx).colors;
     if line.quiet() {
-        c.text_faint
+        c.text_muted
     } else {
         c.header_primary
     }

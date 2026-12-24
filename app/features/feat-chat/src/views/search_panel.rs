@@ -1164,7 +1164,7 @@ fn hit_list(
                                         div()
                                             .flex_none()
                                             .text_size(t.text.xs)
-                                            .text_color(c.text_faint)
+                                            .text_color(c.text_muted)
                                             .child(w)
                                     })),
                             )
