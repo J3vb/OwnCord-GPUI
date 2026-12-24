@@ -307,3 +307,18 @@ fn the_newest_ring_of_all_servers_shows_and_goes_with_its_session() {
     }));
     assert_eq!(c.incoming().unwrap().0, sid(1));
 }
+
+/// A ring is one DM's, on one server.
+#[test]
+fn a_call_rings_in_its_own_dm() {
+    let view = CallsView {
+        incoming: Some(ring(Instant::now())),
+        ..CallsView::default()
+    };
+    let mut c = calls(1, view);
+    assert!(c.rings_in(sid(1), ch(DM)));
+    assert!(!c.rings_in(sid(1), ch(DM + 1)), "another DM");
+    assert!(!c.rings_in(sid(2), ch(DM)), "the same DM id elsewhere");
+    c.apply(&changed(1, CallsView::default()));
+    assert!(!c.rings_in(sid(1), ch(DM)), "it is over");
+}

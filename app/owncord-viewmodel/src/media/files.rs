@@ -3,6 +3,8 @@
 
 use owncord_client::types::Attachment;
 
+use crate::time::clock;
+
 /// The kind of a file, from its MIME type or else its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -168,13 +170,7 @@ pub fn is_video(a: &Attachment) -> bool {
 
 /// A clip time as the player shows it: `0:42`, `3:15`, `1:02:03`.
 pub fn clip_time(d: std::time::Duration) -> String {
-    let s = d.as_secs();
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    clock(d.as_secs())
 }
 
 /// A size as the current client shows it: `512 B`, `1.1 KB`, `212.4 MB`

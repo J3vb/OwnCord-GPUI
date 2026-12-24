@@ -5,14 +5,9 @@
 //! `GROUP_THRESHOLD_MS`; AGPL-3.0): the same author, and less than seven
 //! minutes after the previous row.
 
-use jiff::Timestamp;
 use owncord_client::types::Byline;
 
 use super::{GROUP_THRESHOLD_MS, WindowRow};
-
-pub(crate) fn parse_ms(ts: &str) -> Option<i64> {
-    ts.parse::<Timestamp>().ok().map(Timestamp::as_millisecond)
-}
 
 /// `row` falls on another local day than `prev` (both times known).
 pub(super) fn new_day(prev: &WindowRow, row: &WindowRow) -> bool {

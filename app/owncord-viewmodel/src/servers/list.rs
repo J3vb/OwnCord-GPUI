@@ -354,6 +354,16 @@ impl ServerList {
         }
     }
 
+    /// The count of the app's badge (the current client's `unreadBadge.ts`):
+    /// each signed-in server's mentions plus what its open DMs add, as the
+    /// user's mutes and levels leave them. Saturates.
+    pub fn unread_badge(&self) -> u32 {
+        let signed_in = self.entries.iter().filter(|e| e.session.is_some());
+        signed_in.fold(0, |sum: u32, e| {
+            sum.saturating_add(e.mentions).saturating_add(e.direct)
+        })
+    }
+
     /// Makes `session`'s server the active one. Returns whether it changed.
     pub fn activate(&mut self, session: SessionId) -> bool {
         let at = self.entries.iter().position(|e| e.session == Some(session));
@@ -395,10 +405,7 @@ impl ServerList {
 
     /// The user signed in on `session`.
     pub fn user(&self, session: SessionId) -> Option<UserId> {
-        self.entries
-            .iter()
-            .find(|e| e.session == Some(session))
-            .and_then(|e| e.user)
+        self.entry(session)?.user
     }
 
     /// Records the connection state of `session`. Returns whether anything

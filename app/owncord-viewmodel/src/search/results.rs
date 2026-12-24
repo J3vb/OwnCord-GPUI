@@ -8,7 +8,6 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
-use std::time::Duration;
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -19,14 +18,8 @@ use owncord_client::types::{
 
 pub use owncord_text::search::Preview;
 
-/// Wait after the last key press before searching.
-pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
-
-/// Least time between two searches sent (the server allows 30 a minute).
-pub const SEARCH_MIN_INTERVAL: Duration = Duration::from_millis(500);
-
 /// Fewest characters (trimmed) a query needs before it is sent.
-pub const MIN_QUERY_CHARS: usize = 2;
+const MIN_QUERY_CHARS: usize = 2;
 
 /// Whether `query` is long enough to search.
 pub fn is_searchable(query: &str) -> bool {

@@ -1,5 +1,5 @@
-//! The held call: its panel, its grid, its window, the ringing of direct-message
-//! calls, and mute and deafen.
+//! The held call: its panel, its grid, its window, whose music is heard, the
+//! ringing of direct-message calls, and mute and deafen.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ impl ViewModels {
         let (me, (others, resyncs), sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
-                let roster = self.rosters.get(&session)?;
+                let roster = self.roster(session)?;
                 Some((me, roster.others(channel, me), roster.sharing(channel)))
             })
             .unwrap_or_default();
@@ -71,7 +71,7 @@ impl ViewModels {
         let CallStatus::Held { owner, .. } = self.voice.read(cx).status() else {
             return Moderation::default();
         };
-        let Some(roster) = self.rosters.get(&owner.session_id) else {
+        let Some(roster) = self.roster(owner.session_id) else {
             return Moderation::default();
         };
         self.me(owner.session_id, cx)
@@ -115,6 +115,20 @@ impl ViewModels {
         playing
     }
 
+    /// Listens to the music of `user` in the held call, or to nobody's.
+    pub fn listen(&mut self, user: Option<UserId>, cx: &mut App) {
+        let changed = self.call_grid.update(cx, |g, cx| {
+            let changed = g.listen(user);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        if changed && self.refresh_voice(cx) {
+            self.shown_tree.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// Whether the call of `channel` on `session` has a text chat: a DM's
     /// always, a voice channel's by its own setting or the server's.
     pub fn voice_chat_on(&self, session: SessionId, channel: ChannelId, cx: &App) -> bool {
@@ -138,7 +152,7 @@ impl ViewModels {
             let playing = self.playing(session, cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
             let members = self.members_of(session, cx);
-            let roster = self.rosters.get(&session);
+            let roster = self.roster(session);
             let rows = roster.map(|r| r.rows_in(channel)).unwrap_or_default();
             rows.into_iter()
                 .map(|r| {
@@ -341,7 +355,7 @@ impl ViewModels {
             session,
             &dm.row,
             self.me(session, cx),
-            self.rosters.get(&session),
+            self.roster(session),
             self.voice.read(cx).status(),
         )
     }
@@ -352,7 +366,7 @@ impl ViewModels {
         session: SessionId,
         user: UserId,
     ) -> Option<&owncord_client::types::VoiceStateRow> {
-        self.rosters.get(&session)?.row(user)
+        self.roster(session)?.row(user)
     }
 
     /// The Room Info block: the voice channel the user is in, while the tree
@@ -360,7 +374,7 @@ impl ViewModels {
     pub fn room_info(&self, cx: &App) -> Option<RoomInfo> {
         let voice = self.voice.read(cx);
         let session = voice.place()?.0;
-        let roster = self.rosters.get(&session)?;
+        let roster = self.roster(session)?;
         room_info(
             self.shown_tree.read(cx),
             roster,
@@ -374,7 +388,7 @@ impl ViewModels {
     pub fn voice_moderation(&self, user: UserId, cx: &App) -> VoiceModeration {
         let tree = self.shown_tree.read(cx);
         tree.session()
-            .and_then(|s| self.rosters.get(&s))
+            .and_then(|s| self.roster(s))
             .and_then(|r| r.row(user))
             .map(|row| voice_moderation(tree, row))
             .unwrap_or_default()

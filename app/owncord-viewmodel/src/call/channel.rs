@@ -10,18 +10,15 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, UserId, VoiceRoom, VoiceStateRow};
 
+use crate::call::controls::Moderation;
 use crate::channels::tree::ChannelTree;
+use crate::time::clock;
 
 /// How long somebody has been in a channel, `m:ss`, or `h:mm:ss` from an
 /// hour on.
 pub fn session_timer(started_at_ms: i64, now_ms: i64) -> String {
-    let s = now_ms.saturating_sub(started_at_ms).max(0) / 1000;
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    let ms = now_ms.saturating_sub(started_at_ms);
+    clock(u64::try_from(ms).unwrap_or(0) / 1000)
 }
 
 /// The extras of a voice channel's row.
@@ -79,18 +76,9 @@ pub fn voice_channel_info(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VoiceModeration {
     /// Mute, deafen and disconnect are offered; how they stand now.
-    pub controls: Option<ModerationState>,
+    pub controls: Option<Moderation>,
     /// The channels to move them to, in sidebar order; empty offers none.
     pub move_to: Vec<(ChannelId, Arc<str>)>,
-}
-
-/// A moderator's mute and deafen on somebody.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ModerationState {
-    /// Muted by a moderator.
-    pub muted: bool,
-    /// Deafened by a moderator.
-    pub deafened: bool,
 }
 
 impl VoiceModeration {
@@ -107,7 +95,7 @@ pub fn voice_moderation(tree: &ChannelTree, target: &VoiceStateRow) -> VoiceMode
     let Some(row) = tree.channel(target.channel_id) else {
         return VoiceModeration::default();
     };
-    let controls = (row.voice.can_moderate == Some(true)).then_some(ModerationState {
+    let controls = (row.voice.can_moderate == Some(true)).then_some(Moderation {
         muted: target.server_muted,
         deafened: target.server_deafened,
     });
@@ -288,7 +276,7 @@ mod tests {
         let mute_only = offer(rules(Some(true), Some(false)));
         assert_eq!(
             mute_only.controls,
-            Some(ModerationState {
+            Some(Moderation {
                 muted: true,
                 deafened: false
             })

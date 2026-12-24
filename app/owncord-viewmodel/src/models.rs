@@ -42,43 +42,21 @@ mod audience;
 mod call;
 mod ended;
 mod levels;
-mod music;
 mod participants;
+mod people;
 mod policies;
 mod pump;
 mod servers;
 mod shown;
+mod windows;
 
 pub use audience::Audience;
 pub use ended::ENDED_COVER;
-pub use pump::{AccumulatorSource, start_pump};
+pub use pump::start_pump;
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
 const ENDED_KEPT: usize = 64;
-
-/// What one group did (tests and counters).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Applied {
-    /// The group belonged to an ended session and was dropped.
-    pub dropped: bool,
-    /// The channel tree changed.
-    pub tree: bool,
-    /// The member list changed.
-    pub members: bool,
-    /// Unread counters or typing changed.
-    pub activity: bool,
-    /// The DM list changed.
-    pub dms: bool,
-    /// The waiting message requests changed.
-    pub requests: bool,
-    /// The blocked users changed.
-    pub blocks: bool,
-    /// Message windows that changed.
-    pub windows: usize,
-    /// The group ended its session.
-    pub ended: bool,
-}
 
 /// Called once per applied `SessionEnded` barrier (the app passes
 /// `ClientHandle::ack_session_ended`).
@@ -135,18 +113,8 @@ pub struct ViewModels {
     pub layout: Entity<Layout>,
     /// The emoji the viewer picked last (picker, quick reactions).
     pub recent_emoji: Entity<RecentEmoji>,
-    /// Who is in which voice channel, per session.
-    rosters: HashMap<SessionId, VoiceRoster>,
-    /// Each session's channels: the tree holds only the one on screen.
-    channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
-    /// The running session of each voice channel in use, per session.
-    rooms: HashMap<SessionId, Arc<[VoiceRoom]>>,
-    /// Each session's server policies (link cards, upload limits).
-    policies: HashMap<SessionId, Arc<ServerPolicies>>,
-    /// Each session's custom emoji.
-    emoji: HashMap<SessionId, Arc<[Arc<EmojiRow>]>>,
-    /// Each session's stickers.
-    stickers: HashMap<SessionId, Arc<[Arc<StickerRow>]>>,
+    /// What every live session has, shown or not.
+    kept: HashMap<SessionId, Kept>,
     /// The message windows of [`ViewModels::held`] only: a server that is
     /// not shown keeps no messages (section 4.9).
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -164,6 +132,23 @@ pub struct ViewModels {
     ended: Vec<SessionId>,
     floor: u64,
     on_ended: OnSessionEnded,
+}
+
+/// What a session has, on screen or not. It goes with the session.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Who is in which voice channel; `None` until the server told.
+    roster: Option<VoiceRoster>,
+    /// The running session of each voice channel in use.
+    rooms: Arc<[VoiceRoom]>,
+    /// The channels: the tree holds only those of the session on screen.
+    channels: Arc<[Arc<ChannelRow>]>,
+    /// The server's policies (link cards, upload limits); `None` until they
+    /// are known.
+    policies: Option<Arc<ServerPolicies>>,
+    /// The custom emoji; `None` until they are read.
+    emoji: Option<Arc<[Arc<EmojiRow>]>>,
+    stickers: Arc<[Arc<StickerRow>]>,
 }
 
 /// What a session keeps while another one is shown.
@@ -210,12 +195,7 @@ impl ViewModels {
             notify_levels: cx.new(|_| NotifyLevels::default()),
             layout: cx.new(|_| Layout::default()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
-            rosters: HashMap::new(),
-            channels: HashMap::new(),
-            rooms: HashMap::new(),
-            policies: HashMap::new(),
-            emoji: HashMap::new(),
-            stickers: HashMap::new(),
+            kept: HashMap::new(),
             windows: HashMap::new(),
             held: None,
             shown: None,

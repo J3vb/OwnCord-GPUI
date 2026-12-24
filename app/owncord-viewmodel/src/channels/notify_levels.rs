@@ -13,6 +13,8 @@ use owncord_client::settings::registry;
 use owncord_client::types::{ChannelId, NotificationLevel};
 use owncord_client::{NotifyChoices, SettingGroup, SettingsStore};
 
+use crate::time::now_unix_ms;
+
 /// The notification choices of every server, by server key.
 #[derive(Debug, Default)]
 pub struct NotifyLevels {
@@ -91,7 +93,8 @@ impl NotifyLevels {
         length: Option<Duration>,
         cx: &mut Context<Self>,
     ) {
-        self.choices.set_mute(server, channel, length, now_ms());
+        self.choices
+            .set_mute(server, channel, length, now_unix_ms());
         cx.notify();
     }
 
@@ -104,18 +107,18 @@ impl NotifyLevels {
     /// The mute of `channel` that holds now.
     #[must_use]
     pub fn muted(&self, server: &str, channel: ChannelId) -> Option<Mute> {
-        self.choices.mute(server, channel, now_ms())
+        self.choices.mute(server, channel, now_unix_ms())
     }
 
     /// The mutes of `server` that hold now, by channel id.
     #[must_use]
     pub fn mutes(&self, server: &str) -> Vec<(ChannelId, Mute)> {
-        self.choices.mutes(server, now_ms())
+        self.choices.mutes(server, now_unix_ms())
     }
 
     /// Drops the mutes that ended.
     pub fn end_mutes(&mut self, cx: &mut Context<Self>) {
-        if self.choices.end_mutes(now_ms()) {
+        if self.choices.end_mutes(now_unix_ms()) {
             cx.notify();
         }
     }
@@ -124,12 +127,7 @@ impl NotifyLevels {
     /// that ended and is still to be dropped.
     #[must_use]
     pub fn next_end(&self) -> Option<Duration> {
-        let left = self.choices.next_end()?.saturating_sub(now_ms());
+        let left = self.choices.next_end()?.saturating_sub(now_unix_ms());
         Some(Duration::from_millis(u64::try_from(left).unwrap_or(0)))
     }
-}
-
-/// The clock mutes are measured on, in unix milliseconds.
-fn now_ms() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }

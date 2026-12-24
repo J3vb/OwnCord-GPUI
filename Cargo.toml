@@ -168,8 +168,6 @@ tracing-appender = "0.2.6"
 # Test-only: drive the `log` bridge the way LiveKit and libwebrtc do.
 log = "0.4.35"
 tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
-# Test-only: model checking of the bridge mailbox (section 12, D-28).
-loom = "0.7.3"
 # Test-only: signs the updates the updater tests check.
 minisign = "0.9.1"
 proptest = { version = "1.9.0", default-features = false, features = ["std"] }

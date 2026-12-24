@@ -155,7 +155,7 @@ fn key_of(c: &ChannelRow) -> GroupKey {
 }
 
 /// Groups `channels` in sidebar order (see the module docs).
-pub fn group_channels(channels: &[Arc<ChannelRow>]) -> Vec<ChannelGroup> {
+fn group_channels(channels: &[Arc<ChannelRow>]) -> Vec<ChannelGroup> {
     let mut sorted: Vec<&Arc<ChannelRow>> = channels.iter().filter(|c| shown(c.kind)).collect();
     sorted.sort_by_key(|c| (c.position, c.id));
     // (group, rank, category position, first-seen order)
@@ -384,14 +384,6 @@ impl ChannelTree {
     pub fn participant_name(&self, user: UserId) -> Option<&Arc<str>> {
         let mut everyone = self.voice.values().flat_map(|v| v.iter());
         everyone.find(|p| p.user == user).map(|p| &p.name)
-    }
-
-    /// Everyone in a voice channel (the member list's speaker).
-    pub fn voice_users(&self) -> std::collections::HashSet<UserId> {
-        self.voice
-            .values()
-            .flat_map(|v| v.iter().map(|p| p.user))
-            .collect()
     }
 
     /// The voice channel each person in voice is in.

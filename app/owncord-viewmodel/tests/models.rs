@@ -136,9 +136,8 @@ fn only_changed_entities_are_notified(cx: &mut TestAppContext) {
             })
             .collect(),
     );
-    let applied = cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
     cx.run_until_parked();
-    assert_eq!(applied.windows, 1);
     assert_eq!((tree_notes.get(), win_notes.get()), (1, 1));
 
     // The barrier clears the session, acknowledges it once, and later
@@ -153,8 +152,7 @@ fn only_changed_entities_are_notified(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(*acked.borrow(), vec![sid(1)]);
-    let late = cx.update(|cx| models.update(cx, |m, cx| m.apply_group(tree(sid(1)), cx)));
-    assert!(late.dropped);
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(tree(sid(1)), cx)));
     cx.update(|cx| {
         let m = models.read(cx);
         assert!(m.shown_tree().read(cx).groups().is_empty());
@@ -738,7 +736,7 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
         )
     });
 
-    let applied = cx.update(|cx| {
+    cx.update(|cx| {
         models.update(cx, |m, cx| {
             m.apply_group(
                 requests_group(sid(1), 2, vec![request_row(2), request_row(1)]),
@@ -747,7 +745,6 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
         })
     });
     cx.run_until_parked();
-    assert!(applied.requests && !applied.dms);
     assert_eq!((req_notes.get(), dm_notes.get()), (1, 0));
     cx.update(|cx| {
         let m = models.read(cx);
@@ -756,7 +753,7 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
     });
 
     // The same list again changes nothing and wakes nobody.
-    let again = cx.update(|cx| {
+    cx.update(|cx| {
         models.update(cx, |m, cx| {
             m.apply_group(
                 requests_group(sid(1), 3, vec![request_row(2), request_row(1)]),
@@ -765,7 +762,6 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
         })
     });
     cx.run_until_parked();
-    assert!(!again.requests);
     assert_eq!(req_notes.get(), 1);
 
     // The session's end empties the list and wakes it once.
@@ -1104,7 +1100,15 @@ fn calls_and_voice_sessions_follow_their_server(cx: &mut TestAppContext) {
     assert_eq!(status(cx), None);
     cx.update(|cx| models.update(cx, |m, cx| m.apply_group(tree(a), cx)));
     assert_eq!(status(cx).as_deref(), Some("on a"));
-    assert!(!apply(cx, b, vec![rooms("on b")]).tree);
+    let told = Rc::new(Cell::new(0));
+    let t = Rc::clone(&told);
+    let _sub = cx.update(|cx| {
+        let shown = models.read(cx).shown_tree().clone();
+        cx.observe(&shown, move |_, _| t.set(t.get() + 1))
+    });
+    apply(cx, b, vec![rooms("on b")]);
+    cx.run_until_parked();
+    assert_eq!(told.get(), 0, "another server's rooms");
     assert_eq!(status(cx).as_deref(), Some("on a"));
 
     let ring = IncomingCall {

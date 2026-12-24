@@ -16,6 +16,7 @@ use owncord_client::types::{
 };
 
 use crate::call::roster::VoiceRoster;
+use crate::time::parse_ms;
 
 /// Why nobody is in the user's call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,9 +108,8 @@ pub fn call_channel(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
 /// that do not parse count as none.
 pub fn call_minutes(call: &CallLog) -> Option<i64> {
     let ended = call.ended_at.as_ref()?;
-    let ms = |t: &str| crate::conversation::window::parse_ms(t);
-    let lasted = ms(&ended.0)
-        .zip(ms(&call.started_at.0))
+    let lasted = parse_ms(&ended.0)
+        .zip(parse_ms(&call.started_at.0))
         .map_or(0, |(end, start)| end.saturating_sub(start));
     Some(lasted.max(0) / 60_000)
 }
@@ -158,6 +158,12 @@ impl DmCalls {
     /// The call that rings here: the newest one when several servers ring.
     pub fn incoming(&self) -> Option<(SessionId, &IncomingCall)> {
         self.rings().into_iter().next()
+    }
+
+    /// Whether the call of the DM `channel` rings here.
+    pub fn rings_in(&self, session: SessionId, channel: ChannelId) -> bool {
+        let ring = self.of(session).and_then(|c| c.incoming.as_ref());
+        ring.is_some_and(|c| c.channel == channel)
     }
 
     /// The calls that ring here, one per server at most, the newest first.

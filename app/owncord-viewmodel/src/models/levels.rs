@@ -1,5 +1,4 @@
-//! What the signed-in user may do in a channel, how much it notifies them and what
-//! is unread.
+//! How much a channel notifies the signed-in user, and what is unread.
 
 use std::sync::Arc;
 
@@ -11,24 +10,12 @@ use owncord_client::types::{ChannelId, ChannelRow, SessionId};
 use super::ViewModels;
 use crate::channels::activity::{Quiet, UnreadCounts};
 use crate::channels::notify_levels::NotifyLevels;
-use crate::people::members::Member;
-use crate::people::rights::Rights;
 
 impl ViewModels {
-    /// The viewer's row in the member list on screen: the truth about their
-    /// status (D-265).
-    pub fn own_member<'a>(&self, cx: &'a App) -> Option<&'a Member> {
-        let members = self.shown_members.read(cx);
-        let session = members.session()?;
-        let servers = self.servers.read(cx).entries();
-        let me = servers.iter().find(|e| e.session == Some(session))?.user?;
-        members.member(me)
-    }
-
     /// Channel `channel` of `session`, on screen or not.
     pub fn channel(&self, session: SessionId, channel: ChannelId) -> Option<&Arc<ChannelRow>> {
-        let list = self.channels.get(&session)?;
-        list.iter().find(|c| c.id == channel)
+        let kept = self.kept.get(&session)?;
+        kept.channels.iter().find(|c| c.id == channel)
     }
 
     /// The notification level in force for `channel` of `session`: the
@@ -49,8 +36,7 @@ impl ViewModels {
     fn admin_levels(&self, session: SessionId, channel: ChannelId) -> AdminLevels {
         AdminLevels {
             server: self
-                .policies
-                .get(&session)
+                .known_policies(session)
                 .map(|p| p.notification_default)
                 .unwrap_or_default(),
             channel: self
@@ -77,6 +63,13 @@ impl ViewModels {
     pub fn muted(&self, session: SessionId, channel: ChannelId, cx: &App) -> Option<Mute> {
         let key = self.server_key(session, cx)?;
         self.notify_levels.read(cx).muted(key, channel)
+    }
+
+    /// Whether the user is on Do Not Disturb at `session`, by what the
+    /// session itself says: the member list may be another session's, or
+    /// hold a few rows only.
+    pub fn dnd(&self, session: SessionId, cx: &App) -> bool {
+        self.calls.read(cx).of(session).is_some_and(|c| c.dnd)
     }
 
     /// `session`'s unread state as the user's mutes and levels leave it.
@@ -116,17 +109,30 @@ impl ViewModels {
             });
         })
     }
+}
 
-    /// What the signed-in user's roles allow on `session`'s server; nothing
-    /// until its members and roles came.
-    pub fn rights(&self, session: SessionId, cx: &App) -> Rights {
-        let me = self.servers.read(cx).user(session);
-        let list = self.members_of(session, cx);
-        let (Some(me), Some(list)) = (me, list) else {
-            return Rights::default();
-        };
-        list.member(me).map_or(Rights::default(), |m| {
-            Rights::of(list.roles(), &m.row.role_ids)
-        })
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use owncord_client::types::CallsView;
+
+    use super::*;
+    use crate::fixtures;
+
+    #[gpui::test]
+    fn do_not_disturb_is_one_servers(cx: &mut TestAppContext) {
+        let [a, b] = [1, 2].map(|n| SessionId::new(n).unwrap());
+        cx.update(|cx| {
+            let models = fixtures::models(cx);
+            assert!(!models.read(cx).dnd(a, cx), "nothing known");
+            let view = |dnd| CallsView {
+                dnd,
+                ..CallsView::default()
+            };
+            fixtures::set_calls(&models, a, view(true), cx);
+            fixtures::set_calls(&models, b, view(false), cx);
+            let m = models.read(cx);
+            assert!(m.dnd(a, cx) && !m.dnd(b, cx));
+        });
     }
 }

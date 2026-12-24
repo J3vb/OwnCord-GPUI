@@ -152,6 +152,11 @@ impl VoiceCall {
         self.controls
     }
 
+    /// Whether the user is in a call and has deafened themselves.
+    pub fn deafened_in_call(&self) -> bool {
+        self.controls.deafened() && self.status != CallStatus::Idle
+    }
+
     /// The user's own mute and deafen, to toggle.
     pub fn controls_mut(&mut self) -> &mut SelfVoice {
         &mut self.controls
@@ -196,7 +201,7 @@ impl VoiceCall {
 
     /// The call is in its server's AFK channel.
     fn in_afk(&self) -> bool {
-        call_channel(&self.status)
+        self.place()
             .is_some_and(|(s, c)| self.afk.get(&s).is_some_and(|afk| afk.contains(&c)))
     }
 
@@ -218,7 +223,7 @@ impl VoiceCall {
     /// The call as its sounds follow it.
     pub fn view(&self) -> CallHeard {
         CallHeard {
-            place: call_channel(&self.status),
+            place: self.place(),
             moved: matches!(
                 self.status,
                 CallStatus::Joining { moved: true, .. } | CallStatus::Held { moved: true, .. }
@@ -351,7 +356,7 @@ impl VoiceCall {
 
     /// The name of the call's channel, when its session's tree showed it.
     pub fn channel_name(&self) -> Option<Arc<str>> {
-        let (session, channel) = call_channel(&self.status)?;
+        let (session, channel) = self.place()?;
         self.name_of(session, channel)
     }
 
@@ -385,12 +390,12 @@ impl VoiceCall {
     /// not while the socket is down, and not when the user is in it or
     /// joining it already (the click would only restart the join).
     pub fn joins_on_click(&self, session: SessionId, channel: ChannelId, connected: bool) -> bool {
-        connected && call_channel(&self.status) != Some((session, channel))
+        connected && self.place() != Some((session, channel))
     }
 
     /// The voice panel at `now`; `None` while there is no call.
     pub fn panel(&self, now: Instant) -> Option<VoicePanel> {
-        let (session, channel) = call_channel(&self.status)?;
+        let (session, channel) = self.place()?;
         let elapsed = self.since.map_or(Duration::ZERO, |(_, _, at)| {
             now.saturating_duration_since(at)
         });
@@ -773,6 +778,18 @@ mod tests {
             t1,
         );
         assert_eq!(call.panel(t1).map(|p| p.elapsed), Some(Duration::ZERO));
+    }
+
+    /// Deafened outside a call, the user hears the app's sounds.
+    #[test]
+    fn deafened_counts_in_a_call_only() {
+        let mut call = VoiceCall::new();
+        call.controls_mut().toggle_deafen(Moderation::default());
+        assert!(!call.deafened_in_call());
+        call.set_status(held(10, 1, media(None, None)), Instant::now());
+        assert!(call.deafened_in_call());
+        call.controls_mut().toggle_deafen(Moderation::default());
+        assert!(!call.deafened_in_call());
     }
 
     /// The microphone's states, the strongest first; nothing outside a call
