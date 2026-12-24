@@ -48,9 +48,9 @@ struct Card {
     error: Option<Key>,
 }
 
-/// The cards the viewer touched.
+/// The cards the viewer touched, and how often one changed.
 #[derive(Default)]
-pub(crate) struct PollCards(HashMap<(SessionId, MessageId), Card>);
+pub(crate) struct PollCards(HashMap<(SessionId, MessageId), Card>, pub(super) u64);
 
 impl PollCards {
     fn get(&self, at: (SessionId, MessageId)) -> Card {
@@ -58,9 +58,9 @@ impl PollCards {
     }
 
     fn change(&mut self, at: (SessionId, MessageId), f: impl FnOnce(&mut Card)) {
-        if self.0.len() >= ROOM && !self.0.contains_key(&at) {
-            self.0.retain(|_, c| c.busy);
-        }
+        self.1 += 1;
+        let full = self.0.len() >= ROOM && !self.0.contains_key(&at);
+        self.0.retain(|_, c| !full || c.busy);
         f(self.0.entry(at).or_default());
     }
 }

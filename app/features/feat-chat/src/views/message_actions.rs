@@ -127,15 +127,15 @@ pub struct Replying {
 /// The message being edited in place (UI-28).
 pub(crate) struct Editing {
     /// The row as it was when the edit began.
-    row: Arc<MessageRow>,
+    pub(super) row: Arc<MessageRow>,
     field: ComposerEditor,
     /// The mentions shown by name, turned back into ids when saved.
     picks: Vec<PickedMention>,
     /// The line under the field (too long, or not taken by the server).
-    error: Option<Text>,
+    pub(super) error: Option<Text>,
     session: SessionId,
     /// The list that draws the field.
-    list: Entity<MessageList>,
+    pub(super) list: Entity<MessageList>,
     _events: Subscription,
     _row_gone: Subscription,
 }

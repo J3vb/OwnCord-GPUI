@@ -21,10 +21,13 @@ use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
 pub use owncord_ui::voice::{PhaseTone, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{PanelPhase, ViewModels, VoicePanel, format_call_timer};
+use owncord_viewmodel::{
+    CallQuality, PanelPhase, ViewModels, VoicePanel, format_call_timer, now_unix_ms,
+};
 
 use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
+use super::voice_rooms::each_second;
 use crate::ChatActions;
 
 /// What the panel shows apart from the timer, to redraw only on change.
@@ -32,7 +35,7 @@ type Shown = Option<(
     VoicePanel,
     Option<Arc<str>>,
     (CameraState, ScreenShareState, SoundShareState),
-    bool,
+    (bool, Option<CallQuality>),
 )>;
 
 /// The buttons and the bar of calls with video, from the feature that draws
@@ -87,7 +90,7 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
             },
             call.channel_name(),
             (call.camera(), call.screen(), call.music()),
-            call.held(),
+            (call.held(), call.ping().map(|p| p.quality)),
         )
     })
 }
@@ -214,16 +217,6 @@ impl VoicePanelView {
     /// The panel's content now (tests).
     pub fn panel(&self, cx: &App) -> Option<VoicePanel> {
         self.models.read(cx).voice.read(cx).panel(Instant::now())
-    }
-
-    /// Redraws when the timer's second changes.
-    fn schedule_tick(&mut self, elapsed: Duration, cx: &mut Context<Self>) {
-        let into = Duration::from_nanos(u64::from(elapsed.subsec_nanos()));
-        let wait = Duration::from_secs(1).saturating_sub(into);
-        self.tick = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        }));
     }
 
     /// The call's channel, from its own session's tree, whichever server
@@ -415,11 +408,13 @@ impl Render for VoicePanelView {
             .id("voice-panel-slot")
             .debug_selector(|| "voice-panel-slot".into())
             .flex_none();
-        let Some(panel) = self.panel(cx) else {
+        let Some(mut panel) = self.panel(cx) else {
             self.tick = None;
             return slot.into_any_element();
         };
-        self.schedule_tick(panel.elapsed, cx);
+        let now = now_unix_ms();
+        self.tick = Some(each_second::next(now, cx));
+        panel.elapsed = each_second::on_the_second(panel.elapsed, now);
         if self.look == CallLook::Strip {
             return self.strip(&panel, cx).into_any_element();
         }

@@ -1,7 +1,7 @@
 //! The messages of blocked people in an open conversation: messages in a row
 //! fold into one line that says how many there are, until the reader shows
-//! them. The rows stay in the window, one list item each, so paging, jumps
-//! and the list's place work as for any other row.
+//! them. The rows stay in the window, so paging, jumps and unread counts work
+//! as for any other row; the list gives the folded ones no item.
 //!
 //! Ported from J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/messaging/message-list/virtualItems.ts`.

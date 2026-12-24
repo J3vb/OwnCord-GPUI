@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelOp, SessionId};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ConfirmDialog, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -83,6 +83,9 @@ impl MenuSource {
         if !manages || *key == GroupKey::Pinned {
             return Vec::new();
         }
+        let Some(overlay) = self.overlay.upgrade() else {
+            return Vec::new();
+        };
         let session = self.session;
         let mut items = vec![
             MenuItem::separator(),
@@ -97,11 +100,7 @@ impl MenuSource {
         let Some(row) = tree.categories().iter().find(|c| c.id == category) else {
             return items;
         };
-        let (host, chat, name) = (
-            self.overlay.clone(),
-            Rc::clone(&self.chat),
-            row.name.to_string(),
-        );
+        let (host, chat, name) = (overlay, Rc::clone(&self.chat), row.name.to_string());
         let rename = {
             let (source, name) = (self.clone(), name.clone());
             MenuItem::new(Text::new(Key::CategoryRename), move |window, cx| {
@@ -202,7 +201,7 @@ impl CategoryDialog {
             ));
             Self {
                 chat: Rc::clone(&source.chat),
-                host: source.overlay.downgrade(),
+                host: source.overlay.clone(),
                 window: handle,
                 session: source.session,
                 of,
@@ -212,7 +211,7 @@ impl CategoryDialog {
                 _subs: subs,
             }
         });
-        present(&source.overlay, &dialog, window, cx);
+        source.show(&dialog, window, cx);
         dialog.read(cx).field.clone().focus(window, cx);
     }
 

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    AnyView, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StyleRefinement, Styled as _, Subscription, Window, div,
 };
 use owncord_client::types::SessionId;
 use owncord_ui::DestinationRegistry;
@@ -32,6 +32,8 @@ pub struct AppShell {
     /// What had the focus when its view went away (another route): it gets
     /// it back when that view shows again.
     left: Option<FocusHandle>,
+    /// Whether the settings window is open.
+    settings: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -58,7 +60,7 @@ impl AppShell {
         let subs = vec![
             cx.on_focus_lost(window, |this, window, cx| {
                 // The settings window keeps the focus itself.
-                if this.settings_open(cx) {
+                if this.settings {
                     return;
                 }
                 let had = window.focused(cx);
@@ -67,7 +69,13 @@ impl AppShell {
                     window.focus(&this.rest, cx);
                 }
             }),
-            cx.observe(&navigator, |this, navigator, cx| {
+            cx.observe_in(&navigator, window, |this, navigator, window, cx| {
+                let settings = navigator.read(cx).settings().is_some();
+                if std::mem::replace(&mut this.settings, settings) != settings {
+                    // The parts cached in the view under it know their place
+                    // only as of the last draw of that view (G-865).
+                    window.refresh();
+                }
                 let server = navigator.read(cx).session();
                 let before = std::mem::replace(&mut this.shown, server);
                 if before.is_some() && before != server {
@@ -104,6 +112,7 @@ impl AppShell {
             }),
         ];
         let shown = navigator.read(cx).session();
+        let settings = navigator.read(cx).settings().is_some();
         Self {
             models,
             registry,
@@ -112,6 +121,7 @@ impl AppShell {
             notices: Rc::default(),
             rest,
             left: None,
+            settings,
             _subscriptions: subs,
         }
     }
@@ -121,10 +131,6 @@ impl AppShell {
     pub fn with_notices(mut self, notices: Rc<[AnyView]>) -> Self {
         self.notices = notices;
         self
-    }
-
-    fn settings_open(&self, cx: &App) -> bool {
-        self.models.read(cx).navigator.read(cx).settings().is_some()
     }
 
     /// Gives the focus back to what had it before its view went away, once
@@ -175,11 +181,24 @@ impl Render for AppShell {
         if kind == RouteKind::Server && !m.shown_tree().read(cx).groups().is_empty() {
             metrics::channel_list_drawn();
         }
-        let settings_open = self.settings_open(cx);
         let content = self.view(kind, window, cx);
+        // Under the settings it is drawn again on a change of its own, and
+        // not with each step in them.
+        let content = content.map(|view| {
+            if self.settings {
+                let full = StyleRefinement::default().size_full();
+                view.cached(full).into_any_element()
+            } else {
+                view.into_any_element()
+            }
+        });
+        let toasts = Toasts::global(cx);
+        if let Some(toasts) = &toasts {
+            toasts.update(cx, |t, _| t.keep_marks(self.settings));
+        }
         // The settings window (UI-15) lies over the route's view; that view
         // stays built, so closing settings returns to it as it was.
-        let settings = settings_open
+        let settings = (self.settings)
             .then(|| self.view(RouteKind::Settings, window, cx))
             .flatten();
         window_frame().child(
@@ -213,7 +232,7 @@ impl Render for AppShell {
                 .children(settings.map(|v| div().absolute().inset_0().child(v)))
                 .children(self.notices.iter().cloned())
                 // Last: the toasts lie over the route, settings and dialogs.
-                .children(Toasts::global(cx)),
+                .children(toasts),
         )
     }
 }
@@ -299,6 +318,68 @@ mod tests {
         assert_eq!(sent.borrow().last(), Some(&VoiceControl::Mute(false)));
         navigate(Some(session), &mut vcx);
         assert!(vcx.update(|window, _| field.is_focused(window)));
+    }
+
+    /// Counts its draws.
+    struct Counted(Rc<std::cell::Cell<u32>>);
+
+    impl Render for Counted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size_full()
+        }
+    }
+
+    /// The screen under the settings window is drawn on a change of its own,
+    /// and not with the settings.
+    #[gpui::test]
+    fn the_settings_do_not_draw_the_screen_behind(cx: &mut TestAppContext) {
+        owncord_ui::testing::init(cx);
+        let models =
+            cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+        let draws: [Rc<std::cell::Cell<u32>>; 2] = Default::default();
+        let [behind, page] = draws
+            .clone()
+            .map(|d| cx.update(|cx| cx.new(|_| Counted(d))));
+        let mut registry = DestinationRegistry::new();
+        for (kind, view) in [
+            (RouteKind::Connect, behind.clone()),
+            (RouteKind::Settings, page.clone()),
+        ] {
+            registry.register(kind, move |_, _| view.clone().into());
+        }
+        let (m, registry) = (models.clone(), Rc::new(registry));
+        let (_, _, mut vcx) =
+            owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |w, cx| {
+                cx.new(|cx| AppShell::new(m, registry, w, cx))
+            });
+        let mut drawn = |act: &dyn Fn(&mut gpui::App)| {
+            vcx.run_until_parked();
+            let before = draws.clone().map(|d| d.get());
+            vcx.update(|_, cx| act(cx));
+            vcx.run_until_parked();
+            [0, 1].map(|i| draws[i].get() != before[i])
+        };
+        let settings = |open: bool| {
+            let navigator = models.clone();
+            move |cx: &mut gpui::App| {
+                let navigator = navigator.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    if open {
+                        n.reopen_settings();
+                    } else {
+                        n.close_settings();
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        assert_eq!(drawn(&settings(true)), [true, true]);
+        let step = |cx: &mut gpui::App| page.update(cx, |_, cx| cx.notify());
+        assert_eq!(drawn(&step), [false, true], "a step in the settings");
+        let own = |cx: &mut gpui::App| behind.update(cx, |_, cx| cx.notify());
+        assert!(drawn(&own)[0], "a change of its own");
+        assert!(drawn(&settings(false))[0], "the settings close");
     }
 
     /// A control of a settings window that is there until it is used up.

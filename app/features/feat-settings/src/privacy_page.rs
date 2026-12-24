@@ -307,8 +307,9 @@ impl PrivacyPage {
             let handle = (username != name).then(|| SharedString::from(format!("@{username}")));
             (SharedString::from(name.to_owned()), handle)
         };
-        let member = (members.members().iter())
-            .find(|x| x.user == user && members.session() == self.state.session);
+        let member = members
+            .member(user)
+            .filter(|_| members.session() == self.state.session);
         if let Some(x) = member {
             return called(&x.row.name, &x.row.username);
         }

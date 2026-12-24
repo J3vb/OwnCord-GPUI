@@ -9,6 +9,7 @@ pub mod call_card;
 pub mod call_panel;
 mod categories;
 mod channel_fields;
+mod channel_list;
 mod channel_menu;
 mod channel_moves;
 pub mod chat_bar;

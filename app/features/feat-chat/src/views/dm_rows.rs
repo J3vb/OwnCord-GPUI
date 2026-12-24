@@ -9,24 +9,40 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
-use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::{Key, RowFocus, Text, Theme, VirtualRows};
+use owncord_viewmodel::now_unix;
 
 use super::direct::DirectDock;
 use super::dm_bar::{DmPictures, count_pill, dm_face, sub_line, title_color};
-use super::dm_data::{ChatLine, chat_line};
+use super::dm_data::ChatLine;
 
 const ROW_H: f32 = 50.;
 
 /// The conversations the tab lists.
-#[derive(Debug, Default)]
-pub(super) struct Chats {
+struct Chats {
     /// The pinned ones, oldest pin first.
-    pinned: Vec<ChatLine>,
+    pinned: Vec<ChannelId>,
     /// The others, most recent first.
-    recent: Vec<ChatLine>,
+    recent: Vec<ChannelId>,
     /// The session has open DMs, whatever the search shows of them.
     any: bool,
+}
+
+/// The tab's rows in the dock.
+#[derive(Default)]
+pub(super) struct ChatRows {
+    /// The keyboard on them.
+    keys: RowFocus,
+    rows: VirtualRows<ChatRow>,
+}
+
+/// A row of the tab. A pinned chat that is no longer pinned is another row.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ChatRow {
+    pinned: bool,
+    /// `None` for the heading.
+    chat: Option<ChannelId>,
 }
 
 /// The tab for tests: the pinned titles and the others.
@@ -34,76 +50,58 @@ pub type ChatsView = (Vec<String>, Vec<String>);
 
 impl DirectDock {
     /// `session`'s conversations that answer to the search field.
-    pub(super) fn chats(&self, session: SessionId, now: i64, cx: &App) -> Chats {
+    fn chats(&self, session: SessionId, cx: &App) -> Chats {
         let m = self.models.read(cx);
         let entries = m.direct.read(cx).entries(session);
         let query = self.chat_search.value(cx);
         let found = entries.iter().filter(|e| e.matches(&query));
         let (pinned, recent) = m.sidebar_pins.read(cx).split(session, found, |e| e.id());
-        let names = self.names.borrow();
-        let line = |e: &owncord_viewmodel::DmEntry| chat_line(m, session, e, &names, now, cx);
         Chats {
-            pinned: pinned.into_iter().map(line).collect(),
-            recent: recent.into_iter().map(line).collect(),
+            pinned: pinned.into_iter().map(|e| e.id()).collect(),
+            recent: recent.into_iter().map(|e| e.id()).collect(),
             any: !entries.is_empty(),
         }
     }
 
+    /// The pinned lines and the others (tests).
+    fn chat_lines(&self, cx: &App) -> Option<[Vec<ChatLine>; 2]> {
+        let session = self.models.read(cx).navigator.read(cx).session()?;
+        let Chats { pinned, recent, .. } = self.chats(session, cx);
+        let line = |id: &ChannelId| self.line(session, *id, now_unix(), cx);
+        Some([pinned, recent].map(|ids| ids.iter().filter_map(line).collect()))
+    }
+
     /// What the Chats tab lists (tests).
     pub fn chats_view(&self, cx: &App) -> Option<ChatsView> {
-        let session = self.models.read(cx).navigator.read(cx).session()?;
-        let chats = self.chats(session, owncord_viewmodel::now_unix(), cx);
+        let [pinned, recent] = self.chat_lines(cx)?;
         let titles = |l: &[ChatLine]| l.iter().map(|c| c.title.to_string()).collect();
-        Some((titles(&chats.pinned), titles(&chats.recent)))
+        Some((titles(&pinned), titles(&recent)))
     }
 
     /// The last lines the Chats tab shows, in its order (tests).
     pub fn chat_previews(&self, cx: &App) -> Vec<String> {
-        let session = self.models.read(cx).navigator.read(cx).session();
-        let chats = session.map(|s| self.chats(s, owncord_viewmodel::now_unix(), cx));
-        (chats.iter().flat_map(|c| c.pinned.iter().chain(&c.recent)))
-            .map(|c| c.preview.to_string())
-            .collect()
+        let lines = self.chat_lines(cx).into_iter().flatten().flatten();
+        lines.map(|c| c.preview.to_string()).collect()
     }
 
     /// The tab's body.
-    pub(super) fn chats_body(&self, chats: &Chats, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn chats_body(
+        &self,
+        session: SessionId,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = *Theme::of(cx);
-        let c = t.colors;
+        let chats = self.chats(session, cx);
         if !chats.any {
             return empty("direct-empty", Key::DmEmpty, cx);
         }
-        // Without pins there is one list, and a heading says nothing.
-        let headed = !chats.pinned.is_empty();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let mut ix = 0;
-        self.chat_rows.begin();
-        for (key, lines) in [
-            (Key::DmPinned, &chats.pinned),
-            (Key::DmRecent, &chats.recent),
-        ] {
-            if headed && !lines.is_empty() {
-                rows.push(
-                    div()
-                        .flex_none()
-                        .px(t.space.s2)
-                        .pt(t.space.s2)
-                        .pb(t.space.s1)
-                        .text_size(t.text.xs)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(c.text_faint)
-                        .child(Text::new(key).resolve().to_uppercase())
-                        .into_any_element(),
-                );
-            }
-            for line in lines {
-                rows.push(self.chat_row(ix, line, cx));
-                ix += 1;
-            }
-        }
-        let mut lines = chats.pinned.iter().chain(&chats.recent);
-        let active = lines.find(|l| l.active).map(|l| row_key(l.id));
-        self.chat_rows.end(active.as_ref());
+        let rows = chats.rows();
+        let body = if rows.is_empty() {
+            empty("direct-none-found", Key::DmFindNone, cx)
+        } else {
+            self.chat_list(session, rows, now, cx)
+        };
         div()
             .flex_1()
             .min_h_0()
@@ -116,34 +114,70 @@ impl DirectDock {
                     .p(t.space.s2)
                     .child(self.chat_search.render_search("direct-search".into(), cx)),
             )
-            .map(|d| {
-                if rows.is_empty() {
-                    d.child(empty("direct-none-found", Key::DmFindNone, cx))
-                } else {
-                    d.child(
-                        div()
-                            .id("direct-list")
-                            .flex_1()
-                            .min_h_0()
-                            .px(t.space.s2)
-                            .pb(t.space.s2)
-                            .overflow_y_scroll()
-                            .on_key_down(cx.listener(|this, ev, window, cx| {
-                                if this.chat_rows.on_key(ev, window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .flex()
-                            .flex_col()
-                            .children(rows)
-                            .with_bar_of(self.chat_rows.scroll(), Bar::List),
-                    )
-                }
-            })
+            .child(body)
             .into_any_element()
     }
 
-    fn chat_row(&self, ix: usize, line: &ChatLine, cx: &mut Context<Self>) -> AnyElement {
+    /// The rows, each built while it is in view.
+    fn chat_list(
+        &self,
+        session: SessionId,
+        rows: Vec<ChatRow>,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let gap = Theme::of(cx).space.s2;
+        let held = &self.chat_rows;
+        held.rows.sync_focusable(rows.clone(), cx);
+        held.keys.begin_in(held.rows.list());
+        let chats = || {
+            rows.iter()
+                .enumerate()
+                .filter_map(|(n, r)| Some((n, r.chat?)))
+        };
+        for (n, id) in chats() {
+            held.keys.row_in(n, row_key(id), cx);
+        }
+        let nav = self.models.read(cx).navigator.read(cx);
+        let (popup, main) = (nav.open_dm(), nav.main_channel());
+        let active = chats().find(|&(_, id)| popup == Some(id) || main == Some(id));
+        held.keys.end(active.map(|(_, id)| row_key(id)).as_ref());
+        let me = cx.weak_entity();
+        let list = held.rows.element(move |n, _, cx| {
+            let row = rows.get(n).and_then(|row| match row.chat {
+                None => Some(heading(row.pinned, cx)),
+                Some(id) => {
+                    let above = rows.iter().take(n).filter(|r| r.chat.is_some());
+                    let ix = above.count();
+                    let row = me.update(cx, |dock, cx| {
+                        let line = dock.line(session, id, now, cx)?;
+                        Some(dock.chat_row(n, ix, &line, cx))
+                    });
+                    row.ok().flatten()
+                }
+            });
+            div().w_full().children(row).into_any_element()
+        });
+        div()
+            .id("direct-list")
+            .flex_1()
+            .min_h_0()
+            .on_key_down(cx.listener(|this, ev, window, cx| {
+                if this.chat_rows.keys.on_key(ev, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(barred_list(
+                list.px(gap).pb(gap),
+                &held.rows.list(),
+                Bar::List,
+            ))
+            .child(held.keys.entry())
+            .into_any_element()
+    }
+
+    /// The conversation at `ix`, in row `n` of the list.
+    fn chat_row(&self, n: usize, ix: usize, line: &ChatLine, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let id = line.id;
@@ -201,7 +235,8 @@ impl DirectDock {
             )
             .children(badge)
             .child(self.chat_row_close(ix, line, hovered, cx));
-        let row = self.chat_rows.row(row_key(id), cx).on(row, cx);
+        let place = self.chat_rows.keys.drawn_row(n, row_key(id), cx);
+        let row = place.on(row, cx);
         // A right click on a row: its DM's menu (D-133).
         let (models, shell) = (self.models.clone(), self.shell.clone());
         owncord_ui::kit::context_menu(row, move |cx| {
@@ -326,6 +361,40 @@ impl DirectDock {
             }))
             .child(icon(IconName::X).size(px(12.)))
     }
+}
+
+impl Chats {
+    /// The rows from the top. Without pins there is one list, and a heading
+    /// says nothing.
+    fn rows(&self) -> Vec<ChatRow> {
+        let headed = !self.pinned.is_empty();
+        let mut rows = Vec::with_capacity(self.pinned.len() + self.recent.len() + 2);
+        for (pinned, ids) in [(true, &self.pinned), (false, &self.recent)] {
+            if headed && !ids.is_empty() {
+                rows.push(ChatRow { pinned, chat: None });
+            }
+            rows.extend(ids.iter().map(|&id| ChatRow {
+                pinned,
+                chat: Some(id),
+            }));
+        }
+        rows
+    }
+}
+
+fn heading(pinned: bool, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    let key = if pinned { Key::DmPinned } else { Key::DmRecent };
+    div()
+        .flex_none()
+        .px(t.space.s2)
+        .pt(t.space.s2)
+        .pb(t.space.s1)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.text_faint)
+        .child(Text::new(key).resolve().to_uppercase())
+        .into_any_element()
 }
 
 /// Names a chat among the rows the keyboard goes through.

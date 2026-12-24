@@ -195,7 +195,7 @@ impl EditChannel {
             subs.push(cx.observe_self(|this, cx| {
                 let same = |c: ChannelChanges| c == ChannelChanges::default();
                 let changed = !this.changes(cx).is_ok_and(same);
-                keep_changed(&this.source.overlay.downgrade(), changed, cx);
+                keep_changed(&this.source.overlay, changed, cx);
             }));
             Self {
                 source: source.clone(),
@@ -231,9 +231,9 @@ impl EditChannel {
                 Self::show(&again, window, cx);
             }
         });
-        host.update(cx, |o, cx| {
+        drop(host.update(cx, |o, cx| {
             o.push(dialog.clone().into(), Some(left), window, cx);
-        });
+        }));
     }
 
     /// Whether the user has yet to hear that the forum's part holds changes;
@@ -277,8 +277,7 @@ impl EditChannel {
     }
 
     fn close(&self, cx: &mut Context<Self>) {
-        let host = self.source.overlay.downgrade();
-        close_later(&host, cx.entity_id(), self.window, cx);
+        close_later(&self.source.overlay, cx.entity_id(), self.window, cx);
     }
 
     /// The server told the channel again: what the user did not touch

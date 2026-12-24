@@ -34,12 +34,14 @@ use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::opened_focus::focus_opened;
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
+use super::rich::{SeenNames, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 use starter::starter_view;
 
+mod rows;
 mod starter;
 
 /// The thread shown.
@@ -74,6 +76,8 @@ pub struct ThreadPanel {
     today: Rc<Cell<Date>>,
     names: Names,
     places: Places,
+    /// The names its messages were last measured with.
+    names_seen: SeenNames,
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -135,6 +139,7 @@ impl ThreadPanel {
             m.shown_tree().clone(),
             m.times.clone(),
         );
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 // The connection came or went.
@@ -164,7 +169,7 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
             cx.observe_in(&times, window, |this, _, window, cx| {
-                this.names_moved(cx);
+                this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
         ];
@@ -190,6 +195,7 @@ impl ThreadPanel {
             today,
             names,
             places,
+            names_seen,
             drag: None,
             resize_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -328,15 +334,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed, or how
-    /// times are written.
-    fn names_moved(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            open.list.update(cx, MessageList::remeasure_all);
-        }
-        cx.notify();
-    }
-
     /// The view around the list of `thread`, and what follows its reading.
     fn conversation(
         &self,
@@ -355,7 +352,7 @@ impl ThreadPanel {
             places: Rc::clone(&self.places),
             names: Rc::clone(&self.names),
             today: Rc::clone(&self.today),
-            cached: None,
+            shell: self.shell.clone(),
         };
         let pane = cx.new(|cx| Conversation::new(parts, cx));
         let reading = cx.subscribe(&pane, |this, _, ev, cx| {
@@ -463,28 +460,9 @@ impl ThreadPanel {
                 _ => {}
             }
         });
-        let redraw = list.downgrade();
-        let mut media = Vec::new();
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        media.extend(owncord_services::Clips::follow_rows(
-            &list,
-            (session, thread),
-            cx,
-        ));
         let (pane, reading) = self.conversation((session, thread), list.clone(), line, cx);
         self.set_at_bottom(pane.read(cx).reading(), cx);
-        media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        let media = self.follow_media(&list, (session, thread), cx);
         self.open = Some(OpenThread {
             session,
             thread,
@@ -507,6 +485,37 @@ impl ThreadPanel {
         self.read_starter(cx);
     }
 
+    /// Draws the replies again when what they show from elsewhere changes:
+    /// pictures, downloads, clips, uploads and the reply being written.
+    fn follow_media(
+        &self,
+        list: &Entity<MessageList>,
+        thread: (SessionId, ChannelId),
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        let mut media = Vec::new();
+        let redraw = list.downgrade();
+        if let Some(tick) = owncord_services::Pictures::tick(cx) {
+            let redraw = redraw.clone();
+            media.push(cx.observe(&tick, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
+        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
+            media.push(cx.observe(&jobs, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
+        media.extend(owncord_services::Clips::follow_rows(list, thread, cx));
+        media.extend(owncord_services::uploads::follow_rows(list, cx));
+        media.push(super::cached::follow_reply(
+            &self.message_box,
+            list.entity_id(),
+            cx,
+        ));
+        media
+    }
+
     /// Whether the panel shows the newest replies: they are read then.
     fn set_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
         let navigator = self.models.read(cx).navigator.clone();
@@ -521,6 +530,7 @@ impl ThreadPanel {
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -529,6 +539,10 @@ impl ThreadPanel {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.open.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);
@@ -983,19 +997,24 @@ impl Render for ThreadPanel {
 pub(crate) fn thread_chip(
     row: &MessageRow,
     ix: usize,
-    session: SessionId,
-    models: &Entity<ViewModels>,
+    ctx: &RowContext,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let id = row.thread?;
-    let thread = models.read(cx).threads.read(cx).get(session, id)?.clone();
+    let models = &ctx.models;
+    let thread = (models.read(cx).threads.read(cx).get(ctx.session, id))?.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
     if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
-        let when = relative_text(unix, now_unix());
+        let now = now_unix();
+        let when = relative_text(unix, now);
         detail.push_str(" \u{b7} ");
         detail.push_str(&Text::new(Key::ThreadLast).arg("when", when).resolve());
+        if let Some(wait) = relative_lasts(unix, now) {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
     }
     let models = models.clone();
     Some(

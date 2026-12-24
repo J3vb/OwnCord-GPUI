@@ -8,7 +8,7 @@
 //! message still uploads. Progress has no event of its own; while a file is
 //! under way both follow it on a timer, and no timer runs otherwise.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +18,8 @@ use owncord_client::OutboxError;
 use owncord_client::images::{BoxFuture, Fit};
 use owncord_client::types::{ClientMessageId, ReplyTo, RowState, SessionId, UploadPolicy};
 use owncord_client::uploads::{
-    AddRefusal, Running, SendRefusal, UploadFile, UploadId, UploadItem, Uploads, has_preview,
+    AddRefusal, Running, SendRefusal, UploadData, UploadFile, UploadId, UploadItem, Uploads,
+    has_preview,
 };
 use owncord_ui::{MessageList, Text};
 use owncord_viewmodel::DraftKey;
@@ -31,6 +32,9 @@ const THUMB: Fit = Fit {
     width: 160,
     height: 160,
 };
+
+/// Thumbnails made at once: a photo takes tens of megabytes meanwhile.
+const DECODES: usize = 2;
 
 /// What the views ask of the uploads: `owncord_client`'s [`Uploads`], or a
 /// fake in tests. The methods are those of the same name there.
@@ -180,8 +184,12 @@ enum Thumb {
 }
 
 /// What the trays show besides the files.
+#[derive(Default)]
 pub struct UploadBoard {
     thumbs: HashMap<UploadId, (DraftKey, Thumb)>,
+    /// The files whose thumbnail is made next, and how many are made now.
+    undecoded: VecDeque<(UploadId, UploadData)>,
+    decoding: usize,
     /// The refusal shown over a draft's tray.
     notices: HashMap<DraftKey, Text>,
     /// Files whose failure the user dismissed.
@@ -207,13 +215,7 @@ impl Global for UploadDesk {}
 /// Starts the composers' uploads; before this there are no attach buttons.
 pub fn init_uploads(actions: Arc<dyn UploadActions>, cx: &mut App) {
     let rows = cx.new(|_| UploadRows);
-    let board = cx.new(|_| UploadBoard {
-        thumbs: HashMap::new(),
-        notices: HashMap::new(),
-        dismissed: HashSet::new(),
-        progress: None,
-        messages: false,
-    });
+    let board = cx.new(|_| UploadBoard::default());
     let weak = board.downgrade();
     let source = Arc::clone(&actions);
     cx.spawn(async move |cx| {
@@ -335,22 +337,39 @@ impl UploadBoard {
             return None;
         }
         self.thumbs.insert(item.id, (at, Thumb::Loading));
-        let (id, data) = (item.id, item.data.clone());
-        let image = cx.background_executor().spawn(async move {
-            let image = data.preview(THUMB)?;
-            Some(Arc::new(RenderImage::new(vec![image.into_frame()])))
-        });
-        cx.spawn(async move |this, cx| {
-            let image = image.await;
-            drop(this.update(cx, |b, cx| {
-                if let Some((_, thumb)) = b.thumbs.get_mut(&id) {
-                    *thumb = image.map_or(Thumb::None, Thumb::Ready);
-                    cx.notify();
-                }
-            }));
-        })
-        .detach();
+        self.undecoded.push_back((item.id, item.data.clone()));
+        self.decode_next(cx);
         None
+    }
+
+    /// Makes the thumbnails that wait, [`DECODES`] at a time.
+    fn decode_next(&mut self, cx: &mut Context<Self>) {
+        while self.decoding < DECODES {
+            let Some((id, data)) = self.undecoded.pop_front() else {
+                return;
+            };
+            if !self.thumbs.contains_key(&id) {
+                // It left its draft while it waited.
+                continue;
+            }
+            self.decoding += 1;
+            let image = cx.background_executor().spawn(async move {
+                let image = data.preview(THUMB)?;
+                Some(Arc::new(RenderImage::new(vec![image.into_frame()])))
+            });
+            cx.spawn(async move |this, cx| {
+                let image = image.await;
+                drop(this.update(cx, |b, cx| {
+                    if let Some((_, thumb)) = b.thumbs.get_mut(&id) {
+                        *thumb = image.map_or(Thumb::None, Thumb::Ready);
+                        cx.notify();
+                    }
+                    b.decoding = b.decoding.saturating_sub(1);
+                    b.decode_next(cx);
+                }));
+            })
+            .detach();
+        }
     }
 }
 
@@ -378,4 +397,44 @@ pub fn follow_rows<T: 'static>(
             }
         }));
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use owncord_client::types::ChannelId;
+    use owncord_client::uploads::UploadState;
+
+    use super::*;
+
+    /// Ten photos dropped at once: two are decoded at a time, one taken out
+    /// while it waits not at all, and every other one in the end.
+    #[gpui::test]
+    fn thumbnails_are_made_two_at_a_time(cx: &mut TestAppContext) {
+        let board = cx.new(|_| UploadBoard::default());
+        let at = DraftKey {
+            session: SessionId::new(1).unwrap(),
+            channel: ChannelId::new(1).unwrap(),
+        };
+        let item = |n| UploadItem {
+            id: UploadId::fake(n),
+            name: format!("{n}.png"),
+            data: UploadData::Bytes(b"no picture".to_vec().into()),
+            state: UploadState::Waiting,
+        };
+        board.update(cx, |b, cx| {
+            for n in 0..10 {
+                assert!(b.thumb(at, &item(n), cx).is_none());
+                assert!(b.thumb(at, &item(n), cx).is_none(), "drawn again");
+            }
+            assert_eq!((b.decoding, b.undecoded.len()), (2, 8));
+            b.thumbs.remove(&UploadId::fake(5));
+        });
+        cx.run_until_parked();
+        board.update(cx, |b, _| {
+            assert_eq!((b.decoding, b.undecoded.len()), (0, 0));
+            assert_eq!(b.thumbs.len(), 9);
+            assert!(b.thumbs.values().all(|(_, t)| matches!(t, Thumb::None)));
+        });
+    }
 }

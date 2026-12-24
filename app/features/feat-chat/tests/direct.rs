@@ -1226,6 +1226,8 @@ mod chats;
 mod groups;
 #[path = "direct/heading.rs"]
 mod heading;
+#[path = "direct/long_lists.rs"]
+mod long_lists;
 #[path = "direct/new_message.rs"]
 mod new_message;
 #[path = "direct/people.rs"]

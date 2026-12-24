@@ -604,12 +604,12 @@ impl ImageViewer {
     }
 
     /// The window-size decode of `item`, held once it is there. Without
-    /// `load`, one that is not decoded is left alone.
+    /// `load` only one that still waits is asked for, to keep its place.
     fn large_state(&mut self, item: &Item, load: bool, cx: &App) -> ImageState<Arc<RenderImage>> {
         if let Some(h) = self.held(&item.target) {
             return ImageState::Ready(Arc::clone(&h.image));
         }
-        let state = if load {
+        let state = if load || Pictures::unfinished(self.session, item.source(), self.large, cx) {
             item.state(self.session, self.large, cx)
         } else {
             item.cached(self.session, self.large, cx)
@@ -911,7 +911,7 @@ impl Render for ImageViewer {
         let me = cx.entity().downgrade();
 
         // The neighbours load ahead, once per step, when the one on show is
-        // there: asked again on every draw, pictures that do not all fit
+        // there: loaded again on every draw, pictures that do not all fit
         // the store would push each other out without end.
         if many && large_ready.is_some() {
             let load = self.asked.replace(self.at) != Some(self.at);

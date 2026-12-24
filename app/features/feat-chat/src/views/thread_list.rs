@@ -10,19 +10,39 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Button, ButtonKind, Key, RowFocus, Text, Theme, UserText, relative_text};
+use owncord_ui::{Button, ButtonKind, Key, RowHandle, Text, Theme, UserText, relative_text};
 use owncord_viewmodel::thread_pages::{PagesFoot, ThreadPages};
 use owncord_viewmodel::{Popout, now_unix, parse_rfc3339};
 
-use super::popout::{Frame, popout};
+use super::popout::{Body, Frame, most_height, popout, spaced};
 use super::shell::ServerShell;
 use super::thread_panel::replies;
+
+/// A thread's row with the gap below it is higher than this: a line of text
+/// with 8 px above and below.
+const LEAST_ROW: f32 = 36.;
+
+/// A line of the list: what it shows.
+#[derive(Clone)]
+enum Shown {
+    Heading(Key, &'static str),
+    Thread(Arc<ThreadRow>),
+    Foot(PagesFoot),
+}
+
+/// What makes a line the same one: its heading or thread, `None` for the
+/// foot, and whether it has the space of an end around it.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct ThreadLine {
+    of: Result<ChannelId, Option<&'static str>>,
+    ends: (bool, bool),
+}
 
 /// The thread list being shown. Dropping it drops its read.
 pub(crate) struct ThreadsOpen {
@@ -137,28 +157,41 @@ pub(crate) fn threads_popout(
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.threads.as_ref()?;
-    let pages = &list.pages;
-    let mut body = Vec::new();
-    let keys = &shell.popout_rows;
-    keys.begin();
-    for (rows, title, id) in [
-        (pages.open(), Key::ThreadsActive, "threads-active"),
-        (pages.archived(), Key::ThreadsArchived, "threads-archived"),
-    ] {
-        if rows.is_empty() {
-            continue;
+    let shown = shown(&list.pages);
+    let held = &shell.popout_rows;
+    let threads = shown.iter().filter(|s| matches!(s, Shown::Thread(_)));
+    let fill = px(LEAST_ROW) * threads.count() >= most_height(window, cx);
+    let lines = || lines(&shown);
+    let in_view = (held.threads).in_view(fill, lines, held.keys.scroll(), window, cx);
+    let named = |at: usize| match shown.get(at)? {
+        Shown::Thread(t) => Some(row_name(t.id)),
+        _ => None,
+    };
+    let body = if let Some(drawn) = in_view {
+        held.keys.begin_in(drawn.list());
+        for (ix, name) in (0..shown.len()).filter_map(|ix| Some((ix, named(ix)?))) {
+            held.keys.row_in(ix, name, cx);
         }
-        body.push(heading(title, id, cx));
-        body.extend(rows.iter().map(|t| {
-            // The row as it is now, while the thread is still known.
-            let now = (shell.models.read(cx).threads.read(cx))
-                .get(list.session, t.id)
-                .map(Arc::clone);
-            row(&now.unwrap_or_else(|| Arc::clone(t)), keys, cx)
-        }));
-    }
-    keys.end(None);
-    body.extend(foot(pages.foot(), cx));
+        held.keys.end(None);
+        let (me, count) = (cx.weak_entity(), shown.len());
+        let rows = drawn.element(move |ix, _, cx| {
+            let line = shown.get(ix).cloned();
+            let line = line.and_then(|line| draw_in(&me, ix, line, cx));
+            let line = line.unwrap_or_else(|| div().into_any_element());
+            let edge = Theme::of(cx).space.s2;
+            spaced(ix, ix + 1 == count, edge, line, cx).into_any_element()
+        });
+        Body::in_view(rows, &drawn.list())
+    } else {
+        held.keys.begin();
+        let place = |id, cx: &App| held.keys.row(row_name(id), cx);
+        let rows = shown.into_iter();
+        let rows = rows
+            .filter_map(|line| draw(shell, line, place, cx))
+            .collect();
+        held.keys.end(None);
+        Body::Whole(rows)
+    };
     let frame = Frame {
         id: "threads-panel",
         icon: IconName::MessageSquare,
@@ -167,6 +200,77 @@ pub(crate) fn threads_popout(
         count: None,
     };
     Some(popout(shell, frame, body, window, cx))
+}
+
+/// What the list shows, from the top.
+fn shown(pages: &ThreadPages) -> Vec<Shown> {
+    let mut shown = Vec::new();
+    for (rows, title, id) in [
+        (pages.open(), Key::ThreadsActive, "threads-active"),
+        (pages.archived(), Key::ThreadsArchived, "threads-archived"),
+    ] {
+        if !rows.is_empty() {
+            shown.push(Shown::Heading(title, id));
+            shown.extend(rows.iter().map(|t| Shown::Thread(Arc::clone(t))));
+        }
+    }
+    if pages.foot() != PagesFoot::End {
+        shown.push(Shown::Foot(pages.foot()));
+    }
+    shown
+}
+
+fn lines(shown: &[Shown]) -> Vec<ThreadLine> {
+    let last = shown.len().saturating_sub(1);
+    (shown.iter().enumerate())
+        .map(|(ix, line)| ThreadLine {
+            of: match line {
+                Shown::Heading(_, id) => Err(Some(*id)),
+                Shown::Thread(t) => Ok(t.id),
+                Shown::Foot(_) => Err(None),
+            },
+            ends: (ix == 0, ix == last),
+        })
+        .collect()
+}
+
+/// Line `ix` of a list that draws what is in view.
+fn draw_in(
+    shell: &WeakEntity<ServerShell>,
+    ix: usize,
+    line: Shown,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let line = shell.update(cx, |shell, cx| {
+        let keys = &shell.popout_rows.keys;
+        let place = |id, cx: &App| keys.drawn_row(ix, row_name(id), cx);
+        draw(shell, line, place, cx)
+    });
+    line.ok().flatten()
+}
+
+/// `line` drawn; `place` gives the keyboard's place on a thread's row.
+fn draw(
+    shell: &ServerShell,
+    line: Shown,
+    place: impl Fn(ChannelId, &App) -> RowHandle,
+    cx: &Context<ServerShell>,
+) -> Option<AnyElement> {
+    match line {
+        Shown::Heading(title, id) => Some(heading(title, id, cx)),
+        Shown::Thread(t) => {
+            // The row as it is now, while the thread is still known.
+            let session = shell.threads.as_ref()?.session;
+            let known = shell.models.read(cx).threads.read(cx);
+            let now = known.get(session, t.id).map(Arc::clone);
+            Some(row(&now.unwrap_or(t.clone()), place(t.id, cx), cx))
+        }
+        Shown::Foot(pages) => foot(pages, cx),
+    }
+}
+
+fn row_name(thread: ChannelId) -> ElementId {
+    ElementId::Name(format!("thread-row-{thread}").into())
 }
 
 fn heading(title: Key, id: &'static str, cx: &App) -> AnyElement {
@@ -184,7 +288,7 @@ fn heading(title: Key, id: &'static str, cx: &App) -> AnyElement {
 }
 
 /// One thread: its name, how many replies it has and when the last one came.
-fn row(thread: &ThreadRow, keys: &RowFocus, cx: &Context<ServerShell>) -> AnyElement {
+fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let id = thread.id;
@@ -199,8 +303,7 @@ fn row(thread: &ThreadRow, keys: &RowFocus, cx: &Context<ServerShell>) -> AnyEle
     } else {
         IconName::MessageSquare
     };
-    let name = ElementId::Name(format!("thread-row-{id}").into());
-    (keys.row(name.clone(), cx).on(div().id(name), cx))
+    (place.on(div().id(row_name(id)), cx))
         .debug_selector(move || format!("thread-row-{id}"))
         .flex_none()
         .flex()

@@ -14,18 +14,19 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{CategoryId, ChannelKind, ChannelOp, NewChannel, SessionId};
-use owncord_ui::components::{CategoryHeader, ChannelGlyph, ChannelRowView};
-use owncord_ui::dialog::{buttons, close_later, error_line, present};
+use owncord_ui::components::{CategoryHeader, ChannelGlyph};
+use owncord_ui::dialog::{buttons, close_later, error_line};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText};
+use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText, VirtualRows};
 use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, Right, ViewModels};
 
 use super::channel_fields::{MAX_NAME_CHARS, label};
 use super::channel_menu::MenuSource;
-use super::panels::glyph;
 use super::refused::{channel_change, close_without, keep_changed};
 use crate::ChatActions;
+
+mod preview;
 
 /// Most characters in a channel's topic.
 pub(super) const MAX_TOPIC_CHARS: usize = 1024;
@@ -103,6 +104,8 @@ struct CreateChannel {
     /// What is wrong, and the name it was wrong with.
     error: Option<(Text, String)>,
     busy: bool,
+    /// The rows of the preview.
+    rows: VirtualRows<preview::RowId>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -139,7 +142,7 @@ impl CreateChannel {
             Self {
                 models: source.models.clone(),
                 chat: Rc::clone(&source.chat),
-                host: source.overlay.downgrade(),
+                host: source.overlay.clone(),
                 window: handle,
                 session: source.session,
                 kind,
@@ -149,10 +152,11 @@ impl CreateChannel {
                 category,
                 error: None,
                 busy: false,
+                rows: VirtualRows::new(),
                 _subs: subs,
             }
         });
-        present(&source.overlay, &dialog, window, cx);
+        source.show(&dialog, window, cx);
         dialog.read(cx).name.clone().focus(window, cx);
     }
 
@@ -303,59 +307,6 @@ impl CreateChannel {
             .flex_wrap()
             .gap(t.space.s2)
             .children(cards.collect::<Vec<_>>())
-            .into_any_element()
-    }
-
-    /// The channel list with the new row in place.
-    fn preview(&self, groups: &[ChannelGroup], own: usize, at: usize, cx: &App) -> AnyElement {
-        let t = *Theme::of(cx);
-        let draft = self.draft(cx);
-        let mut rows = Vec::new();
-        for (g, group) in groups.iter().enumerate() {
-            rows.extend(group_header(group).map(IntoElement::into_any_element));
-            let mut own_rows: Vec<AnyElement> = (group.channels.iter())
-                .map(|c| {
-                    let id = ("preview-channel", c.id.get().unsigned_abs());
-                    let name = UserText::new(c.name.to_string());
-                    (ChannelRowView::new(id, name, glyph(c)).ground(t.colors.bg_primary))
-                        .into_any_element()
-                })
-                .collect();
-            if g == own {
-                own_rows.insert(at.min(own_rows.len()), draft_row(&draft, cx));
-            }
-            rows.extend(own_rows);
-        }
-        div()
-            .debug_selector(|| "channel-preview".into())
-            .w(px(236.))
-            .flex_none()
-            .py(t.space.s4)
-            .px(t.space.s2)
-            .flex()
-            .flex_col()
-            .border_l_1()
-            .border_color(t.colors.border)
-            .child(
-                div()
-                    .px(t.space.s2)
-                    .child(label(&t, Key::ChannelPreview, None)),
-            )
-            .child(
-                div()
-                    .id("channel-preview-tree")
-                    .h(px(300.))
-                    .overflow_y_scroll()
-                    .children(rows)
-                    .with_bar(Bar::List),
-            )
-            .child(
-                div()
-                    .p(t.space.s2)
-                    .text_size(t.text.sm)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::ChannelPreviewLands).resolve()),
-            )
             .into_any_element()
     }
 }
@@ -647,7 +598,7 @@ impl Render for CreateChannel {
                         div()
                             .flex()
                             .child(form)
-                            .child(self.preview(&groups, own, at, cx)),
+                            .child(self.preview(groups, (own, at), cx)),
                     )
                     .with_bar(Bar::Page),
             )

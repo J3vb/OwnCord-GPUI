@@ -1369,6 +1369,8 @@ mod content;
 mod create_channel;
 #[path = "shell/dialog_care.rs"]
 mod dialog_care;
+#[path = "shell/draws.rs"]
+mod draws;
 #[path = "shell/edit_channel.rs"]
 mod edit_channel;
 #[path = "shell/edit_room.rs"]
@@ -1397,6 +1399,8 @@ mod jumps;
 mod layout;
 #[path = "shell/leaving.rs"]
 mod leaving;
+#[path = "shell/long_lists.rs"]
+mod long_lists;
 #[path = "shell/media.rs"]
 mod media;
 #[path = "shell/members.rs"]

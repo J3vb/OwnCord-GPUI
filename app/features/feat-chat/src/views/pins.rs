@@ -23,11 +23,18 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Popout, local_time, parse_rfc3339};
 
 use super::messages::Revealed;
-use super::popout::{Frame, popout};
+use super::popout::{Body, Frame, most_height, popout};
 use super::shell::ServerShell;
 
 mod card_text;
+mod in_view;
 mod retry;
+
+pub(super) use in_view::PinLine;
+use in_view::{LEAST_CARD, cards_in_view, lines, thread_pins_title};
+
+/// The most height of a thread's pinned messages.
+const THREAD_PINS: f32 = 440.;
 
 /// A list of pinned messages being shown.
 pub(crate) struct PinsList {
@@ -35,7 +42,7 @@ pub(crate) struct PinsList {
     session: SessionId,
     channel: ChannelId,
     /// `None` until the first read lands.
-    rows: Option<Vec<Arc<MessageRow>>>,
+    rows: Option<Rc<[Arc<MessageRow>]>>,
     /// The last read failed.
     failed: bool,
     /// Spoilers opened in the list.
@@ -49,7 +56,7 @@ pub(crate) struct PinsList {
 }
 
 /// Which list of pinned messages.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {
     /// The pop-out's, of the main pane's channel.
     Channel,
@@ -88,13 +95,15 @@ impl ServerShell {
     /// The pinned messages shown, `None` while they are closed or the
     /// first read has not landed (tests).
     pub fn pins(&self) -> Option<Vec<Arc<MessageRow>>> {
-        self.pins.as_ref().and_then(|p| p.rows.clone())
+        let rows = self.pins.as_ref().and_then(|p| p.rows.as_ref());
+        rows.map(|r| r.to_vec())
     }
 
     /// The pinned messages of the open thread, while their list is open and
     /// read (tests).
     pub fn thread_pins(&self) -> Option<Vec<Arc<MessageRow>>> {
-        self.thread_pins.as_ref().and_then(|p| p.rows.clone())
+        let rows = self.thread_pins.as_ref().and_then(|p| p.rows.as_ref());
+        rows.map(|r| r.to_vec())
     }
 
     /// Opens or closes the open thread's pinned messages (its pin button).
@@ -194,7 +203,7 @@ impl ServerShell {
         let ticket = self.pins_ticket;
         let read = self.chat.load_pins(session, channel, cx);
         let task = cx.spawn(async move |this, cx| {
-            let rows = read.await;
+            let rows = read.await.map(Rc::from);
             this.update(cx, |s, cx| {
                 // A read that a newer one replaced lands nowhere.
                 if let Some(p) = s.slot(slot).as_mut().filter(|p| p.ticket == ticket) {
@@ -244,13 +253,27 @@ pub(crate) fn pins_popout(
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.pins.as_ref()?;
-    let body = cards(shell, list, window.scale_factor(), cx);
+    let held = &shell.popout_rows;
+    // The arrows have no row to go to here: a card has buttons.
+    held.keys.begin();
+    held.keys.end(None);
+    let rows = list.rows.clone().unwrap_or_default();
+    let fill = px(LEAST_CARD) * rows.len() >= most_height(window, cx);
+    let lines = || lines(&rows, false);
+    let in_view = (held.pins).in_view(fill, lines, held.keys.scroll(), window, cx);
+    let body = match in_view {
+        Some(drawn) => {
+            let edge = Theme::of(cx).space.s2;
+            cards_in_view(drawn, list.slot, Rc::clone(&rows), edge, cx)
+        }
+        None => Body::Whole(cards(shell, list, window.scale_factor(), cx)),
+    };
     let frame = Frame {
         id: "pins-panel",
         icon: IconName::Pin,
         title: Key::PinsTitle,
         close: Key::PinsClose,
-        count: list.rows.as_ref().map(Vec::len),
+        count: list.rows.as_ref().map(|r| r.len()),
     };
     Some(popout(shell, frame, body, window, cx))
 }
@@ -292,14 +315,22 @@ fn cards(
 /// messages, or `None` while they are closed. A press beside them closes them.
 pub(crate) fn thread_pins(
     shell: &ServerShell,
-    scale: f32,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.thread_pins.as_ref()?;
     let t = *Theme::of(cx);
     let c = t.colors;
-    let body = cards(shell, list, scale, cx);
-    let title = Text::new(Key::ThreadPins).resolve().to_uppercase();
+    let held = &shell.popout_rows;
+    let rows = list.rows.clone().unwrap_or_default();
+    let fill = px(LEAST_CARD) * rows.len() >= px(THREAD_PINS);
+    let lines = || lines(&rows, true);
+    let scroll = &held.thread_pins_scroll;
+    let in_view = (held.thread_pins).in_view(fill, lines, scroll, window, cx);
+    let body = match in_view {
+        Some(drawn) => cards_in_view(drawn, list.slot, rows, t.space.s3, cx),
+        None => Body::Whole(cards(shell, list, window.scale_factor(), cx)),
+    };
     Some(
         div()
             .id("thread-pins-cover")
@@ -324,29 +355,27 @@ pub(crate) fn thread_pins(
                     .id("thread-pins")
                     .debug_selector(|| "thread-pins".into())
                     .occlude()
-                    .max_h(px(440.))
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p(t.space.s3)
-                    .flex()
-                    .flex_col()
-                    .gap(t.space.s2)
                     .rounded(t.radius.md)
                     .bg(c.bg_tertiary)
                     .border_1()
                     .border_color(c.border_strong)
                     .shadow_lg()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(t.text.xs)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.text_muted)
-                            .child(title),
-                    )
-                    .children(body)
-                    .with_bar(Bar::List),
+                    .map(|d| match body {
+                        Body::Whole(cards) => d
+                            .max_h(px(THREAD_PINS))
+                            .overflow_y_scroll()
+                            .p(t.space.s3)
+                            .flex()
+                            .flex_col()
+                            .gap(t.space.s2)
+                            .child(thread_pins_title(cx))
+                            .children(cards)
+                            .with_bar_of(scroll, Bar::List)
+                            .into_any_element(),
+                        Body::InView(list) => d.h(px(THREAD_PINS)).child(*list).into_any_element(),
+                    }),
             )
             .into_any_element(),
     )

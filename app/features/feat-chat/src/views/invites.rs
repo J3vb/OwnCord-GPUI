@@ -8,18 +8,17 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FocusHandle,
-    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Point,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    Task, Window, div, prelude::FluentBuilder as _, px,
+    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, StyledText, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
-use owncord_ui::dialog::{card, close_later, present, title};
+use owncord_ui::dialog::{card, close_later, title};
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, MenuItem};
-use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::streamer;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind, UserText};
+use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
 use owncord_viewmodel::invites::{InviteState, invite_to_share};
 use owncord_viewmodel::time::now_unix;
@@ -30,6 +29,8 @@ use super::refused::{close_without, invite_change};
 use words::{about, hours_label, uses_label};
 
 mod words;
+
+mod others;
 
 /// The hours a link can last; 0 is for good.
 const HOURS: [u32; 7] = [1, 6, 12, 24, 168, 720, 0];
@@ -73,6 +74,7 @@ impl MenuSource {
                 sure: None,
                 revoking: BTreeSet::new(),
                 copy: cx.focus_handle(),
+                drawn: CappedRows::default(),
                 scroll: ScrollHandle::new(),
                 _subs: close_without(
                     &self.models,
@@ -85,7 +87,7 @@ impl MenuSource {
             dialog.load(cx);
             dialog
         });
-        present(&self.overlay, &dialog, window, cx);
+        self.show(&dialog, window, cx);
     }
 }
 
@@ -114,7 +116,8 @@ struct Invites {
     revoking: BTreeSet<i64>,
     /// The button that copies the link on top.
     copy: FocusHandle,
-    /// The list of links.
+    /// The links in their box.
+    drawn: CappedRows<others::RowId>,
     scroll: ScrollHandle,
     _subs: [gpui::Subscription; 2],
 }
@@ -131,7 +134,7 @@ fn failed(what: Key, error: ModerationError, cx: &mut App) {
 
 impl Invites {
     fn close(&self, cx: &mut Context<Self>) {
-        let host = self.source.overlay.downgrade();
+        let host = self.source.overlay.clone();
         close_later(&host, cx.entity_id(), self.window, cx);
     }
 
@@ -224,7 +227,7 @@ impl Invites {
         }
         if let Links::Known { all, .. } = &mut self.links {
             all.splice(0..0, new);
-            self.scroll.set_offset(Point::default());
+            self.drawn.to_start(&self.scroll);
         }
     }
 
@@ -549,20 +552,18 @@ impl Invites {
     }
 
     /// What is there: the link on top, a new one, the others.
-    fn known(&self, all: &[Invite], shared: Option<i64>, cx: &Context<Self>) -> gpui::Div {
+    fn known(
+        &self,
+        all: &[Invite],
+        shared: Option<i64>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let t = *Theme::of(cx);
         let now = now_unix();
         let shared = all
             .iter()
             .find(|i| Some(i.id) == shared && InviteState::of(i, now).works());
-        let others: Vec<&Invite> = (all.iter())
-            .filter(|i| shared.is_none_or(|s| s.id != i.id))
-            .collect();
-        let heading = match shared {
-            Some(_) => Key::InviteOtherLinks,
-            None => Key::InviteActiveLinks,
-        };
-        let heading = Text::new(heading).arg("count", others.len().to_string());
         div()
             .children(shared.map(|i| self.shared(i, now, cx)))
             .when(all.is_empty(), |d| {
@@ -575,37 +576,14 @@ impl Invites {
                 )
             })
             .child(self.new_link(cx))
-            .when(!others.is_empty(), |d| {
-                d.child(
-                    div()
-                        .mt(t.space.s4)
-                        .pt(t.space.s4)
-                        .border_t_1()
-                        .border_color(t.colors.border)
-                        .text_size(t.text.xs)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.colors.text_muted)
-                        .child(heading.resolve().to_uppercase()),
-                )
-                .child(
-                    div()
-                        .id("invite-list")
-                        .max_h(px(240.))
-                        .overflow_y_scroll()
-                        .children(
-                            (others.iter().enumerate())
-                                .map(|(at, i)| self.row(i, at == 0, now, cx)),
-                        )
-                        .with_bar_of(&self.scroll, Bar::List),
-                )
-            })
+            .children(self.others(all, shared, now, window, cx))
     }
 }
 
 impl Render for Invites {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let (host, view, window) = (self.source.overlay.downgrade(), cx.entity_id(), self.window);
+        let (host, view, own) = (self.source.overlay.clone(), cx.entity_id(), self.window);
         let body = match &self.links {
             Links::Loading => div()
                 .debug_selector(|| "invite-loading".into())
@@ -630,7 +608,9 @@ impl Render for Invites {
             }
             Links::Known { all, shared } => {
                 let lead = div().text_size(t.text.md).child(self.lead(cx));
-                div().child(lead).child(self.known(all, *shared, cx))
+                div()
+                    .child(lead)
+                    .child(self.known(all, *shared, window, cx))
             }
         };
         card(&t)
@@ -646,7 +626,7 @@ impl Render for Invites {
                     .child(
                         Button::icon("invites-close", IconName::X, Text::new(Key::Close))
                             .small()
-                            .on_click(move |_, cx| close_later(&host, view, window, cx)),
+                            .on_click(move |_, cx| close_later(&host, view, own, cx)),
                     ),
             )
             .child(body)

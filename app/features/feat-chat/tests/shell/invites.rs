@@ -204,3 +204,29 @@ fn links_are_made_and_ended(cx: &mut TestAppContext) {
     let end = InviteCall::Revoke { id: 2, code };
     assert_eq!(sent.invites.take(), [end.clone(), end]);
 }
+
+/// Many links: those in view are built, and the wheel and Tab get to the last.
+#[gpui::test]
+fn many_links_build_the_rows_in_view(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_INVITES]);
+    answer(&sent, Ok((1..=200).map(|n| by("bear", n)).collect()));
+    open(&mut vcx);
+    let built = |vcx: &mut VisualTestContext| {
+        let rows = (1..=200).filter(|n| vcx.debug_bounds(format!("invite-{n}").leak()).is_some());
+        rows.collect::<Vec<_>>()
+    };
+    let rows = built(&mut vcx);
+    assert!((5..30).contains(&rows.len()), "{rows:?}");
+    let at = bounds(&mut vcx, format!("invite-{}", rows[0]).leak()).center();
+    for _ in 0..90 {
+        vcx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),
+            ..ScrollEvent::default()
+        });
+        vcx.run_until_parked();
+    }
+    let rows = built(&mut vcx);
+    assert!(rows.contains(&200) && rows.len() < 30, "{rows:?}");
+}

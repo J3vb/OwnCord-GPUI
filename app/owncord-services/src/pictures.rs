@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, Global, RenderImage, Task};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Global, RenderImage, Task};
 use owncord_bridge::Tokio;
 use owncord_client::images::{
     Animation, DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig,
@@ -90,6 +90,38 @@ pub fn set_pictures_in_view(visible: bool, cx: &mut App) {
         p.store
             .set_cache_bytes(if visible { full } else { full / 2 });
     }
+    if visible {
+        cx.set_global(WindowGone::default());
+    }
+}
+
+/// How long the app goes on without its main window before the pictures in
+/// messages leave the memory.
+const KEPT_WITHOUT_WINDOW: Duration = Duration::from_secs(30);
+
+/// Waits for [`KEPT_WITHOUT_WINDOW`] to pass.
+#[derive(Default)]
+struct WindowGone {
+    _wait: Option<Task<()>>,
+}
+
+impl Global for WindowGone {}
+
+/// The main window closed to the tray. Unless it is back soon, the pictures
+/// that no other window shows leave the memory; the disk cache brings them
+/// back.
+pub fn main_window_gone(cx: &mut App) {
+    set_pictures_in_view(false, cx);
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(KEPT_WITHOUT_WINDOW).await;
+        forget_unshown(cx).await;
+        cx.update(|cx| {
+            if let Some(p) = cx.try_global::<Pictures>() {
+                p.fetch.trim_site_files(0);
+            }
+        });
+    });
+    cx.set_global(WindowGone { _wait: Some(task) });
 }
 
 /// How long after leaving a channel its pictures stay in memory: going
@@ -115,21 +147,27 @@ pub fn forget_left_pictures(models: &Entity<ViewModels>, cx: &mut App) {
         open = now;
         _leaving = cx.spawn(async move |cx| {
             cx.background_executor().timer(KEPT_AFTER_LEAVING).await;
-            cx.update(|cx| {
-                if let Some(p) = cx.try_global::<Pictures>() {
-                    p.store.next_round();
-                }
-                cx.refresh_windows();
-            });
-            cx.background_executor().timer(ONE_DRAW).await;
-            cx.update(|cx| {
-                if let Some(p) = cx.try_global::<Pictures>() {
-                    p.store.forget_unasked();
-                }
-            });
+            forget_unshown(cx).await;
         });
     })
     .detach();
+}
+
+/// Lets each window draw once, then lets go of the pictures in messages that
+/// none of them asked for.
+async fn forget_unshown(cx: &mut AsyncApp) {
+    cx.update(|cx| {
+        if let Some(p) = cx.try_global::<Pictures>() {
+            p.store.next_round();
+        }
+        cx.refresh_windows();
+    });
+    cx.background_executor().timer(ONE_DRAW).await;
+    cx.update(|cx| {
+        if let Some(p) = cx.try_global::<Pictures>() {
+            p.store.forget_unasked();
+        }
+    });
 }
 
 impl Pictures {
@@ -287,6 +325,24 @@ impl Pictures {
             fit: Fit { width, height },
         };
         cx.try_global::<Self>()?.store.peek(&key).map(|p| p.image)
+    }
+
+    /// Whether `source` in `session` was asked for at that size and has not
+    /// come yet ([`ImageStore::unfinished`]).
+    pub fn unfinished(
+        session: SessionId,
+        source: Option<ImageSource>,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> bool {
+        let fit = Fit { width, height };
+        (source.zip(cx.try_global::<Self>())).is_some_and(|(source, p)| {
+            p.store.unfinished(&ImageKey {
+                session,
+                source,
+                fit,
+            })
+        })
     }
 
     /// The key of `source` in `session` decoded for a box of `width` x

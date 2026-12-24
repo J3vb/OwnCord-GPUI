@@ -553,16 +553,17 @@ pub(super) fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .size_full()
 }
 
-/// An invisible element that keeps its width in `cell`: what is fitted to it
-/// is drawn again when it changes.
+/// An invisible element that keeps its width in `cell`: the view it is in,
+/// fitted to it, is drawn again when it changes.
 pub(super) fn width_probe(cell: Rc<Cell<f32>>) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
             let w = f32::from(bounds.size.width);
             if (cell.get() - w).abs() > 0.5 {
                 cell.set(w);
+                let view = window.current_view();
                 // A frame asked for while this one is drawn is lost (G-583).
-                window.defer(cx, |window, _| window.refresh());
+                window.defer(cx, move |_, cx| cx.notify(view));
             }
         },
         |_, (), _, _| {},

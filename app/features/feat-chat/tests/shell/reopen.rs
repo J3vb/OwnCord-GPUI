@@ -50,6 +50,32 @@ fn a_closed_windows_shell_is_let_go(cx: &mut TestAppContext) {
     );
 }
 
+/// Close to tray while a dialog of the sidebar stands open: the dialog goes
+/// with its window.
+#[gpui::test]
+fn an_open_dialog_is_let_go_with_its_window(cx: &mut TestAppContext) {
+    use super::server_buttons::hold;
+    use owncord_viewmodel::Right;
+
+    for dialog in ["edit-channel", "invites"] {
+        let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+        let rights = [Right::MANAGE_CHANNELS, Right::MANAGE_INVITES];
+        hold(&models, &mut vcx, 70, &rights);
+        let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(fixtures::GENERAL), cx));
+        let item = match dialog {
+            "invites" => "Invite people",
+            _ => "Edit channel",
+        };
+        choose(&mut vcx, &items, &[item]);
+        assert!(vcx.debug_bounds(dialog).is_some(), "{dialog}");
+        let overlay = shell.read_with(&vcx, |s, _| s.overlay_host().downgrade());
+        drop((shell, items));
+        vcx.update(|w, _| w.remove_window());
+        vcx.run_until_parked();
+        assert!(overlay.upgrade().is_none(), "{dialog} is still held");
+    }
+}
+
 /// A new window on the same models, as after a trip to the tray.
 pub(super) fn reopen(
     cx: &mut TestAppContext,

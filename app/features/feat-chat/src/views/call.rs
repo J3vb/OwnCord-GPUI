@@ -6,9 +6,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, DispatchPhase, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    AnyElement, AnyView, App, Context, DispatchPhase, EntityId, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource};
@@ -143,6 +143,11 @@ impl ServerShell {
         let preview = self.call.as_ref()?.preview.clone();
         let at = div().absolute().left(t.space.s2).bottom(t.space.s2);
         Some(at.child(gpui::deferred(preview)))
+    }
+
+    /// Which view the preview is.
+    pub(super) fn preview_id(&self) -> Option<EntityId> {
+        self.call.as_ref().map(|c| c.preview.entity_id())
     }
 
     /// The preview, while its place above the voice panel is folded away.

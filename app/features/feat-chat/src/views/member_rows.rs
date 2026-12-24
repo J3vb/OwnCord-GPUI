@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, list,
+    SharedString, Styled as _, Window, div,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_services::{Person, Spot, avatar_picture, opens_profile, people_chat, person_menu};
@@ -160,7 +160,7 @@ impl MemberRows {
             return None;
         }
         let (members, models) = (members.clone(), models.clone());
-        let rows = list(self.rows.list(), move |ix, _, cx| {
+        let rows = self.rows.element(move |ix, _, cx| {
             let row = places.get(ix).and_then(|&(g, e)| {
                 let group = groups.get(g)?;
                 let Some(e) = e else {

@@ -434,10 +434,10 @@ impl UploadsPage {
             meta = format!("{meta} · {date}");
         }
         let side = (THUMB * scale).ceil().max(1.) as u32;
-        let picture = self
-            .session
-            .filter(|_| media_layout::is_picture(a))
-            .and_then(|s| self.actions.picture(s, &a.id, (side, side), cx));
+        let picture = (self.session.filter(|_| media_layout::is_picture(a))).and_then(|s| {
+            let small = media_layout::takes_preview(a, models.picture_previews(s), (side, side));
+            self.actions.picture(s, &a.id, small, (side, side), cx)
+        });
         let thumb = div()
             .flex_none()
             .size(px(THUMB))

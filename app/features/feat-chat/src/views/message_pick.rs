@@ -39,6 +39,11 @@ impl Picked {
     fn holds(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx) || self.around.contains_focused(window, cx)
     }
+
+    /// What the row of the message shows of it.
+    pub(super) fn shown(&self) -> impl PartialEq + use<> {
+        (self.row.key, self.row.channel, self.focus.clone())
+    }
 }
 
 /// What the keys do with the picked message besides the menu.

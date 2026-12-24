@@ -4,7 +4,7 @@ use super::*;
 use owncord_client::types::{JumpLanding, ThreadInfo, ThreadPage, ThreadQuery, Timestamp};
 
 /// A page of threads `(id, name, archived)`; `next` empty for the last one.
-fn page(threads: &[(i64, &str, bool)], next: &str) -> Option<ThreadPage> {
+pub(super) fn page(threads: &[(i64, &str, bool)], next: &str) -> Option<ThreadPage> {
     let threads = (threads.iter())
         .map(|(id, name, archived)| ThreadInfo {
             id: ch(*id),
@@ -29,7 +29,7 @@ fn page(threads: &[(i64, &str, bool)], next: &str) -> Option<ThreadPage> {
     })
 }
 
-fn answers(sent: &Sent, pages: impl IntoIterator<Item = Option<ThreadPage>>) {
+pub(super) fn answers(sent: &Sent, pages: impl IntoIterator<Item = Option<ThreadPage>>) {
     let mut queue = sent.thread_pages.borrow_mut();
     queue.extend(pages.into_iter().map(|p| (Duration::ZERO, p)));
 }

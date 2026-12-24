@@ -7,15 +7,16 @@
 //! What it shows is that of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/messaging/{ChannelMediaGallery,channelMediaView}.ts`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
-    WeakEntity, Window, div, img, list, prelude::FluentBuilder as _, px,
+    WeakEntity, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
 use owncord_client::clips::voice_clip;
@@ -310,6 +311,14 @@ impl MediaWindow {
         all.map(|m| (m.user, m.name.to_string().into())).collect()
     }
 
+    /// What `user` is called now; `None` for somebody who left.
+    fn name_of(&self, user: UserId, cx: &App) -> Option<SharedString> {
+        let members = self.models.read(cx).shown_members().read(cx);
+        let here = members.session() == Some(self.session);
+        let member = members.member(user).filter(|_| here)?;
+        Some(Arc::clone(&member.name).into())
+    }
+
     /// The title with the channel, and the close button.
     fn heading(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
@@ -432,10 +441,7 @@ impl MediaWindow {
         let c = t.colors;
         let query = self.pages.query();
         let me = cx.weak_entity();
-        let name = query.from.map(|from| {
-            let mut people = self.people(cx).into_iter();
-            people.find(|(id, _)| *id == from).map(|(_, name)| name)
-        });
+        let name = query.from.map(|from| self.name_of(from, cx));
         let shown = match name {
             Some(name) => UserText::new(name.unwrap_or_default()),
             None => UserText::new(Text::new(Key::MediaAnyone).resolve()),
@@ -593,9 +599,8 @@ impl MediaWindow {
             Some(&MediaRow::Items(from, to)) => {
                 let items = self.pages.items().get(from..to).unwrap_or_default();
                 if self.pages.query().kind == MediaKind::Files {
-                    let names = self.names_of(items, cx);
                     let files = (from..).zip(items).map(|(n, i)| {
-                        let row = self.ringed(self.file(i, &names, cx), n, window, cx);
+                        let row = self.ringed(self.file(i, cx), n, window, cx);
                         row.into_any_element()
                     });
                     return row.children(files).into_any_element();
@@ -614,14 +619,6 @@ impl MediaWindow {
             }
             None => row.into_any_element(),
         }
-    }
-
-    /// The names of now of who posted `items`.
-    fn names_of(&self, items: &[ChannelMediaItem], cx: &App) -> HashMap<UserId, SharedString> {
-        let wanted: HashSet<_> = items.iter().map(|i| i.user.id).collect();
-        let mut people = self.people(cx);
-        people.retain(|(id, _)| wanted.contains(id));
-        people.into_iter().collect()
     }
 
     /// A picture, or a box with the name of a video.
@@ -697,17 +694,12 @@ impl MediaWindow {
     }
 
     /// One file: its kind, name, size, who posted it and when.
-    fn file(
-        &self,
-        item: &ChannelMediaItem,
-        names: &HashMap<UserId, SharedString>,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    fn file(&self, item: &ChannelMediaItem, cx: &Context<Self>) -> Stateful<Div> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &item.attachment;
         let m = self.models.read(cx);
-        let who = names.get(&item.user.id).cloned();
+        let who = self.name_of(item.user.id, cx);
         let who = UserText::new(who.unwrap_or_else(|| item.user.username.clone().into())).0;
         let date = server_date(&item.timestamp, m.times.read(cx), m.tz());
         let meta = facts(a, &who, date.as_deref());
@@ -835,9 +827,8 @@ impl Render for MediaWindow {
         }
         let me = cx.entity();
         let rows = (!self.rows.is_empty()).then(|| {
-            let rows = list(self.drawn.list(), move |ix, window, cx| {
-                me.update(cx, |this, cx| this.row(ix, window, cx))
-            });
+            let rows = (self.drawn)
+                .element(move |ix, window, cx| me.update(cx, |this, cx| this.row(ix, window, cx)));
             div()
                 .track_focus(&self.keys.focus)
                 .on_key_down(cx.listener(Self::file_key))

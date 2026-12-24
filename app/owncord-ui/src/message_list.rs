@@ -37,6 +37,12 @@ use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
 use crate::kit::spinner;
 use crate::text::{Key, Text};
 
+mod full_window;
+mod items;
+mod kept_line;
+
+use items::Items;
+
 /// Rows from an end of the held rows at which the next page is asked for.
 /// A page is 100 rows, so the reader never reaches the end of a loaded page
 /// on an ordinary fling while the next one loads.
@@ -157,10 +163,7 @@ pub struct MessageList {
     held: Option<(MessageKey, FocusHandle)>,
     window: Entity<MessageWindow>,
     list: ListState,
-    /// The keys of the list's items, as of the last applied batch: between
-    /// a window change and its batch the window's indices no longer match
-    /// the list's, so the anchor is read here.
-    keys: Vec<MessageKey>,
+    items: Items,
     render_row: RenderRow,
     at_bottom: bool,
     /// The window reaches the newest message: the list may follow its end.
@@ -179,8 +182,8 @@ pub struct MessageList {
     main: bool,
     /// The list's width as last laid out.
     width: Pixels,
-    /// The scroll bar moved the list since the last layout.
-    bar_moved: Rc<Cell<bool>>,
+    /// The way the scroll bar moved the list since the last layout.
+    bar_moved: Rc<Cell<Option<Page>>>,
     /// Times drawn (tests).
     draws: u64,
     _changes: Subscription,
@@ -197,13 +200,12 @@ impl MessageList {
         render_row: RenderRow,
         cx: &mut Context<Self>,
     ) -> Self {
-        let keys = window.update(cx, |w, _| {
+        let items = window.update(cx, |w, _| {
             w.take_changes();
-            keys_of(w)
+            Items::of(w)
         });
         let attached = window.read(cx).newer() == HistoryEdge::End;
-        let count = keys.len();
-        let list = ListState::new(count, ListAlignment::Bottom, OVERDRAW)
+        let list = ListState::new(items.len(), ListAlignment::Bottom, OVERDRAW)
             .with_uniform_item_height(USUAL_ROW);
         list.set_follow_mode(gpui::FollowMode::Tail);
         list.scroll_to_end();
@@ -214,15 +216,18 @@ impl MessageList {
         // handler reads the event, never the state.
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
-            let view = Viewport {
-                top: ev.visible_range.start,
-                near_end: ev.visible_range.end.saturating_add(PAGE_AHEAD_ROWS) >= ev.count,
-                following: ev.is_following_tail,
-            };
+            let (shown, following) = (ev.visible_range.clone(), ev.is_following_tail);
             this.update(cx, |l, cx| {
                 // The reader scrolls: no longer on the way to the newest.
                 l.to_end = false;
-                l.check_edges(view, cx);
+                let (top, end) = (l.items.row(shown.start), l.items.row(shown.end));
+                let view = Viewport {
+                    top,
+                    near_end: end.saturating_add(PAGE_AHEAD_ROWS) >= l.items.row_count(),
+                    following,
+                    torn: l.torn(|| top..end),
+                };
+                l.check_edges(view, None, cx);
             })
             .ok();
         });
@@ -241,7 +246,7 @@ impl MessageList {
         Self {
             window,
             list,
-            keys,
+            items,
             render_row,
             at_bottom: attached,
             attached,
@@ -323,8 +328,8 @@ impl MessageList {
             return None;
         }
         let top = self.list.logical_scroll_top();
-        self.keys.get(top.item_ix).map(|key| Anchor {
-            key: *key,
+        self.items.key(top.item_ix).map(|key| Anchor {
+            key,
             offset: top.offset_in_item,
         })
     }
@@ -340,7 +345,7 @@ impl MessageList {
     /// Measures the row of `key` again (its height changed in place, as
     /// when the edit field opens or grows).
     pub fn remeasure_key(&mut self, key: MessageKey, cx: &mut Context<Self>) {
-        if let Some(ix) = self.keys.iter().position(|k| *k == key) {
+        if let Some(ix) = self.items.position(key) {
             self.list.remeasure_items(ix..ix + 1);
             cx.notify();
         }
@@ -349,7 +354,7 @@ impl MessageList {
     /// Scrolls the row of `key` into view (an edit opened from the
     /// keyboard on a row above the fold).
     pub fn reveal_key(&mut self, key: MessageKey, cx: &mut Context<Self>) {
-        if let Some(ix) = self.keys.iter().position(|k| *k == key) {
+        if let Some(ix) = self.items.position(key) {
             self.to_end = false;
             // Following the tail would pull the list back down.
             self.list.pause_following_tail();
@@ -378,7 +383,7 @@ impl MessageList {
     }
 
     fn tie_focus(&self, key: MessageKey, focus: Option<FocusHandle>) {
-        let Some(ix) = self.keys.iter().position(|k| *k == key) else {
+        let Some(ix) = self.items.position(key) else {
             return;
         };
         let top = self.list.logical_scroll_top();
@@ -424,6 +429,8 @@ impl MessageList {
     /// newer row when that one is not held any more. Returns `false`, moving
     /// nothing, when nothing that new is held.
     pub fn return_to(&mut self, anchor: Anchor, cx: &mut Context<Self>) -> bool {
+        // The NEW line set just before this may cut a run in two.
+        self.apply_changes(cx);
         let Some((item_ix, offset_in_item)) = self.place_of(anchor) else {
             return false;
         };
@@ -433,7 +440,7 @@ impl MessageList {
             offset_in_item,
         });
         let view = self.viewport();
-        self.check_edges(view, cx);
+        self.check_edges(view, None, cx);
         cx.notify();
         true
     }
@@ -504,8 +511,8 @@ impl MessageList {
                 .list
                 .set_offset_from_scrollbar(point(px(0.), (page - top).min(px(0.)))),
         }
-        let view = self.viewport();
-        self.check_edges(view, cx);
+        self.check_edges(self.viewport(), None, cx);
+        self.turn_page(towards, cx);
         cx.notify();
     }
 
@@ -514,12 +521,13 @@ impl MessageList {
         // ListState's own.
         let before = self.anchor();
         let changes = self.window.update(cx, |w, _| w.take_changes());
-        let old_keys = match changes.is_empty() {
-            true => None,
-            false => Some(std::mem::replace(
-                &mut self.keys,
-                keys_of(self.window.read(cx)),
-            )),
+        let old = (!changes.is_empty()).then(|| {
+            let now = Items::of(self.window.read(cx));
+            std::mem::replace(&mut self.items, now)
+        });
+        let changes = match &old {
+            Some(old) => self.items.changes(old, changes),
+            None => changes,
         };
         let attached = self.window.read(cx).newer() == HistoryEdge::End;
         let was_attached = std::mem::replace(&mut self.attached, attached);
@@ -529,7 +537,7 @@ impl MessageList {
         let mut reset = false;
         // The held row's item, followed through the splices; lost when one
         // replaces it.
-        let mut held_at = self.held_at(&old_keys);
+        let mut held_at = self.held_at(old.as_ref());
         let mut held_lost = false;
         let mut pages = false;
         for change in changes {
@@ -557,6 +565,8 @@ impl MessageList {
         }
         if reset {
             self.restore(before.filter(|_| !self.to_end));
+        } else if let (Some(before), Some(old)) = (before, &old) {
+            self.keep_line(before, old);
         }
         self.check_held(reset || held_lost || held_at.is_none(), cx);
         if !attached {
@@ -576,7 +586,7 @@ impl MessageList {
         if let Some(jump) = self.window.update(cx, |w, _| w.take_jump()) {
             self.to_end = false;
             let key = MessageKey::Server(jump.message);
-            let at = self.keys.iter().position(|k| *k == key);
+            let at = self.items.position(key);
             if let (true, Some(ix)) = (jump.landing == JumpLanding::Found, at) {
                 self.list.scroll_to(ListOffset {
                     item_ix: ix.saturating_sub(JUMP_CONTEXT_ROWS),
@@ -593,23 +603,23 @@ impl MessageList {
             });
         }
         let view = self.viewport();
-        self.check_edges(view, cx);
+        self.check_edges(view, None, cx);
         cx.notify();
     }
 
     /// Where the held row was before the changes (`old` is `None` when
     /// there are none).
-    fn held_at(&self, old: &Option<Vec<MessageKey>>) -> Option<usize> {
+    fn held_at(&self, old: Option<&Items>) -> Option<usize> {
         let (key, _) = self.held.as_ref()?;
-        let keys = old.as_deref().unwrap_or(&self.keys);
-        keys.iter().position(|k| k == key)
+        old.unwrap_or(&self.items).position(*key)
     }
 
     fn check_held(&mut self, lost: bool, cx: &mut Context<Self>) {
         let Some((key, _)) = &self.held else {
             return;
         };
-        if self.keys.contains(key) {
+        // A folded one counts: its line stands for it.
+        if self.items.containing(*key).is_some() {
             if lost {
                 self.keep_held();
             }
@@ -620,22 +630,21 @@ impl MessageList {
             _ => false,
         };
         // An empty window is being loaded again: the row may come back.
-        if deleted || !self.keys.is_empty() {
+        if deleted || !self.items.is_empty() {
             self.held = None;
             cx.emit(MessageListEvent::HeldRowGone { deleted });
         }
     }
 
-    /// Where the list stands for `anchor`: its row, else the nearest newer.
+    /// Where the list stands for `anchor`: its row, else the line it is
+    /// folded under, else the nearest newer.
     fn place_of(&self, anchor: Anchor) -> Option<(usize, Pixels)> {
-        let keys = &self.keys;
-        keys.iter()
-            .position(|k| *k == anchor.key)
-            .map(|ix| (ix, anchor.offset))
-            .or_else(|| {
-                let newer = keys.iter().position(|k| *k > anchor.key);
-                newer.map(|ix| (ix, px(0.)))
-            })
+        let at = self.items.position(anchor.key);
+        at.map(|ix| (ix, anchor.offset)).or_else(|| {
+            let line = self.items.containing(anchor.key);
+            let near = line.or_else(|| self.items.keys().position(|k| k > anchor.key));
+            near.map(|ix| (ix, px(0.)))
+        })
     }
 
     /// After a reset: back to the anchored message, or the nearest newer
@@ -660,14 +669,12 @@ impl MessageList {
 
     /// The viewport as the list state has it (outside the scroll handler).
     fn viewport(&self) -> Viewport {
-        let count = self.keys.len();
+        let near = self.items.row_count().saturating_sub(PAGE_AHEAD_ROWS);
         Viewport {
-            top: self.list.logical_scroll_top().item_ix,
-            near_end: self
-                .list
-                .item_is_below_viewport(count.saturating_sub(PAGE_AHEAD_ROWS))
-                == Some(false),
+            top: self.items.row(self.list.logical_scroll_top().item_ix),
+            near_end: self.list.item_is_below_viewport(self.items.holding(near)) == Some(false),
             following: self.list.is_following_tail(),
+            torn: self.torn(|| self.rows_in_view()),
         }
     }
 
@@ -678,7 +685,7 @@ impl MessageList {
         self.follow_bar(cx);
         let following = self.list.is_following_tail();
         self.check_bottom(following, cx);
-        let last = self.keys.len().checked_sub(1);
+        let last = self.items.len().checked_sub(1);
         let away = !following
             && last.is_some_and(|last| match self.list.bounds_for_item(last) {
                 Some(b) => b.bottom() - self.list.viewport_bounds().bottom() > AWAY,
@@ -693,7 +700,7 @@ impl MessageList {
         }
         let seen = self
             .in_view()
-            .filter_map(|key| match key {
+            .filter_map(|item| match self.items.newest_of(item)? {
                 MessageKey::Server(id) => Some(id),
                 MessageKey::Local(_) => None,
             })
@@ -704,22 +711,22 @@ impl MessageList {
         }
     }
 
-    /// The rows from the first in view to the last, while the reader is above
+    /// The items from the first in view to the last, while the reader is above
     /// the live edge (following it, the list names its end as its top).
-    fn in_view(&self) -> impl Iterator<Item = MessageKey> {
-        let top = self.list.logical_scroll_top().item_ix;
-        (self.keys.iter().enumerate())
-            .skip(top)
-            .take_while(|(ix, _)| self.list.item_is_below_viewport(*ix) == Some(false))
-            .map(|(_, key)| *key)
+    fn in_view(&self) -> impl Iterator<Item = usize> {
+        (self.list.logical_scroll_top().item_ix..self.items.len())
+            .take_while(|ix| self.list.item_is_below_viewport(*ix) == Some(false))
     }
 
-    /// The newest message the reader sees.
+    /// The newest message the reader sees; of folded ones the first, which
+    /// has their line.
     pub fn newest_in_view(&self) -> Option<MessageKey> {
-        if self.at_bottom {
-            return self.keys.last().copied();
-        }
-        self.in_view().last()
+        let last = if self.at_bottom {
+            self.items.len().checked_sub(1)
+        } else {
+            self.in_view().last()
+        };
+        self.items.key(last?)
     }
 
     fn check_bottom(&mut self, following: bool, cx: &mut Context<Self>) {
@@ -733,22 +740,23 @@ impl MessageList {
         }
     }
 
-    /// Asks for pages near either end, and reports the live edge.
-    fn check_edges(&mut self, view: Viewport, cx: &mut Context<Self>) {
-        let (older, newer) = {
-            let w = self.window.read(cx);
-            (w.older(), w.newer())
-        };
-        let count = self.keys.len();
+    /// Asks for pages near either end, and reports the live edge. `towards`:
+    /// where the reader goes.
+    fn check_edges(&mut self, view: Viewport, towards: Option<Page>, cx: &mut Context<Self>) {
+        let w = self.window.read(cx);
+        let (older, newer) = (w.older(), w.newer());
         self.check_bottom(view.following, cx);
-        if count == 0 {
+        if self.items.is_empty() {
             return;
         }
         let now = Instant::now();
-        if view.top < PAGE_AHEAD_ROWS && may_ask(older, &mut self.retried.0, now) {
+        let asks = |page, near| near && (!view.torn || towards == Some(page));
+        let older = asks(Page::Older, view.top < PAGE_AHEAD_ROWS).then_some(older);
+        let newer = asks(Page::Newer, view.near_end).then_some(newer);
+        if older.is_some_and(|end| may_ask(end, &mut self.retried.0, now)) {
             cx.emit(MessageListEvent::NeedOlder);
         }
-        if view.near_end && may_ask(newer, &mut self.retried.1, now) {
+        if newer.is_some_and(|end| may_ask(end, &mut self.retried.1, now)) {
             cx.emit(MessageListEvent::NeedNewer);
         }
     }
@@ -763,10 +771,8 @@ struct Viewport {
     near_end: bool,
     /// Following the tail.
     following: bool,
-}
-
-fn keys_of(w: &MessageWindow) -> Vec<MessageKey> {
-    w.rows().iter().map(|r| r.row.key).collect()
+    /// Only the end the reader goes towards may ask for a page.
+    torn: bool,
 }
 
 /// Whether an end may be asked for now: `More` always (the client ignores
@@ -793,7 +799,7 @@ impl Render for MessageList {
         self.draws += 1;
         // The list's own item count is the one that matters: between a
         // window change and its batch the window may already hold rows.
-        let state = if self.keys.is_empty() {
+        let state = if self.items.is_empty() {
             empty_state(self.window.read(cx))
         } else {
             None
@@ -858,10 +864,11 @@ impl Render for MessageList {
             .absolute()
             .size_0()
         };
-        let rows = list(self.list.clone(), move |ix, window, cx| {
-            let row = source.read(cx).rows().get(ix).cloned();
-            match row {
-                Some(r) => render_row(&r, ix, window, cx),
+        let at = self.items.rows();
+        let rows = list(self.list.clone(), move |item, window, cx| {
+            let row = |ix: usize| Some((ix, source.read(cx).rows().get(ix)?.clone()));
+            match at.get(item).copied().and_then(row) {
+                Some((ix, r)) => render_row(&r, ix, window, cx),
                 None => gpui::div().into_any_element(),
             }
         })
@@ -870,6 +877,7 @@ impl Render for MessageList {
         div()
             .relative()
             .size_full()
+            .on_scroll(cx.listener(Self::wheel))
             .pb(self.bottom_padding - self.list_padding())
             .child(width)
             .child(rows)

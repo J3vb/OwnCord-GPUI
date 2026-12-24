@@ -8,23 +8,23 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, px,
+    IntoElement as _, ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription,
+    Task, Window, div, px,
 };
 use owncord_client::games::{GameRow, ListedProgram, SEES_GAMES};
 use owncord_client::settings::registry;
 use owncord_services::{GameDesk, GameNow};
 use owncord_ui::kit::IconName;
-use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, CappedRows, FieldEvent, Key, Text, TextField, Theme};
 
 use crate::controls::{SetSwitch, on_off};
-use rename_form::rename_form;
-
-mod rename_form;
 use crate::pages::{Setting, section, section_with};
 use crate::search::marked;
 use crate::window::SettingsWindow;
+use rename_form::rename_form;
+
+mod programs;
+mod rename_form;
 
 /// `control` under the name `id` in the tests' picture of the window.
 pub(crate) fn named(id: impl Into<String>, control: impl gpui::IntoElement) -> gpui::Div {
@@ -55,6 +55,9 @@ enum Open {
     /// The running programs; `None` until they are read.
     Pick {
         programs: Option<Vec<ListedProgram>>,
+        /// Those of them in the list, by their place.
+        drawn: CappedRows<usize>,
+        scroll: ScrollHandle,
         filter: TextField,
         _events: Subscription,
         _read: Task<()>,
@@ -166,6 +169,8 @@ impl YourGames {
         let events = filter.subscribe(window, cx, |_, _, _, cx| cx.notify());
         self.open = Some(Open::Pick {
             programs: None,
+            drawn: CappedRows::default(),
+            scroll: ScrollHandle::new(),
             filter,
             _events: events,
             _read: read,
@@ -247,7 +252,7 @@ impl YourGames {
         let store = self.desk.as_ref()?.read(cx).store().clone();
         let games = store.rows();
         let mut rows = vec![note(Text::new(Key::YourGamesDesc), cx)];
-        rows.extend(self.adding(cx));
+        rows.extend(self.adding(window, cx));
         if games.is_empty() {
             rows.push(note(Text::new(Key::YourGamesEmpty), cx));
         }
@@ -268,7 +273,7 @@ impl YourGames {
     }
 
     /// The two steps of Add a game.
-    fn adding(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn adding(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = *Theme::of(cx);
         let title = |text: Text| {
             div()
@@ -295,16 +300,14 @@ impl YourGames {
         let part = div().py(px(10.)).flex().flex_col().gap(px(8.));
         let part = match self.open.as_ref()? {
             Open::Rename { .. } => return None,
-            Open::Pick {
-                programs, filter, ..
-            } => part
+            Open::Pick { filter, .. } => part
                 .child(title(Text::new(Key::GamePick)))
                 .child(small(Text::new(Key::GamePickDesc)))
                 .child(named(
                     "game-filter",
                     filter.render_search("game-filter".into(), cx),
                 ))
-                .child(Self::programs(programs.as_deref(), &filter.value(cx), cx))
+                .children(self.programs(window, cx))
                 .child(div().flex().child(cancel)),
             Open::Name {
                 program,
@@ -343,62 +346,6 @@ impl YourGames {
             }
         };
         Some(part.into_any_element())
-    }
-
-    fn programs(
-        programs: Option<&[ListedProgram]>,
-        filter: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(programs) = programs else {
-            return note(Text::new(Key::GameLooking), cx);
-        };
-        if programs.is_empty() {
-            return note(Text::new(Key::GameNoPrograms), cx);
-        }
-        let words = filter.trim().to_lowercase();
-        let shown: Vec<&ListedProgram> = programs
-            .iter()
-            .filter(|p| {
-                p.name.to_lowercase().contains(&words) || p.path.to_lowercase().contains(&words)
-            })
-            .collect();
-        if shown.is_empty() {
-            return note(Text::new(Key::GameNoMatch), cx);
-        }
-        let t = *Theme::of(cx);
-        div()
-            .id("game-programs")
-            .max_h(px(260.))
-            .overflow_y_scroll()
-            .border_1()
-            .border_color(t.colors.border)
-            .rounded(t.radius.sm)
-            .children(shown.into_iter().enumerate().map(|(i, program)| {
-                let me = cx.entity().downgrade();
-                let id = SharedString::from(format!("game-program-{i}"));
-                let of = program.clone();
-                let pick = Button::user(
-                    id.clone(),
-                    ButtonKind::Secondary,
-                    UserText::new(program.name.clone()),
-                )
-                .small()
-                .on_click(move |window, cx| {
-                    let program = of.clone();
-                    me.update(cx, |me, cx| me.name(program, window, cx)).ok();
-                });
-                div()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(named(id, pick).flex_none().max_w(px(220.)))
-                    .child(small_path(&program.path, cx))
-            }))
-            .with_bar(Bar::List)
-            .into_any_element()
     }
 
     fn row(&mut self, row: GameRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {

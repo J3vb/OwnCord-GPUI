@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, ChannelOp};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
@@ -66,7 +66,7 @@ impl EditRoom {
                 FieldEvent::Changed => {
                     let typed = (this.name.value(cx), this.users.value(cx));
                     let changed = *typed.0 != *this.was.0 || *typed.1 != this.was.1.to_string();
-                    keep_changed(&this.source.overlay.downgrade(), changed, cx);
+                    keep_changed(&this.source.overlay, changed, cx);
                     cx.notify();
                 }
             };
@@ -93,13 +93,12 @@ impl EditRoom {
                 _subs: subs,
             }
         });
-        present(&source.overlay, &dialog, window, cx);
+        source.show(&dialog, window, cx);
         dialog.read(cx).name.clone().focus_all(window, cx);
     }
 
     fn close(&self, cx: &mut Context<Self>) {
-        let host = self.source.overlay.downgrade();
-        close_later(&host, cx.entity_id(), self.window, cx);
+        close_later(&self.source.overlay, cx.entity_id(), self.window, cx);
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {

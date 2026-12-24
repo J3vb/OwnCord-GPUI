@@ -5,8 +5,9 @@
 //!
 //! - One load per key at a time; a failed key stays failed until
 //!   [`ImageStore::retry`].
-//! - At most 6 fetches per session and 16 in all; decodes run on blocking
-//!   threads, a few at a time, with a time budget (IMG-4).
+//! - At most 6 fetches per session and 16 in all, what the last draw asked
+//!   for first (D-575); decodes run on blocking threads, a few at a time,
+//!   with a time budget (IMG-4).
 //! - Ending a session drops its entries and cancels its loads; a load that
 //!   finishes after that is thrown away.
 //! - The store never sees GPUI: the app passes `prepare`, which turns a
@@ -28,11 +29,16 @@ use owncord_transport::{Failure, MediaReply, TransportError};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
+use self::bytes::{Loaded, Stopped};
+use self::queue::{Asks, LetGo, Slots, Wanted};
 use super::decode::{
-    DecodeFailure, DecodedImage, Fit, MAX_FRAME_PIXELS, MAX_INPUT_BYTES, Shape, animate_with,
-    decode_with, frame_pixels,
+    DecodeFailure, DecodedImage, Fit, MAX_FRAME_PIXELS, Shape, animate_with, decode_with,
+    frame_pixels,
 };
 use super::previews::SitePreview;
+
+mod bytes;
+mod queue;
 
 /// A boxed future, for the fetch seam.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -321,6 +327,10 @@ pub trait MediaFetch: Send + Sync + 'static {
     /// Drops everything the broker holds for the live sessions, and what a
     /// fetch still running brings back: the user took the consent back.
     fn forget_external(&self) {}
+
+    /// Lets go of files from other sites until at most `max_bytes` of them
+    /// are in memory: no window shows them for now.
+    fn trim_site_files(&self, _max_bytes: usize) {}
 }
 
 /// The store's failure for a broker refusal: a network failure is retried
@@ -352,6 +362,9 @@ pub struct ImageStoreConfig {
     pub decoders: usize,
     /// Animations played at once; one more waits, showing its still.
     pub animations: usize,
+    /// Emoji and profile pictures played at once, apart from `animations`:
+    /// they play as long as they are on screen, so a GIF would wait for good.
+    pub small_animations: usize,
     /// The frame pixels of the animations played at once, together: one
     /// holds a few frames of its file's full size, whatever size it shows
     /// at. An animation that does not fit waits, showing its still.
@@ -360,6 +373,9 @@ pub struct ImageStoreConfig {
     pub cache_bytes: u64,
     /// Time one decode may take before its result is dropped.
     pub decode_budget: Duration,
+    /// How long a picture that waits to be fetched may go without being
+    /// asked for: then it is off screen and not fetched.
+    pub given_up_after: Duration,
 }
 
 impl Default for ImageStoreConfig {
@@ -371,9 +387,11 @@ impl Default for ImageStoreConfig {
             external_global: 6,
             decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
             animations: 16,
+            small_animations: 16,
             animation_pixels: 2 * MAX_FRAME_PIXELS as u32,
             cache_bytes: 96 * 1024 * 1024,
             decode_budget: Duration::from_secs(5),
+            given_up_after: Duration::from_secs(2),
         }
     }
 }
@@ -402,7 +420,10 @@ type Cache<P> = quick_cache::sync::Cache<ImageKey, Kept<P>, ByteWeight>;
 
 #[derive(Default)]
 struct State {
-    loading: HashSet<ImageKey>,
+    loading: HashMap<ImageKey, Arc<Wanted>>,
+    /// What left the queue and was not asked for since.
+    left: HashSet<ImageKey>,
+    asks: Asks,
     failed: HashMap<ImageKey, ImageFailure>,
     sessions: HashMap<SessionId, Live>,
     ended: HashSet<SessionId>,
@@ -410,32 +431,28 @@ struct State {
 
 impl State {
     /// The slots `key` is fetched with and what ends its loads.
-    fn live(
-        &mut self,
-        key: &ImageKey,
-        config: ImageStoreConfig,
-    ) -> (Arc<Semaphore>, CancellationToken) {
+    fn live(&mut self, key: &ImageKey, config: ImageStoreConfig) -> (Slots, CancellationToken) {
         let live = self.sessions.entry(key.session).or_insert_with(|| {
             let cancel = CancellationToken::new();
             Live {
-                permits: Arc::new(Semaphore::new(config.per_session.max(1))),
-                external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
+                permits: Slots::new(config.per_session, config.given_up_after),
+                external: Slots::new(config.external_per_session, config.given_up_after),
                 external_cancel: cancel.child_token(),
                 cancel,
             }
         });
         if key.source.is_external() {
-            (Arc::clone(&live.external), live.external_cancel.clone())
+            (live.external.clone(), live.external_cancel.clone())
         } else {
-            (Arc::clone(&live.permits), live.cancel.clone())
+            (live.permits.clone(), live.cancel.clone())
         }
     }
 }
 
 struct Live {
-    permits: Arc<Semaphore>,
+    permits: Slots,
     /// The session's slots for images from other sites.
-    external: Arc<Semaphore>,
+    external: Slots,
     cancel: CancellationToken,
     /// Cancels the loads from other sites only; a child of `cancel`.
     external_cancel: CancellationToken,
@@ -449,10 +466,11 @@ struct Inner<P> {
     /// Counted up by [`ImageStore::next_round`].
     round: AtomicU64,
     state: Mutex<State>,
-    global: Arc<Semaphore>,
-    external_global: Arc<Semaphore>,
+    global: Slots,
+    external_global: Slots,
     decoders: Arc<Semaphore>,
     animations: Arc<Semaphore>,
+    small_animations: Arc<Semaphore>,
     animation_pixels: Arc<Semaphore>,
     ready: watch::Sender<u64>,
     runtime: tokio::runtime::Handle,
@@ -515,10 +533,11 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 cache,
                 round: AtomicU64::new(0),
                 state: Mutex::new(State::default()),
-                global: Arc::new(Semaphore::new(config.global.max(1))),
-                external_global: Arc::new(Semaphore::new(config.external_global.max(1))),
+                global: Slots::new(config.global, config.given_up_after),
+                external_global: Slots::new(config.external_global, config.given_up_after),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
                 animations: Arc::new(Semaphore::new(config.animations.max(1))),
+                small_animations: Arc::new(Semaphore::new(config.small_animations.max(1))),
                 animation_pixels: Arc::new(Semaphore::new(config.animation_pixels.max(1) as usize)),
                 ready: watch::channel(0).0,
                 runtime,
@@ -533,7 +552,8 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         self.inner.ready.subscribe()
     }
 
-    /// The picture's state; starts a load when it has none.
+    /// The picture's state; starts a load when it has none. Ask again in
+    /// each draw while it loads: what nobody asks for any more is not fetched.
     pub fn get(&self, key: &ImageKey) -> ImageState<P> {
         if let Some(p) = self.inner.cached(key) {
             return ImageState::Ready(p);
@@ -552,9 +572,14 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         if st.ended.contains(&key.session) {
             return ImageState::Failed(ImageFailure::Unavailable);
         }
-        if !st.loading.insert(key.clone()) {
+        let asked = st.asks.next();
+        if let Some(wanted) = st.loading.get(key) {
+            wanted.again(asked);
             return ImageState::Loading;
         }
+        let wanted = Wanted::by_draw(asked);
+        st.left.remove(key);
+        st.loading.insert(key.clone(), Arc::clone(&wanted));
         let (permits, cancel) = st.live(key, self.inner.config);
         drop(st);
         let inner = Arc::clone(&self.inner);
@@ -566,15 +591,37 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 key: Some(key.clone()),
                 cancel: cancel.clone(),
             };
-            let outcome = tokio::select! {
-                () = cancel.cancelled() => return,
-                o = inner.load(&key, permits) => o,
+            let outcome = loop {
+                let loaded = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return,
+                    l = inner.load(&key, &permits, &wanted) => l,
+                };
+                match loaded {
+                    Ok(picture) => break Ok(picture),
+                    Err(Stopped::Failed(f)) => break Err(f),
+                    // Asked for again as it left: back into the queue.
+                    Err(Stopped::LetGo(l)) if !inner.leave(&key, &wanted, l, &cancel) => {}
+                    Err(Stopped::LetGo(_)) => {
+                        // The key may belong to a newer load from here on.
+                        guard.key = None;
+                        return;
+                    }
+                }
             };
             if let Some(key) = guard.key.take() {
                 inner.finish(key, outcome, &cancel);
             }
         });
         ImageState::Loading
+    }
+
+    /// Whether a load of `key` was asked for and brought nothing yet: it
+    /// waits or loads, or it left the queue. `false` for a picture that came,
+    /// also when it is out of the memory again.
+    pub fn unfinished(&self, key: &ImageKey) -> bool {
+        let st = self.inner.lock();
+        st.loading.contains_key(key) || st.left.contains(key)
     }
 
     /// The picture if it is decoded and cached; starts nothing.
@@ -595,13 +642,18 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             return Animation { frames: rx };
         }
         let (permits, cancel) = st.live(key, self.inner.config);
+        let wanted = Wanted::until_dropped(st.asks.next());
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         self.inner.runtime.spawn(async move {
             let load = async {
-                let slot = Arc::clone(&inner.animations).acquire_owned().await.ok()?;
-                let bytes = inner.bytes(&key, permits).await.ok()?.bytes;
+                let slots = match key.source {
+                    ImageSource::Emoji(_) | ImageSource::Avatar { .. } => &inner.small_animations,
+                    _ => &inner.animations,
+                };
+                let slot = Arc::clone(slots).acquire_owned().await.ok()?;
+                let bytes = inner.bytes(&key, &permits, &wanted).await.ok()?.bytes;
                 let share = inner.animation_share(Arc::clone(&bytes)).await?;
                 Some(((slot, share), bytes))
             };
@@ -665,7 +717,8 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             live.cancel.cancel();
         }
         st.failed.retain(|k, _| k.session != session);
-        st.loading.retain(|k| k.session != session);
+        st.loading.retain(|k, _| k.session != session);
+        st.left.retain(|k| k.session != session);
         drop(st);
         self.inner.cache.retain(|k, _| k.session != session);
     }
@@ -679,7 +732,8 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             live.external_cancel = live.cancel.child_token();
         }
         st.failed.retain(|k, _| !k.source.is_external());
-        st.loading.retain(|k| !k.source.is_external());
+        st.loading.retain(|k, _| !k.source.is_external());
+        st.left.retain(|k| !k.source.is_external());
         // Under the lock: a load that finished before the cancel has put its
         // picture in already, and one after it puts in nothing.
         self.inner.cache.retain(|k, _| !k.source.is_external());
@@ -736,15 +790,16 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
     async fn load(
         &self,
         key: &ImageKey,
-        permits: Arc<Semaphore>,
-    ) -> Result<(P, u64), ImageFailure> {
+        permits: &Slots,
+        wanted: &Arc<Wanted>,
+    ) -> Result<(P, u64), Stopped> {
         let Loaded {
             bytes,
             all,
             blobs,
             from_disk,
             moves,
-        } = self.bytes(key, permits).await?;
+        } = self.bytes(key, permits, wanted).await?;
         let decoder = Arc::clone(&self.decoders)
             .acquire_owned()
             .await
@@ -807,102 +862,39 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             .ok()
     }
 
-    /// The bytes of `key`: from the disk cache, else fetched.
-    async fn bytes(&self, key: &ImageKey, permits: Arc<Semaphore>) -> Result<Loaded, ImageFailure> {
-        // Bytes in hand keep their global slot until they are decoded and,
-        // when fetched, written to disk, so the bodies held at once stay
-        // within the global limit however slow the decoders or the disk are;
-        // the session's own slot frees once the bytes are in. The session
-        // slot comes first, so a load waiting on it holds no global slot.
-        // Images from other sites count against slots of their own, so a
-        // stalling site never keeps the server's pictures waiting.
-        let mine = permits
-            .acquire_owned()
-            .await
-            .map_err(|_| ImageFailure::Unavailable)?;
-        let global = if key.source.is_external() {
-            &self.external_global
-        } else {
-            &self.global
-        };
-        let all = Arc::clone(global)
-            .acquire_owned()
-            .await
-            .map_err(|_| ImageFailure::Unavailable)?;
-        let blobs = key
-            .source
-            .blob_key()
-            .and_then(|k| Some((self.fetch.blobs(key.session)?, k)));
-        let still = matches!(
-            &key.source,
-            ImageSource::Avatar { size, .. } if *size != AvatarSize::Original
-        );
-        let cached = match &blobs {
-            Some((b, k)) => {
-                let (b, k) = (Arc::clone(b), k.clone());
-                tokio::task::spawn_blocking(move || {
-                    b.get(&k).map(|bytes| (bytes, false)).or_else(|| {
-                        let bytes = still.then(|| b.get(&moving_key(&k))).flatten()?;
-                        Some((bytes, true))
-                    })
-                })
-                .await
-                .ok()
-                .flatten()
-            }
-            None => None,
-        };
-        let from_disk = cached.is_some();
-        let mut moves = cached.as_ref().is_some_and(|(_, m)| *m);
-        let bytes = match (cached, &key.source) {
-            (Some((bytes, _)), _) => Arc::new(bytes),
-            (None, ImageSource::External(url)) => self
-                .fetch
-                .external(key.session, Arc::clone(url))
-                .await
-                .map_err(external_failure)?,
-            (None, ImageSource::PreviewImage(url)) => self
-                .fetch
-                .preview_image(key.session, Arc::clone(url))
-                .await
-                .map_err(external_failure)?,
-            (None, source) => {
-                let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
-                let path = source.path().ok_or(ImageFailure::Unavailable)?;
-                let mut reply = self.fetch.fetch(key.session, path, cap).await;
-                // No small still of it: the file itself.
-                if let (true, ImageSource::Avatar { id, .. }, Err(TransportError::Http { .. })) =
-                    (still, source, &reply)
-                {
-                    let path = format!("/api/v1/files/{id}");
-                    reply = self.fetch.fetch(key.session, path, cap).await;
-                }
-                let reply = reply.map_err(|e| match (e, source) {
-                    (TransportError::Http { status: 404, .. }, ImageSource::Sticker(_)) => {
-                        ImageFailure::Missing
-                    }
-                    (TransportError::BodyTooLarge { .. }, _) => {
-                        ImageFailure::Decode(DecodeFailure::TooLarge)
-                    }
-                    _ => ImageFailure::Unavailable,
-                })?;
-                moves = reply.animated;
-                Arc::new(reply.bytes)
-            }
-        };
-        drop(mine);
-        let blobs = blobs.map(|(b, k)| (b, if moves { moving_key(&k) } else { k }));
-        Ok(Loaded {
-            bytes,
-            all,
-            blobs,
-            from_disk,
-            moves,
-        })
-    }
-
     fn tick(&self) {
         self.ready.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// Takes `key` out of what loads after it left the queue as `gone`;
+    /// `false` when it was asked for again since then.
+    fn leave(
+        &self,
+        key: &ImageKey,
+        wanted: &Wanted,
+        gone: LetGo,
+        cancel: &CancellationToken,
+    ) -> bool {
+        let mut st = self.lock();
+        if cancel.is_cancelled() {
+            return true;
+        }
+        if wanted.last() != gone.asked {
+            return false;
+        }
+        st.loading.remove(key);
+        if st.left.len() >= MAX_FAILURES {
+            st.left.clear();
+        }
+        st.left.insert(key.clone());
+        drop(st);
+        // A view that shows it after all asks for it again. Not when the
+        // queue was full: a draw of more pictures than fit in it would ask
+        // in vain until the next one is done, which ticks anyway.
+        if gone.given_up {
+            self.tick();
+        }
+        true
     }
 
     /// Records a load's result, unless it was cancelled meanwhile: whoever
@@ -946,18 +938,6 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
     }
 }
 
-/// The bytes of a picture and where they came from.
-struct Loaded {
-    bytes: Arc<Vec<u8>>,
-    /// The global slot the bytes are held under.
-    all: OwnedSemaphorePermit,
-    /// Where the disk cache keeps them.
-    blobs: Option<(Arc<BlobCache>, String)>,
-    from_disk: bool,
-    /// The server says the original of this still moves.
-    moves: bool,
-}
-
 /// Frames decoded before they are taken.
 const FRAMES_AHEAD: usize = 2;
 
@@ -977,7 +957,8 @@ impl<P> Animation<P> {
     }
 }
 
-/// Most failures remembered; past it they are forgotten (and retried).
+/// Most failures remembered; past it they are forgotten (and retried). As
+/// many pictures that left the queue are.
 const MAX_FAILURES: usize = 4096;
 
 /// A load in flight: dropped without finishing (a panic), it clears the

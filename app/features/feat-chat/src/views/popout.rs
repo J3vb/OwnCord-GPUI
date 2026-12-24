@@ -7,22 +7,80 @@
 //! `Client/src/lib/ui/sidePanel.ts` and `Client/src/styles/app/media-gallery.css`.
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseDownEvent,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement as _, List, ListState, MouseDownEvent, ParentElement as _, Pixels, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon, menu_focused};
-use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, Key, Text, Theme};
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
+use owncord_ui::{Button, CappedRows, Key, RowFocus, Text, Theme};
 use owncord_viewmodel::Popout;
 
 use super::call_card::on_card;
+use super::pins::PinLine;
 use super::shell::ServerShell;
+use super::thread_list::ThreadLine;
 
 const WIDTH: f32 = 560.;
 /// The most height: this share of the window, and never more than `HEIGHT`.
 const SHARE: f32 = 0.8;
 const HEIGHT: f32 = 720.;
+
+/// The rows of the pop-outs, and of the pinned messages of a thread.
+pub(crate) struct PopoutRows {
+    /// The keyboard on the rows of the open one.
+    pub(super) keys: RowFocus,
+    pub(super) pins: CappedRows<PinLine>,
+    pub(super) threads: CappedRows<ThreadLine>,
+    pub(super) thread_pins: CappedRows<PinLine>,
+    pub(super) thread_pins_scroll: ScrollHandle,
+}
+
+impl PopoutRows {
+    pub(super) fn new(home: FocusHandle) -> Self {
+        Self {
+            keys: RowFocus::within(home),
+            pins: CappedRows::default(),
+            threads: CappedRows::default(),
+            thread_pins: CappedRows::default(),
+            thread_pins_scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+/// What a pop-out holds.
+pub(super) enum Body {
+    /// All of its rows: it is as high as they are.
+    Whole(Vec<AnyElement>),
+    /// More rows than fit, built while they are in view.
+    InView(Box<Div>),
+}
+
+impl Body {
+    /// `rows`, whose place is `state`.
+    pub(super) fn in_view(rows: List, state: &ListState) -> Self {
+        Self::InView(Box::new(barred_list(rows, state, Bar::List)))
+    }
+}
+
+/// Row `ix` of a virtual list, with the `edge` around the rows and the gap
+/// that a box with all of them keeps below each.
+pub(super) fn spaced(ix: usize, last: bool, edge: Pixels, row: AnyElement, cx: &App) -> Div {
+    let gap = Theme::of(cx).space.s2;
+    div()
+        .w_full()
+        .px(edge)
+        .when(ix == 0, |d| d.pt(edge))
+        .pb(if last { edge } else { gap })
+        .child(row)
+}
+
+/// The most a pop-out takes in `window`.
+pub(super) fn most_height(window: &Window, cx: &App) -> Pixels {
+    let (size, t) = (window.viewport_size(), Theme::of(cx));
+    let between_bars = size.height - t.layout.top_bar_height - t.layout.bottom_bar_height;
+    (size.height * SHARE).min(px(HEIGHT)).min(between_bars)
+}
 
 /// What a pop-out's frame says.
 pub(super) struct Frame {
@@ -39,7 +97,7 @@ pub(super) struct Frame {
 pub(super) fn popout(
     shell: &ServerShell,
     frame: Frame,
-    body: Vec<AnyElement>,
+    body: Body,
     window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
@@ -47,8 +105,7 @@ pub(super) fn popout(
     let c = t.colors;
     let Frame { id, title, .. } = frame;
     let size = window.viewport_size();
-    let between_bars = size.height - t.layout.top_bar_height - t.layout.bottom_bar_height;
-    let height = (size.height * SHARE).min(px(HEIGHT)).min(between_bars);
+    let height = most_height(window, cx);
     let me = cx.entity().downgrade();
     let close = div().debug_selector(move || format!("{id}-close")).child(
         Button::icon((id, 0_u64), IconName::X, Text::new(frame.close))
@@ -65,7 +122,10 @@ pub(super) fn popout(
         .top_0()
         .right(t.space.s2)
         .w(px(WIDTH).min(size.width - t.space.s2 * 2.))
-        .max_h(height)
+        .map(|d| match body {
+            Body::Whole(_) => d.max_h(height),
+            Body::InView(_) => d.h(height),
+        })
         .occlude()
         .flex()
         .flex_col()
@@ -108,18 +168,27 @@ pub(super) fn popout(
                 .id((id, 1_u64))
                 .debug_selector(move || format!("{id}-list"))
                 .min_h_0()
-                .overflow_y_scroll()
                 .on_key_down(cx.listener(|this, ev, window, cx| {
-                    if this.popout_rows.on_key(ev, window, cx) {
+                    if this.popout_rows.keys.on_key(ev, window, cx) {
                         cx.stop_propagation();
                     }
                 }))
-                .p(t.space.s2)
-                .flex()
-                .flex_col()
-                .gap(t.space.s2)
-                .children(body)
-                .with_bar_of(shell.popout_rows.scroll(), Bar::List),
+                .map(|d| match body {
+                    Body::Whole(rows) => d
+                        .overflow_y_scroll()
+                        .p(t.space.s2)
+                        .flex()
+                        .flex_col()
+                        .gap(t.space.s2)
+                        .children(rows)
+                        .with_bar_of(shell.popout_rows.keys.scroll(), Bar::List)
+                        .into_any_element(),
+                    Body::InView(list) => d
+                        .flex_1()
+                        .child(*list)
+                        .child(shell.popout_rows.keys.entry())
+                        .into_any_element(),
+                }),
         )
         .into_any_element()
 }
