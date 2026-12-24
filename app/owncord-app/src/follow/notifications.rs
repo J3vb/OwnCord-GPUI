@@ -24,7 +24,7 @@ pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
             cx.update(|cx| {
                 // The level for every server is one of them.
                 levels_changed(cx);
-                crate::platform::recount(cx);
+                crate::desktop::tray::recount(cx);
             });
         }
     })

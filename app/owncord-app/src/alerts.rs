@@ -18,11 +18,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
+use owncord_bridge::spawn_tokio;
 use owncord_client::AlertQueue;
 use owncord_client::notify::{
     ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo,
 };
-use owncord_client::platform::{NoNotifier, NoticeTarget, NoticeWords, Notifier};
+use owncord_client::platform::{self as os, NoNotifier, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
     CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
@@ -190,7 +191,7 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
         crate::alerts::sounds::chime(sound, models.read(cx), cx);
     }
     if alert.flash {
-        crate::platform::flash(cx);
+        crate::window::main::flash(cx);
     }
 }
 
@@ -460,6 +461,23 @@ impl AlertView for ModelView<'_> {
     fn server_label(&self) -> Option<String> {
         self.label.clone()
     }
+}
+
+/// Connects to the OS notification service and swaps it in for the silent
+/// notifier. The app keeps running without one.
+pub(crate) fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
+    let options = os::NotifyOptions {
+        app_name: os::DISPLAY_NAME.to_owned(),
+        app_id: os::APP_ID.to_owned(),
+        open_label: open_label(),
+    };
+    let started = spawn_tokio(cx, os::SystemNotifier::start(options, events));
+    cx.spawn(async move |cx| {
+        if let Ok(Some(notifier)) = started.await {
+            cx.update(|cx| set_notifier(Arc::new(notifier), cx));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

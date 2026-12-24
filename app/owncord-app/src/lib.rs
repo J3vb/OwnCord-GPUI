@@ -14,7 +14,6 @@ pub mod alerts;
 pub mod app;
 pub mod desktop;
 pub mod follow;
-pub mod platform;
 pub mod process;
 pub mod voice;
 pub mod window;

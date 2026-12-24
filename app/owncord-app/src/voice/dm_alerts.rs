@@ -408,7 +408,7 @@ pub(crate) struct Told {
 impl Told {
     pub(crate) fn deliver(self, cx: &mut App) {
         if self.flash {
-            crate::platform::flash(cx);
+            crate::window::main::flash(cx);
         }
         if let Some(text) = self.toast {
             Toast::new(ToastKind::Info, text).show(cx);

@@ -1,7 +1,7 @@
 //! What the tray's items do (`docs/architecture-notes/platform.md` section
 //! 4), their words, and what the app says the first time closing the window
 //! leaves it in the tray. Show/Hide and Quit are window rules and live in
-//! [`crate::platform`]. After J3vb/OwnCord (AGPL-3.0)
+//! [`crate::desktop`]. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src-tauri/src/{tray,window_prefs}.rs`.
 
 use std::path::PathBuf;
@@ -69,7 +69,7 @@ pub fn pick(command: TrayCommand, cx: &mut App) {
         TrayCommand::Mute => crate::voice::shortcuts::toggle_mute(cx),
         TrayCommand::Deafen => crate::voice::shortcuts::toggle_deafen(cx),
         TrayCommand::LogFolder => open_log_folder(cx),
-        // Window rules, see `platform::apply`.
+        // Window rules, see `desktop::apply`.
         _ => {}
     }
 }

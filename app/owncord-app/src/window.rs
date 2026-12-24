@@ -2,6 +2,7 @@
 //! card it is drawn with.
 
 pub mod graphics;
+pub mod main;
 pub mod place;
 pub mod shell;
 pub mod zoom;

@@ -22,7 +22,7 @@ pub fn clear_and_restart(
     clear: impl FnOnce(&mut App) -> Task<bool>,
     cx: &mut App,
 ) -> Task<bool> {
-    if crate::platform::held_for_secret(cx) {
+    if crate::desktop::held_for_secret(cx) {
         return Task::ready(false);
     }
     let clear = clear(cx);
@@ -35,7 +35,7 @@ pub fn clear_and_restart(
             // Set first: a secret that came meanwhile holds this quit, and
             // the app then starts again after the next one.
             after_quit();
-            cx.update(crate::platform::quit);
+            cx.update(crate::desktop::quit);
         }
         let _ = done.send(cleared);
     })

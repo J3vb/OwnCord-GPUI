@@ -18,10 +18,14 @@ use feat_settings::KeptSecret;
 use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts;
-use owncord_app::platform::{
-    JumpTo, MainWindow, ReopenMain, TRAY_WAIT, apply, follow_settings, note_focus_lost,
-    set_tray_present, start_hidden, starts_hidden, tray_live, tray_tooltip, unread_badge,
-    watch_pending_links, watch_unread, window_closed,
+use owncord_app::desktop::apply;
+use owncord_app::desktop::links::{JumpTo, watch_pending_links};
+use owncord_app::desktop::tray::{
+    set_tray_present, tray_live, tray_tooltip, unread_badge, watch_unread,
+};
+use owncord_app::window::main::{
+    MainWindow, ReopenMain, TRAY_WAIT, follow_settings, note_focus_lost, start_hidden,
+    starts_hidden, window_closed,
 };
 use owncord_client::platform::{
     DeepLink, LinkHost, Notice, NoticeTag, NoticeTarget, Notifier, PlatformEvent, TrayCommand,

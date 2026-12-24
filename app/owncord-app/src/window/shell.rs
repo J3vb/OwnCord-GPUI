@@ -89,7 +89,7 @@ impl AppShell {
                     crate::voice::ring_keys::key_up(None, cx);
                 }
                 if active {
-                    crate::platform::push_badge_from(window, cx);
+                    crate::desktop::taskbar::push_badge_from(window, cx);
                 }
                 let navigator = this.models.read(cx).navigator.clone();
                 navigator.update(cx, |n, cx| {

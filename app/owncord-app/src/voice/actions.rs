@@ -18,7 +18,7 @@ use owncord_client::{ClientHandle, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::actions::chat::ClientChat;
-use crate::platform::native;
+use crate::window::main::native;
 
 /// Whether this client can share a screen of the system it runs on.
 pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(any(windows, target_os = "linux"));

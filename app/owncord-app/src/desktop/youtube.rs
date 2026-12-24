@@ -52,7 +52,7 @@ impl PlayerHost for WebView {
         cx: &mut App,
     ) -> Task<Option<Box<dyn OpenPlayer>>> {
         let (data, video) = (self.data.clone(), video.to_owned());
-        let native = crate::platform::native(window);
+        let native = crate::window::main::native(window);
         let handle = window.window_handle();
         cx.spawn(async move |cx| {
             let opened = player::open(native?, &data, &video).await;

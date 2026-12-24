@@ -13,11 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts;
+use owncord_app::desktop::apply;
+use owncord_app::desktop::tray::{set_tray_present, tray_live, tray_menu, watch_unread};
 use owncord_app::desktop::tray_words;
-use owncord_app::platform::{
-    MainWindow, apply, follow_settings, set_tray_present, tray_live, tray_menu, watch_unread,
-    window_closed,
-};
+use owncord_app::window::main::{MainWindow, follow_settings, window_closed};
 use owncord_client::SettingsStore;
 use owncord_client::platform::{
     Notice, NoticeTag, Notifier, PlatformEvent, TrayCommand, TrayEntryKind,

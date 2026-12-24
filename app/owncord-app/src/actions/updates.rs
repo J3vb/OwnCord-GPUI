@@ -51,7 +51,7 @@ impl UpdateHost for Host {
     }
 
     fn may_quit(&self, cx: &mut App) -> bool {
-        !crate::platform::held_for_secret(cx)
+        !crate::desktop::held_for_secret(cx)
     }
 
     fn restart(&self, cx: &mut App) {
@@ -60,7 +60,7 @@ impl UpdateHost for Host {
         if !cfg!(windows) {
             crate::process::restart::after_quit();
         }
-        crate::platform::quit(cx);
+        crate::desktop::quit(cx);
     }
 }
 
