@@ -25,14 +25,14 @@ use owncord_ui::{
     JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
     time_text,
 };
-use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
     Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
-    call_channel, local_time, now_unix, one_plain_line, parse_rfc3339, plain_line,
+    call_channel, local_time, now_unix, parse_rfc3339,
 };
 
 use super::blocked_run::blocked_line;
 use super::memo::Memo;
+use super::plain::{named, one_line};
 use super::reactors::{ChipTarget, WhoReacted};
 use super::revealed::Opened;
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
@@ -89,8 +89,9 @@ pub(crate) struct RowContext {
     pub(crate) plans: super::links::Plans,
 }
 
-/// A quoted text as one line, its mentions not yet named.
-pub(crate) type Quotes = Memo<RichText, Rc<str>>;
+/// A quoted text as one line, its mentions not yet named: by the text, and
+/// whether the viewer is streaming.
+pub(crate) type Quotes = Memo<(RichText, bool), Rc<str>>;
 
 /// A link that was right-clicked.
 #[derive(Debug, Clone)]
@@ -151,16 +152,6 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
-/// `content` (markup) as one line of words, with mentions by name.
-pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
-    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-    named(&plain_line(content, &spoiler), names)
-}
-
-pub(super) fn named(line: &str, names: &NameIndex) -> String {
-    named_mentions(line, |token| names.token_name(token)).0
-}
-
 /// The colour of the author's name: the member's role colour, an imported
 /// author's own, none for a webhook.
 fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
@@ -178,13 +169,10 @@ fn live_quote(
     picture: Option<AvatarPicture>,
     text: &RichText,
     names: &NameIndex,
-    quotes: &Quotes,
+    (quotes, streaming): (&Quotes, bool),
 ) -> ReplyQuote {
-    let line = quotes.get(
-        text,
-        |_| true,
-        || one_plain_line(text, &Text::new(Key::NoticeSpoiler).resolve()).into(),
-    );
+    let key = (text.clone(), streaming);
+    let line = quotes.get(&key, |_| true, || one_line(text, streaming).into());
     let line = super::sticker::quoted(&line).map_or_else(|| named(&line, names), |s| s.to_string());
     let line = line.trim();
     ReplyQuote::Live {
@@ -203,7 +191,7 @@ fn reply_quote(
     row: &MessageRow,
     window: &MessageWindow,
     names: &NameIndex,
-    quotes: &Quotes,
+    quotes: (&Quotes, bool),
 ) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     let author = match &reply.snippet {
@@ -867,7 +855,7 @@ fn message(
                         &r.row,
                         ctx.window.read(cx),
                         &ctx.names.borrow(),
-                        &ctx.quotes,
+                        (&ctx.quotes, owncord_ui::streamer::on(cx)),
                     )
                     .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
@@ -1504,7 +1492,8 @@ mod tests {
         });
         let mut reply = (*rows[2]).clone();
         let names = super::NameIndex::default();
-        let quoted = |reply: &_| super::reply_quote(reply, &w, &names, &Default::default());
+        let quoted =
+            |reply: &_| super::reply_quote(reply, &w, &names, (&Default::default(), false));
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Blocked) => Some("blocked".into()),
@@ -1538,7 +1527,7 @@ mod tests {
             snippet: None,
         }));
         w.set_blocked(&[rows[0].author]);
-        let quoted = super::reply_quote(&reply, &w, &names, &Default::default());
+        let quoted = super::reply_quote(&reply, &w, &names, (&Default::default(), false));
         assert!(matches!(quoted, Some(ReplyQuote::Blocked)));
     }
 
@@ -1551,7 +1540,8 @@ mod tests {
         let key = WindowKey(owncord_client::types::ChannelId::new(1).unwrap());
         let w = MessageWindow::new(key, TimeZone::UTC);
         let names = super::NameIndex::for_tests(None, &[(1, "Ada L"), (2, "Bo")]);
-        let quote = |author: Option<UserId>, text: &str| {
+        let quotes = super::Quotes::default();
+        let quote_while = |streaming, author: Option<UserId>, text: &str| {
             let mut reply = (*fixtures::messages(fixtures::GENERAL, 1)[0]).clone();
             reply.reply = Some(Arc::new(ReplyRef {
                 id: MessageId::new(7).unwrap(),
@@ -1564,13 +1554,14 @@ mod tests {
                     has_attachments: false,
                 }),
             }));
-            match super::reply_quote(&reply, &w, &names, &Default::default()) {
+            match super::reply_quote(&reply, &w, &names, (&quotes, streaming)) {
                 Some(ReplyQuote::Live { author, text, .. }) => {
                     (author.0.to_string(), text.map(|t| t.0.to_string()))
                 }
                 _ => panic!("the original is live"),
             }
         };
+        let quote = |author, text: &str| quote_while(false, author, text);
         assert_eq!(
             quote(Some(u(1)), "**hi** <@2>\n||secret|| <@9>"),
             ("Ada L".into(), Some("hi @Bo Spoiler <@9>".into()))
@@ -1584,6 +1575,12 @@ mod tests {
             quote(Some(u(2)), "[Sticker: my_own-one 2]").1.as_deref(),
             Some("Sticker: my_own-one 2")
         );
+        // An invite names its server, until the viewer streams.
+        let invite = "at owncord://invite/ab?host=chat.example";
+        for (streaming, shown) in [(false, invite), (true, "at Join with an invite")] {
+            let (_, text) = quote_while(streaming, Some(u(2)), invite);
+            assert_eq!(text.as_deref(), Some(shown));
+        }
         // A webhook's or an import's name is its own; no words, no text.
         assert_eq!(quote(None, " \n "), ("ada".into(), None));
     }

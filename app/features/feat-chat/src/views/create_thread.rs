@@ -28,7 +28,7 @@ use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present}
 /// text with words in it, cut to fit. A name is read by everyone, so it has
 /// no markup and nothing of a spoiler; `named` puts names for mention tokens.
 pub(crate) fn suggest_name(content: &str, named: impl Fn(&str) -> String) -> String {
-    let shown = plain_lines(content, "");
+    let shown = plain_lines(content, "".into());
     let line = shown
         .split(breaks_line)
         .map(|l| named(&l.split_whitespace().collect::<Vec<_>>().join(" ")))
@@ -97,7 +97,7 @@ impl CreateThreadDialog {
         let field = TextField::new(Text::new(Key::ThreadNameLabel), false, window, cx);
         let names = Rc::clone(&shell.names);
         let name = suggest_name(&row.content, |line| {
-            super::messages::named(line, &names.borrow())
+            super::plain::named(line, &names.borrow())
         });
         field.set_value(name, window, cx);
         let handle = window.window_handle();

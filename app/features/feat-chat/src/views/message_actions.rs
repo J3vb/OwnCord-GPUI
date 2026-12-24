@@ -870,7 +870,11 @@ impl ServerShell {
                 .arg("author", row.author_name.to_string())
                 .arg(
                     "text",
-                    super::messages::plain_text(&row.content, &self.names.borrow()),
+                    super::plain::plain_text(
+                        &row.content,
+                        &self.names.borrow(),
+                        owncord_ui::streamer::on(cx),
+                    ),
                 )
         });
         let body = std::iter::once(Text::new(Key::DeleteBody))

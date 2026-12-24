@@ -32,7 +32,7 @@ use owncord_viewmodel::forward::{
 };
 
 use super::autocomplete::kind_label;
-use super::messages::plain_text;
+use super::plain::plain_text;
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -51,7 +51,8 @@ pub(crate) struct ForwardDialog {
     session: SessionId,
     message: MessageId,
     source: ForwardSource,
-    preview: SharedString,
+    /// The message as one line, and as it reads while streaming.
+    preview: [SharedString; 2],
     search: TextField,
     note: ComposerEditor,
     /// The row the keys are on.
@@ -133,10 +134,11 @@ impl ForwardDialog {
             files: !row.attachments.is_empty(),
         };
         let watched = (m.shown_tree().clone(), m.direct.clone(), m.blocks.clone());
-        let preview: String = plain_text(&row.content, &shell.names.borrow())
-            .chars()
-            .take(PREVIEW_CHARS)
-            .collect();
+        let preview = [false, true].map(|streaming| {
+            let line = plain_text(&row.content, &shell.names.borrow(), streaming);
+            let line: String = line.chars().take(PREVIEW_CHARS).collect();
+            line.into()
+        });
         let search = TextField::new(Text::new(Key::ForwardSearch), false, window, cx);
         let note = ComposerEditor::area(Text::new(Key::ForwardNote), 2, 4, window, cx);
         let host = shell.overlay.clone();
@@ -164,7 +166,7 @@ impl ForwardDialog {
                 session,
                 message,
                 source,
-                preview: preview.into(),
+                preview,
                 search,
                 note,
                 at: 0,
@@ -520,6 +522,12 @@ impl Render for ForwardDialog {
         let t = *Theme::of(cx);
         let (cancel, send) = (cx.entity().downgrade(), cx.entity().downgrade());
         let busy = self.is_running();
+        let [shown, streamed] = &self.preview;
+        let preview = if owncord_ui::streamer::on(cx) {
+            streamed.clone()
+        } else {
+            shown.clone()
+        };
         let (body, labels, enabled) = match &self.run {
             Some(run) => (
                 self.results(run, cx),
@@ -533,7 +541,7 @@ impl Render for ForwardDialog {
         };
         frame(&t, Text::new(Key::ForwardTitle))
             .debug_selector(|| "forward".into())
-            .when(!self.preview.is_empty(), |d| {
+            .when(!preview.is_empty(), |d| {
                 d.child(
                     div()
                         .mb(t.space.s3)
@@ -543,7 +551,7 @@ impl Render for ForwardDialog {
                         .text_size(t.text.sm)
                         .text_color(t.colors.text_muted)
                         .truncate()
-                        .child(self.preview.clone()),
+                        .child(preview),
                 )
             })
             .child(body)
