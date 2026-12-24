@@ -23,10 +23,10 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{TileKey, ViewModels};
 
-use crate::CallActions;
-use crate::call_view::CallView;
-use crate::tile::{shown_name, tile_id};
-use crate::watching::names;
+use crate::actions::CallActions;
+use crate::view::call_view::CallView;
+use crate::view::tile::{shown_name, tile_id};
+use crate::view::watching::names;
 use picker::MusicPicker;
 
 /// Music that stops for less than this goes on by itself for who listens:

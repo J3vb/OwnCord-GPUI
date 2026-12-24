@@ -17,7 +17,7 @@ use gpui::{
 };
 use owncord_ui::{Key, Text, Theme};
 
-use crate::surface::{Shape, Surface, fitted};
+use super::surface::{Shape, Surface, fitted};
 
 /// The closest a picture comes.
 const MAX: f32 = 8.;

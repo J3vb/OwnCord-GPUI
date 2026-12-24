@@ -8,19 +8,12 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-#[path = "call/keyboard.rs"]
 mod keyboard;
-#[path = "call/mini.rs"]
 mod mini;
-#[path = "call/music.rs"]
 mod music;
-#[path = "call/people.rs"]
 mod people;
-#[path = "call/popout.rs"]
 mod popout;
-#[path = "call/share.rs"]
 mod share;
-#[path = "call/watching.rs"]
 mod watching;
 
 use std::cell::RefCell;
@@ -28,7 +21,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_voice_ui::call_view::CONTROLS_IDLE;
+use feat_voice_ui::view::call_view::CONTROLS_IDLE;
 use feat_voice_ui::{CallActions, CallUi, EachPreview};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton,

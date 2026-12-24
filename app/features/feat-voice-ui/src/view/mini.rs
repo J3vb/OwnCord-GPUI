@@ -17,9 +17,9 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use crate::CallActions;
-use crate::surface::{Shape, Surface, open};
-use crate::tile::{dark, screen_plate, shown_name};
+use super::surface::{Shape, Surface, open};
+use super::tile::{dark, screen_plate, shown_name};
+use crate::actions::CallActions;
 
 /// Its size, and the least room at its sides.
 const SIZE: (f32, f32) = (320., 180.);
