@@ -332,6 +332,21 @@ async fn waits_after_an_unreadable_ready_grow_and_can_be_cut_short() {
     h.finish().await;
 }
 
+/// The network comes back twice, further apart than a wake waits for its
+/// answer: the first was answered, so the second gets that time anew.
+#[tokio::test(start_paused = true)]
+async fn a_second_wake_keeps_a_connection_that_answers() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    for _ in 0..2 {
+        h.handle.command(SessionCommand::NetworkUp).unwrap();
+        tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+    assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    assert_eq!(h.conn().dials(), 1);
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_bad_entry_in_ready_costs_only_itself() {
     let server = server();
