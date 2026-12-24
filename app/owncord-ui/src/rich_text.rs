@@ -238,7 +238,7 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
             let masked = link.form == LinkForm::Masked;
             let other = masked && {
                 let mut plain = label(rich, ix, None);
-                plain.retain(|c| !is_hidden(c));
+                plain.retain(|c| !is_bidi_control(c) && !is_zero_width(c));
                 names_other_site(&plain, &check.host)
             };
             let says = masked.then(|| {
@@ -254,11 +254,6 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
         }
         Some(c) => LinkOpen::Open(c.url.into()),
     }
-}
-
-/// Whether `c` draws nothing itself.
-fn is_hidden(c: char) -> bool {
-    is_bidi_control(c) || is_zero_width(c)
 }
 
 /// The text of link `ix`, on one line; `hidden` stands for each spoiler in it.
