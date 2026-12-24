@@ -398,7 +398,9 @@ the engine's, as it needs state.
   its speech probability; its output is used only with the enhanced
   suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
   ones and lets the first half second through; the voice runs 5 frames
-  behind it, so the attack does not clip a word. A closed gate sends
+  behind it, so the attack does not clip a word. After a pause of 15 frames
+  in an open gate it catches up and goes on without that delay, which
+  comes back when the gate closes (`audio/lookahead.rs`). A closed gate sends
   digital silence. Automatic sensitivity places the threshold between the
   learned noise floor and the voice; the last value survives a device
   change, a mute and the next call. A manual sensitivity of 100 runs no
