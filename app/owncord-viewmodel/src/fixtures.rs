@@ -20,6 +20,10 @@ use owncord_client::types::{
 
 use crate::router::ViewModels;
 
+mod here;
+
+pub use here::{here, shows};
+
 /// The sample's voice channel with people in it.
 pub const LOUNGE: i64 = 10;
 
@@ -230,8 +234,9 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
 }
 
 /// Applies the sample to `models`, signed in as `owl` (user 1) on
-/// `chat.example:8443`, with three people in Lounge.
+/// `chat.example:8443`, with three people in Lounge, and shows it.
 pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &mut App) {
+    shows(session);
     models.update(cx, |m, cx| {
         m.servers.update(cx, |s, _| {
             s.signed_in("chat.example:8443", "chat.example:8443", session);

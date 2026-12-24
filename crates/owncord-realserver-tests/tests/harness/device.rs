@@ -9,9 +9,8 @@ use owncord_client::moderation::{Moderation, ModerationApi};
 use owncord_client::standing::StandingApi;
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
 use owncord_core::{
-    ConnectionState, DeltaGroup, DeltaView, SessionHandle, VisiblePanes, WindowKey,
+    ConnectionState, DeltaGroup, DeltaView, MessageRow, RowState, SessionHandle, WindowKey,
 };
-use owncord_core::{MessageRow, RowState};
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_transport::Transport;
 use owncord_voice_api::{
@@ -21,6 +20,7 @@ use secrecy::SecretString;
 use serde_json::Value;
 use tokio::time::Instant;
 
+use super::settled::{Seat, panes};
 use super::{WAIT, until};
 
 /// One desktop client: its own `Client`, fake voice engine and the
@@ -32,6 +32,7 @@ pub struct Device {
     pub view: DeltaView,
     pub groups: Vec<DeltaGroup>,
     pub sid: Option<SessionId>,
+    pub(super) seat: Option<Seat>,
 }
 
 impl Device {
@@ -47,6 +48,7 @@ impl Device {
             view: DeltaView::default(),
             groups: Vec::new(),
             sid: None,
+            seat: None,
         }
     }
 
@@ -85,10 +87,26 @@ impl Device {
     /// Connects over `t` with `token`, shows `channel` in the main pane and
     /// waits until connected.
     pub async fn connect(&mut self, t: Arc<Transport>, token: SecretString, channel: ChannelId) {
+        self.open(t, token, channel, true).await;
+    }
+
+    /// [`Device::connect`] in a window that may be in the background.
+    pub(super) async fn open(
+        &mut self,
+        t: Arc<Transport>,
+        token: SecretString,
+        channel: ChannelId,
+        focused: bool,
+    ) {
         let h = self.h();
         let me: Value =
             serde_json::from_slice(&t.get("/api/v1/auth/me", Some(&token), None).await.unwrap())
                 .unwrap();
+        self.seat = Some(Seat {
+            t: t.clone(),
+            username: me["username"].as_str().unwrap().to_owned(),
+            channel,
+        });
         let me = UserId::new(me["id"].as_i64().unwrap()).unwrap();
         let profile = format!("{}/{}", t.addr().key(), self.name);
         let sid = h
@@ -97,13 +115,7 @@ impl Device {
             .unwrap();
         self.sid = Some(sid);
         h.set_voice_security(sid, test_security(me)).unwrap();
-        h.navigate(VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(channel),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
-        });
+        h.navigate(panes(self, channel, focused));
         self.wait_connected().await;
     }
 
@@ -225,7 +237,14 @@ impl Device {
         );
     }
 
-    pub async fn shutdown(self) {
+    /// Ends the device. If it is still connected, it has to show what a fresh
+    /// sign-in shows.
+    pub async fn shutdown(mut self) {
+        self.shows_what_a_fresh_sign_in_shows().await;
+        self.stop().await;
+    }
+
+    pub(super) async fn stop(self) {
         let report = self.h().shutdown().await;
         assert!(!report.aborted, "{}: shutdown aborted tasks", self.name);
     }

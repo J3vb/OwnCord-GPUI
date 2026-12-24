@@ -13,6 +13,7 @@ use url::form_urlencoded::byte_serialize;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 
 /// Results per page (the server's default; at most 100).
 pub const SEARCH_PAGE: u32 = 50;
@@ -178,9 +179,7 @@ impl SearchSource for RestSearch {
             let body = transport
                 .get(&request.path(), Some(&token), Some(SEARCH_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<SearchPage>("search page", text)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("search page", &body)
         })
     }
 }

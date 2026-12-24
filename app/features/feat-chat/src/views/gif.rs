@@ -405,18 +405,20 @@ mod tests {
     impl MediaFetch for Silent {
         fn fetch(
             &self,
-            _: SessionId,
+            session: SessionId,
             _: String,
             _: u64,
         ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
+            assert_eq!(session, SessionId::new(1).unwrap());
             Box::pin(std::future::pending())
         }
 
         fn external(
             &self,
-            _: SessionId,
+            session: SessionId,
             _: Arc<str>,
         ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
+            assert_eq!(session, SessionId::new(1).unwrap());
             Box::pin(std::future::pending())
         }
     }

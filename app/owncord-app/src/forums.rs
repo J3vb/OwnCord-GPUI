@@ -17,7 +17,8 @@ use tokio::sync::mpsc;
 
 use crate::chat::ClientChat;
 
-struct ClientForums(ClientHandle, ClientChat);
+/// The production forum actions.
+pub struct ClientForums(pub ClientHandle, pub ClientChat);
 
 impl ForumActions for ClientForums {
     fn store(&self) -> Arc<SettingsStore> {

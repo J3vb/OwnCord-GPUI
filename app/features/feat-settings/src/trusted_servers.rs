@@ -11,7 +11,7 @@ use gpui::{
 use owncord_services::TrustedServer;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, UserText, streamer,
+    Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Question, Text, Theme, UserText, streamer,
 };
 
 use crate::keyed_rows::KeyedRows;
@@ -59,9 +59,11 @@ impl TrustedServersList {
         ConfirmDialog::ask(
             &self.overlay,
             "trusted-server-forget",
-            Text::new(Key::TrustedServerTitle),
-            vec![Text::new(Key::TrustedServerBody).arg("address", address)],
-            Text::new(Key::TrustedServerForget),
+            Question::new(
+                Text::new(Key::TrustedServerTitle),
+                Text::new(Key::TrustedServerBody).arg("address", address),
+                Key::TrustedServerForget,
+            ),
             ButtonKind::Danger,
             move |_, cx| {
                 if let Some(servers) = owncord_services::trusted_servers(cx) {

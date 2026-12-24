@@ -1,4 +1,5 @@
-// Modified for OwnCord-GPUI (see patches/README.md): `alive`.
+// Modified for OwnCord-GPUI (see patches/README.md): `alive`, and the caller's
+// line in the panic of an entity that is being updated.
 use crate::{App, AppContext, GpuiBorrow, VisualContext, Window, seal::Sealed};
 use anyhow::{Context as _, Result};
 use derive_more::{Deref, DerefMut};
@@ -184,21 +185,27 @@ impl EntityMap {
     }
 
     #[inline(always)]
+    #[track_caller]
     pub fn read<T: 'static>(&self, entity: &Entity<T>) -> &T {
         self.assert_valid_context(entity);
-        self.read_inner(entity.entity_id)
+        match self
+            .read_inner(entity.entity_id)
             .and_then(|entity| entity.downcast_ref())
-            .unwrap_or_else(|| double_lease_panic("read", type_name::<T>()))
+        {
+            Some(entity) => entity,
+            None => double_lease_panic("read", type_name::<T>()),
+        }
     }
 
     #[track_caller]
     pub(super) fn lease_erased(&mut self, pointer: &AnyEntity, entity_type: &str) -> LeaseInner {
         self.assert_valid_context(pointer);
-        let entity = Some(
-            self.lease_inner(pointer.entity_id)
-                .unwrap_or_else(|| double_lease_panic("update", entity_type)),
-        );
-        LeaseInner { entity }
+        let Some(entity) = self.lease_inner(pointer.entity_id) else {
+            double_lease_panic("update", entity_type)
+        };
+        LeaseInner {
+            entity: Some(entity),
+        }
     }
 
     pub(super) fn end_lease_erased(&mut self, entity_id: EntityId, mut lease: LeaseInner) {
@@ -569,12 +576,14 @@ impl<T: 'static> Entity<T> {
 
     /// Grab a reference to this entity from the context.
     #[inline]
+    #[track_caller]
     pub fn read<'a>(&self, cx: &'a App) -> &'a T {
         cx.entities.read(self)
     }
 
     /// Read the entity referenced by this handle with the given function.
     #[inline]
+    #[track_caller]
     pub fn read_with<R, C: AppContext>(&self, cx: &C, f: impl FnOnce(&T, &App) -> R) -> R {
         cx.read_entity(self, f)
     }
@@ -925,6 +934,7 @@ impl<T: 'static> WeakEntity<T> {
     /// the referenced entity still exists. Returns an error if the entity has
     /// been released.
     #[inline(always)]
+    #[track_caller]
     pub fn read_with<C, R>(&self, cx: &C, read: impl FnOnce(&T, &App) -> R) -> Result<R>
     where
         C: AppContext,

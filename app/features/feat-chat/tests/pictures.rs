@@ -45,10 +45,11 @@ struct Server {
 impl MediaFetch for Server {
     fn fetch(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: String,
         _: u64,
     ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
+        assert_eq!(session, self::session());
         self.fetches.fetch_add(1, Ordering::SeqCst);
         let down = self.down.load(Ordering::SeqCst);
         Box::pin(async move {
@@ -65,9 +66,10 @@ impl MediaFetch for Server {
 
     fn external(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: Arc<str>,
     ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
+        assert_eq!(session, self::session());
         self.external.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Ok(Arc::new(PNG.to_vec())) })
     }

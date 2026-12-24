@@ -134,22 +134,28 @@ impl CallActions for Fake {
     fn listen_to_music(&self, user: Option<UserId>, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Listen(user));
     }
-    fn sound_volume(&self, _: SessionId, of: SoundSource, _: &App) -> u16 {
+    fn sound_volume(&self, session: SessionId, of: SoundSource, _: &App) -> u16 {
+        fixtures::here(session);
         self.music.volume_of(of)
     }
-    fn set_sound_volume(&self, _: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+    fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, _: &mut App) {
+        fixtures::here(session);
         self.music.set_volume_of(of, percent);
     }
-    fn set_sound_muted(&self, _: SessionId, of: SoundSource, muted: bool, _: &mut App) {
+    fn set_sound_muted(&self, session: SessionId, of: SoundSource, muted: bool, _: &mut App) {
+        fixtures::here(session);
         self.music.set_volume_of(of, if muted { 0 } else { 100 });
     }
-    fn peer_sound(&self, _: SessionId, user: UserId, _: &App) -> PeerSound {
+    fn peer_sound(&self, session: SessionId, user: UserId, _: &App) -> PeerSound {
+        fixtures::here(session);
         self.voices.of(user)
     }
-    fn set_peer_volume(&self, _: SessionId, user: UserId, percent: u16, _: &mut App) {
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _: &mut App) {
+        fixtures::here(session);
         self.voices.set(user, PeerVolume::new(percent).into());
     }
-    fn set_peer_muted(&self, _: SessionId, user: UserId, muted: bool, _: &mut App) {
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _: &mut App) {
+        fixtures::here(session);
         self.voices.set(user, self.voices.of(user).mute(muted));
     }
     fn videos(&self) -> VideoViews {
@@ -185,7 +191,8 @@ impl CallActions for Fake {
     fn leave(&self, session: SessionId, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Leave(session));
     }
-    fn open_dm(&self, _: SessionId, user: UserId, _: &mut App) {
+    fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
+        fixtures::here(session);
         self.asked.borrow_mut().push(Asked::Dm(user));
     }
     fn show_main_window(&self, _: &mut App) {

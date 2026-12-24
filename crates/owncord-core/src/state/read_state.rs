@@ -80,6 +80,11 @@ impl DomainState {
         self.read.mark(channel)
     }
 
+    /// The viewer wrote `message` in `channel` ([`ReadTracker::wrote`]).
+    pub fn wrote(&mut self, channel: ChannelId, message: MessageId) -> Option<DeltaKind> {
+        self.read.wrote(channel, message)
+    }
+
     /// A mark that could not be written goes back in the queue.
     pub fn requeue_mark(&mut self, channel: ChannelId, id: owncord_proto::MessageId) {
         self.read.requeue(channel, id);
@@ -105,6 +110,7 @@ impl DomainState {
     /// `read_state`.
     pub fn apply_read_state(&mut self, r: &owncord_proto::payloads::ReadState) -> Vec<DeltaKind> {
         self.note_behind(r.channel_id);
+        self.dms_uncounted.remove(&r.channel_id);
         self.read.read_state(r)
     }
 
@@ -119,6 +125,9 @@ impl DomainState {
         &mut self,
         entries: &[owncord_proto::payloads::ActivityEntry],
     ) -> Vec<DeltaKind> {
+        for e in entries {
+            self.note_behind(e.channel_id);
+        }
         self.read.activity(entries)
     }
 

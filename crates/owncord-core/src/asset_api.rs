@@ -12,6 +12,7 @@ use secrecy::SecretString;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 
 /// Cap for one list reply: a few thousand short entries.
 const LIST_BODY_CAP: u64 = 2 * 1024 * 1024;
@@ -59,15 +60,13 @@ impl RestAssets {
         Self { transport, token }
     }
 
-    /// The body of `GET path`, as text.
-    fn get(&self, path: &'static str) -> BoxFuture<'static, Result<String, ApiError>> {
+    /// The body of `GET path`.
+    fn get(&self, path: &'static str) -> BoxFuture<'static, Result<Vec<u8>, ApiError>> {
         let this = self.clone();
         Box::pin(async move {
-            let body = this
-                .transport
+            Ok((this.transport)
                 .get(path, Some(&this.token), Some(LIST_BODY_CAP))
-                .await?;
-            String::from_utf8(body.to_vec()).map_err(|_| ApiError::BadReply)
+                .await?)
         })
     }
 }
@@ -75,15 +74,11 @@ impl RestAssets {
 impl AssetSource for RestAssets {
     fn emoji(&self) -> BoxFuture<'static, Result<Vec<WireEmoji>, ApiError>> {
         let body = self.get("/api/v1/emoji/");
-        Box::pin(async move {
-            owncord_proto::decode_json("emoji list", &body.await?).map_err(|_| ApiError::BadReply)
-        })
+        Box::pin(async move { reply::read("emoji list", &body.await?) })
     }
 
     fn stickers(&self) -> BoxFuture<'static, Result<Vec<WireSticker>, ApiError>> {
         let body = self.get("/api/v1/stickers/");
-        Box::pin(async move {
-            owncord_proto::decode_json("sticker list", &body.await?).map_err(|_| ApiError::BadReply)
-        })
+        Box::pin(async move { reply::read("sticker list", &body.await?) })
     }
 }

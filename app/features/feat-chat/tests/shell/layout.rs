@@ -158,6 +158,7 @@ fn a_large_member_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
 fn a_session_whose_channels_arrive_later_opens_its_first_channel(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
+    fixtures::shows(session());
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
     cx.update(|cx| {
         let nav = models.read(cx).navigator.clone();
@@ -346,6 +347,7 @@ fn the_first_channel_leaves_a_folded_list_open(cx: &mut TestAppContext) {
         owncord_ui::testing::open_window(cx, size(px(800.), px(600.)), move |w, cx| {
             cx.new(|cx| ServerShell::new(m, Rc::new(Chat(Rc::default())), w, cx))
         });
+    fixtures::shows(session());
     click(&mut vcx, "sidebar-menu");
     vcx.update(|_, cx| {
         models.update(cx, |m, cx| {

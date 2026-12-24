@@ -28,6 +28,7 @@ use owncord_viewmodel::now_unix_ms;
 
 use super::message_actions::Gates;
 use super::messages::EMOJI_DECODE;
+use super::questions;
 use super::rich::NameIndex;
 use super::shell::ServerShell;
 
@@ -162,9 +163,7 @@ impl ServerShell {
         ConfirmDialog::ask(
             &self.overlay,
             "end-poll",
-            Text::new(Key::PollEndTitle),
-            vec![Text::new(Key::PollEndBody)],
-            Text::new(Key::PollEnd),
+            questions::end_poll(),
             ButtonKind::Danger,
             move |_, cx| {
                 drop(shell.update(cx, |s, cx| {

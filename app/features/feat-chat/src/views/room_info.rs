@@ -16,7 +16,7 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallFailure, PanelPhase, RoomInfo, StreamKind, ViewModels};
 
 use super::ping::quality_look;
-use super::voice::{phase_text, tone_color};
+use super::voice::{PhaseTone, phase_text, tone_color};
 
 /// A window this tall or less shows one line.
 const SHORT: Pixels = px(600.);
@@ -57,26 +57,46 @@ impl RoomInfoView {
     }
 }
 
-/// How the call is secured, or whose key needs a look, and its colour.
-fn security(info: &RoomInfo, cx: &App) -> (Hsla, SharedString) {
+/// The colour of [`security`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shield {
+    /// Somebody's key is not trusted.
+    Blocked,
+    /// Somebody's new key is not confirmed.
+    NewKey,
+    /// As the call itself.
+    Call(PhaseTone),
+}
+
+impl Shield {
+    fn color(self, cx: &App) -> Hsla {
+        let c = Theme::of(cx).colors;
+        match self {
+            Self::Blocked => c.text_danger,
+            Self::NewKey => c.text_warning,
+            Self::Call(tone) => tone_color(tone, cx),
+        }
+    }
+}
+
+/// How the call is secured, or whose key needs a look.
+fn security(info: &RoomInfo) -> (Text, Shield) {
     let phase = info.phase;
-    let count = |key, n: usize| Text::new(key).arg("count", n.to_string()).resolve();
-    let c = Theme::of(cx).colors;
+    let count = |key, n: usize| Text::new(key).arg("count", n.to_string());
     if phase == PanelPhase::Connected && info.blocked > 0 {
-        return (c.text_danger, count(Key::RoomInfoBlocked, info.blocked));
+        return (count(Key::RoomInfoBlocked, info.blocked), Shield::Blocked);
     }
     if phase == PanelPhase::Connected && info.new_keys > 0 {
-        return (c.text_warning, count(Key::RoomInfoNewKey, info.new_keys));
+        return (count(Key::RoomInfoNewKey, info.new_keys), Shield::NewKey);
     }
-    let (key, tone) = match phase {
-        PanelPhase::Failed(CallFailure::NotSecured) => {
-            (Key::RoomInfoUnsecured, phase_text(phase).1)
-        }
-        PanelPhase::Failed(_) => (Key::VoiceDisconnected, phase_text(phase).1),
-        PanelPhase::Connected => (Key::VoiceSecured, phase_text(phase).1),
-        _ => phase_text(phase),
+    let (key, tone) = phase_text(phase);
+    let key = match phase {
+        PanelPhase::Failed(CallFailure::NotSecured) => Key::RoomInfoUnsecured,
+        PanelPhase::Failed(_) => Key::VoiceDisconnected,
+        PanelPhase::Connected => Key::VoiceSecured,
+        _ => key,
     };
-    (tone_color(tone, cx), Text::new(key).resolve())
+    (Text::new(key), Shield::Call(tone))
 }
 
 fn ping_text(ms: u32) -> SharedString {
@@ -187,7 +207,8 @@ impl Render for RoomInfoView {
         let t = *Theme::of(cx);
         let c = t.colors;
         let short = window.viewport_size().height <= SHORT;
-        let (secure_color, secure) = security(info, cx);
+        let (secure, shield) = security(info);
+        let (secure, secure_color) = (secure.resolve(), shield.color(cx));
         let title = match short {
             true => info.name.clone().into(),
             false => (Text::new(Key::RoomInfoTitle).arg("name", info.name.clone())).resolve(),
@@ -346,5 +367,67 @@ mod tests {
             streams(&all).unwrap(),
             "You \u{b7} screen, Mira \u{b7} screen, +2"
         );
+    }
+    #[test]
+    fn each_state_of_the_encryption_has_its_words() {
+        use {CallFailure as F, PanelPhase as P, PhaseTone as T};
+        let (red, amber) = (Shield::Blocked, Shield::NewKey);
+        let call = Shield::Call;
+        for (phase, blocked, new_keys, key, shield) in [
+            (P::Connected, 0, 0, Key::VoiceSecured, call(T::Good)),
+            (P::Connected, 0, 1, Key::RoomInfoNewKey, amber),
+            (P::Connected, 1, 0, Key::RoomInfoBlocked, red),
+            (P::Connected, 2, 3, Key::RoomInfoBlocked, red),
+            (P::Connecting, 1, 1, Key::VoiceConnecting, call(T::Neutral)),
+            (P::Securing, 1, 1, Key::VoiceSecuring, call(T::Pending)),
+            (
+                P::Reconnecting,
+                1,
+                1,
+                Key::VoiceReconnecting,
+                call(T::Pending),
+            ),
+            (
+                P::Failed(F::NotSecured),
+                1,
+                1,
+                Key::RoomInfoUnsecured,
+                call(T::Bad),
+            ),
+            (
+                P::Failed(F::Lost),
+                1,
+                1,
+                Key::VoiceDisconnected,
+                call(T::Bad),
+            ),
+            (
+                P::Failed(F::JoinFailed),
+                0,
+                0,
+                Key::VoiceDisconnected,
+                call(T::Bad),
+            ),
+            (
+                P::Failed(F::Disconnected),
+                0,
+                0,
+                Key::VoiceDisconnected,
+                call(T::Bad),
+            ),
+        ] {
+            let now = RoomInfo {
+                phase,
+                blocked,
+                new_keys,
+                ..info(None, &[])
+            };
+            let text = match key {
+                Key::RoomInfoBlocked => Text::new(key).arg("count", blocked.to_string()),
+                Key::RoomInfoNewKey => Text::new(key).arg("count", new_keys.to_string()),
+                key => Text::new(key),
+            };
+            assert_eq!(security(&now), (text, shield), "{now:?}");
+        }
     }
 }

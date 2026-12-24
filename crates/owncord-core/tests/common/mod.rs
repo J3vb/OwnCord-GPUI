@@ -6,6 +6,8 @@
 
 #![allow(dead_code, reason = "each suite is its own binary and uses a part")]
 
+pub mod device;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

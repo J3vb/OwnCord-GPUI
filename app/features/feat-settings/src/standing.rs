@@ -536,9 +536,7 @@ impl Standing {
         ConfirmDialog::ask(
             &self.overlay,
             "standing-withdraw",
-            Text::new(Key::StandWithdrawTitle),
-            vec![Text::new(Key::StandWithdrawBody)],
-            Text::new(Key::StandWithdrawSend),
+            crate::questions::withdraw_appeal(),
             ButtonKind::Primary,
             move |_, cx| {
                 me.update(cx, |this, cx| {

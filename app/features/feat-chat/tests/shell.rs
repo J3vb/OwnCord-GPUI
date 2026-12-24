@@ -156,12 +156,13 @@ impl ChatActions for Chat {
     fn purge_messages(
         &self,
         _: &Entity<owncord_ui::OverlayHost>,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         name: gpui::SharedString,
         _: &mut gpui::Window,
         _: &mut App,
     ) {
+        fixtures::here(session);
         let call = format!("purge {channel} {name}");
         self.0.server_calls.borrow_mut().push(call);
     }
@@ -183,23 +184,25 @@ impl ChatActions for Chat {
     }
     fn send_reply(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         text: String,
         to: ReplyTo,
         _: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
+        fixtures::here(session);
         self.0.replies.borrow_mut().push((channel, text, to));
         Ok(SendAnswer::ready(Ok(())))
     }
     fn send_sticker(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         sticker: owncord_client::types::MessageSticker,
         to: Option<ReplyTo>,
         _: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
+        fixtures::here(session);
         if let Some(rejected) = self.0.reject.get() {
             return Err(rejected);
         }
@@ -209,42 +212,49 @@ impl ChatActions for Chat {
             .push((channel, sticker.name, to));
         Ok(SendAnswer::ready(Ok(())))
     }
-    fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, _: &mut App) {
+        fixtures::here(session);
         self.0.failed_presses.borrow_mut().push(("retry", id));
     }
-    fn discard_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, _: &mut App) {
+        fixtures::here(session);
         self.0.failed_presses.borrow_mut().push(("delete", id));
     }
     fn keep_draft(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         draft: owncord_client::types::SavedDraft,
         _: &mut App,
     ) {
+        fixtures::here(session);
         self.0.drafts.borrow_mut().push((channel, draft));
     }
-    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        fixtures::here(session);
         self.0.marks_read.borrow_mut().push(channels);
     }
-    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn typing(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.typing.borrow_mut().push(channel);
     }
     fn poll_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         action: owncord_client::types::PollAction,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.polls.borrow_mut().push(action);
         gpui::Task::ready(self.0.poll_outcome.get())
     }
     fn forward(
         &self,
-        _: SessionId,
+        session: SessionId,
         action: owncord_client::types::ForwardAction,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.forwards.borrow_mut().push(action);
         let next = self.0.forward_outcomes.borrow_mut().pop_front();
         let done = Some(owncord_client::types::ActionOutcome::Done);
@@ -252,9 +262,10 @@ impl ChatActions for Chat {
     }
     fn new_message_id(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+        fixtures::here(session);
         let n = self.0.message_ids.get() + 1;
         self.0.message_ids.set(n);
         gpui::Task::ready(owncord_client::types::ClientMessageId::new(
@@ -264,10 +275,11 @@ impl ChatActions for Chat {
     }
     fn thread_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         action: owncord_client::types::ThreadAction,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.thread_actions.borrow_mut().push(action);
         let outcome = self.0.thread_outcome.get();
         gpui::Task::ready(Some(
@@ -276,21 +288,23 @@ impl ChatActions for Chat {
     }
     fn set_sidebar_pin(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         pinned: bool,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.sidebar_pins.borrow_mut().push((channel, pinned));
         gpui::Task::ready(self.0.sidebar_pin_outcome.get())
     }
     fn set_age_consent(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         agreed: bool,
         cx: &mut App,
     ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        fixtures::here(session);
         self.0.age_asks.borrow_mut().push((channel, agreed));
         let (wait, answer) = (self.0.age_answers.borrow_mut())
             .pop_front()
@@ -303,20 +317,22 @@ impl ChatActions for Chat {
     }
     fn manage_channels(
         &self,
-        _: SessionId,
+        session: SessionId,
         op: owncord_client::types::ChannelOp,
         _: &mut App,
     ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
+        fixtures::here(session);
         self.0.managed.borrow_mut().push(op);
         let answer = self.0.manage_answers.borrow_mut().pop_front();
         gpui::Task::ready(answer.unwrap_or(Ok(())))
     }
     fn invites(
         &self,
-        _: SessionId,
+        session: SessionId,
         call: InviteCall,
         cx: &mut App,
     ) -> gpui::Task<Result<Vec<Invite>, ModerationError>> {
+        fixtures::here(session);
         self.0.invites.borrow_mut().push(call);
         let answer = self.0.invite_answers.borrow_mut().pop_front();
         let timer = cx.background_executor().timer(self.0.invite_wait.get());
@@ -327,12 +343,13 @@ impl ChatActions for Chat {
     }
     fn load_reaction_users(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         message: MessageId,
         emoji: &str,
         _: &mut App,
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+        fixtures::here(session);
         self.0
             .reaction_reads
             .borrow_mut()
@@ -341,10 +358,11 @@ impl ChatActions for Chat {
     }
     fn load_thread(
         &self,
-        _: SessionId,
+        session: SessionId,
         thread: ChannelId,
         _: &mut App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        fixtures::here(session);
         self.0.thread_reads.borrow_mut().push(thread);
         gpui::Task::ready(
             self.0
@@ -355,11 +373,12 @@ impl ChatActions for Chat {
     }
     fn load_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         message: MessageId,
         _: &mut App,
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+        fixtures::here(session);
         let found = self
             .0
             .pins
@@ -371,11 +390,12 @@ impl ChatActions for Chat {
     }
     fn load_threads(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         query: owncord_client::types::ThreadQuery,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        fixtures::here(session);
         self.0.thread_lists.borrow_mut().push((channel, query));
         let (wait, page) = (self.0.thread_pages.borrow_mut())
             .pop_front()
@@ -388,35 +408,39 @@ impl ChatActions for Chat {
     }
     fn load_media(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         query: owncord_client::channel_media::MediaQuery,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::channel_media::ChannelMediaPage>> {
+        fixtures::here(session);
         self.0.media.page(channel, query, cx)
     }
     fn load_media_months(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         query: owncord_client::channel_media::MediaQuery,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::channel_media::ChannelMediaMonths>> {
+        fixtures::here(session);
         self.0.media.months(query)
     }
     fn load_storage(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::my_uploads::StorageUsage>> {
+        fixtures::here(session);
         gpui::Task::ready(Some(media::STORAGE))
     }
     fn load_pins(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        fixtures::here(session);
         self.0.pin_reads.set(self.0.pin_reads.get() + 1);
         let failures = self.0.pin_failures.get();
         self.0.pin_failures.set(failures.saturating_sub(1));
@@ -431,15 +455,18 @@ impl ChatActions for Chat {
             pins
         })
     }
-    fn read_requests(&self, _: SessionId, _: &mut App) {}
+    fn read_requests(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
     fn message_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.actions.borrow_mut().push((channel, message, action));
         let outcome =
             (self.0.thread_outcome.get()).unwrap_or(owncord_client::types::ActionOutcome::Done);
@@ -453,22 +480,28 @@ impl ChatActions for Chat {
             Some(outcome)
         })
     }
-    fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
+    fn load_older(&self, session: SessionId, w: WindowKey, _: &mut App) {
+        fixtures::here(session);
         self.0.paging.borrow_mut().push(("older", w.0));
     }
-    fn load_newer(&self, _: SessionId, w: WindowKey, _: &mut App) {
+    fn load_newer(&self, session: SessionId, w: WindowKey, _: &mut App) {
+        fixtures::here(session);
         self.0.paging.borrow_mut().push(("newer", w.0));
     }
-    fn release_history(&self, _: SessionId, w: WindowKey, _: &mut App) {
+    fn release_history(&self, session: SessionId, w: WindowKey, _: &mut App) {
+        fixtures::here(session);
         self.0.paging.borrow_mut().push(("release", w.0));
     }
-    fn jump_to_present(&self, _: SessionId, w: WindowKey, _: &mut App) {
+    fn jump_to_present(&self, session: SessionId, w: WindowKey, _: &mut App) {
+        fixtures::here(session);
         self.0.paging.borrow_mut().push(("present", w.0));
     }
-    fn mark_seen(&self, _: SessionId, channel: ChannelId, message: MessageId, _: &mut App) {
+    fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, _: &mut App) {
+        fixtures::here(session);
         self.0.seen_reads.borrow_mut().push((channel, message));
     }
-    fn set_presence(&self, _: SessionId, change: PresenceChange, _: &mut App) {
+    fn set_presence(&self, session: SessionId, change: PresenceChange, _: &mut App) {
+        fixtures::here(session);
         self.0.statuses.borrow_mut().push(change);
     }
     fn retry_now(&self, session: SessionId, _: &mut App) {
@@ -482,11 +515,12 @@ impl ChatActions for Chat {
     }
     fn join_voice_with_password(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         password: owncord_client::types::SecretString,
         _: &mut App,
     ) -> bool {
+        fixtures::here(session);
         use owncord_client::types::ExposeSecret as _;
         let password = password.expose_secret().to_owned();
         self.0.password_joins.borrow_mut().push((channel, password));
@@ -497,20 +531,22 @@ impl ChatActions for Chat {
     }
     fn peer_sound(
         &self,
-        _: SessionId,
+        session: SessionId,
         user: owncord_client::types::UserId,
         _: &App,
     ) -> owncord_client::PeerSound {
+        fixtures::here(session);
         let saved = self.0.peer_sounds.borrow().get(&user).copied();
         saved.unwrap_or(owncord_client::PeerSound::DEFAULT)
     }
     fn set_peer_volume(
         &self,
-        _: SessionId,
+        session: SessionId,
         user: owncord_client::types::UserId,
         percent: u16,
         _: &mut App,
     ) {
+        fixtures::here(session);
         let volume = owncord_client::types::PeerVolume::new(percent);
         self.0.peer_sounds.borrow_mut().insert(user, volume.into());
     }
@@ -561,32 +597,43 @@ impl ChatActions for Chat {
     fn open_dm(&self, session: SessionId, user: owncord_client::types::UserId, _: &mut App) {
         self.0.message_asks.borrow_mut().push((session, user));
     }
-    fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
+    fn dm_action(
+        &self,
+        session: SessionId,
+        _: feat_chat::DmAction,
+        _: feat_chat::DmDone,
+        _: &mut App,
+    ) {
+        fixtures::here(session);
+    }
     fn create_group_dm(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: Vec<owncord_client::types::UserId>,
         _: String,
         _: feat_chat::GroupCreated,
         _: &mut App,
     ) {
+        fixtures::here(session);
     }
     fn accept_request(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::DmRequestId,
         _: feat_chat::RequestAccepted,
         _: &mut App,
     ) {
+        fixtures::here(session);
     }
     fn dismiss_request(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::DmRequestId,
         _: feat_chat::Dismissal,
         _: feat_chat::DmDone,
         _: &mut App,
     ) {
+        fixtures::here(session);
     }
     fn search(
         &self,
@@ -1050,214 +1097,6 @@ fn field(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
         .to_string()
 }
 
-/// A 1 x 1 PNG.
-const PNG: &[u8] = &[
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
-    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
-    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-];
-
-/// A 1 x 1 GIF of two frames that show for a second each.
-fn moving_gif() -> Vec<u8> {
-    let mut b = b"GIF89a".to_vec();
-    b.extend([1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
-    for code in [0x44, 0x4c] {
-        b.extend([0x21, 0xf9, 4, 0, 100, 0, 0, 0]);
-        b.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, code, 1, 0]);
-    }
-    b.push(0x3b);
-    b
-}
-
-/// A server that serves every picture as [`PNG`], failing each fetch from
-/// the `fail_from`-th on (0: never), and sites that serve a 64 x 48 one.
-#[derive(Default)]
-struct Pics {
-    fetches: std::sync::atomic::AtomicUsize,
-    fail_from: std::sync::atomic::AtomicUsize,
-    /// The paths asked for, in order.
-    paths: std::sync::Mutex<Vec<String>>,
-    /// Serve [`moving_gif`] in place of [`PNG`].
-    gif: std::sync::atomic::AtomicBool,
-    /// Serve a large photo in place of [`PNG`].
-    big: std::sync::atomic::AtomicBool,
-    /// Serve bytes that are no picture in place of [`PNG`].
-    broken: std::sync::atomic::AtomicBool,
-    /// Stickers answer 404.
-    no_stickers: std::sync::atomic::AtomicBool,
-    /// Pictures of other sites may load.
-    outside: std::sync::atomic::AtomicBool,
-}
-
-impl Pics {
-    fn fetched(&self) -> usize {
-        self.fetches.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-impl owncord_client::images::MediaFetch for Pics {
-    fn fetch(
-        &self,
-        _: SessionId,
-        path: String,
-        _: u64,
-    ) -> owncord_client::images::BoxFuture<
-        '_,
-        Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
-    > {
-        use std::sync::atomic::Ordering;
-        self.paths.lock().unwrap().push(path.clone());
-        let n = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
-        let from = self.fail_from.load(Ordering::SeqCst);
-        let fail = from != 0 && n >= from;
-        let bytes = if self.big.load(Ordering::SeqCst) {
-            owncord_client::images::encode_png(2500, 1800, &vec![128; 2500 * 1800 * 4]).unwrap()
-        } else if self.gif.load(Ordering::SeqCst) {
-            moving_gif()
-        } else if self.broken.load(Ordering::SeqCst) {
-            b"not a picture".to_vec()
-        } else {
-            PNG.to_vec()
-        };
-        // The server says so of a still only.
-        let animated = self.gif.load(Ordering::SeqCst) && path.contains("/thumb");
-        let gone = path.starts_with("/api/v1/stickers/") && self.no_stickers.load(Ordering::SeqCst);
-        Box::pin(async move {
-            if gone {
-                return Err(owncord_client::images::TransportError::Http {
-                    status: 404,
-                    api_code: None,
-                });
-            }
-            if fail {
-                return Err(owncord_client::images::TransportError::Closed);
-            }
-            Ok(owncord_client::images::MediaReply {
-                bytes,
-                content_type: None,
-                animated,
-            })
-        })
-    }
-
-    fn external_allowed(&self, _: SessionId, _: &str) -> bool {
-        self.outside.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    fn external(
-        &self,
-        _: SessionId,
-        _: Arc<str>,
-    ) -> owncord_client::images::BoxFuture<
-        '_,
-        Result<Arc<Vec<u8>>, owncord_client::images::ExternalFailure>,
-    > {
-        let png = owncord_client::images::encode_png(64, 48, &[128; 64 * 48 * 4]).unwrap();
-        Box::pin(async move { Ok(Arc::new(png)) })
-    }
-}
-
-/// A picture `{id}.png`, or the file `id` names when it has an ending.
-fn picture(id: &str) -> owncord_client::types::Attachment {
-    let mime = match id.rsplit_once('.') {
-        Some((_, "mp4")) => "video/mp4",
-        Some((_, "heic")) => "image/heic",
-        Some(_) => "application/zip",
-        None => "image/png",
-    };
-    owncord_client::types::Attachment {
-        id: id.replace('.', "-"),
-        filename: if id.contains('.') {
-            id.into()
-        } else {
-            format!("{id}.png")
-        },
-        size: 2_400_000,
-        mime_type: Some(mime.into()),
-        url: None,
-        width: Some(4032),
-        height: Some(3024),
-        duration_ms: None,
-        waveform: None,
-    }
-}
-
-/// Opens the shell with the [`Pics`] fake behind the image store and row
-/// 12 holding `text` and the pictures `ids`; content from other sites
-/// loads automatically on the server.
-fn with_pictures(
-    cx: &mut TestAppContext,
-    text: &str,
-    ids: &[&str],
-    fail_from: usize,
-) -> (
-    Entity<ServerShell>,
-    VisualTestContext,
-    Entity<ViewModels>,
-    Arc<Pics>,
-    Arc<owncord_client::types::MessageRow>,
-) {
-    use owncord_bridge::{RuntimeSlot, Tokio};
-    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
-
-    let pics = Arc::new(Pics::default());
-    pics.fail_from
-        .store(fail_from, std::sync::atomic::Ordering::SeqCst);
-    // A picture named "gif…" makes the server serve one.
-    let gif = ids.iter().any(|id| id.starts_with("gif"));
-    pics.gif.store(gif, std::sync::atomic::Ordering::SeqCst);
-    let big = ids.iter().any(|id| id.starts_with("big"));
-    pics.big.store(big, std::sync::atomic::Ordering::SeqCst);
-    let broken = ids.iter().any(|id| id.starts_with("broken"));
-    pics.broken
-        .store(broken, std::sync::atomic::Ordering::SeqCst);
-    let fetch = Arc::clone(&pics) as Arc<dyn owncord_client::images::MediaFetch>;
-    cx.executor().allow_parking();
-    cx.update(|cx| {
-        Tokio::init(cx, RuntimeSlot::build().unwrap());
-        owncord_services::init_pictures(fetch, cx);
-    });
-    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let profiles = Arc::new(owncord_client::ProfileStore::new(None));
-    profiles
-        .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
-        .unwrap();
-    profiles
-        .set_external_content(
-            "chat.example:8443",
-            Some(owncord_client::ExternalChoice::Auto),
-        )
-        .unwrap();
-    vcx.update(|_, cx| {
-        owncord_services::init_external_content(owncord_client::Consent::over(profiles), cx)
-    });
-    let mut texts = vec!["hello"; 12];
-    texts.push(text);
-    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
-    let mut row = (*rows[12]).clone();
-    row.attachments = Arc::from(ids.iter().map(|id| picture(id)).collect::<Vec<_>>());
-    let row = Arc::new(row);
-    vcx.update(|_, cx| {
-        models.update(cx, |m, cx| {
-            m.apply_group(
-                DeltaGroup::new(
-                    session(),
-                    Rev(2),
-                    vec![DeltaKind::MessagesAppended {
-                        window: WindowKey(ch(fixtures::GENERAL)),
-                        rows: vec![Arc::clone(&row)],
-                    }],
-                ),
-                cx,
-            );
-        });
-    });
-    vcx.run_until_parked();
-    (shell, vcx, models, pics, row)
-}
-
 fn viewer(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<(usize, usize)> {
     vcx.update(|_, cx| shell.read(cx).viewer_position(cx))
 }
@@ -1442,6 +1281,9 @@ mod panels;
 mod people;
 #[path = "shell/picker_keys.rs"]
 mod picker_keys;
+#[path = "shell/pics.rs"]
+mod pics;
+use pics::{Pics, picture, with_pictures};
 #[path = "shell/pictures.rs"]
 mod pictures;
 #[path = "shell/polls.rs"]

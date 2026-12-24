@@ -16,9 +16,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::connection_test::{StageDetail, StageResult, StageStatus, TestStage};
-use owncord_client::diagnostics::{AppFacts, report, voice_state};
+use owncord_client::diagnostics::{AppFacts, Card, Drawing, report, voice_state};
 use owncord_client::event_log::EventLog;
-use owncord_client::{Client, ClientError, ClientHandle, ClientTimings, ConnectParams};
+use owncord_client::platform::System;
+use owncord_client::{
+    Client, ClientError, ClientHandle, ClientTimings, ConnectParams, ProfileStore,
+};
 use owncord_core::{ConnectionState, SessionConfig};
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
@@ -48,7 +51,7 @@ async fn signed_in(server: &FakeServer) -> (Client, Arc<FakeVoiceEngine>, Sessio
     let h = client.handle();
     let sid = h
         .connect(ConnectParams {
-            profile: "fake/me".into(),
+            profile: "fake.example#7".into(),
             token: SecretString::from(TOKEN),
             connector: Arc::new(MemConnector::new(server.clone())),
             history: server.history(),
@@ -110,6 +113,8 @@ async fn trouble_in_the_call_is_recorded_and_the_report_names_nobody() {
     events.set_on(true);
     h.set_event_log(Arc::clone(&events));
     assert!(voice_state(&h).contains("\"call\": \"left\""));
+    server.cut_all();
+    until("a new connection", || server.auth_count() == 2).await;
 
     h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
         .unwrap();
@@ -134,21 +139,52 @@ async fn trouble_in_the_call_is_recorded_and_the_report_names_nobody() {
         version: "1.2.3",
         running_s: 60,
         memory_mib: None,
+        system: System {
+            version: "Ubuntu 24.04.3 LTS".into(),
+            desktop: Some("ubuntu:GNOME".into()),
+            window_system: Some("Wayland"),
+        },
+        drawing: Some(Drawing {
+            scale: 1.25,
+            card: Some(Card {
+                name: "llvmpipe".into(),
+                driver: "Mesa 25.2".into(),
+                by_processor: true,
+            }),
+        }),
     };
+    let saved = ProfileStore::new(None);
+    saved
+        .remember("fake.example", "fake.example", "me", None, 0)
+        .unwrap();
+    saved.set_epoch("fake.example", 2, 0);
     let tests = [StageResult {
         stage: TestStage::Server,
         status: StageStatus::Passed,
         detail: StageDetail::ServerReached,
     }];
-    let text = report(&h, app, &tests);
+    let text = report(&h, &app, &saved, &tests);
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["app"]["version"], "1.2.3");
-    assert_eq!(v["servers"], serde_json::json!(["connected"]));
+    assert_eq!(v["system"]["version"], "Ubuntu 24.04.3 LTS");
+    assert_eq!(v["system"]["desktop"], "ubuntu:GNOME");
+    assert_eq!(v["system"]["window_system"], "Wayland");
+    assert_eq!(v["drawing"]["scale"], 1.25);
+    assert_eq!(v["drawing"]["card"]["name"], "llvmpipe");
+    assert_eq!(v["drawing"]["card"]["by_processor"], true);
+    let link = &v["servers"][0];
+    assert_eq!(link["link"], "connected");
+    assert_eq!(link["protocol_epoch"], 2);
+    assert_eq!(link["last_lost_by"], "closed");
+    assert_eq!((&link["attempts"], &link["lost"]), (&2.into(), &1.into()));
     assert_eq!(v["connection_test"][0]["detail"], "server_reached");
     assert_eq!(v["voice"]["call"], "secured");
     assert_eq!(v["events"][0]["code"], "voice.device");
     assert_eq!(v["events"][0]["now"], "missing");
     assert_eq!(v["events"][1]["what"], "microphone");
-    assert!(!text.contains(TOKEN) && !text.contains("fake/me"), "{text}");
+    assert!(
+        !text.contains(TOKEN) && !text.contains("fake.example"),
+        "{text}"
+    );
     h.shutdown().await;
 }

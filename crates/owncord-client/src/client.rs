@@ -1179,16 +1179,18 @@ impl ClientHandle {
         )
     }
 
-    /// Every live session's connection, oldest first.
+    /// Every live session with its server and connection, oldest first.
     #[must_use]
-    pub fn links(&self) -> Vec<(SessionId, ConnectionState)> {
-        let mut all: Vec<_> = lock(&self.inner.registry)
-            .sessions
-            .iter()
-            .map(|(id, entry)| (*id, entry.session.handle().state().borrow().clone()))
-            .collect();
-        all.sort_by_key(|(id, _)| *id);
-        all
+    pub fn links(&self) -> Vec<(SessionId, String, ConnectionState)> {
+        let registry = lock(&self.inner.registry);
+        let mut all: Vec<_> = registry.sessions.iter().collect();
+        all.sort_by_key(|(id, _)| **id);
+        all.into_iter()
+            .map(|(id, entry)| {
+                let state = entry.session.handle().state().borrow().clone();
+                (*id, server_of(&entry.profile).to_owned(), state)
+            })
+            .collect()
     }
 
     /// The joins of DM calls being started (see `calls`).

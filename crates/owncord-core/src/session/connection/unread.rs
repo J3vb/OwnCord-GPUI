@@ -2,8 +2,7 @@
 //! panic halfway.
 
 use crate::delta::{DeltaKind, Rev};
-use crate::session::connection::healthy;
-use crate::session::{AttemptCtx, AttemptEnd, Phase, Task, bump};
+use crate::session::{AttemptCtx, AttemptEnd, DropCause, Phase, Task, bump};
 use owncord_proto::{DecodeError, ServerMsgType};
 
 impl Task {
@@ -16,9 +15,7 @@ impl Task {
         self.first_auth = None;
         self.full_state_owed = true;
         self.screen_behind = true;
-        AttemptEnd::Unreadable {
-            healthy: healthy(ctx),
-        }
+        AttemptEnd::unreadable(ctx)
     }
 
     /// What the screen may have missed ([`Self::frame_panicked`]).
@@ -38,12 +35,12 @@ impl Task {
         if !matches!(ctx.phase, Phase::Connected(_)) {
             return;
         }
-        if ctx.gap_at.is_none() {
+        if ctx.gap.is_none() {
             tracing::warn!("a server message without a known form");
         }
         bump(&self.counters.decode_failures);
         self.full_state_owed = true;
-        self.arm_gap(ctx);
+        self.arm_gap(ctx, DropCause::Unreadable);
     }
 
     /// A known message that could not be read: counted, and logged once per
@@ -64,13 +61,11 @@ impl Task {
             // Sent once and without a `seq`: nothing would bring it again on
             // this socket.
             self.full_state_owed = true;
-            return Some(AttemptEnd::Unreadable {
-                healthy: healthy(ctx),
-            });
+            return Some(AttemptEnd::unreadable(ctx));
         }
         if in_sequence {
             self.full_state_owed = true;
-            self.arm_gap(ctx);
+            self.arm_gap(ctx, DropCause::Unreadable);
         }
         None
     }

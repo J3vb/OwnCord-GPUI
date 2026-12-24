@@ -398,10 +398,7 @@ pub fn start(
     start_with(
         settings,
         models,
-        Box::new(move |control| match control {
-            VoiceControl::Mute(on) => client.set_voice_muted(on),
-            VoiceControl::Deafen(on) => client.set_voice_deafened(on),
-        }),
+        Box::new(move |control| crate::chat::control_voice(&client, control)),
         Box::new(move |session| calls.leave_voice(session)),
         Box::new(move |gate| talk.set_talk(gate)),
         cx,

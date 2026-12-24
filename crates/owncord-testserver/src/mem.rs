@@ -25,6 +25,8 @@ pub enum MemFrame {
     Text(String),
     /// A WebSocket protocol ping or pong (liveness only).
     Ping,
+    /// The server closes the connection with this code.
+    Close(u16),
 }
 
 /// The client's read half.
@@ -58,6 +60,7 @@ impl FrameReader for MemReader {
             Ok(match self.rx.recv().await {
                 Some(MemFrame::Text(t)) => WsEvent::Text(t),
                 Some(MemFrame::Ping) => WsEvent::Activity,
+                Some(MemFrame::Close(code)) => WsEvent::Closed { code: Some(code) },
                 None => WsEvent::Closed { code: None },
             })
         })

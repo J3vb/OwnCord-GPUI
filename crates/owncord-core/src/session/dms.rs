@@ -64,6 +64,7 @@ pub(in crate::session) enum DmDone {
     BlocksRead(Box<blocks::BlocksRead>),
     BlockWritten(Box<blocks::BlockWritten>),
     ConsentWritten(Box<age_gate::ConsentWritten>),
+    CategoriesRead(Result<Vec<owncord_proto::payloads::WireCategory>, crate::error::ApiError>),
 }
 
 /// A group DM route answered.
@@ -219,6 +220,7 @@ impl Task {
             DmDone::BlocksRead(r) => self.finish_block_read(*r),
             DmDone::BlockWritten(w) => self.finish_block_written(*w),
             DmDone::ConsentWritten(w) => self.finish_age_consent(*w),
+            DmDone::CategoriesRead(list) => self.finish_categories(list),
             DmDone::Group(g) => {
                 if let Some(summary) = &g.summary {
                     let d = self.domain.apply_dm_reply(summary, g.marks);
@@ -234,6 +236,7 @@ impl Task {
             Ok(list) => {
                 let d = self.domain.apply_dm_list(&list.dm_channels, opened.closes);
                 self.emit(d);
+                self.reread_dms();
                 let _ = opened.reply.send(Ok(opened.channel));
             }
             Err(e) => {

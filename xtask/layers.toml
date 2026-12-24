@@ -88,6 +88,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "webview2*" = ["owncord-platform"]
 "gstreamer*" = ["owncord-platform"]
 "libc" = ["owncord-platform"]
+"backtrace" = ["owncord-platform"]
 "nix" = ["owncord-platform"]
 # Images: owncord-client only (D-18, IMG-1).
 "image*" = ["owncord-client"]
