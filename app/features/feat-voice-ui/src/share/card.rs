@@ -15,9 +15,9 @@ use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
 use super::{ScreenShares, ShareChoice, modes, qualities, rate_text, segments, size_text, words};
-use crate::CallActions;
-use crate::focus::Back;
-use crate::surface::{Surface, open};
+use crate::actions::CallActions;
+use crate::view::focus::Back;
+use crate::view::surface::{Surface, open};
 
 /// The card.
 pub struct ShareCard {

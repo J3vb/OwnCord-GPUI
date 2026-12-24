@@ -1,0 +1,16 @@
+//! The call as it is drawn: the call view with its bars and tiles, the
+//! pictures in it, and the small player over the rest of the app.
+
+pub mod call_view;
+mod dock;
+pub(crate) mod focus;
+mod full_screen;
+pub(crate) mod mini;
+mod people;
+pub mod surface;
+pub mod tile;
+mod tile_area;
+mod tile_menu;
+pub mod top_bar;
+pub(crate) mod watching;
+mod zoom;

@@ -17,7 +17,7 @@ use owncord_client::images::picture_frame;
 use owncord_client::types::{Arrived, PictureSize, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
 
-use crate::zoom::{Zoom, Zooming};
+use super::zoom::{Zoom, Zooming};
 
 /// The most pictures' pixels per point of the screen: more is not seen.
 const MAX_SCALE: f32 = 2.0;

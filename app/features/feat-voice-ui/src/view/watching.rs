@@ -11,10 +11,10 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::CallPerson;
 
-use crate::call_view::CallView;
-use crate::surface::Quality;
-use crate::tile::{dark, shown_name};
-use crate::volume::Volume;
+use super::call_view::CallView;
+use super::surface::Quality;
+use super::tile::{dark, shown_name};
+use crate::people::shared_volumes::Volume;
 
 /// So many names are listed; the rest is counted.
 const MOST_NAMES: usize = 10;

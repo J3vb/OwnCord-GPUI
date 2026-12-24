@@ -9,44 +9,35 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, WeakEntity, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, VideoKind, VideoSource};
-use owncord_ui::kit::FocusTrapElement as _;
-use owncord_ui::{Key, RowFocus, Text, Theme};
-use owncord_viewmodel::{CallGrid, PeoplePlace, TileKey, ViewModels};
+use owncord_ui::{RowFocus, Theme};
+use owncord_viewmodel::{CallGrid, TileKey, ViewModels};
 
+use super::full_screen::Full;
+use super::surface::{Shape, Surface, open, open_own};
+use super::tile::tile_id;
+use crate::actions::CallActions;
+use crate::key_bindings::{CALL_CONTEXT, ToggleFullScreen};
 use crate::music::Music;
+use crate::people::shared_volumes::Volume;
 use crate::popout::{Press, on_tab};
 use crate::preview::{CameraPreview, PreviewPlace};
 use crate::share::{AboveButtons, ScreenShares};
-use crate::surface::{Shape, Surface, open, open_own};
-use crate::tile::tile_id;
-use crate::volume::Volume;
-use crate::{CALL_CONTEXT, CallActions, Own, ToggleFullScreen};
-
-/// A tile lower than this has room for one button and no words.
-const LOW_TILE: f32 = 112.;
+use crate::{Own, above_buttons};
 
 /// How long a tile's buttons stay without a move of the pointer (UI-70).
 pub const CONTROLS_IDLE: Duration = Duration::from_millis(2500);
 
 /// The tile the pointer is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Pointer {
-    on: TileKey,
+pub(super) struct Pointer {
+    pub(super) on: TileKey,
     /// It has not moved for [`CONTROLS_IDLE`].
     idle: bool,
-}
-
-/// A tile over the whole screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Full {
-    on: VideoSource,
-    /// The window filled the screen before.
-    was: bool,
 }
 
 /// The call view.
@@ -66,17 +57,17 @@ pub struct CallView {
     /// It was on the screen at the last change.
     shown: bool,
     place: Option<(SessionId, ChannelId)>,
-    surfaces: HashMap<VideoSource, (Entity<Surface>, [Subscription; 2])>,
+    pub(super) surfaces: HashMap<VideoSource, (Entity<Surface>, [Subscription; 2])>,
     /// The size of the space for the tiles at the last frame.
-    area: Rc<Cell<Size<Pixels>>>,
-    pointer: Option<Pointer>,
+    pub(super) area: Rc<Cell<Size<Pixels>>>,
+    pub(super) pointer: Option<Pointer>,
     /// The tile whose "..." menu is open: its buttons stay.
     menu: Option<TileKey>,
-    full: Option<Full>,
+    pub(super) full: Option<Full>,
     /// The video the last single click was on.
     clicked: Option<VideoSource>,
     idle: Option<Task<()>>,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     /// The tiles with the keyboard (D-510).
     pub(crate) tiles: RowFocus,
     /// The same for the people without video.
@@ -126,7 +117,7 @@ impl CallView {
             }),
         ];
         let mut view = Self {
-            above: crate::above_buttons(&own, at, window, cx),
+            above: above_buttons(&own, at, window, cx),
             models,
             actions,
             preview: own.preview,
@@ -170,7 +161,7 @@ impl CallView {
 
     /// Opens a surface for each video that plays, closes the others, and
     /// stops the pictures while the call is not on the screen.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let grid = m.call_grid.read(cx);
         let shown = match self.at {
@@ -268,11 +259,6 @@ impl CallView {
             || self.keyed(key)
     }
 
-    /// The tile over the whole screen.
-    pub fn full_screen(&self) -> Option<VideoSource> {
-        self.full.map(|f| f.on)
-    }
-
     /// The pointer moved on the tile `key`.
     pub(crate) fn pointer_moved(&mut self, key: TileKey, cx: &mut Context<Self>) {
         let now = Some(Pointer {
@@ -333,7 +319,7 @@ impl CallView {
     }
 
     /// `back` takes the keys when the map of `source` goes.
-    fn keys_from_map(&self, source: VideoSource, back: FocusHandle, cx: &mut App) {
+    pub(super) fn keys_from_map(&self, source: VideoSource, back: FocusHandle, cx: &mut App) {
         if let Some((surface, _)) = self.surfaces.get(&source) {
             surface.update(cx, |s, _| s.keys_back(back));
         }
@@ -389,83 +375,6 @@ impl CallView {
         });
     }
 
-    /// Shows `source` over the whole screen, or ends that.
-    pub fn toggle_full_screen(
-        &mut self,
-        source: VideoSource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.full.is_some() {
-            self.leave_full_screen(window, cx);
-        } else if self.surfaces.contains_key(&source) {
-            let was = window.is_fullscreen();
-            if !was {
-                window.toggle_fullscreen();
-            }
-            self.full = Some(Full { on: source, was });
-            self.keys_from_map(source, self.layer.clone(), cx);
-            if !self.keys_to_tile(source, window, cx) {
-                window.focus(&self.layer, cx);
-            }
-        }
-        self.sync(window, cx);
-    }
-
-    fn leave_full_screen(&mut self, window: &mut Window, cx: &mut App) {
-        let Some(full) = self.full.take() else {
-            return;
-        };
-        self.keys_from_map(full.on, self.focus.clone(), cx);
-        // What had the keyboard goes with the layer.
-        if self.layer.contains_focused(window, cx)
-            && !(self.surfaces.contains_key(&full.on) && self.keys_to_tile(full.on, window, cx))
-        {
-            window.focus(&self.focus, cx);
-        }
-        // The user may have left it already with the window's own key.
-        if !full.was && window.is_fullscreen() {
-            window.toggle_fullscreen();
-        }
-    }
-
-    /// A dialog that opened has the focus: it must not sit under the video.
-    fn end_full_screen_without_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.full.is_some()
-            && window.is_window_active()
-            && !self.focus.contains_focused(window, cx)
-        {
-            self.leave_full_screen(window, cx);
-            self.sync(window, cx);
-        }
-    }
-
-    /// F: the tile with the keyboard, else the one under the pointer, else
-    /// the one on the stage, else the only one.
-    fn on_full_screen_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let under = self.pointer.and_then(|p| match p.on {
-            TileKey::Video(v) => Some(v),
-            TileKey::Music(_) | TileKey::Person(_) => None,
-        });
-        let only = || {
-            let mut all = self.surfaces.keys();
-            all.next().copied().filter(|_| all.next().is_none())
-        };
-        let keyed = self.tiles.holder(window, cx).and_then(|on| {
-            let of = |v: &VideoSource| ElementId::from(tile_id(TileKey::Video(*v))) == on;
-            self.surfaces.keys().copied().find(of)
-        });
-        let on = self
-            .full_screen()
-            .or(keyed)
-            .or(under)
-            .or_else(|| self.grid(cx).stage())
-            .or_else(only);
-        if let Some(on) = on {
-            self.toggle_full_screen(on, window, cx);
-        }
-    }
-
     fn on_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape" && self.full.is_some() {
             self.leave_full_screen(window, cx);
@@ -474,119 +383,6 @@ impl CallView {
         } else if self.tiles.on_key(ev, window, cx) || self.people.on_key(ev, window, cx) {
             cx.stop_propagation();
         }
-    }
-
-    /// The tiles, each at its place.
-    fn placed(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let area = self.area.get();
-        let (w, h) = (f32::from(area.width), f32::from(area.height));
-        if w <= 0. || h <= 0. {
-            return Vec::new();
-        }
-        let layout = self.grid(cx).layout(w, h);
-        let mut out: Vec<AnyElement> = Vec::new();
-        for (key, rect) in layout.tiles {
-            out.push(
-                div()
-                    .absolute()
-                    .left(px(rect.x))
-                    .top(px(rect.y))
-                    .w(px(rect.width))
-                    .h(px(rect.height))
-                    .child(self.tile(key, rect.height < LOW_TILE, cx))
-                    .into_any_element(),
-            );
-        }
-        match layout.people {
-            PeoplePlace::Hidden => {}
-            PeoplePlace::Cards => out.push(self.people_cards(cx)),
-            PeoplePlace::Strip { area, side } => out.push(self.people_strip(area, side, cx)),
-        }
-        out
-    }
-
-    /// The width of the space for the tiles; 0 before the first frame.
-    pub(crate) fn width(&self) -> f32 {
-        f32::from(self.area.get().width)
-    }
-
-    /// Whether the strip with the people can show now (the People button).
-    pub(crate) fn strip_works(&self, cx: &App) -> bool {
-        let area = self.area.get();
-        let (w, h) = (f32::from(area.width), f32::from(area.height));
-        w > 0. && h > 0. && self.grid(cx).layout(w, h).strip_works
-    }
-
-    /// The space for the tiles, which reports its size.
-    fn stage(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let (area, me) = (Rc::clone(&self.area), cx.entity().downgrade());
-        let tiles = self.placed(cx);
-        let alone = self.grid(cx).people().len() == 1 && self.grid(cx).videos().next().is_none();
-        div()
-            .debug_selector(|| "call-tiles".into())
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .mx(px(10.))
-            .overflow_hidden()
-            .child(
-                canvas(
-                    move |bounds, _, cx| report(&area, bounds.size, &me, cx),
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .children(tiles)
-            .when(alone, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom(t.space.s4)
-                        .w_full()
-                        .text_center()
-                        .text_size(t.text.sm)
-                        .text_color(t.colors.text_muted)
-                        .child(Text::new(Key::CallAlone).resolve()),
-                )
-            })
-    }
-
-    /// The tile over the whole screen, on top of the app. The call card and
-    /// the toasts are deferred too and come after it.
-    fn full_layer(
-        &self,
-        on: VideoSource,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let size = window.viewport_size();
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .debug_selector(|| "call-full-screen".into())
-                    .occlude()
-                    .w(size.width)
-                    .h(size.height)
-                    .bg(gpui::black())
-                    .child(self.tile(TileKey::Video(on), false, cx))
-                    .focus_trap("call-full-screen", &self.layer),
-            ),
-        )
-    }
-}
-
-/// Keeps the space for the tiles; another size draws them again.
-fn report(
-    area: &Rc<Cell<Size<Pixels>>>,
-    size: Size<Pixels>,
-    view: &WeakEntity<CallView>,
-    cx: &mut App,
-) {
-    if area.replace(size) != size {
-        let view = view.clone();
-        cx.defer(move |cx| drop(view.update(cx, |_, cx| cx.notify())));
     }
 }
 

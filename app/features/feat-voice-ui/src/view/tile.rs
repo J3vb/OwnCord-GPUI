@@ -2,26 +2,20 @@
 //! buttons while the pointer is on it.
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, black, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, black,
+    div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::settings::registry;
-use owncord_client::types::{UserId, VideoKind, VideoSource, VideoState};
-use owncord_services::{Person, Spot, avatar_picture, open_profile, opens_profile, person_menu};
+use owncord_client::types::{VideoKind, VideoSource, VideoState};
+use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, Key, MenuItem, MenuSide, RowFocus, Text, Theme, UserText, opens_person};
-use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
+use owncord_ui::{Button, Key, MenuSide, Text, Theme, UserText};
+use owncord_viewmodel::{CallPerson, TileKey};
 
-use crate::call_view::CallView;
-use crate::set_choice;
-
-/// The width of a card in the strip, and its height.
-const CARD: (f32, f32) = (132., 80.);
-/// The same where nobody shows video.
-const BIG_CARD: (f32, f32) = (224., 150.);
+use super::call_view::CallView;
+use super::tile_menu::menu_of;
 
 /// A tile's id for elements and tests: "camera-3", "screen-3", "person-3".
 pub(crate) fn tile_id(key: TileKey) -> SharedString {
@@ -45,7 +39,11 @@ pub(crate) fn shown_name(person: Option<&CallPerson>) -> SharedString {
 
 /// The name in a tile's corner, with LIVE on a shared screen and the
 /// crossed-out microphone on a person.
-fn name_plate(person: Option<&CallPerson>, screen: bool, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn name_plate(
+    person: Option<&CallPerson>,
+    screen: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let (muted, deafened) = person.map_or((false, false), |p| (p.muted, p.deafened));
     let glyph = match (screen, deafened, muted) {
         (true, ..) | (_, false, false) => None,
@@ -225,7 +223,12 @@ impl CallView {
     }
 
     /// The person in the middle of a tile without video.
-    fn face(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> impl IntoElement + use<> {
+    pub(super) fn face(
+        &self,
+        person: Option<&CallPerson>,
+        size: f32,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         div()
             .absolute()
             .inset_0()
@@ -432,225 +435,6 @@ impl CallView {
             )
             .into_any_element()
     }
-
-    /// Somebody without video, as large as `area` or its parent. A click
-    /// opens their profile, a right click their menu.
-    fn person_card(
-        &self,
-        user: UserId,
-        size: f32,
-        area: Option<(f32, f32)>,
-        rows: &RowFocus,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let person = self.grid(cx).person(user).cloned();
-        let speaking = person.as_ref().is_some_and(|p| p.speaking);
-        let id = tile_id(TileKey::Person(user));
-        let selector = id.clone();
-        let focus = rows.row(id.clone(), cx);
-        let card = focus
-            .framed(div().id(id))
-            .debug_selector(move || format!("tile-{selector}"))
-            .flex_none()
-            .map(|d| match area {
-                Some((w, h)) => d.w(px(w)).h(px(h)),
-                None => d.size_full(),
-            })
-            .rounded(t.radius.md)
-            .overflow_hidden()
-            .bg(c.bg_secondary)
-            .border_2()
-            .border_color(if speaking { c.green } else { c.border })
-            .focus_visible(move |s| s.border_color(c.focus_ring))
-            .child(self.face(person.as_ref(), size, cx))
-            .child(name_plate(person.as_ref(), false, cx));
-        let Some((session, _)) = self.grid(cx).place() else {
-            return card.into_any_element();
-        };
-        let person = Person { session, user };
-        let card = opens_person(
-            card.hover(move |s| s.border_color(c.border_strong)),
-            opens_profile(person),
-        );
-        context_menu(card, move |cx| person_menu(person, cx)).into_any_element()
-    }
-
-    /// Everybody as cards: nobody shows video.
-    pub(crate) fn people_cards(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let users: Vec<UserId> = self.grid(cx).without_video().map(|p| p.user).collect();
-        div()
-            .id("call-cards")
-            .debug_selector(|| "call-cards".into())
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(self.people.scroll())
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .content_center()
-            .gap(t.space.s2)
-            .children(
-                (users.into_iter())
-                    .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
-            )
-            .into_any_element()
-    }
-
-    /// The strip with the people without video.
-    pub(crate) fn people_strip(
-        &self,
-        area: PackRect,
-        side: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let users: Vec<UserId> = self.grid(cx).without_video().map(|p| p.user).collect();
-        let cards: Vec<_> = users
-            .into_iter()
-            .map(|u| self.person_card(u, 36., Some(CARD), &self.people, cx))
-            .collect();
-        div()
-            .id("call-strip")
-            .debug_selector(|| "call-strip".into())
-            .absolute()
-            .left(px(area.x))
-            .top(px(area.y))
-            .w(px(area.width))
-            .h(px(area.height))
-            .track_scroll(self.people.scroll())
-            .p(t.space.s2)
-            .flex()
-            .gap(t.space.s2)
-            .map(|d| {
-                if side {
-                    d.flex_col().items_center().overflow_y_scroll()
-                } else {
-                    d.items_center().overflow_x_scroll()
-                }
-            })
-            // Centred while they fit, scrolled from the start when not.
-            .child(div().flex_1())
-            .children(cards)
-            .child(div().flex_1())
-            .into_any_element()
-    }
-
-    /// The menu of the tile of `source` ("..." and a right click).
-    pub fn tile_menu(&self, me: &WeakEntity<Self>, source: VideoSource, cx: &App) -> Vec<MenuItem> {
-        let grid = self.grid(cx);
-        let (own, plays, stage) = (
-            grid.own(source),
-            grid.plays(source),
-            grid.stage() == Some(source),
-        );
-        let item = |key: Key, f: fn(&mut Self, VideoSource, &mut Window, &mut Context<Self>)| {
-            let me = me.clone();
-            MenuItem::new(Text::new(key), move |window, cx| {
-                me.update(cx, |v, cx| f(v, source, window, cx)).ok();
-            })
-        };
-        let mut items = Vec::new();
-        // Over the whole screen there is no room for a profile beside it.
-        if self.full_screen().is_none() {
-            items.push(item(Key::PersonOpenProfile, |v, s, window, cx| {
-                if let Some((session, _)) = v.grid(cx).place() {
-                    let at = Bounds::new(window.mouse_position(), gpui::Size::default());
-                    let user = s.user;
-                    open_profile(Person { session, user }, at, window, cx);
-                }
-            }));
-        }
-        if !own {
-            items.push(item(Key::CallMessage, |v, s, _, cx| {
-                if let Some((session, _)) = v.grid(cx).place() {
-                    v.actions.open_dm(session, s.user, cx);
-                }
-            }));
-        }
-        if !items.is_empty() {
-            items.push(MenuItem::separator());
-        }
-        let popped = grid.popped(source);
-        if popped {
-            items.push(item(Key::CallBringBack, |v, s, _, cx| {
-                v.pop_out(s, false, cx);
-            }));
-        } else if plays {
-            items.push(if stage {
-                item(Key::CallOffStage, |v, _, _, cx| {
-                    v.with_grid(cx, |g| g.set_stage(None));
-                })
-            } else {
-                item(Key::CallToStage, |v, s, _, cx| {
-                    v.with_grid(cx, |g| g.set_stage(Some(s)));
-                })
-            });
-            items.push(item(Key::CallMenuFullScreen, |v, s, window, cx| {
-                v.toggle_full_screen(s, window, cx);
-            }));
-            items.push(item(Key::CallPopOut, |v, s, _, cx| {
-                v.pop_out(s, true, cx);
-            }));
-        }
-        if !popped {
-            if plays {
-                items.push(MenuItem::separator());
-            }
-            let size = grid.size(source);
-            items.push(
-                item(Key::CallSmall, |v, s, _, cx| {
-                    v.with_grid(cx, |g| g.set_size(s, TileSize::Small));
-                })
-                .picked(size == TileSize::Small),
-            );
-            items.push(
-                item(Key::CallMedium, |v, s, _, cx| {
-                    v.with_grid(cx, |g| g.set_size(s, TileSize::Medium));
-                })
-                .picked(size == TileSize::Medium),
-            );
-            items.push(
-                item(Key::CallLarge, |v, s, _, cx| {
-                    v.with_grid(cx, |g| g.set_size(s, TileSize::Large));
-                })
-                .picked(size == TileSize::Large),
-            );
-            items.push(
-                item(Key::CallPin, |v, s, _, cx| {
-                    v.with_grid(cx, |g| g.toggle_pin(s));
-                })
-                .checked(grid.pinned(source)),
-            );
-        }
-        if own && source.kind == VideoKind::Screen {
-            return items;
-        }
-        items.push(MenuItem::separator());
-        if own {
-            items.push(item(Key::CallHideSelf, |v, _, _, _| {
-                set_choice(&v.actions, registry::CALL_SELF_CAMERA, false);
-            }));
-            items.push(item(Key::CallCameraOff, |v, _, _, cx| {
-                v.actions.set_camera(false, cx);
-            }));
-            return items;
-        }
-        let label = match (source.kind, plays) {
-            (VideoKind::Screen, true) => Key::CallStopWatching,
-            (VideoKind::Screen, false) => Key::CallWatch,
-            (_, true) => Key::CallStopCamera,
-            (_, false) => Key::CallShowCamera,
-        };
-        items.push(item(label, |v, s, _, cx| {
-            let plays = v.grid(cx).plays(s);
-            v.play(s, !plays, cx);
-        }));
-        items
-    }
 }
 
 /// The dark square under a tile's button: it reads on any picture.
@@ -660,9 +444,4 @@ pub(crate) fn dark(cx: &App) -> gpui::Div {
         .rounded(Theme::of(cx).radius.sm)
         .bg(black().opacity(0.72))
         .text_color(gpui::white())
-}
-
-fn menu_of(view: &WeakEntity<CallView>, source: VideoSource, cx: &App) -> Vec<MenuItem> {
-    view.read_with(cx, |v, cx| v.tile_menu(view, source, cx))
-        .unwrap_or_default()
 }
