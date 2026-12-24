@@ -23,6 +23,7 @@ async fn a_holder_joins_with_its_key_once_secured() {
         token,
         keys,
         send,
+        rejoin,
     } = &log[0]
     else {
         panic!("{log:?}");
@@ -30,6 +31,7 @@ async fn a_holder_joins_with_its_key_once_secured() {
     assert_eq!(url, "wss://chat.example.org/livekit");
     assert_eq!(token, "token-1");
     assert_eq!(*send, KeySlot::Zero);
+    assert!(!rejoin);
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].0, KeySlot::Zero);
     // The key is put in again once joined, then the send slot.

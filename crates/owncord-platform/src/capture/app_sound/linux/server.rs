@@ -27,12 +27,19 @@ const OUR_NAME: &std::ffi::CStr = c"OwnCord share sound";
 #[expect(clippy::cast_possible_truncation, reason = "1920")]
 pub(super) const PIECE: u32 = (BLOCK * 2) as u32;
 
+/// Bytes of the cookie.
+const COOKIE: usize = 256;
+
 /// Why a request did not work.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Fail {
     /// The server said no; the connection is fine.
     #[error("refused: {0}")]
     Refused(String),
+    /// The answer cannot be read; the next packet starts where it should.
+    /// With the first number in it, which names what was made.
+    #[error("not read: {0}")]
+    Unread(ProtocolError, Option<u32>),
     /// The connection is not.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -121,8 +128,15 @@ impl Packet {
             .map(|(_, reply)| reply)
             .map_err(|error| match error {
                 ProtocolError::ServerError(error) => Fail::Refused(error.to_string()),
-                other => Fail::Io(into_io(other)),
+                other => Fail::Unread(other, self.first()),
             })
+    }
+
+    /// The first number of an answer. The command and the number of the
+    /// request come before it, each with a byte that says what follows.
+    fn first(&self) -> Option<u32> {
+        let number = self.payload().get(11..15)?;
+        Some(u32::from_be_bytes(number.try_into().ok()?))
     }
 }
 
@@ -202,11 +216,47 @@ impl Wire {
     }
 }
 
+/// The bytes that let this user in, from where PulseAudio's own library
+/// looks: the file in `PULSE_COOKIE`, the one in the folder for settings, or
+/// an older one. As there, a file of another length is passed over, and
+/// without any the server gets zeros.
+fn cookie(
+    named: Option<&OsStr>,
+    settings: Option<&OsStr>,
+    home: Option<&OsStr>,
+    read: impl Fn(&Path) -> Option<Vec<u8>>,
+) -> Vec<u8> {
+    let home = home.map(Path::new);
+    let settings = settings
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| Some(home?.join(".config")))
+        .map(|dir| dir.join("pulse"));
+    // A name that is no whole path is one in that folder.
+    let named = named.filter(|name| !name.is_empty()).and_then(|name| {
+        let name = Path::new(name);
+        settings
+            .as_ref()
+            .map(|dir| dir.join(name))
+            .or_else(|| name.is_absolute().then(|| name.to_owned()))
+    });
+    named
+        .into_iter()
+        .chain(settings.as_ref().map(|dir| dir.join("cookie")))
+        .chain(home.map(|dir| dir.join(".pulse-cookie")))
+        .filter_map(|path| read(&path))
+        .find(|bytes| bytes.len() == COOKIE)
+        .unwrap_or_else(|| vec![0; COOKIE])
+}
+
 /// The first command: who we are.
 pub(super) fn hello() -> Command {
-    let cookie = pulseaudio::cookie_path_from_env()
-        .and_then(|path| std::fs::read(path).ok())
-        .unwrap_or_default();
+    let cookie = cookie(
+        std::env::var_os("PULSE_COOKIE").as_deref(),
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        |path| std::fs::read(path).ok(),
+    );
     Command::Auth(AuthParams {
         version: protocol::MAX_VERSION,
         supports_shm: false,
@@ -258,6 +308,52 @@ pub(super) fn record(stream: u32) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cookie_is_where_pulseaudio_s_own_library_looks() {
+        let get = |named: Option<&str>,
+                   settings: Option<&str>,
+                   home: Option<&str>,
+                   files: &[(&str, usize)]| {
+            cookie(
+                named.map(OsStr::new),
+                settings.map(OsStr::new),
+                home.map(OsStr::new),
+                |path| {
+                    let at = files.iter().position(|(p, _)| Path::new(p) == path)?;
+                    Some(vec![u8::try_from(at).unwrap() + 1; files[at].1])
+                },
+            )
+        };
+        let files = [
+            ("/named", 256),
+            ("/set/pulse/cookie", 256),
+            ("/home/a/.config/pulse/cookie", 256),
+            ("/home/a/.pulse-cookie", 256),
+            ("/set/pulse/other", 256),
+        ];
+        let home = Some("/home/a");
+        for (named, settings, home, from, want) in [
+            (Some("/named"), Some("/set"), home, 0, 1),
+            (Some("other"), Some("/set"), home, 0, 5),
+            (Some("/not/there"), Some("/set"), home, 0, 2),
+            (None, Some("/set"), home, 0, 2),
+            (Some(""), None, home, 0, 3),
+            (None, Some("not/whole"), home, 0, 3),
+            (None, None, home, 3, 4),
+            (None, None, None, 0, 0),
+            (None, None, home, 5, 0),
+        ] {
+            // The files before `from` are not there.
+            let there: Vec<_> = (files.iter().enumerate())
+                .map(|(i, &(path, long))| (if i < from { "" } else { path }, long))
+                .collect();
+            assert_eq!(get(named, settings, home, &there), [want; 256]);
+        }
+        // One that was cut off is passed over.
+        let cut = [("/named", 100), ("/home/a/.pulse-cookie", 256)];
+        assert_eq!(get(Some("/named"), None, home, &cut), [2; 256]);
+    }
 
     #[test]
     fn the_socket_is_where_pulseaudio_s_own_library_looks() {

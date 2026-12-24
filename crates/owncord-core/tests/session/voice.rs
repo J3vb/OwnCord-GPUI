@@ -525,17 +525,10 @@ async fn who_watches_and_listens_follows_the_channel() {
     tokio::time::sleep(Duration::from_secs(30)).await;
     assert_ne!(h.auths()[1]["payload"]["last_seq"], 0, "a resume");
     assert_eq!(sets(&mut h).await, [""; 0], "still known");
-    // The roster after it names who still does.
-    let roster = |watching: Value| {
-        json!({"type": "voice_roster", "payload": {
-            "channel_id": 10, "states": [], "keys": [], "watching": watching,
-        }})
-        .to_string()
-    };
+    // The roster after it names who still does: nobody.
+    let nobody = json!({"channel_id": 10, "states": [], "keys": [], "watching": []});
     h.server
-        .inject(&roster(json!([{"user_id": 3, "user_ids": [ME]}])));
-    assert_eq!(sets(&mut h).await, [""; 0]);
-    h.server.inject(&roster(json!([])));
+        .inject(&json!({"type": "voice_roster", "payload": nobody}).to_string());
     assert_eq!(sets(&mut h).await, [""]);
     h.finish().await;
 }

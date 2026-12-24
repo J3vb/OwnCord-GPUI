@@ -27,6 +27,9 @@ const SANDBOX: &CStr = c"pipewire.access.portal.app_id";
 /// several speakers as one (PipeWire `module-loopback` and the like).
 const PASSED_ON: &CStr = c"node.link-group";
 
+/// The output of a stream that has none.
+const NO_OUTPUT: u32 = u32::MAX;
+
 /// What the sound server has open.
 #[derive(Debug, Default)]
 pub(super) struct Listing {
@@ -168,6 +171,8 @@ impl Listing {
         };
         self.others(me, &parent)
             .filter(|stream| !stream.muted)
+            // Nothing to record, for one that is moved or waits for a device.
+            .filter(|stream| stream.sink_index != NO_OUTPUT)
             .filter(|stream| match target {
                 Target::Everything => true,
                 // 0 is a window of which nobody knows whose it is.
@@ -287,6 +292,15 @@ pub(super) mod tests {
     fn everything(listing: &Listing) -> Vec<u32> {
         let wanted = listing.wanted(&Target::Everything, None, ME, |_| None);
         wanted.into_iter().collect()
+    }
+
+    #[test]
+    fn a_stream_without_an_output_is_left_out() {
+        let listing = listing(
+            vec![client(1, "firefox", &[]), client(2, "mpv", &[])],
+            vec![stream(5, NO_OUTPUT, 1, &[]), stream(6, 1, 2, &[])],
+        );
+        assert_eq!(everything(&listing), [6]);
     }
 
     #[test]

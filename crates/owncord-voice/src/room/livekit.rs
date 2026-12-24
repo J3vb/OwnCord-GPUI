@@ -55,6 +55,10 @@ impl RoomConnector for LiveKitConnector {
         owncord_transport::livekit_clients_ready()
     }
 
+    fn spread(&self, wait: Duration) -> Duration {
+        wait.mul_f32(fastrand::f32() / 4.0)
+    }
+
     fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>> {
         Box::pin(crate::video::decodable())
     }
@@ -123,6 +127,20 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     })
 }
 
+/// How a room is joined, but for its keys.
+fn room_options(rejoin: bool) -> RoomOptions {
+    let mut options = RoomOptions::default();
+    options.single_peer_connection = false;
+    // Only what this client plays is received (see `subscribe`).
+    options.auto_subscribe = false;
+    // Copies of the camera that nobody draws are not encoded.
+    options.dynacast = true;
+    if rejoin {
+        options.join_retries = 0;
+    }
+    options
+}
+
 async fn open(
     request: RoomRequest,
 ) -> Result<(LiveKitRoom, mpsc::Receiver<RoomSignal>, Rights), JoinFailed> {
@@ -131,6 +149,7 @@ async fn open(
         token,
         mut keys,
         send,
+        rejoin,
     } = request;
     // `with_shared_key` fills slot 0, so slot 0's key goes first.
     keys.sort_by_key(|k| k.slot.index());
@@ -146,12 +165,7 @@ async fn open(
     }
     drop(keys);
 
-    let mut options = RoomOptions::default();
-    options.single_peer_connection = false;
-    // Only what this client plays is received (see `subscribe`).
-    options.auto_subscribe = false;
-    // Copies of the camera that nobody draws are not encoded.
-    options.dynacast = true;
+    let mut options = room_options(rejoin);
     // Frame E2EE only: `encryption` would also encrypt data channels, which
     // livekit-client's e2ee path does not speak (G-058).
     #[expect(deprecated, reason = "G-058: frame-only E2EE needs the `e2ee` field")]
@@ -227,6 +241,16 @@ mod tests {
         let result = give_up_join(std::future::pending(), cancel, stop).await;
         assert!(result.is_err());
         start.elapsed()
+    }
+
+    #[test]
+    fn a_rejoin_asks_the_server_once() {
+        assert_eq!(room_options(true).join_retries, 0);
+        assert!(room_options(false).join_retries > 0);
+        let wait = Duration::from_secs(4);
+        for _ in 0..100 {
+            assert!(LiveKitConnector.spread(wait) <= wait / 4);
+        }
     }
 
     #[tokio::test(start_paused = true)]

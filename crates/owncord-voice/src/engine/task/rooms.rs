@@ -34,7 +34,7 @@ pub(crate) const REJOIN_FOR: Duration = Duration::from_secs(5 * 60);
 const FAST_REJOINS: u32 = 5;
 
 /// Wait before the n-th rejoin in a row (n from 1): 3 s, 6 s up to the
-/// fifth, then 15 s.
+/// fifth, then 15 s. Each a little longer (`RoomConnector::spread`).
 pub(crate) fn rejoin_delay(n: u32) -> Duration {
     Duration::from_secs(match n {
         0 | 1 => 3,
@@ -92,6 +92,7 @@ impl EngineTask {
                 token: call.token.clone(),
                 keys,
                 send: call.send,
+                rejoin: call.was_live,
             },
             cancel,
             self.stop.clone(),
@@ -291,7 +292,8 @@ impl EngineTask {
         let at = Instant::now();
         let (retry_at, over) = if call.was_live {
             let lost_at = *call.lost_at.get_or_insert(at);
-            let retry_at = at + rejoin_delay(call.failures);
+            let wait = rejoin_delay(call.failures);
+            let retry_at = at + wait + self.connector.spread(wait);
             (retry_at, retry_at > lost_at + REJOIN_FOR)
         } else {
             let over = call.failures >= MAX_JOIN_TRIES;
