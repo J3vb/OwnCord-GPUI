@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{AnyView, App, Entity};
 use owncord_client::types::{ChannelId, MessageId, SessionId, UserId};
-use owncord_viewmodel::{Date, ViewModels, now_unix_ms};
+use owncord_viewmodel::{Date, now_unix_ms};
 
 use super::super::direct::DirectDock;
 use super::super::member_rows::MemberRows;
@@ -23,7 +23,6 @@ use crate::ChatActions;
 
 /// The fields a part shows something of.
 struct Shown<'a> {
-    models: &'a Entity<ViewModels>,
     chat: &'a Rc<dyn ChatActions>,
     open: Option<&'a OpenWindow>,
     today: Date,
@@ -49,10 +48,10 @@ impl ServerShell {
         // among those a part shows, or among those none does.
         #[rustfmt::skip]
         let Self {
-            models, chat, open, today, waved, all_threads, message_box, thread_panel, dock,
+            chat, open, today, waved, all_threads, message_box, thread_panel, dock,
             editing, polls, picked, member_rows, rooms, in_air, contents,
-            // Asked with `call_preview`.
-            call: _,
+            // Asked with `call_preview` and `timed_out`.
+            call: _, models: _,
             // Shared with the rows; whoever changes the names measures the
             // rows again.
             names: _, today_cell: _, places: _,
@@ -79,7 +78,6 @@ impl ServerShell {
             _new_day: _,
         } = self;
         Shown {
-            models,
             chat,
             open: open.as_ref(),
             today: *today,
@@ -132,7 +130,15 @@ impl ServerShell {
             s.open.map(|o| (o.session, o.channel)),
             (s.member_rows.search_open()).then(|| s.member_rows.search().value(cx)),
             under.as_ref().map(AnyView::entity_id),
+            // "Join" is off as long as it lasts.
+            self.timed_out(cx),
         )
+    }
+
+    /// Until when the viewer is timed out, while they are.
+    fn timed_out(&self, cx: &App) -> Option<i64> {
+        let (session, now) = (self.session(cx)?, now_unix_ms());
+        self.models.read(cx).timed_out_until(session, now, cx)
     }
 
     /// What messages show of the shell, in whichever pane they are.
@@ -144,17 +150,18 @@ impl ServerShell {
             thread.read(cx).message_box(),
             dock.read(cx).message_box(),
         ];
-        let session = self.session(cx);
-        let now = now_unix_ms();
-        let timeout = session.and_then(|v| s.models.read(cx).timed_out_until(v, now, cx));
         (
-            (session, s.open.map(|o| (o.session, o.channel)), s.today),
+            (
+                self.session(cx),
+                s.open.map(|o| (o.session, o.channel)),
+                s.today,
+            ),
             boxes.map(|b| b.read(cx).replying().map(|r| r.message)),
             s.editing
                 .map(|e| (e.row.key, e.list.entity_id(), e.error.clone())),
             s.picked.map(Picked::shown),
             (s.waved.clone(), s.polls.1),
-            (timeout, s.chat.developer_mode()),
+            (self.timed_out(cx), s.chat.developer_mode()),
         )
     }
 

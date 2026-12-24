@@ -240,6 +240,25 @@ fn the_time_on_a_thread_chip_moves_on(cx: &mut TestAppContext) {
     assert_eq!(after(&mut p, 92, 5 * 60), MESSAGES, "minutes ago");
 }
 
+/// The viewer's timeout ends by itself: the messages take reactions again and
+/// the member list offers "Join".
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a timeout ends on the real clock"
+)]
+#[gpui::test]
+fn the_end_of_a_timeout_draws_what_was_off(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let lasts = Duration::from_millis(1_500);
+    let until = owncord_viewmodel::now_unix_ms() + 1_500;
+    posting(&p.models, &mut p.vcx, 91, (false, false), Some(until));
+    let over = p.changed(|p| {
+        std::thread::sleep(lasts);
+        p.vcx.executor().advance_clock(lasts);
+    });
+    assert_eq!(over, [false, true, true]);
+}
+
 /// Who speaks in the call of the sample user.
 fn speak(models: &Entity<ViewModels>, users: &[i64], cx: &mut App) {
     let mut status = models.read(cx).voice.read(cx).status().clone();
