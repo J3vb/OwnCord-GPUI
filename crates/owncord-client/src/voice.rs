@@ -381,6 +381,9 @@ pub const REFRESH_EVERY: Duration = Duration::from_secs(4 * 60);
 /// Shortest time between two refreshes, and the wait before asking again
 /// when no token came: the server takes one a minute from a user.
 pub const REFRESH_GAP: Duration = Duration::from_secs(61);
+/// How long after a refresh was sent its token may still come, once its call
+/// was left.
+const LATE_REFRESH: Duration = Duration::from_secs(10);
 /// Before a refresh the session's command queue had no room for is tried
 /// again.
 const REFRESH_BUSY: Duration = Duration::from_secs(1);
@@ -653,6 +656,9 @@ struct SessionVoice {
     resumed_at: Option<Instant>,
     /// When the last `voice_token_refresh` was queued.
     refreshed_at: Option<Instant>,
+    /// The call in this channel was left before its refresh was answered:
+    /// until then a token for the channel is that answer, and of no use.
+    late_refresh: Option<(ChannelId, Instant)>,
     /// The most the server lets a person send in video, in bit/s (`0`: no
     /// limit).
     video_cap: u64,
@@ -1579,6 +1585,7 @@ impl VoiceOrchestrator {
                 spare: None,
                 resumed_at: None,
                 refreshed_at: None,
+                late_refresh: None,
                 video_cap: 0,
                 watching: Arc::default(),
             },
@@ -2162,9 +2169,12 @@ impl VoiceOrchestrator {
         reason: DisconnectReason,
         leave: Option<oneshot::Sender<LeaveOutcome>>,
     ) -> bool {
+        let awaited = st.refresh.is_some_and(|r| r.awaited);
         self.drop_call(st, owner, reason);
         let mut queued = false;
         if let Some(s) = st.sessions.get_mut(&owner.session_id) {
+            let sent = s.refreshed_at.filter(|_| awaited);
+            s.late_refresh = sent.map(|at| (owner.channel, at + LATE_REFRESH));
             s.ownership = CallOwnership::None;
             queued = Self::queue_leave(s, leave, None);
         }
@@ -2740,6 +2750,10 @@ impl VoiceOrchestrator {
         let mut switching = false;
         if let Some(s) = st.sessions.get_mut(&session) {
             me = s.me;
+            if me == Some(user) {
+                // The server answers in order: no token of before comes now.
+                s.late_refresh.take_if(|(c, _)| *c == channel);
+            }
             resumed = s
                 .resumed_at
                 .is_some_and(|at| now.saturating_duration_since(at) < REPLAY_WINDOW);
@@ -2856,6 +2870,10 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
         };
+        let late = (s.late_refresh).take_if(|(c, until)| *c == t.channel && now < *until);
+        if late.is_some() {
+            return;
+        }
         let answered = t.request.or_else(|| s.answers(t.channel, now));
         let matches = s.outstanding.is_some_and(|o| {
             o.attempt == attempt && answered.map_or(o.channel == t.channel, |r| r == o.request)
