@@ -6,7 +6,7 @@
 //! that server (the card text came with the message, the thumbnail from
 //! `/api/v1/link-previews/images/{hash}`). A link that is itself an image is
 //! fetched from its site, so it shows only once the user lets it
-//! ([`concealed`]). So does every other link on a server that builds no
+//! (`external::concealed` in owncord-services). So does every other link on a server that builds no
 //! cards, or whose card holds only an image: it is previewed through the
 //! broker (D-211), a YouTube link as a video card.
 

@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, anyhow};
 use proc_macro2::{TokenStream, TokenTree};
+use syn::Token;
+use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
@@ -74,14 +76,14 @@ fn child_folder(rel: &str) -> String {
     }
 }
 
-/// Lines of a file. A production file does not count its inline test modules.
-pub fn file_lines(file: &SourceFile, test: bool) -> usize {
-    let all = file.text.lines().count();
-    if test {
-        return all;
-    }
-    let tests: usize = file
-        .ast
+/// Lines of a file.
+pub fn file_lines(file: &SourceFile) -> usize {
+    file.text.lines().count()
+}
+
+/// Lines of the test modules inside a file.
+pub fn inline_test_lines(file: &SourceFile) -> usize {
+    file.ast
         .items
         .iter()
         .filter_map(|item| match item {
@@ -89,8 +91,7 @@ pub fn file_lines(file: &SourceFile, test: bool) -> usize {
             _ => None,
         })
         .map(|span| span.end().line - span.start().line + 1)
-        .sum();
-    all - tests
+        .sum()
 }
 
 /// The three numbers of one function.
@@ -115,9 +116,13 @@ pub fn functions(file: &SourceFile) -> Result<BTreeMap<String, Measure>> {
         code,
         owner: Vec::new(),
         out: BTreeMap::new(),
+        unread: None,
     };
     found.visit_file(&file.ast);
-    Ok(found.out)
+    match found.unread {
+        Some(err) => Err(anyhow!("{}: a `select!`: {err}", file.rel)),
+        None => Ok(found.out),
+    }
 }
 
 /// Lines that hold code: not blank and not only a comment. A doc comment is
@@ -138,6 +143,7 @@ struct Functions {
     code: BTreeSet<usize>,
     owner: Vec<String>,
     out: BTreeMap<String, Measure>,
+    unread: Option<syn::Error>,
 }
 
 impl Functions {
@@ -152,6 +158,7 @@ impl Functions {
             ..Body::default()
         };
         inside.visit_block(body);
+        self.unread = self.unread.take().or(inside.unread);
         let name = sig.ident.to_string();
         self.owner.push(name);
         let entry = self.out.entry(self.owner.join("::")).or_default();
@@ -213,6 +220,8 @@ struct Body {
     branches: usize,
     depth: usize,
     deepest: usize,
+    /// A `select!` that could not be read.
+    unread: Option<syn::Error>,
 }
 
 impl Body {
@@ -221,6 +230,19 @@ impl Body {
         self.deepest = self.deepest.max(self.depth);
         inside(self);
         self.depth -= 1;
+    }
+
+    /// Counts an expression that is not part of the syntax tree.
+    fn inside(&mut self, expr: &syn::Expr) {
+        let mut body = Body {
+            depth: self.depth,
+            deepest: self.deepest,
+            ..Body::default()
+        };
+        body.visit_expr(expr);
+        self.branches += body.branches;
+        self.deepest = body.deepest;
+        self.unread = self.unread.take().or(body.unread);
     }
 }
 
@@ -276,6 +298,54 @@ impl<'ast> Visit<'ast> for Body {
     }
     fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
         self.deeper(|s| visit::visit_expr_closure(s, node));
+    }
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if node
+            .path
+            .segments
+            .last()
+            .is_none_or(|s| s.ident != "select")
+        {
+            return;
+        }
+        match node.parse_body::<Select>() {
+            Ok(Select(arms)) => {
+                self.branches += arms.len().saturating_sub(1);
+                self.deeper(|s| arms.iter().flatten().for_each(|part| s.inside(part)));
+            }
+            Err(err) => self.unread = Some(err),
+        }
+    }
+}
+
+/// The arms of a `tokio::select!`, which the parser leaves as it finds them:
+/// what each waits for, its condition and what it does.
+struct Select(Vec<Vec<syn::Expr>>);
+
+impl Parse for Select {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        if input.peek2(Token![;]) {
+            input.parse::<syn::Ident>()?;
+            input.parse::<Token![;]>()?;
+        }
+        let mut arms = Vec::new();
+        while !input.is_empty() {
+            let mut arm = Vec::new();
+            if input.parse::<Option<Token![else]>>()?.is_none() {
+                syn::Pat::parse_single(input)?;
+                input.parse::<Token![=]>()?;
+                arm.push(input.parse()?);
+                if input.parse::<Option<Token![,]>>()?.is_some() {
+                    input.parse::<Token![if]>()?;
+                    arm.push(input.parse()?);
+                }
+            }
+            input.parse::<Token![=>]>()?;
+            arm.push(syn::Expr::parse_with_earlier_boundary_rule(input)?);
+            input.parse::<Option<Token![,]>>()?;
+            arms.push(arm);
+        }
+        Ok(Self(arms))
     }
 }
 
@@ -335,11 +405,26 @@ mod tests {
     }
 
     #[test]
+    fn a_select_counts_like_a_match() {
+        let m = one("async fn a() {
+                tokio::select! {
+                    biased;
+                    () = stop() => return,
+                    Some(x) = next(), if ready || x() => { if x { y() } }
+                    else => {}
+                }
+            }");
+        // 1, two more arms, ||, if.
+        assert_eq!((m.branches, m.depth), (5, 2));
+        let odd = file("crates/x/src/lib.rs", "fn a() { select! { 1 2 } }");
+        assert!(functions(&odd).is_err());
+    }
+
+    #[test]
     fn test_code_is_left_out() {
         let text = "fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn b() {}\n}\n#[cfg(all(test, unix))]\nmod more {}\nfn c() {}\n";
         let f = file("crates/x/src/lib.rs", text);
-        assert_eq!(file_lines(&f, false), 2);
-        assert_eq!(file_lines(&f, true), 9);
+        assert_eq!((file_lines(&f), inline_test_lines(&f)), (9, 7));
         assert_eq!(functions(&f).unwrap().len(), 2);
     }
 

@@ -1,0 +1,64 @@
+version: 2
+
+# One pull request a week for each lockfile, so a merge does not make the next
+# one stale. A release has to be a week old: a bad one is mostly found by then.
+# Major versions, and what we patch or pin exactly, are moved by hand.
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps):" }
+    groups:
+      cargo:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Pinned with our patches on top (patches/README.md) or with each other.
+      - dependency-name: "gpui*"
+      - dependency-name: "livekit*"
+      - dependency-name: "libwebrtc"
+      - dependency-name: "webrtc-sys*"
+
+  - package-ecosystem: cargo
+    directories: [/fuzz, /crates/owncord-text/fuzz]
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps):" }
+    groups:
+      fuzz:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /.github/tools
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: "ci(deps):" }
+    groups:
+      tools:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: "build:" }
+
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/*]
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: "ci(deps):" }
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

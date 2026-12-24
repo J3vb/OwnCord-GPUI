@@ -19,6 +19,9 @@ pub enum DepKind {
 pub struct Dep {
     pub name: String,
     pub kind: DepKind,
+    pub features: Vec<String>,
+    /// The version it asks for, as cargo writes it (`^1.2`, `=0.3.0`).
+    pub requirement: String,
 }
 
 /// A workspace member.
@@ -55,6 +58,8 @@ struct Package {
 struct MetaDep {
     name: String,
     kind: Option<String>,
+    features: Vec<String>,
+    req: String,
 }
 
 impl Workspace {
@@ -98,6 +103,8 @@ impl Workspace {
                         Some("build") => DepKind::Build,
                         _ => DepKind::Normal,
                     },
+                    features: d.features,
+                    requirement: d.req,
                 })
                 .collect();
             members.push(Member {

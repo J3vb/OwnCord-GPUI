@@ -1,0 +1,81 @@
+name: Fuzz
+
+# The fuzz targets, each from its seeds, for 25 minutes a night
+# (docs/architecture.md section 12). Their corpus is replayed on every PR as a
+# normal test. Nothing here gates a merge.
+
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/fuzz.yml"
+      - "fuzz/**"
+      - "crates/owncord-text/fuzz/**"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  fuzz:
+    # This repository is public, so nothing a target finds is printed or
+    # uploaded: run the targets locally to see it (D-461).
+    name: Fuzz
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      # crash-handler and AddressSanitizer both replace pthread_create (G-746).
+      # The same for the build and the runs, or everything builds twice.
+      RUSTFLAGS: --cfg sanitizer_compat
+      FUZZ_TOOLCHAIN: nightly-2026-12-20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pictures' decoder lives in owncord-client, which links GStreamer
+      # through owncord-platform.
+      - uses: ./.github/actions/setup
+        with:
+          packages: client
+          rust: "false"
+      # libFuzzer instrumentation needs a nightly compiler.
+      - name: Install nightly
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+      - name: Install cargo-fuzz
+        run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz@0.13.2 --locked
+      - name: Build the targets
+        run: |
+          (cd crates/owncord-text/fuzz && cargo "+$FUZZ_TOOLCHAIN" fuzz build)
+          (cd fuzz && cargo "+$FUZZ_TOOLCHAIN" fuzz build)
+      - name: Seed
+        run: |
+          crates/owncord-text/fuzz/seed.sh
+          fuzz/seed.sh
+      - name: Fuzz (25 minutes)
+        run: |
+          failed=0
+          run_target() {
+            local dir="$1"
+            shift
+            (cd "$dir" && cargo "+$FUZZ_TOOLCHAIN" fuzz run "$@" > /dev/null 2>&1) || failed=1
+          }
+          run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=600
+          run_target fuzz frames -- -dict=frames.dict -max_total_time=300
+          run_target fuzz images -- -max_len=4096 -max_total_time=480
+          run_target fuzz deep_link -- -max_total_time=120
+          if [ "$failed" != 0 ]; then
+            echo "A fuzz target failed. Run the targets locally (D-461)."
+            exit 1
+          fi

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "sends": [
+    { "id": "6f1c", "channel": 12, "content": "On my way", "reply_to": 99, "reply_ping": true }
+  ],
+  "drafts": [
+    {
+      "channel": 13,
+      "text": "Hello @Sam",
+      "mentions": [{ "text": "@Sam", "token": "<@42>" }],
+      "reply": { "message": 98, "name": "Sam", "ping": true },
+      "gif": {
+        "url": "https://media.example/wave.gif",
+        "preview": "https://media.example/wave.webp",
+        "title": "Wave"
+      }
+    }
+  ]
+}

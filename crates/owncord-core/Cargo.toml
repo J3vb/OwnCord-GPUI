@@ -9,7 +9,6 @@ repository.workspace = true
 [dependencies]
 owncord-proto.workspace = true
 owncord-text.workspace = true
-owncord-crypto.workspace = true
 owncord-transport.workspace = true
 owncord-persist.workspace = true
 fastrand.workspace = true

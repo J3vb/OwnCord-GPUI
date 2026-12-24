@@ -8,13 +8,13 @@ repository.workspace = true
 
 [dependencies]
 owncord-client.workspace = true
-owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 owncord-ui.workspace = true
 gpui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+owncord-client = { workspace = true, features = ["test-support"] }
 owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 

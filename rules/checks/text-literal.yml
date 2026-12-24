@@ -1,0 +1,30 @@
+id: text-literal
+language: rust
+severity: error
+message: Text a user reads comes from the text table (owncord-ui/src/text), so it can be translated.
+files: ["app/**"]
+ignores: ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/examples/**"]
+rule:
+  kind: string_literal
+  regex: "[A-Za-z]{2,}[,.:]? [A-Za-z{]"
+  inside:
+    kind: arguments
+    # Also through `format!` and the branches of an `if` or a `match`.
+    stopBy:
+      not:
+        any:
+          - kind: token_tree
+          - kind: macro_invocation
+          - kind: if_expression
+          - kind: else_clause
+          - kind: match_expression
+          - kind: match_block
+          - kind: match_arm
+          - kind: block
+          - kind: expression_statement
+    inside:
+      kind: call_expression
+      has:
+        field: function
+        regex: (\.(child|tooltip|placeholder|label)|SharedString::(from|new|new_static)|UserText::new)$
+  not: { matches: in-test }

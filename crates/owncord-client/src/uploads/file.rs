@@ -55,7 +55,7 @@ impl UploadData {
     }
 
     /// The picture in it, scaled down to `fit`, within the limits of
-    /// [`decode`]; `None` when it holds none, or one over 15 MiB. Reads and
+    /// [`decode()`]; `None` when it holds none, or one over 15 MiB. Reads and
     /// decodes in place: call it off the UI thread.
     pub fn preview(&self, fit: Fit) -> Option<DecodedImage> {
         let from_disk;

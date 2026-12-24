@@ -505,6 +505,25 @@ mod tests {
         assert!(!format!("{full:?}").contains("see you"));
     }
 
+    /// What an earlier build sealed still opens (D-553).
+    #[tokio::test]
+    async fn the_saved_format_stays() {
+        let (dir, k) = (Scratch::new("format"), keychain());
+        let file = "data/accounts/\
+                    c82e1d8514fd672c796459a8ae22aec223b7602950dafe31b603db851b6e1bfb/7/\
+                    outbox.sealed";
+        let saved = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saved");
+        std::fs::create_dir_all(dir.0.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(saved.join(file), dir.0.join(file)).unwrap();
+        let account = KeychainAccount::new(AccountKind::OutboxKey, user(), HOST).unwrap();
+        let key = SecretString::from("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=");
+        k.set(&account, key).await.unwrap();
+
+        let drafts = open(&dir, &k).await.drafts();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(&*drafts[0].1.text, "half a thought");
+    }
+
     /// Another key (a keychain that was reset) opens nothing: the file is
     /// moved aside and the next one is written under the new key.
     #[tokio::test]

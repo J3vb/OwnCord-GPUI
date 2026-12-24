@@ -202,6 +202,10 @@ pub enum FailureKind {
     SignInAgain,
     /// The keychain did not answer (locked, or no Secret Service).
     Keychain,
+    /// The server is too old to sign a PC in with a phone.
+    NoPhoneSignIn,
+    /// The phone did not approve the sign-in.
+    NotApproved,
 }
 
 /// What the keychain answered for a remembered password.

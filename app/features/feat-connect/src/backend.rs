@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
+pub use owncord_client::device_codes::sign_in::{PhoneNumber, PhoneStep};
 use owncord_client::flow::SecretStore;
 pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
@@ -116,6 +117,9 @@ pub enum BackendStep {
     /// The launch signed in to the saved server with this key just before:
     /// its tab comes.
     OpenAlready(SharedString),
+    /// Something to show while a phone signs this PC in; go on with
+    /// [`ConnectBackend::wait_for_phone`].
+    Phone(PhoneStep),
     /// The password (and code) were accepted but the session did not
     /// start. Nothing stays pending: the sign-in starts over from the form.
     NotConnected(FailureKind),
@@ -166,6 +170,16 @@ pub trait ConnectBackend: 'static {
     fn come_back(&self, key: &str, user: Option<UserId>, cx: &mut App) -> StepTask;
     /// The TOTP step (then connect).
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask;
+    /// Asks the server at `address` for a code a signed-in phone can scan;
+    /// leads to [`PhoneStep::Code`].
+    fn phone_code(&self, _address: &str, _cx: &mut App) -> StepTask {
+        Task::ready(Err(FailureKind::NoPhoneSignIn.into()))
+    }
+    /// Waits for what the phone does after the [`BackendStep::Phone`] just
+    /// shown (then connect).
+    fn wait_for_phone(&self, _cx: &mut App) -> StepTask {
+        Task::ready(Err(FailureKind::NoPhoneSignIn.into()))
+    }
     /// Asks the server at `address` how it takes registrations, with a
     /// certificate prompt when it is not trusted yet.
     fn look_up(&self, address: &str, cx: &mut App) -> StepTask;

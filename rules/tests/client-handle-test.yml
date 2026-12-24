@@ -1,0 +1,7 @@
+id: client-handle
+valid:
+  - "fn f(client: Rc<dyn ChatActions>) {}"
+  - "// ClientHandle in a comment"
+invalid:
+  - "fn f(client: ClientHandle) {}"
+  - "use owncord_client::ClientHandle;"

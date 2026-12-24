@@ -53,7 +53,7 @@ while IFS=$'\t' read -r name version sha omit; do
     rm -rf "${WORK:?}/a/$dir/$path"
   done
   if [ "$WRITE" = 1 ]; then
-    cp -r "$PATCHES/$dir" "$WORK/b/$dir"
+    cp -R "$PATCHES/$dir" "$WORK/b/$dir"
     # Paths a/<dir>/... and b/<dir>/..., no timestamps.
     rc=0
     (cd "$WORK" && diff -ruN "a/$dir" "b/$dir") > "$WORK/$dir.raw" || rc=$?

@@ -17,6 +17,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
+// ast-grep-ignore: ignored-test (the interop job runs it)
 #[ignore = "needs OWNCORD_INTEROP_SRC (OwnCord at the pinned commit), Go, Node 26 and a browser"]
 fn the_real_stack_and_the_current_client_hear_each_other() {
     let src = std::env::var("OWNCORD_INTEROP_SRC").expect(

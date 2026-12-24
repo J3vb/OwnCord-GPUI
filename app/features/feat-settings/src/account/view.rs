@@ -53,6 +53,19 @@ struct Line {
     next: bool,
 }
 
+impl Line {
+    fn add_phone() -> Self {
+        Self {
+            row: Row::Phone,
+            title: Key::AddPhone,
+            state: State::Unknown,
+            result: SharedString::default(),
+            action: Key::AddPhone,
+            next: false,
+        }
+    }
+}
+
 type Cx<'a> = Context<'a, AccountPage>;
 
 fn name_of(row: Row) -> &'static str {
@@ -62,6 +75,7 @@ fn name_of(row: Row) -> &'static str {
         Row::Kit => "kit",
         Row::Password => "password",
         Row::Devices => "devices",
+        Row::Phone => "phone",
         Row::Delete => "delete",
     }
 }
@@ -304,6 +318,7 @@ impl AccountPage {
             action: Key::AccountTwoFactorManage,
             next: false,
         });
+        lines.extend(self.phones.as_ref().map(|_| Line::add_phone()));
         lines
     }
 
@@ -386,6 +401,7 @@ impl AccountPage {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (glyph, color) = match line.state {
+            _ if line.row == Row::Phone => (IconName::Smartphone, c.text_muted),
             State::Ok => (IconName::CircleCheck, c.text_positive),
             State::Warn => (IconName::TriangleAlert, c.text_warning),
             State::Unknown => (IconName::CircleCheck, c.text_faint),
@@ -618,6 +634,7 @@ impl AccountPage {
             ),
             Form::Password => self.new_password_form(cx),
             Form::Devices { end_all } => self.devices_form(*end_all, cx),
+            Form::AddPhone(form) => form.clone().into_any_element(),
             Form::Delete => self.password_form(
                 Key::AccountDeleteWarning,
                 Key::AccountDeleteConfirm,

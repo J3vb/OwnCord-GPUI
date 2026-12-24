@@ -1,0 +1,9 @@
+rules:
+  # `uses: ./...` reads the action of the commit that was checked out, which is
+  # what we want; actionlint does not know the new `$/` form.
+  self-repository:
+    disable: true
+  dangerous-triggers:
+    ignore:
+      # Checks nothing out, and passes what it reads through `env`.
+      - scheduled-failures.yml

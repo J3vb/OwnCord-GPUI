@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "added": [{ "path": "C:\\Games\\Orbit\\orbit.exe", "name": "Orbit" }],
+  "hidden": ["Card Table"],
+  "renamed": { "orbit": "Orbit 2" },
+  "seen": ["Orbit"]
+}
