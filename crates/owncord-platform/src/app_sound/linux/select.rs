@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CStr;
+use std::path::{Path, PathBuf};
 
 use pulseaudio::protocol::{ClientInfo, Props, SinkInputInfo};
 
@@ -20,6 +21,8 @@ const PIPEWIRE_PROCESS: &CStr = c"pipewire.sec.pid";
 const PROCESS: &CStr = c"application.process.id";
 const PROGRAM: &CStr = c"application.process.binary";
 const NAME: &CStr = c"application.name";
+/// The id of a sandboxed app (Flatpak), as PipeWire found it.
+const SANDBOX: &CStr = c"pipewire.access.portal.app_id";
 /// On both ends of something that passes sound on: a loopback, a filter,
 /// several speakers as one (PipeWire `module-loopback` and the like).
 const PASSED_ON: &CStr = c"node.link-group";
@@ -27,10 +30,44 @@ const PASSED_ON: &CStr = c"node.link-group";
 /// What the sound server has open.
 #[derive(Debug, Default)]
 pub(super) struct Listing {
-    /// The output that is used by default.
-    pub(super) output: Option<u32>,
     pub(super) streams: Vec<SinkInputInfo>,
     pub(super) clients: Vec<ClientInfo>,
+}
+
+/// The sandbox (Flatpak) that a window's process runs in. The processes in
+/// there give the sound server numbers that mean nothing out here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Sandbox {
+    /// The app's id.
+    app: String,
+    /// The file the process runs: PulseAudio itself knows no ids.
+    program: Option<String>,
+}
+
+impl Sandbox {
+    /// `None` when `process` runs in none.
+    pub(super) fn of(process: u32) -> Option<Self> {
+        let place = PathBuf::from(format!("/proc/{process}"));
+        let about = place.join("root/.flatpak-info");
+        // Reading anything else could wait for ever.
+        if !std::fs::metadata(&about).ok()?.is_file() {
+            return None;
+        }
+        let program = std::fs::read_link(place.join("exe")).ok();
+        let program = program.as_deref().and_then(Path::file_name);
+        Some(Self {
+            app: app_in(&std::fs::read_to_string(about).ok()?)?,
+            program: program.and_then(|p| p.to_str()).map(str::to_owned),
+        })
+    }
+}
+
+/// The app's id in what Flatpak says about a sandbox.
+fn app_in(about: &str) -> Option<String> {
+    let app = about.lines().skip_while(|l| l.trim() != "[Application]");
+    let mut app = app.skip(1).take_while(|l| !l.starts_with('['));
+    let name = app.find_map(|l| l.strip_prefix("name="))?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 fn text(props: &Props, key: &CStr) -> Option<String> {
@@ -87,10 +124,9 @@ impl Listing {
         by_name || self.processes(stream).any(|p| own.contains(&p))
     }
 
-    /// The streams of other apps on the default output. An output that a
-    /// filter makes (echo cancelling, several speakers as one) ends there
-    /// too, with everything in it, so the others are left out; and so is
-    /// what passes such an output on, as the call may play there. With
+    /// The streams of other apps, on every output. What passes another
+    /// output on (a filter, several speakers as one) is left out: the apps on
+    /// that one are recorded themselves, and the call may play there. With
     /// PulseAudio itself that is a stream without a client.
     fn others(
         &self,
@@ -99,17 +135,30 @@ impl Listing {
     ) -> impl Iterator<Item = &SinkInputInfo> {
         let own = self.tree(me, parent);
         self.streams.iter().filter(move |stream| {
-            Some(stream.sink_index) == self.output
-                && stream.client_index.is_some()
+            stream.client_index.is_some()
                 && text(&stream.props, PASSED_ON).is_none()
                 && !self.is_ours(stream, me, &own)
         })
     }
 
-    /// The numbers of the streams to record.
+    /// Whether the stream comes from the app in `sandbox`.
+    fn plays_in(&self, stream: &SinkInputInfo, sandbox: &Sandbox) -> bool {
+        let client = self.client(stream);
+        let pipewire = client.is_some_and(|c| c.props.get_bytes(PIPEWIRE_PROCESS).is_some());
+        match self.says(stream, SANDBOX) {
+            Some(app) => app == sandbox.app,
+            // PipeWire would say so.
+            None if pipewire => false,
+            None => sandbox.program.is_some() && self.says(stream, PROGRAM) == sandbox.program,
+        }
+    }
+
+    /// The numbers of the streams to record; `sandbox` is that of the
+    /// window's process.
     pub(super) fn wanted(
         &self,
         target: &Target,
+        sandbox: Option<&Sandbox>,
         me: u32,
         parent: impl Fn(u32) -> Option<u32>,
     ) -> BTreeSet<u32> {
@@ -123,7 +172,9 @@ impl Listing {
                 Target::Everything => true,
                 // 0 is a window of which nobody knows whose it is.
                 Target::Window { process, .. } => {
-                    *process != 0 && self.processes(stream).any(|p| tree.contains(&p))
+                    *process != 0
+                        && (self.processes(stream).any(|p| tree.contains(&p))
+                            || sandbox.is_some_and(|s| self.plays_in(stream, s)))
                 }
                 Target::App(app) => self.app(stream).as_ref() == Some(app),
             })
@@ -230,15 +281,11 @@ pub(super) mod tests {
     }
 
     fn listing(clients: Vec<ClientInfo>, streams: Vec<SinkInputInfo>) -> Listing {
-        Listing {
-            output: Some(1),
-            streams,
-            clients,
-        }
+        Listing { streams, clients }
     }
 
     fn everything(listing: &Listing) -> Vec<u32> {
-        let wanted = listing.wanted(&Target::Everything, ME, |_| None);
+        let wanted = listing.wanted(&Target::Everything, None, ME, |_| None);
         wanted.into_iter().collect()
     }
 
@@ -276,7 +323,7 @@ pub(super) mod tests {
         );
         // 30 comes from 20, which this process started.
         let parents = BTreeMap::from([(30, 20), (20, ME), (777, 1)]);
-        let wanted = listing.wanted(&Target::Everything, ME, |p| parents.get(&p).copied());
+        let wanted = listing.wanted(&Target::Everything, None, ME, |p| parents.get(&p).copied());
         assert_eq!(wanted, BTreeSet::from([6, 8]));
         assert_eq!(
             parent_of(std::process::id()),
@@ -285,16 +332,27 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn muted_streams_and_other_outputs_are_left_out() {
+    fn every_output_counts_and_muted_streams_do_not() {
         let mut muted = stream(11, 1, 1, &[]);
         muted.muted = true;
-        let mut listing = listing(
-            vec![client(1, "app", &[])],
-            vec![stream(10, 1, 1, &[]), muted, stream(12, 2, 1, &[])],
-        );
-        assert_eq!(everything(&listing), [10]);
-        listing.output = None;
-        assert!(everything(&listing).is_empty());
+        // The second output is another device, or one of an effects program
+        // that plays on to the first: that part has no client or a group.
+        let mut effects = stream(13, 1, 1, &[(PASSED_ON, "effects")]);
+        let listing = |effects| {
+            listing(
+                vec![client(1, "app", &[])],
+                vec![
+                    stream(10, 1, 1, &[]),
+                    muted.clone(),
+                    stream(12, 2, 1, &[]),
+                    effects,
+                ],
+            )
+        };
+        assert_eq!(everything(&listing(effects.clone())), [10, 12]);
+        effects.props = Props::new();
+        effects.client_index = None;
+        assert_eq!(everything(&listing(effects)), [10, 12]);
     }
 
     /// Edge case: the call plays on an output that is passed on to the
@@ -334,11 +392,73 @@ pub(super) mod tests {
         );
         let of = |process| {
             let target = Target::Window { window: 0, process };
-            listing.wanted(&target, ME, |p| (p == 501).then_some(500))
+            listing.wanted(&target, None, ME, |p| (p == 501).then_some(500))
         };
         assert_eq!(of(500), BTreeSet::from([10, 11]));
         // One that plays nothing: silence, not everything.
         assert_eq!(of(700), BTreeSet::new());
+    }
+
+    #[test]
+    fn a_sandboxed_window_gives_its_app() {
+        // As PipeWire tells of two Flatpak apps and one without a sandbox:
+        // the number is that inside the sandbox.
+        let of_pipewire = |app| [(PIPEWIRE_PROCESS, "900"), (PROCESS, "2"), (SANDBOX, app)];
+        let plain = [(PIPEWIRE_PROCESS, "900"), (PROGRAM, "player")];
+        let pipewire = listing(
+            vec![
+                client(1, "player", &of_pipewire("org.example.Player")),
+                client(2, "radio", &of_pipewire("org.example.Radio")),
+                client(3, "player", &plain),
+            ],
+            vec![
+                stream(10, 1, 1, &[]),
+                stream(11, 1, 2, &[]),
+                stream(12, 1, 3, &[]),
+            ],
+        );
+        let window = Target::Window {
+            window: 0,
+            process: 5220,
+        };
+        let sandbox = Sandbox {
+            app: "org.example.Player".into(),
+            program: Some("player".into()),
+        };
+        let of = |listing: &Listing, sandbox| {
+            let wanted = listing.wanted(&window, sandbox, ME, |_| None);
+            wanted.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(of(&pipewire, Some(&sandbox)), [10]);
+        assert_eq!(of(&pipewire, None), [0; 0]);
+        // PulseAudio itself knows only the program.
+        let pulse = listing(
+            vec![
+                client(1, "a", &[(PROCESS, "2"), (PROGRAM, "player")]),
+                client(2, "b", &[(PROCESS, "2"), (PROGRAM, "radio")]),
+                client(3, "c", &[(PROCESS, "2")]),
+            ],
+            vec![
+                stream(10, 1, 1, &[]),
+                stream(11, 1, 2, &[]),
+                stream(12, 1, 3, &[]),
+            ],
+        );
+        assert_eq!(of(&pulse, Some(&sandbox)), [10]);
+        let nameless = Sandbox {
+            program: None,
+            ..sandbox.clone()
+        };
+        assert_eq!(of(&pulse, Some(&nameless)), [0; 0]);
+    }
+
+    #[test]
+    fn a_sandbox_is_known_by_what_flatpak_says() {
+        let about = "[Instance]\nname=no\n\n[Application]\nruntime=x\nname=org.example.Player\n\n[Context]\nname=no\n";
+        assert_eq!(app_in(about), Some("org.example.Player".into()));
+        assert_eq!(app_in("[Application]\nruntime=x\n[A]\nname=no\n"), None);
+        assert_eq!(app_in(""), None);
+        assert_eq!(Sandbox::of(std::process::id()), None);
     }
 
     #[test]
@@ -358,7 +478,8 @@ pub(super) mod tests {
                 paused,
                 stream(13, 1, 3, &[]),
                 stream(14, 1, 4, &[(PROGRAM, "owncord")]),
-                stream(15, 2, 1, &[(PROGRAM, "elsewhere")]),
+                // On another output.
+                stream(15, 2, 1, &[(NAME, "Player"), (PROGRAM, "player")]),
                 // Says nothing about itself.
                 stream(16, 1, 99, &[]),
             ],
@@ -367,10 +488,19 @@ pub(super) mod tests {
         let rows: Vec<_> = apps.iter().map(|a| (a.name.as_str(), a.playing)).collect();
         assert_eq!(
             rows,
-            [("Zed Radio", true), ("mpv", false), ("Spotify", true)]
+            [
+                ("Zed Radio", true),
+                ("mpv", false),
+                ("Player", true),
+                ("Spotify", true)
+            ]
         );
-        let of = |app: usize| listing.wanted(&Target::App(apps[app].id.clone()), ME, |_| None);
-        assert_eq!(of(2), BTreeSet::from([10, 12]));
+        let of = |app: usize| {
+            let app = Target::App(apps[app].id.clone());
+            listing.wanted(&app, None, ME, |_| None)
+        };
+        assert_eq!(of(3), BTreeSet::from([10, 12]));
+        assert_eq!(of(2), BTreeSet::from([15]));
         assert_eq!(of(0), BTreeSet::from([13]));
     }
 }
