@@ -1,23 +1,15 @@
 //! Deleting a channel's newest messages.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
-use common::{DialogWindow, TestWindow as _, session};
 use feat_moderation::{PurgeDialog, Purged};
 use gpui::TestAppContext;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::ChannelId;
+
+use super::common::members::FakeMembers;
+use super::common::{DialogWindow, TestWindow as _, session};
 
 type Screen = DialogWindow<FakeMembers>;
 

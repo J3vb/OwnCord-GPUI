@@ -1,23 +1,11 @@
 //! The bar with the warnings the user got (UI-119).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
-use common::standing::FakeStanding;
-use common::{TestWindow, session};
 use feat_moderation::{MemberActions, NoticeActions, Notices, StandingActions};
 use gpui::{App, Entity, Task, TestAppContext, VisualTestContext, px, size};
 use owncord_client::account::BoxFuture;
@@ -26,6 +14,10 @@ use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{DeltaGroup, DeltaKind, JoinAlarm, ModerationChanges, Rev, SessionId};
 use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
+
+use super::common::members::FakeMembers;
+use super::common::standing::FakeStanding;
+use super::common::{TestWindow, session};
 
 struct Servers {
     standing: HashMap<SessionId, Arc<FakeStanding>>,

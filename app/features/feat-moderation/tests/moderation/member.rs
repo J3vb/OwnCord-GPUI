@@ -1,25 +1,17 @@
 //! Acting on a member from their profile or menu (UI-118).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
-use common::{DialogWindow, TestWindow as _, session};
 use feat_moderation::member::{ask_sign_out, ask_time_out, ask_warn, set_role};
 use feat_moderation::{BanDialog, Member, MemberActions, NicknameDialog};
 use gpui::{App, Entity, TestAppContext, Window};
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{RoleId, UserId};
 use owncord_ui::OverlayHost;
+
+use super::common::members::FakeMembers;
+use super::common::{DialogWindow, TestWindow as _, session};
 
 type Screen = DialogWindow<FakeMembers>;
 

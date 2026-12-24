@@ -1,19 +1,9 @@
 //! The Moderation Center on the screen (UI-116, UI-118).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::{Fake, FakeModeration, ME, TestWindow, appeal, report, session, user};
 use feat_moderation::{ActRights, CenterPage, ModerationCenter, Tab};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
@@ -23,6 +13,8 @@ use owncord_client::moderation::ModerationError;
 use owncord_client::types::{DeltaGroup, DeltaKind, ModerationChanges, Rev};
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{ViewModels, fixtures};
+
+use super::common::{Fake, FakeModeration, ME, TestWindow, appeal, report, session, user};
 
 const ALL: ActRights = ActRights {
     remove: true,

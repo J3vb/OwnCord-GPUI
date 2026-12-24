@@ -1,22 +1,14 @@
 //! Reporting a message, a file in it or a person.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::rc::Rc;
 
-use common::standing::FakeStanding;
-use common::{DialogWindow, One, TestWindow as _, session};
 use feat_moderation::ReportDialog;
 use gpui::TestAppContext;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{MessageId, UserId};
+
+use super::common::standing::FakeStanding;
+use super::common::{DialogWindow, One, TestWindow as _, session};
 
 type Screen = DialogWindow<FakeStanding>;
 

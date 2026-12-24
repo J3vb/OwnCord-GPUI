@@ -1,19 +1,8 @@
 //! What a moderator finds in a member's menu.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::members::FakeMembers;
-use common::{One, session};
 use feat_moderation::{MemberActions, member_items, role_items};
 use gpui::{App, AppContext as _, Entity, TestAppContext};
 use owncord_client::types::{
@@ -22,6 +11,9 @@ use owncord_client::types::{
 };
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{Right, ViewModels, fixtures};
+
+use super::common::members::FakeMembers;
+use super::common::{One, session};
 
 const ME: i64 = 1;
 /// The roles, by position: a member, a moderator's helper, the viewer's own

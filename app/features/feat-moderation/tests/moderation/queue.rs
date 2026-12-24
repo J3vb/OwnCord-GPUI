@@ -1,20 +1,10 @@
 //! The lists of the Moderation Center, the open item and one change at a
 //! time.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::{Fake, FakeModeration, appeal, report, user};
 use feat_moderation::center::appeals::{AppealWrite, Appeals};
 use feat_moderation::center::queue::{Load, Queue, QueueEvent, Said, Source};
 use feat_moderation::center::reports::{ReportWrite, Reports};
@@ -22,6 +12,8 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_client::moderation::{
     Act, Decision, ModerationError, Outcome, QueueState, ReportFilter, VoiceHalf,
 };
+
+use super::common::{Fake, FakeModeration, appeal, report, user};
 
 fn queue<S: Source>(cx: &mut TestAppContext) -> (Arc<FakeModeration>, Entity<Queue<S>>) {
     let api = Arc::new(FakeModeration::default());

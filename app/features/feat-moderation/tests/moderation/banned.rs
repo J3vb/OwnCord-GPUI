@@ -1,26 +1,18 @@
 //! The banned members under the member list.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
-use common::{One, TestWindow, session, user};
 use feat_moderation::BannedList;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow};
 use owncord_viewmodel::{Right, ViewModels, fixtures};
+
+use super::common::members::FakeMembers;
+use super::common::{One, TestWindow, session, user};
 
 const BANNED: &str = r#"[
     {"id":70,"username":"rowdy","ban_expires":null,"role_ids":[1]},
