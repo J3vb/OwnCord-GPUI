@@ -1,7 +1,6 @@
 //! The tray icon and the unread count its menu shows.
 
 use gpui::{App, Entity, Subscription, WeakEntity};
-use owncord_bridge::spawn_tokio;
 use owncord_client::platform::{self as os, SystemTray, TrayMenu, TrayModel, TrayText, TrayUpdate};
 use owncord_viewmodel::{ServerList, ViewModels};
 
@@ -166,7 +165,7 @@ pub(crate) fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
         os::TrayStart::Ready(None) => {}
         #[cfg(target_os = "linux")]
         os::TrayStart::Later(start) => {
-            let started = spawn_tokio(cx, start);
+            let started = owncord_bridge::spawn_tokio(cx, start);
             cx.spawn(async move |cx| {
                 if let Ok(Some(tray)) = started.await {
                     cx.update(|cx| crate::desktop::tray::set_tray(tray, cx));
