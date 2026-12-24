@@ -8,6 +8,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "call/camera_key.rs"]
+mod camera_key;
 #[path = "call/keyboard.rs"]
 mod keyboard;
 #[path = "call/mini.rs"]

@@ -76,9 +76,15 @@ impl CameraPreview {
         actions: Rc<dyn CallActions>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let voice = models.read(cx).voice.clone();
+        let m = models.read(cx);
+        let (voice, navigator) = (m.voice.clone(), m.navigator.clone());
         let me = cx.weak_entity();
         let subs = vec![
+            cx.observe(&navigator, |this: &mut Self, _, cx| {
+                if this.place().is_some_and(|p| this.covered(p, cx)) {
+                    this.close(cx);
+                }
+            }),
             cx.observe(&voice, |this: &mut Self, voice, cx| {
                 // No call to show the camera to, another one, or it is on
                 // already.
@@ -114,6 +120,13 @@ impl CameraPreview {
         self.open.as_ref().map(|o| o.place)
     }
 
+    /// Whether the settings lie over `place`: a camera must not go on, or
+    /// stay on, where its picture cannot be seen.
+    fn covered(&self, place: PreviewPlace, cx: &App) -> bool {
+        let navigator = self.models.read(cx).navigator.read(cx);
+        place != PreviewPlace::CallWindow && navigator.settings().is_some()
+    }
+
     /// The preview goes with the window it was in.
     fn window_closed(&mut self, window: WindowId, cx: &mut Context<Self>) {
         self.windows.retain(|_, w| w.window_id() != window);
@@ -144,6 +157,9 @@ impl CameraPreview {
         }
         if self.place() == Some(place) {
             self.close(cx);
+            return;
+        }
+        if self.covered(place, cx) {
             return;
         }
         let Some(window) = self.windows.get(&place).copied() else {

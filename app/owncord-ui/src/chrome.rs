@@ -14,6 +14,9 @@ use gpui_kit::component::{TitleBar, WindowBorder};
 /// feature adds to it.
 pub const SHELL_CONTEXT: &str = "ServerShell";
 
+/// The key context of the settings window.
+pub const SETTINGS_CONTEXT: &str = "Settings";
+
 /// Window options for a window that draws the top bar itself.
 pub fn window_options() -> WindowOptions {
     WindowOptions {
