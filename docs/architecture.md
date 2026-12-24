@@ -1842,10 +1842,9 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
     non-decreasing sequence (from `update_state.json`), size, hash and artifact
     signature, then handoff (NSIS passive; atomic AppImage replace; deb per
     O-13);
-  - **epoch gate**: an update that raises the epoch is offered only when every
-    saved profile's `last_known_epoch` (from `server-info`, with its date) has
-    reached it; an unknown epoch counts as "not reached" and the banner names
-    the server;
+  - **epoch warning**: an update of another epoch is offered with the names of
+    the saved servers whose `last_known_epoch` (from `server-info`, with its
+    date) is not that one (UI-192); an unknown epoch counts as "not there yet";
   - background checks are a setting with a first-run disclosure, because they
     contact GitHub (O-12);
   - staged rollout percentages are phase 5 work.
