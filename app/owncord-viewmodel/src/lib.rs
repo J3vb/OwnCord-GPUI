@@ -42,7 +42,6 @@ pub mod requests;
 pub mod rights;
 pub mod room_info;
 pub mod search;
-pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
 pub mod sign_ins;
@@ -64,6 +63,7 @@ pub use media::image_view;
 pub use media::layout as media_layout;
 pub use media::pages as media_pages;
 pub use owncord_text::slash;
+pub use search::suggest as search_suggest;
 
 pub use blocks::Blocks;
 pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
