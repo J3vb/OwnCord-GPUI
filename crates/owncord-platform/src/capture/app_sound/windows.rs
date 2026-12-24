@@ -27,7 +27,7 @@ use windows::core::{BOOL, Error, PWSTR};
 use crate::com::{Com, Owned, pointer, process_of, size, written};
 
 use super::rules::{FIRST_BUILD, Family, Parents, file_name, player};
-use super::{App, Sink, SoundProblem, Stop, Target};
+use super::{App, Sink, SoundProblem, Stop, Target, again};
 
 mod icon;
 mod loopback;
@@ -210,5 +210,8 @@ pub(super) fn run(target: &Target, stop: &Stop, sink: &mut Sink) -> Result<(), S
         return Err(SoundProblem::Unsupported);
     }
     let _com = Com::start();
-    loopback::run(&find(target)?, stop, sink)
+    // Each try looks for the target again: its process may have ended.
+    again::run(again::TIMING, stop, sink, |tell| {
+        loopback::run(&find(target)?, stop, tell)
+    })
 }
