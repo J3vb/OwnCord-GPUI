@@ -5,26 +5,26 @@ use std::rc::Rc;
 
 use gpui::InteractiveElement as _;
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::moderation::{
-    ActionKind, ActionRow, EvidenceFile, EvidenceRow, EvidenceWithheld, MAX_NOTE_CHARS, Outcome,
-    QueueState, ReportDetail, ReportEvent, ReportStep,
+    ActionKind, ActionRow, EvidenceRow, EvidenceWithheld, MAX_NOTE_CHARS, Outcome, QueueState,
+    ReportDetail, ReportEvent, ReportStep,
 };
 use owncord_client::types::{ChannelId, UserId};
 use owncord_services::{Spot, member_picture};
-use owncord_ui::components::{body_text, label_text};
+use owncord_ui::components::body_text;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::{files, now_unix, parse_server_time};
+use owncord_viewmodel::{now_unix, parse_server_time};
 
 use crate::act_dialog::ActDialog;
 use crate::center::{Missing, ModerationCenter};
 use crate::parts::{button, choices, facts, heading, hint, hint_key, title, written, wrong};
 use crate::queue::Load;
 use crate::reports::{Holder, Offers, ReportWrite, holder, offers};
-use crate::words::{file_name, report_refused};
+use crate::words::{file_line, report_refused};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{kind_key, outcome_key, reason_key, report_title, state_key};
 
@@ -549,16 +549,6 @@ impl ModerationCenter {
     }
 }
 
-/// What the line about a file of the evidence says: its name, type and size.
-fn file_line(f: &EvidenceFile) -> SharedString {
-    let kind = if f.mime.is_empty() { "?" } else { &f.mime };
-    Text::new(Key::ModEvidenceFile)
-        .arg("name", file_name(&f.filename))
-        .arg("type", label_text(kind))
-        .arg("size", files::size_text(f.size))
-        .resolve()
-}
-
 fn row(cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div().flex().flex_wrap().items_center().gap(t.space.s2)
@@ -601,21 +591,4 @@ fn act_button(kind: ActionKind, busy: bool, cx: &mut Cx) -> Option<AnyElement> {
     };
     let ask = ModerationCenter::on_use(cx, move |this, window, cx| this.ask_act(kind, window, cx));
     Some(button(id, style, label, Some(face), busy, ask))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A name reads as it is written, with the ending it has.
-    #[test]
-    fn a_file_of_the_evidence_is_named_without_direction_marks() {
-        let line = file_line(&EvidenceFile {
-            filename: "photo\u{202e}gnp.exe".into(),
-            mime: "image/png\u{202e}".into(),
-            size: 2048,
-        });
-        assert!(line.contains("photognp.exe") && line.contains("image/png"));
-        assert!(!line.contains('\u{202e}'), "{line:?}");
-    }
 }

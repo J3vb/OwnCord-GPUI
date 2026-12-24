@@ -18,10 +18,10 @@ use gpui::{
 
 use gpui_kit::component::menu::ShowContextMenu;
 use owncord_client::types::{Byline, UserStatus};
-use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
 
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
+pub use crate::clean::{body_text, label_text, line_text};
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
 use crate::row_focus::RowHandle;
@@ -1037,27 +1037,6 @@ pub struct Chip {
     pub count: u32,
     /// The viewer is one of them.
     pub mine: bool,
-}
-
-/// A short string from the server, made safe to draw: one line, capped,
-/// without direction overrides.
-pub fn label_text(s: &str) -> SharedString {
-    line_text(s, PlainTextLimits::NAME.max_chars)
-}
-
-/// [`label_text`] for a line that may have `max_chars` characters.
-pub fn line_text(s: &str, max_chars: usize) -> SharedString {
-    let limits = PlainTextLimits {
-        max_chars,
-        ..PlainTextLimits::NAME
-    };
-    sanitize_plain(s, limits).into_owned().into()
-}
-
-/// A longer text from the server, made safe to draw: its lines stay, and
-/// nothing in it turns the text around.
-pub fn body_text(s: &str) -> SharedString {
-    sanitize_plain(s, PlainTextLimits::TEXT).into_owned().into()
 }
 
 /// An emoji in a box of `side`: its picture (an empty box while it loads),
