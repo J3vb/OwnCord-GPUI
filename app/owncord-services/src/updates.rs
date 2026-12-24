@@ -121,8 +121,11 @@ pub struct Waits {
 pub struct Updates {
     host: Rc<dyn UpdateHost>,
     offer: Option<Offer>,
+    /// The user's own check found `offer`, not one in the background.
+    asked_for: bool,
     waits: Option<Waits>,
-    /// It is too long ago that the release channel was heard.
+    /// It is too long ago that the release channel was heard, or what it says
+    /// cannot be remembered.
     overdue: bool,
     answer: Answer,
     progress: Progress,
@@ -147,6 +150,7 @@ pub fn init_updates(host: Rc<dyn UpdateHost>, cx: &mut App) -> Entity<Updates> {
         offer: None,
         waits: None,
         overdue: false,
+        asked_for: false,
         answer: Answer::None,
         progress: Progress::None,
         ready: None,
@@ -219,7 +223,10 @@ impl Updates {
                     };
                     let result = check.await;
                     let ok = result.is_ok();
-                    if this.update(cx, |this, cx| this.learn(result, cx)).is_err() {
+                    if this
+                        .update(cx, |this, cx| this.learn(result, false, cx))
+                        .is_err()
+                    {
                         return;
                     }
                     let wait = if ok || failed == RETRIES {
@@ -236,9 +243,10 @@ impl Updates {
     }
 
     /// Takes in what a check found. One that failed says nothing, so what
-    /// was known stays; so does an offer that is being installed.
-    fn learn(&mut self, result: Result<Verdict, UpdateError>, cx: &mut Context<Self>) {
-        let overdue = result == Err(UpdateError::Expired);
+    /// was known stays; so does an offer that is being installed. `asked`:
+    /// the user's own check.
+    fn learn(&mut self, result: Result<Verdict, UpdateError>, asked: bool, cx: &mut Context<Self>) {
+        let overdue = matches!(result, Err(UpdateError::Expired | UpdateError::State));
         if self.overdue != overdue && (result.is_ok() || overdue) {
             self.overdue = overdue;
             cx.notify();
@@ -251,11 +259,16 @@ impl Updates {
             Verdict::Offer(offer) => (Some(offer), None),
             Verdict::WaitsForServers { offer, servers } => (None, Some(Waits { offer, servers })),
             Verdict::UpToDate => (None, None),
-            // Not this install's turn: an offer the user asked for stays.
-            Verdict::LaterInRollout => return,
+            // Not this install's turn: an offer the user asked for stays, one
+            // found in the background was taken back.
+            Verdict::LaterInRollout if self.asked_for => return,
+            Verdict::LaterInRollout => (None, None),
         };
-        if self.offer != offer {
+        if self.offer == offer {
+            self.asked_for |= asked;
+        } else {
             self.progress = Progress::None;
+            self.asked_for = asked;
         }
         self.offer = offer;
         self.waits = waits;
@@ -276,7 +289,7 @@ impl Updates {
                 this.answer = result
                     .as_ref()
                     .map_or_else(|e| Answer::Failed(*e), |_| Answer::Done);
-                this.learn(result, cx);
+                this.learn(result, true, cx);
                 cx.notify();
             })
             .ok();

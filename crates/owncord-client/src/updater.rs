@@ -52,6 +52,9 @@ const SIGNATURE_END: &str = ".minisig";
 /// The manifest and its signature are two files, replaced one after the
 /// other: a pair that does not match is asked for once more after this long.
 const ASK_AGAIN: Duration = Duration::from_secs(20);
+/// How long an install that never had a good answer waits for one before it
+/// says so.
+const FIRST_ANSWER: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
 
 /// Why a check or an update did not work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -254,24 +257,33 @@ impl Updater {
             tokio::time::sleep(self.setup.ask_again).await;
             manifest = self.manifest().await;
         }
-        let manifest = manifest.map_err(|e| match (e, seen) {
-            // Not only now: there should have been an answer before.
-            (UpdateError::Network, Some(seen)) if seen.expires <= now.as_second() => {
-                UpdateError::Expired
+        let sequence = seen.map_or(0, |seen| seen.sequence);
+        let accepted =
+            manifest.and_then(|m| verdict::accept(&m, CHANNEL, now, sequence).map(|()| m));
+        let manifest = match accepted {
+            Ok(manifest) => manifest,
+            // Whatever is wrong now: there should have been a good answer
+            // before.
+            Err(UpdateError::Expired) => return Err(UpdateError::Expired),
+            Err(e) => {
+                let until = match seen {
+                    Some(seen) => seen.expires,
+                    None => self.first_answer_by(state, now).await?,
+                };
+                let late = until <= now.as_second();
+                return Err(if late { UpdateError::Expired } else { e });
             }
-            _ => e,
-        })?;
-        let seen = seen.map_or(0, |seen| seen.sequence);
-        verdict::accept(&manifest, CHANNEL, now, seen)?;
+        };
 
         let known = state.value.install_id.is_some();
         let id = state.value.install_id.get_or_insert_with(new_id).clone();
-        if manifest.sequence > seen || !known {
+        if manifest.sequence > sequence || !known {
             let newest = SeenManifest {
                 sequence: manifest.sequence,
                 expires: manifest.expires.as_second(),
             };
             state.value.channels.insert(CHANNEL.to_owned(), newest);
+            state.value.asking_since = None;
             // Before anything is offered: an answer that is not remembered
             // could be followed by an older one.
             blocking(move || state.save().map_err(state_error)).await?;
@@ -283,6 +295,25 @@ impl Updater {
             id: &id,
         };
         Ok(verdict::judge(manifest, &install, servers, asked))
+    }
+
+    /// Until when this install, which never had a good answer, waits for its
+    /// first one. The first check that fails starts the wait.
+    async fn first_answer_by(
+        &self,
+        mut state: DocFile<UpdateStateFile>,
+        now: Timestamp,
+    ) -> Result<i64, UpdateError> {
+        // A clock that was ahead would make the wait longer.
+        let since = match state.value.asking_since {
+            Some(since) if since <= now.as_second() => since,
+            _ => {
+                state.value.asking_since = Some(now.as_second());
+                blocking(move || state.save().map_err(state_error)).await?;
+                now.as_second()
+            }
+        };
+        Ok(since.saturating_add(FIRST_ANSWER.as_secs()))
     }
 
     /// The channel's manifest, once its signature was checked.

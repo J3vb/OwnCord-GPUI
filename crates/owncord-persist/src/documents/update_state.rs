@@ -41,11 +41,15 @@ pub struct UpdateStateFile {
     /// leaves this PC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_id: Option<String>,
+    /// When the first check of this install failed, in Unix seconds, for as
+    /// long as no manifest was accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking_since: Option<i64>,
 }
 
 impl Document for UpdateStateFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["channels", "install_id"];
+    const KEYS: &'static [&'static str] = &["channels", "install_id", "asking_since"];
 
     fn migrations() -> &'static [Migration] {
         &[]

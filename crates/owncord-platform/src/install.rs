@@ -120,10 +120,21 @@ impl HeldFile {
     /// When it did not start; nothing changed.
     #[cfg(windows)]
     pub fn run_installer(self) -> io::Result<()> {
-        std::process::Command::new(&self.path)
-            .args(UPDATE_ARGS)
-            .spawn()
-            .map(drop)
+        use std::os::windows::process::CommandExt as _;
+
+        let mut installer = std::process::Command::new(&self.path);
+        installer.args(UPDATE_ARGS);
+        // The copy that runs is replaced, also when another one was installed
+        // later. The installer reads this one last and without quotes.
+        let exe = std::env::current_exe()?;
+        if windows_kind(&exe) == InstallKind::WindowsInstaller
+            && let Some(folder) = exe.parent()
+        {
+            let mut into = std::ffi::OsString::from("/D=");
+            into.push(folder);
+            installer.raw_arg(into);
+        }
+        installer.spawn().map(drop)
     }
 
     /// Puts the file, which is in the same folder, in the place of the
