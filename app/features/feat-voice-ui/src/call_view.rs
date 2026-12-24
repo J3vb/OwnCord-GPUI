@@ -345,7 +345,8 @@ impl CallView {
     }
 
     /// A click on the tile of `source`: it goes on the stage; a video that
-    /// waits starts, a second click shows it over the whole screen.
+    /// waits starts, a second click shows it over the whole screen. Further
+    /// quick ones change nothing.
     pub(crate) fn click_tile(
         &mut self,
         source: VideoSource,
@@ -353,13 +354,13 @@ impl CallView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let double = clicks == 2;
         // The first click of a double click moves the tiles, so the second
         // one may land on another.
-        let source = if clicks >= 2 {
-            self.clicked.take().unwrap_or(source)
-        } else {
-            self.clicked = Some(source);
-            source
+        let source = match clicks {
+            0 | 1 => *self.clicked.insert(source),
+            2 => self.clicked.take().unwrap_or(source),
+            _ => return,
         };
         if self.grid(cx).popped(source) {
             return;
@@ -368,7 +369,7 @@ impl CallView {
             self.play(source, true, cx);
             return;
         }
-        if clicks >= 2 {
+        if double {
             self.toggle_full_screen(source, window, cx);
         } else if self.full.is_none() {
             self.with_grid(cx, |g| g.set_stage(Some(source)));

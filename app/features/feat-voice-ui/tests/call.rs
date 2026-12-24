@@ -497,8 +497,9 @@ fn f_and_escape_and_a_double_click_switch_the_full_screen(cx: &mut TestAppContex
     assert!(!c.vcx.update(|w, _| w.is_fullscreen()));
     assert_eq!(c.grid(CallGrid::stage), Some(camera(4)), "as it was");
 
+    // A third quick click does not end it again.
     let at = c.center("tile-camera-4");
-    for clicks in [1, 2] {
+    for clicks in [1, 2, 3] {
         c.vcx.simulate_event(gpui::MouseDownEvent {
             position: at,
             button: MouseButton::Left,
