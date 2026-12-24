@@ -86,6 +86,11 @@ fn the_search_field_and_a_dialog_keep_the_keys(cx: &mut TestAppContext) {
     unread(&models, &mut vcx, &[(3, 1, 0)]);
     vcx.simulate_keystrokes("ctrl-f shift-escape");
     assert!(sent.server_calls.borrow().is_empty(), "the search field");
+    vcx.simulate_keystrokes("ctrl-e ctrl-g");
+    assert!(!shell.read_with(&vcx, |s, _| s.reaction_picker().is_some()));
+    assert_eq!(keys_open(&shell, &mut vcx, "alt-shift-down"), 1);
+    vcx.simulate_input("map");
+    assert_eq!(composer_text(&shell, &mut vcx), "", "still the search");
     vcx.simulate_keystrokes("escape escape");
 
     vcx.update(|_, cx| {

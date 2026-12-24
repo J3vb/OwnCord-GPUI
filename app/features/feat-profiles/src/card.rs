@@ -19,7 +19,7 @@ use gpui::{
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture, people_chat};
 use owncord_ui::components::{status_color, status_label};
 use owncord_ui::dialog::popup;
-use owncord_ui::kit::{IconName, MenuSide, tooltip};
+use owncord_ui::kit::{FocusTrapElement as _, IconName, MenuSide, tooltip};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{
     Avatar, Banner, Button, ButtonKind, Key, MenuHandler, MenuItem, OverlayHost, Text, Theme,
@@ -639,7 +639,6 @@ impl ProfileCard {
         let card = popup(t)
             .id("profile-card")
             .debug_selector(|| "profile-card".into())
-            .track_focus(&self.focus)
             .w(WIDTH)
             .max_h(window_size.height - EDGE * 2.)
             .overflow_y_scroll()
@@ -655,7 +654,9 @@ impl ProfileCard {
                 }
             })
             .child(self.top(member, WIDTH, t, cx))
-            .child(content);
+            .child(content)
+            // Escape closes it only while the keyboard is inside.
+            .focus_trap("profile-card-trap", &self.focus);
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)

@@ -788,6 +788,7 @@ impl Render for EditChannel {
             .debug_selector(|| "edit-channel".into())
             .track_focus(&self.focus)
             .w(px(660.))
+            .max_w_full()
             .rounded(t.radius.lg)
             .bg(c.bg_primary)
             .border_1()

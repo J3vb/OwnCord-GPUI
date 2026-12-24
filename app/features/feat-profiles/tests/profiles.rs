@@ -373,6 +373,12 @@ fn the_card_closes(cx: &mut TestAppContext) {
     b.vcx.simulate_keystrokes("escape");
     assert_eq!(b.shown(), None, "Escape");
 
+    // More often than the card has buttons: Tab stays inside.
+    b.open(2);
+    b.vcx.simulate_keystrokes(&"tab ".repeat(12));
+    b.vcx.simulate_keystrokes("escape");
+    assert_eq!(b.shown(), None, "Escape after Tab");
+
     b.open(2);
     b.vcx
         .simulate_click(point(px(20.), px(700.)), Modifiers::none());
@@ -459,6 +465,9 @@ fn blocking_asks_first(cx: &mut TestAppContext) {
     b.click("profile-block");
     assert_eq!(b.shown(), None);
     assert_eq!(b.asked(), [], "not before the answer");
+    // The question lies in the middle of the window, not at the card's place.
+    let yes = b.at("block-person-confirm").center().y;
+    assert!(yes > px(400.) && yes < px(550.), "{yes:?}");
     b.click("block-person-confirm");
     assert_eq!(b.asked(), [Asked::Blocked(person(2), true)]);
 

@@ -903,14 +903,16 @@ impl UploadTray {
             .items_center()
             .gap(px(2.))
             .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if failure.is_some() {
-                c.danger_fill
-            } else {
-                c.border_strong
-            })
             .bg(c.bg_primary)
             .tooltip(owncord_ui::kit::tooltip(hint))
+            .child(owncord_ui::edge(
+                if failure.is_some() {
+                    c.danger_fill
+                } else {
+                    c.border_strong
+                },
+                t.radius.sm,
+            ))
             .child(picture)
             .child(
                 div()
