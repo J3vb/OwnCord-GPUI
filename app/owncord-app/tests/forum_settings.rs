@@ -27,7 +27,7 @@ use owncord_client::types::{
 };
 use owncord_client::uploads::PostFiles;
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::fixtures;
 use tokio::sync::mpsc;
 
 /// The channel that is a forum.
@@ -116,7 +116,7 @@ fn edit_channel_holds_the_settings_of_a_forum(cx: &mut TestAppContext) {
     let forums = Forums::default();
     let saved = Rc::clone(&forums.saved);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, sid(), 12, cx);
         fixtures::manage_channels(&m, sid(), cx);
         let mut channels = fixtures::channels().to_vec();

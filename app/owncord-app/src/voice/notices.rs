@@ -1,7 +1,9 @@
 //! Says once what happened to a call: a refused join, a call the server
-//! ended or moved, and trouble with a device, as toasts (UI-35). The texts
-//! are the current client's (J3vb/OwnCord `Client/src/i18n/connect.ts` and
-//! `Client/src/i18n/voice.ts`, AGPL-3.0).
+//! ended or moved, trouble with a device and a voice room that is nearly
+//! full, as toasts (UI-35). The texts are the current client's (J3vb/OwnCord
+//! `Client/src/i18n/connect.ts` and `Client/src/i18n/voice.ts`, AGPL-3.0).
+
+use std::time::Duration;
 
 use feat_voice_ui::music::problem_text as music_problem;
 use feat_voice_ui::preview::problem_text;
@@ -10,11 +12,15 @@ use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
     ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound, UserId, VoiceError,
-    VoiceNotice, WsErrorCode,
+    VoiceNotice, VoiceRoomWarning, WsErrorCode,
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::ViewModels;
+
+/// How long the warning about a nearly full room shows: it asks for a
+/// decision.
+const ROOM_WARNING_TIME: Duration = Duration::from_secs(15);
 
 /// Shows the client's voice notices until it stops.
 pub(crate) fn follow(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
@@ -222,4 +228,35 @@ fn device(report: DeviceReport) -> Option<(ToastKind, Text)> {
         _ => return None,
     };
     Some((kind, Text::new(key)))
+}
+
+/// Warns an administrator that a voice room is nearly full, or larger than
+/// what was tested.
+pub(crate) fn room_warning(
+    session: SessionId,
+    warning: &VoiceRoomWarning,
+    models: &Entity<ViewModels>,
+    cx: &mut App,
+) {
+    let name = models
+        .read(cx)
+        .voice
+        .read(cx)
+        .name_of(session, warning.channel_id)
+        .map_or_else(
+            || Text::new(Key::VoiceRoomUnnamed).resolve(),
+            |n| UserText::new(n.to_string()).0,
+        );
+    let (key, bound, count) = if warning.limit > 0 {
+        (Key::VoiceRoomNearLimit, "limit", warning.limit)
+    } else {
+        (Key::VoiceRoomNoLimit, "measured", warning.measured)
+    };
+    let text = Text::new(key)
+        .arg("name", name)
+        .arg("users", warning.users.to_string())
+        .arg(bound, count.to_string());
+    Toast::new(ToastKind::Warning, text)
+        .lasting(ROOM_WARNING_TIME)
+        .show(cx);
 }

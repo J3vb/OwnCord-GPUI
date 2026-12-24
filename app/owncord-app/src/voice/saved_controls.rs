@@ -85,8 +85,8 @@ mod tests {
     use std::rc::Rc;
     use std::time::Instant;
 
-    use gpui::{AppContext as _, TestAppContext};
-    use owncord_viewmodel::TimeZone;
+    use gpui::TestAppContext;
+    use owncord_viewmodel::fixtures;
 
     use super::*;
 
@@ -101,7 +101,7 @@ mod tests {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let out = Rc::clone(&sent);
         let models = cx.update(|cx| {
-            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let models = fixtures::models(cx);
             let store = Arc::clone(store);
             let (changes, own) = keep(store, &models, move |c| out.borrow_mut().push(c), cx);
             changes.detach();

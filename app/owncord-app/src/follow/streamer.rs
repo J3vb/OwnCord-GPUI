@@ -152,9 +152,9 @@ pub fn toggle(cx: &mut App) {
 mod tests {
     use std::cell::Cell;
 
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use owncord_client::streamer::HOLD;
-    use owncord_viewmodel::TimeZone;
+    use owncord_viewmodel::fixtures;
 
     use super::*;
 
@@ -168,7 +168,7 @@ mod tests {
         let computer = Computer::default();
         let (settings, seen) = (Arc::clone(&store), computer.clone());
         cx.update(|cx| {
-            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let models = fixtures::models(cx);
             let look: Look = Rc::new(move |_| {
                 seen.1.set(seen.1.get() + 1);
                 Task::ready(seen.0.get())

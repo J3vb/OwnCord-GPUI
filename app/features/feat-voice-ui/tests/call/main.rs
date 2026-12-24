@@ -42,7 +42,7 @@ use owncord_client::types::{
     ScreenShareState, ScreenSource, SessionId, ShareableScreen, SoundApp, SoundAppId,
     SoundShareProblem, SoundSource, UserId, VideoKind, VideoSource, VideoViews, VoiceOwner,
 };
-use owncord_viewmodel::{CallGrid, TimeZone, ViewModels, VoiceControl, fixtures};
+use owncord_viewmodel::{CallGrid, ViewModels, VoiceControl, fixtures};
 
 /// Longer than the least time between two pictures of a surface.
 const FRAME: Duration = Duration::from_millis(16);
@@ -252,7 +252,7 @@ impl Call {
     fn open(cx: &mut TestAppContext, own: CameraState, window: Size<Pixels>) -> Self {
         owncord_ui::testing::init(cx);
         let models = cx.update(|cx| {
-            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let m = fixtures::models(cx);
             fixtures::load(&m, session(), 5, cx);
             m
         });

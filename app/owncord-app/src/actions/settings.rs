@@ -42,32 +42,32 @@ use crate::process::logging::Logs;
 /// out goes through the sign-in backend, which owns the saved sign-ins.
 /// The view models are for redrawing the messages, the log is what
 /// Diagnostics & logs shows.
-pub struct ClientSettings(
-    pub ClientHandle,
-    pub ClientConnect,
-    pub WeakEntity<ViewModels>,
-    pub Logs,
-);
+pub struct ClientSettings {
+    pub(crate) client: ClientHandle,
+    pub(crate) connect: ClientConnect,
+    pub(crate) models: WeakEntity<ViewModels>,
+    pub(crate) logs: Logs,
+}
 
 impl SettingsActions for ClientSettings {
     fn store(&self) -> Arc<SettingsStore> {
-        self.0.settings()
+        self.client.settings()
     }
 
     fn audio_devices(&self, cx: &mut App) -> Task<Vec<DeviceInfo>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         cx.background_executor()
             .spawn(async move { client.audio_devices() })
     }
 
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
-        Some(Box::new(self.0.watch_microphone()))
+        Some(Box::new(self.client.watch_microphone()))
     }
 
     fn camera_preview(&self, window: &mut Window, cx: &mut App) -> AnyView {
-        match self.2.upgrade() {
+        match self.models.upgrade() {
             Some(models) => {
-                let videos = self.0.video();
+                let videos = self.client.video();
                 cx.new(|cx| CameraCheck::new(&models, &videos, window, cx))
                     .into()
             }
@@ -85,23 +85,17 @@ impl SettingsActions for ClientSettings {
     }
 
     fn reset_external_content(&self, cx: &mut App) {
-        crate::follow::text_images::reset_external_content(&self.2, cx);
+        crate::follow::text_images::reset_external_content(&self.models, cx);
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
-        if self.1.log_out(session, cx) {
-            crate::actions::chat::leave(&self.2, session, cx);
+        if self.connect.log_out(session, cx) {
+            crate::actions::chat::leave(&self.models, session, cx);
         }
     }
 
     fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {
-        let change = PresenceChange {
-            status: Some(status),
-            ..PresenceChange::default()
-        };
-        if let Err(e) = self.0.set_presence(session, change) {
-            tracing::warn!(error = %e, "status change not queued");
-        }
+        set_status(&self.client, session, status);
     }
 
     fn update_profile(
@@ -110,7 +104,7 @@ impl SettingsActions for ClientSettings {
         changes: ProfileChanges,
         cx: &mut App,
     ) -> Task<Result<(), ProfileEditError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         let lost = ProfileEditError::Client(ClientError::NoSession);
         ask(cx, lost, async move {
             client.update_profile(session, changes).await
@@ -122,7 +116,7 @@ impl SettingsActions for ClientSettings {
         session: SessionId,
         cx: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(cx, async move { client.dm_privacy(session).await })
     }
 
@@ -132,7 +126,7 @@ impl SettingsActions for ClientSettings {
         value: DmPrivacy,
         cx: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(
             cx,
             async move { client.set_dm_privacy(session, value).await },
@@ -144,7 +138,7 @@ impl SettingsActions for ClientSettings {
         session: SessionId,
         cx: &mut App,
     ) -> Task<Result<Vec<UserId>, PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(cx, async move { client.blocked_users(session).await })
     }
 
@@ -154,7 +148,7 @@ impl SettingsActions for ClientSettings {
         user: UserId,
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(cx, async move { client.unblock(session, user).await })
     }
 
@@ -186,19 +180,19 @@ impl SettingsActions for ClientSettings {
     }
 
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>> {
-        self.1.import_offer(cx)
+        self.connect.import_offer(cx)
     }
 
     fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
-        self.1.import_now(cx)
+        self.connect.import_now(cx)
     }
 
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
-        self.1.clear_image_cache(cx)
+        self.connect.clear_image_cache(cx)
     }
 
     fn clear_logs(&self, cx: &mut App) -> Task<bool> {
-        let (logs, events) = (self.3.clone(), self.0.event_log());
+        let (logs, events) = (self.logs.clone(), self.client.event_log());
         cx.background_executor().spawn(async move {
             let events = events.clear(crate::process::logging::FLUSH);
             logs.clear() && events
@@ -215,16 +209,16 @@ impl SettingsActions for ClientSettings {
     }
 
     fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
-        let hooks = self.1.account_hooks(session)?;
-        Some(Arc::new(self.0.account(session, hooks)?))
+        let hooks = self.connect.account_hooks(session)?;
+        Some(Arc::new(self.client.account(session, hooks)?))
     }
 
     fn my_uploads(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
-        Some(Arc::new(self.0.my_uploads(session)?))
+        Some(Arc::new(self.client.my_uploads(session)?))
     }
 
     fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        Some(Arc::new(self.0.moderation(session)?))
+        Some(Arc::new(self.client.moderation(session)?))
     }
 
     fn picture(
@@ -254,11 +248,11 @@ impl SettingsActions for ClientSettings {
     }
 
     fn log(&self) -> Arc<LogRing> {
-        Arc::clone(&self.3.kept)
+        Arc::clone(&self.logs.kept)
     }
 
     fn open_log_folder(&self, cx: &mut App) -> bool {
-        let Some(dir) = self.3.dir.as_deref().filter(|_| can_open_files()) else {
+        let Some(dir) = self.logs.dir.as_deref().filter(|_| can_open_files()) else {
             return false;
         };
         cx.open_with_system(dir);
@@ -273,8 +267,8 @@ impl SettingsActions for ClientSettings {
     ) -> BoxFuture<'static, ()> {
         let microphone =
             microphone.then(|| Arc::new(crate::voice::Microphone) as Arc<dyn MicrophoneProbe>);
-        let test = self.0.connection_test(session, microphone);
-        let events = self.0.event_log();
+        let test = self.client.connection_test(session, microphone);
+        let events = self.client.event_log();
         Box::pin(test.run(move |r: StageResult| {
             if r.status != StageStatus::Running {
                 events.record(Event::Test {
@@ -288,11 +282,11 @@ impl SettingsActions for ClientSettings {
     }
 
     fn voice_state(&self) -> String {
-        diagnostics::voice_state(&self.0)
+        diagnostics::voice_state(&self.client)
     }
 
     fn diagnostics_report(&self, tests: &[StageResult]) -> String {
-        about(&self.0, tests)
+        about(&self.client, tests)
     }
 
     fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
@@ -305,6 +299,17 @@ impl SettingsActions for ClientSettings {
 
     fn third_party_notices(&self) -> Option<PathBuf> {
         owncord_client::updater::third_party_notices()
+    }
+}
+
+/// Shows the user as `status` on the server of `session`.
+pub(crate) fn set_status(client: &ClientHandle, session: SessionId, status: UserStatus) {
+    let change = PresenceChange {
+        status: Some(status),
+        ..PresenceChange::default()
+    };
+    if let Err(e) = client.set_presence(session, change) {
+        tracing::warn!(error = %e, "status change not queued");
     }
 }
 

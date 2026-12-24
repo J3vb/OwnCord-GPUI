@@ -5,8 +5,6 @@ use owncord_bridge::{Quit, QuitSteps, ShutdownPlan, spawn_tokio};
 use owncord_client::ClientHandle;
 use owncord_client::platform::{self as os, InstanceLock};
 
-use crate::desktop::InstanceListener;
-
 /// Serves later launches (design note section 2) and, in release builds,
 /// registers this binary as the `owncord-next://` handler. Runs inside the
 /// runtime's context.
@@ -20,7 +18,7 @@ pub(super) fn serve_later_launches(
             // Every quit path, not only the app's own requests.
             let switch = server.shutdown_switch();
             Quit::on_start(cx, move || switch.begin_shutdown());
-            cx.set_global(InstanceListener(server));
+            crate::desktop::keep_serving(server, cx);
         }
         Err(e) => tracing::warn!(error = %e, "later launches will not reach this instance"),
     }

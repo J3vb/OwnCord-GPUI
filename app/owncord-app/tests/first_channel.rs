@@ -17,14 +17,14 @@ use gpui::{AppContext as _, Empty, TestAppContext, px, size};
 use owncord_app::window::shell::AppShell;
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{RouteKind, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{RouteKind, fixtures};
 
 #[gpui::test]
 fn the_first_channel_is_published_when_the_tree_is_there_first(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     let session = SessionId::new(1).unwrap();
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session, 12, cx);
         // As during a sign-in: the sign-in screen, and no channel chosen.
         let navigator = m.read(cx).navigator.clone();

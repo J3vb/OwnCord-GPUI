@@ -1,36 +1,28 @@
-//! What a direct message call does outside its card and panel: the ring and
-//! the ringback, the system's notice, and the toasts for a missed call, a
-//! call nobody took and a voice room that is nearly full.
+//! What a direct message call does outside its card and panel: the ring, the
+//! ringback and the tone at the end, and the toasts for a call nobody took
+//! and a ring that was refused. The system's notices are in `alerts`.
 //!
 //! The rules follow J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/direct-messages/callAlerts.ts` and
 //! `outgoingCallFeedback.ts`, and `Client/src/lib/media/notificationSound.ts`:
 //! a ring sounds even while the user is deafened, the ringback does not; Do
-//! Not Disturb silences both and shows no notice, but the taskbar flashes.
+//! Not Disturb silences both.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Task};
 use owncord_bridge::follow;
-use owncord_client::notify::AlertView as _;
-use owncord_client::platform::{NoticeTag, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::{AppSound, SoundSwitch};
-use owncord_client::types::{
-    CallEvent, ChannelId, IncomingCall, OutgoingCall, RingPhase, SessionId, VoiceRoomWarning,
-};
+use owncord_client::types::{ChannelId, OutgoingCall, RingPhase, SessionId};
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{DmCallView, ViewModels, call_channel, title_of};
 
-use crate::alerts::ModelView;
 use crate::alerts::sounds;
 
 /// How long the user reads how their call ended.
 const OUTCOME_TIME: Duration = Duration::from_secs(6);
-/// How long the warning about a nearly full room shows: it asks for a
-/// decision.
-const ROOM_WARNING_TIME: Duration = Duration::from_secs(15);
 
 /// A sound that repeats until its call is over, or taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,182 +283,4 @@ pub fn not_rung(
     if say && !quiet {
         Toast::new(ToastKind::Error, Text::new(Key::CallNotRung)).show(cx);
     }
-}
-
-/// The notices of calls that ring, one per session.
-#[derive(Debug, Default)]
-pub(crate) struct CallNotices {
-    shown: HashMap<SessionId, NoticeTag>,
-    /// Calls whose event came before the state that shows them.
-    early: HashMap<SessionId, IncomingCall>,
-}
-
-impl CallNotices {
-    /// Takes the notices down of calls that no longer ring, however they
-    /// ended.
-    pub(crate) fn withdraw_ended(
-        &mut self,
-        notifier: &dyn Notifier,
-        models: &ViewModels,
-        cx: &App,
-    ) {
-        let calls = models.calls.read(cx);
-        self.shown.retain(|session, tag| {
-            let rings = calls
-                .of(*session)
-                .and_then(|c| c.incoming.as_ref())
-                .is_some_and(|c| c.channel == tag.channel);
-            if !rings {
-                notifier.withdraw(tag);
-            }
-            rings
-        });
-    }
-
-    /// The early calls that ring by now, to tell of them. Forgets those
-    /// that would be over.
-    pub(crate) fn arrived(
-        &mut self,
-        models: &ViewModels,
-        now: Instant,
-        cx: &App,
-    ) -> Vec<(SessionId, IncomingCall)> {
-        let calls = models.calls.read(cx);
-        let rings = |session: &SessionId, call: &mut IncomingCall| {
-            (calls.of(*session).and_then(|c| c.incoming.as_ref()))
-                .is_some_and(|c| c.channel == call.channel)
-        };
-        self.early.retain(|_, call| call.until > now);
-        self.early.extract_if(rings).collect()
-    }
-
-    /// Tells the user of `event`, as far as the call's card does not.
-    pub(crate) fn on_event(
-        &mut self,
-        event: &CallEvent,
-        view: &ModelView<'_>,
-        words: &NoticeWords,
-        notifier: &dyn Notifier,
-    ) -> Told {
-        let away = !view.window_focused();
-        let popup = away && !view.dnd() && view.prefs().desktop_notifications;
-        let session = view.session();
-        // A newer call takes the place of an early one, and an end ends it.
-        let (CallEvent::Ringing(c) | CallEvent::Missed(c) | CallEvent::Replaced(c)) = event;
-        let ringing = matches!(event, CallEvent::Ringing(_));
-        (self.early).retain(|s, e| *s != session || !ringing && e.channel != c.channel);
-        match event {
-            CallEvent::Ringing(call) => {
-                // Over already, or the state that shows it still comes.
-                if !view.rings(call.channel) {
-                    self.early.insert(session, call.clone());
-                    return Told::default();
-                }
-                if popup {
-                    let notice = notice(call, false, view, words);
-                    self.shown.insert(session, notice.tag.clone());
-                    notifier.show(notice);
-                }
-                // Also under Do Not Disturb: it is all the user would see.
-                Told {
-                    flash: away && view.prefs().flash_taskbar,
-                    toast: None,
-                }
-            }
-            CallEvent::Missed(call) => {
-                if popup {
-                    notifier.show(notice(call, true, view, words));
-                }
-                Told {
-                    flash: false,
-                    toast: Some(missed(&call.username)),
-                }
-            }
-            // The newer call's notice is the one to act on.
-            CallEvent::Replaced(call) => Told {
-                flash: false,
-                toast: Some(match view.group_name(call.channel) {
-                    Some(name) => {
-                        Text::new(Key::CallMissedGroup).arg("name", UserText::new(name).0)
-                    }
-                    None => missed(&call.username),
-                }),
-            },
-        }
-    }
-}
-
-/// What is left to do for a call event.
-#[derive(Debug, Default)]
-pub(crate) struct Told {
-    /// Ask for attention.
-    pub flash: bool,
-    /// Say this.
-    pub toast: Option<Text>,
-}
-
-impl Told {
-    pub(crate) fn deliver(self, cx: &mut App) {
-        if self.flash {
-            crate::window::main::flash(cx);
-        }
-        if let Some(text) = self.toast {
-            Toast::new(ToastKind::Info, text).show(cx);
-        }
-    }
-}
-
-fn missed(name: &str) -> Text {
-    Text::new(Key::NoticeMissedCall).arg("name", UserText::new(name.to_owned()).0)
-}
-
-fn notice(
-    call: &IncomingCall,
-    missed: bool,
-    view: &ModelView<'_>,
-    words: &NoticeWords,
-) -> owncord_client::platform::Notice {
-    let target = NoticeTarget {
-        session: view.session(),
-        server: view.server_key(),
-        channel: call.channel,
-        message: None,
-    };
-    words.call(
-        &call.username,
-        missed,
-        view.server_label().as_deref(),
-        target,
-    )
-}
-
-/// Warns an administrator that a voice room is nearly full, or larger than
-/// what was tested.
-pub(crate) fn room_warning(
-    session: SessionId,
-    warning: &VoiceRoomWarning,
-    models: &Entity<ViewModels>,
-    cx: &mut App,
-) {
-    let name = models
-        .read(cx)
-        .voice
-        .read(cx)
-        .name_of(session, warning.channel_id)
-        .map_or_else(
-            || Text::new(Key::VoiceRoomUnnamed).resolve(),
-            |n| UserText::new(n.to_string()).0,
-        );
-    let (key, bound, count) = if warning.limit > 0 {
-        (Key::VoiceRoomNearLimit, "limit", warning.limit)
-    } else {
-        (Key::VoiceRoomNoLimit, "measured", warning.measured)
-    };
-    let text = Text::new(key)
-        .arg("name", name)
-        .arg("users", warning.users.to_string())
-        .arg(bound, count.to_string());
-    Toast::new(ToastKind::Warning, text)
-        .lasting(ROOM_WARNING_TIME)
-        .show(cx);
 }

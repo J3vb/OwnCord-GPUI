@@ -18,7 +18,7 @@ use owncord_app::process::metrics;
 use owncord_app::window::shell::AppShell;
 use owncord_client::types::SessionId;
 use owncord_ui::{DestinationRegistry, Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::fixtures;
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the
 /// frames drawn meanwhile.
@@ -39,7 +39,7 @@ fn an_idle_window_draws_no_frames(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     let session = SessionId::new(1).unwrap();
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session, 40, cx);
         m
     });

@@ -21,8 +21,8 @@ use owncord_viewmodel::ViewModels;
 
 use crate::desktop::links::{follow_link, watch_pending_links};
 use crate::desktop::notices::open_notice;
-use crate::desktop::tray::{Tray, tray_live};
-use crate::window::main::{AwaitingTray, HiddenToTray, bring_forward, in_use, main_window};
+use crate::desktop::tray::tray_live;
+use crate::window::main::{bring_forward, hide_to_tray, in_use, main_window, waits_for_tray};
 
 /// Whether a quit would lose a recovery secret nobody saved yet; the window
 /// that shows it comes forward then. True once for each secret.
@@ -40,9 +40,16 @@ pub fn running(cx: &App) -> bool {
 }
 
 /// The single-instance listener, kept for the app's lifetime.
-pub struct InstanceListener(pub InstanceServer);
+struct InstanceListener {
+    _server: InstanceServer,
+}
 
 impl gpui::Global for InstanceListener {}
+
+/// Lets `server` answer later launches for as long as the app runs.
+pub(crate) fn keep_serving(server: InstanceServer, cx: &mut App) {
+    cx.set_global(InstanceListener { _server: server });
+}
 
 /// Quits through the shutdown sequence (section 3.6). Its start switches
 /// the single-instance listener to answering "shutting down" (wired in
@@ -55,7 +62,7 @@ pub fn quit(cx: &mut App) {
         return;
     }
     // The tray goes first: nothing may reopen a window now.
-    cx.set_global(Tray::default());
+    tray::remove(cx);
     Quit::request(cx);
 }
 
@@ -110,23 +117,14 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
                 && tray_live(cx)
                 && in_use(window, cx)
             {
-                cx.set_global(HiddenToTray(true));
-                let _ = window.update(cx, |_, window, _| window.remove_window());
+                hide_to_tray(window, cx);
                 return;
             }
         }
         PlatformEvent::TrayShown(shown) => {
-            if cx.has_global::<Tray>() {
-                cx.global_mut::<Tray>().shown = Some(shown);
-            } else {
-                cx.set_global(Tray {
-                    shown: Some(shown),
-                    ..Tray::default()
-                });
-            }
+            tray::note_shown(shown, cx);
             // Without a tray a closed window could never come back.
-            let awaited = cx.try_global::<AwaitingTray>().is_some_and(|a| a.0);
-            if shown || awaited || main_window(cx).is_some() {
+            if shown || waits_for_tray(cx) || main_window(cx).is_some() {
                 return;
             }
         }

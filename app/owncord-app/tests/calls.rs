@@ -25,7 +25,7 @@ use owncord_client::types::{
     SessionId, UserId,
 };
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 const DM: i64 = 100;
 
@@ -46,7 +46,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let sent = Rc::clone(&chat);
     let models = cx.update(|cx| {
         feat_chat::actions::bind_keys(cx);
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, sid(1), 12, cx);
         let dms = vec![
             fixtures::dm(DM, "ann", 2, "hello"),

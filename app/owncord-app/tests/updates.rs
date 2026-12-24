@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Task, TestAppContext};
+use gpui::{App, Task, TestAppContext};
 use owncord_client::ProfileStore;
 use owncord_client::settings::{SettingValue, SettingsStore, registry};
 use owncord_client::updater::{Offer, UpdateError, Verdict};
 use owncord_services::updates::{Ready, UpdateHost};
-use owncord_viewmodel::{TimeZone, ViewModels};
+use owncord_viewmodel::fixtures;
 
 #[derive(Default)]
 struct Host(Cell<u32>);
@@ -53,7 +53,7 @@ fn it_asks_only_after_the_first_sign_in_and_while_the_switch_is_on(cx: &mut Test
     let host = Rc::new(Host::default());
     let profiles = Arc::new(ProfileStore::new(None));
     let store = Arc::new(SettingsStore::new());
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     let kept = cx.update(|cx| {
         owncord_app::actions::updates::start_with(
             host.clone(),
