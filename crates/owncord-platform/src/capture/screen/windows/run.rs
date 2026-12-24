@@ -14,8 +14,9 @@ use windows::Win32::System::Threading::{
 
 use super::capture::{BUFFERS, Capture, Grab};
 use super::duplication::Duplication;
-use super::encoder::{Encoder, Input, Want};
+use super::encoder::{ENCODERS_APART, Encoder, Input, Want};
 use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
+use super::own_picture::Preview;
 use super::read::{About, Reader};
 use super::{failed, hidden, monitor_of, noted};
 use crate::com::Com;
@@ -35,6 +36,8 @@ const FIRST: Duration = Duration::from_secs(5);
 const BREATH: Duration = Duration::from_millis(500);
 /// Between two looks at a picture the card copies.
 const READ: Duration = Duration::from_millis(2);
+/// Pictures a second asked of the system while nobody sees them.
+const REST_FPS: u32 = 2;
 
 pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
     link.alive();
@@ -179,9 +182,13 @@ struct Session<'a> {
     /// The card scales; else the pictures are given as the screen shows them.
     scales: bool,
     scaler: Option<Scaler>,
+    /// The small pictures for the user beside video.
+    preview: Preview,
     /// The size last told.
     told: Option<Size>,
     duplicated: &'a mut bool,
+    /// Pictures a second asked of the system.
+    asked: u32,
     skipped: u64,
     captured: u64,
     begun: Instant,
@@ -201,6 +208,7 @@ impl<'a> Session<'a> {
             pictures,
             duplicated,
             pace: Pace::new(request.shape.fps),
+            asked: request.shape.fps,
             sizes: Sizes::new(request.shape.max),
             request,
             gpu,
@@ -210,6 +218,7 @@ impl<'a> Session<'a> {
             reader: None,
             scales,
             scaler: None,
+            preview: Preview::default(),
             told: None,
             skipped: 0,
             captured: 0,
@@ -236,18 +245,29 @@ impl<'a> Session<'a> {
                 }
             }
             self.pace.set_rest(wishes.rest);
+            self.preview
+                .want(wishes.preview && self.request.output == Output::Video);
+            self.capture_at(if wishes.rest && !wishes.preview {
+                REST_FPS
+            } else {
+                self.request.shape.fps
+            });
             if wishes.key {
                 self.pace.key();
             }
             self.hand_on(sink)?;
             self.look(link)?;
             let now = Instant::now();
+            let video = self.request.output == Output::Video;
             let room = self.encoder.as_ref().is_none_or(Encoder::room)
-                && self.reader.as_ref().is_none_or(Reader::room);
+                && (video || self.reader.as_ref().is_none_or(Reader::room));
             match self.pace.due(now, room) {
                 Due::Nothing => {}
                 Due::Skipped => self.skipped += 1,
                 Due::Picture { repeat, key } => self.make(repeat, key, now, link, sink)?,
+            }
+            if let Some(grab) = &self.held {
+                self.preview.make(self.gpu, grab, &mut self.reader, now);
             }
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
@@ -258,8 +278,13 @@ impl<'a> Session<'a> {
             }
             // Nothing rings when a copy is done.
             let copying = self.reader.as_ref().is_some_and(Reader::busy);
-            let most = if copying { READ } else { NAP };
-            link.bell.wait(self.pace.wait(Instant::now()).min(most));
+            let now = Instant::now();
+            let most = if copying {
+                READ
+            } else {
+                self.preview.wait(now).min(NAP)
+            };
+            link.bell.wait(self.pace.wait(now).min(most));
         }
     }
 
@@ -268,23 +293,44 @@ impl<'a> Session<'a> {
         self.sizes.set_max(shape.max);
         if shape.fps != old.fps {
             self.pace.set_fps(shape.fps);
-            if let Pictures::Capture(capture) = &self.pictures {
-                capture.set_fps(shape.fps);
-            }
         } else if shape.bitrate != old.bitrate
             && let Some(encoder) = &mut self.encoder
-            && !encoder.set_bitrate(shape.bitrate)
         {
-            self.encoder = None;
+            // One that cannot is made again (`outdated`).
+            let _ = encoder.set_bitrate(shape.bitrate);
         }
+    }
+
+    /// Asks the system for `fps` pictures a second.
+    fn capture_at(&mut self, fps: u32) {
+        if self.asked != fps {
+            self.asked = fps;
+            if let Pictures::Capture(capture) = &self.pictures {
+                capture.set_fps(fps);
+            }
+        }
+    }
+
+    /// Whether the encoder was made for something else than a picture of
+    /// `size` now.
+    fn outdated(&self, size: Size) -> bool {
+        let Shape { fps, bitrate, .. } = self.request.shape;
+        self.encoder.as_ref().is_none_or(|e| {
+            (e.want.size, e.want.fps) != (size, fps)
+                || (e.want.bitrate != bitrate && e.made.elapsed() >= ENCODERS_APART)
+        })
     }
 
     /// Hands on what is finished.
     fn hand_on(&mut self, sink: &mut Sink) -> Result<(), ScreenProblem> {
-        if let Some(reader) = &mut self.reader {
-            reader
-                .finished(self.gpu, |picture| sink(Event::Picture(picture)))
-                .map_err(failed("reading a picture"))?;
+        if let Some(reader) = &mut self.reader
+            && let Err(error) = reader.finished(self.gpu, |p| sink(Event::Picture(p)))
+        {
+            if self.request.output == Output::Pictures {
+                return Err(failed("reading a picture")(error));
+            }
+            self.reader = None;
+            self.preview.give_up(&error);
         }
         let Some(encoder) = &mut self.encoder else {
             return Ok(());
@@ -304,6 +350,7 @@ impl<'a> Session<'a> {
             self.captured += grab.count;
             self.held = Some(grab);
             self.scaled = None;
+            self.preview.fresh();
             self.pace.fresh();
         } else if self.held.is_none()
             && matches!(self.request.source, SourceId::Screen { .. })
@@ -347,7 +394,11 @@ impl<'a> Session<'a> {
                     self.skipped += 1;
                     return Ok(());
                 }
-                Err(_) if self.request.output == Output::Pictures && self.gpu.check().is_ok() => {
+                Err(_) if self.gpu.check().is_ok() => {
+                    // Its encoder has no use for a picture of another size.
+                    if self.request.output == Output::Video {
+                        return Err(ScreenProblem::NoEncoder);
+                    }
                     tracing::info!(target: "owncord_platform", "the card does not scale");
                     self.scales = false;
                     self.pace.again(repeat, key);
@@ -360,8 +411,7 @@ impl<'a> Session<'a> {
         if self.request.output == Output::Pictures {
             return self.read(&picture.texture, size, size, repeat, sink);
         }
-        let same = |e: &Encoder| (e.want.size, e.want.fps) == (size, fps);
-        if !self.encoder.as_ref().is_some_and(same) {
+        if self.outdated(size) {
             // The old one goes first: some cards run only a few at a time.
             self.encoder = None;
             let want = Want { size, fps, bitrate };

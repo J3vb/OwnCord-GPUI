@@ -287,11 +287,11 @@ impl CallCamera {
         size: PictureSize,
         now: Instant,
     ) -> VideoSpec {
-        let (format, hardware) = video.format(&mut self.pick, settings.format, now);
+        let (format, maker) = video.format(&mut self.pick, settings.format, false, now);
         VideoSpec {
             screen: None,
             format,
-            hardware,
+            maker,
             size,
             fps: shape(settings.camera).1,
             bitrate: budgeted(bitrate(settings.camera), budget),

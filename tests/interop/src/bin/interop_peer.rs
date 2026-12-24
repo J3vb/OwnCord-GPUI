@@ -4,6 +4,7 @@
 //! ```text
 //! interop-peer --server http://127.0.0.1:PORT --user alice --channel voice-one
 //!              --tone-hz 440 --expect-hz 660 [--pin SHA256-HEX]
+//!              [--makes-video]
 //! ```
 //!
 //! The password comes from `OWNCORD_INTEROP_PASSWORD`. Commands on stdin:
@@ -14,7 +15,8 @@
 //! and `unlisten` (that user's music), `hear-screen USER` and `unhear-screen`
 //! (the sound of their shared screen), `share sharp`, `share smooth`,
 //! `share copied` (with a smaller copy beside it) and `share off` (a screen of
-//! two colours in turn), `report`, `quit`. A plain `http` server must be on
+//! two colours in turn), `report`, `quit`. With `--makes-video` a graphics card
+//! stands in that encodes the screen itself. A plain `http` server must be on
 //! this machine (NET-2); an `https` server needs
 //! `--pin`, the leaf certificate's SHA-256, and is trusted only when the certificate
 //! it presents has exactly that fingerprint (the trust-on-first-use flow of
@@ -56,10 +58,11 @@ use owncord_transport::{
     register_livekit_clients,
 };
 use owncord_voice::camera::fake::FakeCameras;
+use owncord_voice::screen::Output;
 use owncord_voice::{Devices, LiveKitEngine};
 use owncord_voice_api::{
-    CallOwnership, ScreenShare, ScreenSource, ShareMode, ShareQuality, SharedSound, SoundTarget,
-    VideoViews,
+    CallOwnership, InfoWatch, ScreenShare, ScreenSource, ShareMode, ShareQuality, SharedSound,
+    SoundTarget, VideoKind, VideoSource, VideoViews,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -82,12 +85,14 @@ struct Args {
     tone_hz: u32,
     expect_hz: f64,
     pin: Option<String>,
+    makes_video: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = std::env::args().skip(1);
     let (mut server, mut user, mut channel) = (None, None, None);
     let (mut tone_hz, mut expect_hz, mut pin) = (440_u32, 660.0_f64, None);
+    let mut makes_video = false;
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
@@ -97,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
             "--tone-hz" => tone_hz = value()?.parse().map_err(|_| "bad --tone-hz")?,
             "--expect-hz" => expect_hz = value()?.parse().map_err(|_| "bad --expect-hz")?,
             "--pin" => pin = Some(value()?),
+            "--makes-video" => makes_video = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -107,6 +113,7 @@ fn parse_args() -> Result<Args, String> {
         tone_hz,
         expect_hz,
         pin,
+        makes_video,
     })
 }
 
@@ -190,6 +197,9 @@ const SMOOTH: ScreenShare = ScreenShare {
 };
 
 struct Peer {
+    /// How this user's own shared screen goes.
+    own_screen: InfoWatch,
+    screen_gives: Arc<Mutex<Option<Output>>>,
     handle: ClientHandle,
     session: SessionId,
     channel: ChannelId,
@@ -272,6 +282,11 @@ impl Peer {
                 })
             })
             .collect();
+        let own = self.own_screen.now();
+        let gives = *self
+            .screen_gives
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         emit(
             "report",
             json!({
@@ -296,6 +311,11 @@ impl Peer {
                 "now_ms": self.audio.now_ms(),
                 "heard": heard,
                 "heard_shared": heard_shared,
+                "own_screen": {
+                    "height": own.size.map(|s| s.height),
+                    "codec": own.codec.as_deref(),
+                    "gives": gives.map(|g| format!("{g:?}")),
+                },
                 "pictures": self.watched().as_ref().map(Watched::report),
             }),
         );
@@ -358,13 +378,18 @@ async fn run() -> Result<(), String> {
     let rt = tokio::runtime::Handle::current();
     let servers = ServerMap::new();
     let audio = SyntheticAudio::new(rt.clone(), args.tone_hz);
+    let screen_gives: Arc<Mutex<_>> = Arc::default();
     let (engine, outputs) = LiveKitEngine::start(
         &rt,
         Arc::new(EngineServers(Arc::clone(&servers))),
         Devices {
             audio: audio.clone(),
             cameras: Arc::new(FakeCameras::default()),
-            screens: Arc::new(ColourScreen(rt.clone())),
+            screens: Arc::new(ColourScreen {
+                runs_on: rt.clone(),
+                makes_video: args.makes_video,
+                gives: screen_gives.clone(),
+            }),
             sounds: Arc::new(ToneApp(rt.clone())),
         },
     );
@@ -410,7 +435,13 @@ async fn run() -> Result<(), String> {
         json!({ "user_id": me.get(), "channel_id": channel.get() }),
     );
 
+    let own_screen = VideoSource {
+        user: me,
+        kind: VideoKind::Screen,
+    };
     let peer = Peer {
+        own_screen: views.watch_info(session, own_screen),
+        screen_gives,
         handle: handle.clone(),
         session,
         channel,

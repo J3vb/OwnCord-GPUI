@@ -14,7 +14,8 @@ use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
 use owncord_proto::UserId;
 use owncord_transport::{AddrPolicy, LiveKitClients, PinStore, TransportOptions};
 use owncord_voice_api::{
-    PictureSize, SharedSound, SoundSource, VideoFormat, VideoKind, VideoSource, VoiceToken,
+    PictureSize, ShareMode, SharedSound, SoundSource, VideoFormat, VideoKind, VideoSource,
+    VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::task::JoinSet;
@@ -23,7 +24,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::audio::Sound;
-use crate::room::{Copies, MediaRoom as _, SlotKey, VideoSignal, VideoSpec};
+use crate::room::{Copies, LocalVideo, Maker, MediaRoom as _, SlotKey, VideoSignal, VideoSpec};
 
 const LIVEKIT_BIN: &str = "OWNCORD_LIVEKIT_BIN";
 const KEYS: &str = "testkey: real-server-test-secret-0123456789abcdef";
@@ -125,7 +126,7 @@ async fn send_everything(room: &LiveKitRoom) -> JoinSet<()> {
     let spec = VideoSpec {
         screen: None,
         format: VideoFormat::Vp8,
-        hardware: false,
+        maker: Maker::Software,
         size: CAMERA,
         fps: 15,
         bitrate: 600_000,
@@ -213,6 +214,98 @@ async fn receive(signals: &mut mpsc::Receiver<RoomSignal>) -> Arrives {
     arrives
 }
 
+/// The transport's signalling clients, for a server on this machine.
+fn register_clients() {
+    let policy = AddrPolicy {
+        allow_plain_loopback: true,
+    };
+    let pins = Arc::new(PinStore::new(None));
+    let clients = LiveKitClients::new(pins, TransportOptions::default(), policy);
+    owncord_transport::register_livekit_clients(&clients);
+}
+
+/// The format that was negotiated for `video`.
+async fn format_of(video: &dyn LocalVideo) -> String {
+    let format = timeout(WAIT, async {
+        loop {
+            let counters = video.counters().await;
+            if let Some(codec) = counters.and_then(|c| c.codec) {
+                break codec.to_string();
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    });
+    format.await.expect("it is negotiated")
+}
+
+/// A share publishes its sound and its video at once, which makes the SDK
+/// negotiate the one while it adds the other (G-658).
+#[tokio::test(flavor = "multi_thread")]
+// ast-grep-ignore: ignored-test (`interop.yml` runs it, with a media server)
+#[ignore = "needs OWNCORD_LIVEKIT_BIN"]
+async fn a_video_published_beside_a_sound_goes_out_in_its_own_format() {
+    register_clients();
+    let server = MediaServer::start();
+    let (room, _signals) = server.join(1).await;
+    let _mic = room.publish_microphone(None).await.unwrap();
+    let mut formats = Vec::new();
+    for _ in 0..15 {
+        let spec = VideoSpec {
+            screen: Some(ShareMode::Motion),
+            format: VideoFormat::H264,
+            maker: Maker::Software,
+            size: CAMERA,
+            fps: 15,
+            bitrate: 600_000,
+            copies: Copies::Off,
+        };
+        let sound = room.publish_sound(SharedSound::Stream);
+        let (sound, video) = tokio::join!(sound, room.publish_video(spec));
+        let (sound, video) = (sound.unwrap(), video.unwrap());
+        formats.push(format_of(&*video).await);
+        tokio::join!(sound.withdraw(), video.withdraw());
+    }
+    assert!(formats.iter().all(|f| f == "H.264"), "{formats:?}");
+    room.close().await;
+}
+
+/// A share changes its format in a call (G-658).
+#[tokio::test(flavor = "multi_thread")]
+// ast-grep-ignore: ignored-test (`interop.yml` runs it, with a media server)
+#[ignore = "needs OWNCORD_LIVEKIT_BIN"]
+async fn a_video_after_one_in_another_format_goes_out_in_its_own() {
+    register_clients();
+    let server = MediaServer::start();
+    let (room, _signals) = server.join(1).await;
+    let mut formats = Vec::new();
+    let (h264, vp8) = (VideoFormat::H264, VideoFormat::Vp8);
+    for (format, maker, copies) in [
+        (h264, Maker::Ready, Copies::Off),
+        (vp8, Maker::Software, Copies::On),
+        (h264, Maker::Software, Copies::Off),
+        (vp8, Maker::Software, Copies::Off),
+        (h264, Maker::Ready, Copies::Off),
+    ] {
+        let spec = VideoSpec {
+            screen: Some(ShareMode::Detail),
+            format,
+            maker,
+            size: PictureSize {
+                width: 1600,
+                height: 900,
+            },
+            fps: 15,
+            bitrate: 3_000_000,
+            copies,
+        };
+        let video = room.publish_video(spec).await.unwrap();
+        formats.push(format_of(&*video).await);
+        video.withdraw().await;
+    }
+    assert_eq!(formats, ["H.264", "VP8", "H.264", "VP8", "H.264"]);
+    room.close().await;
+}
+
 /// The SDK restores a lost connection with a new session when the old one
 /// cannot be resumed. The media server knows nothing of what was asked for in
 /// the old one.
@@ -220,12 +313,7 @@ async fn receive(signals: &mut mpsc::Receiver<RoomSignal>) -> Arrives {
 // ast-grep-ignore: ignored-test (`interop.yml` runs it, with a media server)
 #[ignore = "needs OWNCORD_LIVEKIT_BIN"]
 async fn everybody_is_heard_and_seen_again_after_a_full_reconnect() {
-    let policy = AddrPolicy {
-        allow_plain_loopback: true,
-    };
-    let pins = Arc::new(PinStore::new(None));
-    let clients = LiveKitClients::new(pins, TransportOptions::default(), policy);
-    owncord_transport::register_livekit_clients(&clients);
+    register_clients();
     let server = MediaServer::start();
 
     let (sender, _heard) = server.join(1).await;

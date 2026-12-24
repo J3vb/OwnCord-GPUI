@@ -36,6 +36,7 @@ mod capture;
 mod duplication;
 mod encoder;
 mod gpu;
+mod own_picture;
 mod previews;
 mod read;
 mod run;

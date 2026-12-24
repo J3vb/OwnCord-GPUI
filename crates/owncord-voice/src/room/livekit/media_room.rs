@@ -91,7 +91,7 @@ impl MediaRoom for LiveKitRoom {
             let (track, source) = spec.track();
             let video = LocalTrack::Video(track.clone());
             publish(&room, &checked, video, spec.options()).await?;
-            let video = LiveKitVideo::new(room, track, source, checked);
+            let video = LiveKitVideo::new(room, track, source, checked, spec.maker);
             Ok(Box::new(video) as Box<dyn LocalVideo>)
         })
     }

@@ -14,6 +14,7 @@ use super::super::task::OPEN_LIMIT;
 use super::super::video_format::DOWN_AFTER;
 use super::*;
 use crate::camera::CameraError;
+use crate::room::Maker;
 
 pub(super) const LARGE: PictureSize = PictureSize {
     width: 1280,
@@ -23,7 +24,7 @@ pub(super) const LARGE: PictureSize = PictureSize {
 pub(super) const SPEC: VideoSpec = VideoSpec {
     screen: None,
     format: VideoFormat::Vp8,
-    hardware: false,
+    maker: Maker::Software,
     size: LARGE,
     fps: 30,
     bitrate: 1_700_000,

@@ -17,6 +17,7 @@ mod share_change;
 mod share_copy;
 mod share_minimised;
 mod share_pointer;
+mod share_ready;
 mod share_screen;
 mod share_sound;
 mod stream_info;
@@ -61,6 +62,7 @@ use crate::room::{
     PublishFailed, ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters,
     RoomRequest, RoomSignal, StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
+use crate::screen::{Asks, Encoded};
 use crate::video::Encoders;
 
 use self::harness::*;

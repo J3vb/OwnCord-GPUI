@@ -12,7 +12,7 @@ use super::super::video::Own;
 use super::publish_video::budget;
 use super::{Call, Done, EngineTask, Media};
 use crate::room::{Allowed, BoxFuture, StreamCounters, StreamMeter};
-use crate::screen::bitrate;
+use crate::screen::{Held, bitrate};
 
 /// Between two readings of a stream.
 pub(crate) const READ_EVERY: Duration = Duration::from_secs(1);
@@ -135,8 +135,15 @@ impl EngineTask {
         let mut info = counters.map_or_else(StreamInfo::default, |counters| {
             reading.meter.next(counters, call.allowed(source), now)
         });
-        if call.own_source(source) == Some(Own::Screen) && call.screen.unwatched() {
-            info.limit = Some(StreamLimit::Unwatched);
+        if call.own_source(source) == Some(Own::Screen) {
+            let server = call.allowed(source).and_then(|a| a.server);
+            info.limit = match self.screen.held() {
+                _ if call.screen.unwatched() => Some(StreamLimit::Unwatched),
+                None => info.limit,
+                Some(Held::Card) => Some(StreamLimit::Computer),
+                Some(Held::Upload) => Some(StreamLimit::Upload),
+                Some(Held::Limit) => server.map(StreamLimit::Server).or(info.limit),
+            };
         }
         self.video.tell_info(call.owner.session_id, source, info);
     }

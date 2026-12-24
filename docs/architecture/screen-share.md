@@ -55,8 +55,26 @@ graphics card's encoder.
 In the last case the SDK kept reporting the layer as active while nobody watched,
 so that is no sign of an audience.
 
-Not tested: real capture, any hardware encoder, Windows, a game beside it,
-packet loss, a change of size within one track, H.265.
+A clip that an NVIDIA card made with step 1's test program (1080p60, High
+profile) plays the same way: 669 of 670 pictures and no freeze, and 0.19 s to
+the first picture for one who joins later.
+
+The whole client, 2026-12-24, same container: the engine with its control loop,
+frame encryption, an OwnCord server, LiveKit and the current web client. The
+video came live from a software encoder that takes a size, a rate and keyframe
+asks as a card does: 1080p60 at up to 9 Mbit/s.
+
+| Case | Web viewer |
+| --- | --- |
+| Plain | 60 pictures a second, no freeze |
+| 3% of the packets lost on the way up, and on the way down, 20 s each | 60 pictures a second, no freeze, no keyframe asked |
+| 1080p to 720p and back, in one track | the new size after 0.10 s and 0.09 s, no freeze |
+| Watches again after 12 s | first picture after 0.21 s |
+| Watches again after 24 s, when the encoder rests | first picture after 0.52 s, then every picture |
+| The upload drops from more than 8 to 3 Mbit/s at once, 40 ms round trip, 200 ms of queue | stops for 2.0 to 2.5 s, then 60 pictures a second in 720p and 540p. The general lane there: 3.4 to 3.7 s, then 25 to 50 pictures a second in 1080p |
+| That upload is free again after 8 s | 60 pictures a second after 17 s, 720p after 19 s |
+
+Not tested: a game beside it, the encoders of AMD and Intel, H.265.
 
 ## 4. Parts
 
@@ -89,8 +107,9 @@ impl Share {
 ```
 
 `Request` also says what comes out: video, or pictures for the general lane
-(`Event::Picture`). This much is built for Windows. Smaller pictures for the
-preview come with step 5.
+(`Event::Picture`). `makes_video()` says whether video can be asked for at all:
+on Windows. Beside video, `Share::preview` gives pictures of at most 1280x720,
+15 a second, for the user's own tile while that is on the screen (D-296).
 
 Commands overwrite each other (one slot per kind). Dropping `Share` ends the
 capture; a thread that hangs in a driver is left behind, not waited for, as
@@ -140,12 +159,13 @@ after three in a minute no new one is started (section 6).
 
 - `room/video_track.rs`: a second way to publish, `NativeVideoSource::new_encoded`
   with `VideoEncoderBackend::PreEncoded` and `simulcast: false`.
-- `engine/task/share_screen.rs`, beside `camera.rs`: wanted state, and later the
-  lane choice. Both use `publish_video.rs`: format choice from the same `Viewers`,
+- `engine/task/share_screen.rs`, beside `camera.rs`: wanted state and the lane
+  choice. Both use `publish_video.rs`: format choice from the same `Viewers`,
   the 75/25 split of the upload cap, publish, retry and withdraw (D-292).
   `voice_screenshare` goes out as in the current client.
-- The control loop of section 5 has no platform code, so it can be tested with
-  a made-up encoder and a clock we move by hand.
+- `screen/control.rs`: the control loop of section 5. It has no platform code, so
+  it is tested with a made-up encoder and a clock we move by hand.
+  `screen/drive.rs` asks it every 16 ms and tells the capture.
 - The preview is a `VideoView` like any other, fed by `Share::preview`; the
   SDK gives black pictures for a pre-encoded track of our own.
 
@@ -163,10 +183,10 @@ libwebrtc does these for its own encoders. For a pre-encoded track it does not.
 | Start codes | Always 4 bytes, whatever the encoder wrote (G-650) |
 | Still screen | Capture only delivers changes. After 500 ms without one the last picture is encoded again, so at least 2 a second (G-651). Each time the device and the source are checked too, so a capture that died is not hidden by its last picture |
 | Asks from LiveKit | Keyframe and rate asks are polled every 16 ms, not only after a picture: they come up shortly after one went in, and never without one |
-| Keyframe asked | The first at once, also when nothing changed. Then at most one per 500 ms, and one per 2 s after three within 10 s, so one bad connection does not cost everybody's picture. Also forced after a reconnect |
+| Keyframe asked | The first at once, also when nothing changed. Then at most one per 500 ms, and one per 2 s after three within 10 s, so one bad connection does not cost everybody's picture. Also forced after a reconnect. None is asked before the call takes pictures |
 | Bitrate | The lowest of the quality's rate, our part of the upload cap and LiveKit's target. Down at once; up at most once a second and only from 10% more |
 | Encoder over its rate | libwebrtc does not drop or correct for us, too much only adds delay. We measure our own output; more than 15% over for 2 s counts as too little bandwidth |
-| Too little bandwidth | Crisp: fewer pictures first (30, 15, 5), then a smaller size. Smooth: a smaller size first (1080, 720, 540), then fewer pictures. A step back up needs 10 s of room. No step in the first 5 s, while the estimate still climbs |
+| Too little bandwidth | Crisp: fewer pictures first (30, 15, 5), then a smaller size. Smooth: a smaller size first (1080, 720, 540), then fewer pictures. A step back up needs 10 s of room, and each further one 3 s while they hold. After one that did not hold it takes twice as long, once however many steps down follow, up to 5 minutes. No step in the first 5 s, also of a new connection, while the estimate still climbs |
 | Too slow a card | A picture that finds the encoder full is skipped before encoding, never after: a missing encoded picture breaks all that follow, and the SDK then holds everything until a keyframe. When more than a third is skipped for 3 s, a step down as above |
 | New size | The output follows once the source kept its size for 500 ms, until then the picture is fitted into the old one. Then a new encoder and a keyframe, in the same track, at most every 2 s |
 | Nobody watches | Known from `voice_watching`, which counts the first 16 screens a person watches. After 20 s, longer than the server keeps somebody with a lost connection in the call, capture stays open and only 2 pictures a second go out in the same publication, so asks still arrive. The capture itself slows down too, unless the user looks at their own tile. The first viewer gets every picture again at once, and the server asks for a keyframe |
@@ -182,7 +202,8 @@ at about 4096 pixels wide, so at full size that ultrawide goes out as 3840x1080.
 
 | What | Then |
 | --- | --- |
-| No hardware encoder, or no output within 2 s | General lane |
+| No hardware encoder, one that cannot scale, or no output within 2 s | General lane |
+| The user's own small pictures cannot be made | The share goes on without them |
 | The encoder fails while it runs | Once again with a new encoder, then the general lane |
 | The graphics driver restarts | New device, new capture, same track; after 3 failures in a minute the share ends with a message |
 | No sign from the share thread for 2 s | A new thread, counted as a failure of the driver above |
@@ -208,8 +229,9 @@ at about 4096 pixels wide, so at full size that ultrawide goes out as 3840x1080.
 ## 8. Tests
 
 - No PC needed: the control loop (made-up encoder, clock by hand), start codes,
-  sizes, lane choice, and an interop run of the pre-encoded track against the
-  current web client, from the probe.
+  sizes, lane choice, and the interop run: H.264 from a stand-in for a graphics
+  card in the current web client, in two sizes, and from one lane to the other
+  and back.
 - The made-up encoder answers late, with several pictures under way, as the
   hardware ones do. Cases: an ask that arrives after the picture went in, a
   keyframe that comes out later than asked, an encoder that stops answering.
@@ -241,8 +263,8 @@ Each is one PR or a short stack.
    After this a share works on every PC and for every viewer. Built for Windows;
    the interop run shows its colours and both modes to the current web client.
 4. **Fast lane**: the pre-encoded track, the control loop, the switch between the
-   lanes. Before it is on by default: a run with packet loss, a change of size, and
-   a first viewer after a pause, all against the web client.
+   lanes. Built, and run against the web client with packet loss, a change of size
+   and a first viewer after a pause (section 3).
 5. **Picker, share card and preview** on Windows. Drawn options first.
 6. **Linux**: general lane first, then the fast one behind its own hand test. The
    general lane is built. Its tests run against a real X server and a real
