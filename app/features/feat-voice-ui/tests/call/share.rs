@@ -582,7 +582,7 @@ fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
     c.vcx.run_until_parked();
     c.click("call-screen");
     c.click("share-card-mode-1");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::Medium, 60);
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
 }
 
