@@ -528,16 +528,24 @@ async fn a_kick_met_after_a_drop_ends_the_rejoin() {
 
 /// While the socket was away the user moved the call to another device: the
 /// replay brings the `voice_leave` first. It is not taken back, whether the
-/// other device's `voice_state` or the notice of the move follows.
+/// other device's `voice_state` or the notice of the move follows. Without
+/// the leave that `voice_state` ends the call too, but not one sent again.
 #[tokio::test(start_paused = true)]
 async fn a_call_moved_to_another_device_during_a_drop_is_not_taken_back() {
-    for told in [false, true] {
+    for (left, told) in [(true, false), (true, true), (false, false)] {
         let server = server();
         let (client, engine) = start(ClientTimings::default());
         let h = client.handle();
         let sid = held(&server, &h).await;
+        let me = json!({"channel_id": 11, "user_id": 7, "username": "me"});
         server.cut_token(A);
-        server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        if left {
+            server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        } else {
+            server.broadcast("voice_state", me.clone());
+            tokio::time::sleep(LOST_SETTLE * 10).await;
+            assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+        }
         if told {
             until("resumed", || server.auth_count() == 2).await;
             server.inject_to(
@@ -547,10 +555,7 @@ async fn a_call_moved_to_another_device_during_a_drop_is_not_taken_back() {
                 .to_string(),
             );
         } else {
-            server.broadcast(
-                "voice_state",
-                json!({"channel_id": 11, "user_id": 7, "username": "me"}),
-            );
+            server.broadcast("voice_state", me);
         }
         let channel = ch(if told { 10 } else { 11 });
         let elsewhere = CallOwnership::ElsewhereOnAccount { channel };

@@ -465,6 +465,7 @@ impl Task {
             asked_from: self.seq.last_seq(),
             replayed: false,
             voice_seqs: HashMap::new(),
+            roster_due: None,
         };
         self.marks_held = true;
         let mut tasks = JoinSet::new();

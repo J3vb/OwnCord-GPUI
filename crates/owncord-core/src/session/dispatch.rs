@@ -21,8 +21,8 @@ use tokio::time::Instant;
 
 use super::{
     AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, call_frames, decode,
-    healthy, new_request_id, server_frames, write,
+    MAX_THREAD_FOCUS_WAIT, Phase, ROSTER_WAIT, RestartPlan, Task, VoiceSignal, bump, call_frames,
+    decode, healthy, new_request_id, server_frames, write,
 };
 use crate::alerts::LiveAlert;
 use crate::connection::{SeqVerdict, gap_delay, jitter};
@@ -668,12 +668,15 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
+                let mut quiet_until = Instant::now();
                 if self
                     .outstanding_join
                     .is_some_and(|(r, c)| Some(r) == env.id || c == t.channel_id)
                 {
                     self.outstanding_join = None;
+                    quiet_until += ROSTER_WAIT;
                 }
+                ctx.roster_due = Some((t.channel_id, quiet_until));
                 self.voice(VoiceSignal::Token {
                     channel: t.channel_id,
                     request: env.id,
@@ -687,6 +690,12 @@ impl Task {
                 decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
             }
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
+                // Who is listed there after it may be back: that is news.
+                if let Some((channel, quiet_until)) = ctx.roster_due.as_mut()
+                    && *channel == l.channel_id
+                {
+                    *quiet_until = Instant::now();
+                }
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
                     self.roster_changed();
                 }
@@ -707,7 +716,7 @@ impl Task {
                 }
             }),
             ServerMsgType::VoiceRoster => {
-                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r))
+                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r, ctx.roster_due))
             }
             ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
                 self.domain.apply_voice_watching(w);
@@ -727,6 +736,7 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceConfig => decode(env).map(|c: VoiceConfig| {
+                ctx.roster_due.take_if(|(due, _)| *due == c.channel_id);
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,

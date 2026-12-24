@@ -1378,7 +1378,12 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     without a local call sets `ElsewhereOnAccount`, never a leave.
   - The server ending the call ends `HeldHere` without a `voice_leave`: a
     `voice_leave` broadcast for the user in the held channel (one that
-    belongs to an earlier stay in it is ignored).
+    belongs to an earlier stay in it is ignored). The user's own
+    `voice_state` for another channel, with no join outstanding and not
+    within 5 s of a resume, ends it as a call moved to another device.
+  - Core reads who is in a channel from a `voice_roster` only between the
+    `voice_token` and the `voice_config` of a join; after a resume the frame
+    brings keys and watch sets.
   - A drop the server did not wait for (D-255; it keeps a call 15 s) is no
     end: a `ready` roster without the user, or their own `voice_leave`
     replayed within 5 s of a resume or while the media room is lost too, is

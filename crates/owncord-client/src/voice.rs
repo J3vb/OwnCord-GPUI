@@ -695,6 +695,12 @@ impl SessionVoice {
         false
     }
 
+    /// The server may still be sending again what this client missed.
+    fn replays(&self, now: Instant) -> bool {
+        self.resumed_at
+            .is_some_and(|at| now.saturating_duration_since(at) < REPLAY_WINDOW)
+    }
+
     /// Records the stay a join just queued asks for.
     fn note_stay(&mut self, request: RequestId, channel: ChannelId) {
         if self.stays.len() >= MAX_STAYS {
@@ -2524,8 +2530,8 @@ impl VoiceOrchestrator {
                 }
             }
             VoiceSignal::State(row) => {
-                if let Some(owner) = held_here.filter(|_| st.lost.is_some())
-                    && self.lost_to_other_device(st, session, owner, &row)
+                if let Some(owner) = held_here
+                    && self.on_other_device(st, session, owner, &row)
                 {
                     return;
                 }
@@ -2767,9 +2773,7 @@ impl VoiceOrchestrator {
         let mut switching = false;
         if let Some(s) = st.sessions.get_mut(&session) {
             me = s.me;
-            resumed = s
-                .resumed_at
-                .is_some_and(|at| now.saturating_duration_since(at) < REPLAY_WINDOW);
+            resumed = s.replays(now);
             switching = s.outstanding.is_some();
             let held = held_here.map(|o| o.request_id);
             if me == Some(user) && s.leave_ends_earlier_stay(channel, held, now) {
@@ -2827,9 +2831,11 @@ impl VoiceOrchestrator {
         }
     }
 
-    /// The user's own `row` came after the server let the held call go: the
-    /// account is in a call on another device, so this one is over.
-    fn lost_to_other_device(
+    /// The user's own `row` came after the server let the held call go, or
+    /// names another channel: the account is in a call on another device, so
+    /// this one is over. (For a switch the server sends the token before the
+    /// row, and what it sends again after a resume may be old.)
+    fn on_other_device(
         &self,
         st: &mut State,
         session: SessionId,
@@ -2839,8 +2845,12 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get(&session) else {
             return false;
         };
-        let own_join = s.outstanding.is_some_and(|o| o.channel == row.channel_id);
-        if s.me != Some(row.user_id) || own_join {
+        let goes_on = if st.lost.is_some() {
+            s.outstanding.is_some_and(|o| o.channel == row.channel_id)
+        } else {
+            row.channel_id == owner.channel || s.outstanding.is_some() || s.replays(Instant::now())
+        };
+        if s.me != Some(row.user_id) || goes_on {
             return false;
         }
         self.notify_user(VoiceNotice::Disconnected {

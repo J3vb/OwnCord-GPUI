@@ -6,16 +6,18 @@
 //! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
 //! sounds when the call connects, never on the click; a switch to another
 //! channel sounds only there; push-to-talk ticks for the user's own presses
-//! only, never for a call that starts with the key up; a roster the server sent again as a whole
-//! makes no sound; a deafen owns its moment (the mute it implies is not
-//! heard), and while deafened nothing else is.
+//! only, never for a call that starts with the key up; whoever comes into the
+//! call is heard, but not who was there when the user joined; a leave out of
+//! a roster the server sent again as a whole makes no sound; a deafen owns
+//! its moment (the mute it implies is not heard), and while deafened nothing
+//! else is.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{ChannelId, RosterCounts, SessionId, UserId};
+use owncord_client::types::{ChannelId, SessionId, UserId};
 
 use crate::voice::Talk;
 
@@ -33,8 +35,12 @@ type Place = (SessionId, ChannelId);
 pub struct Others {
     /// Who they are now.
     pub users: Arc<BTreeSet<UserId>>,
-    /// What the roster went through until now.
-    pub counts: RosterCounts,
+    /// Rises with each one who came in ([`RosterCounts::joins_in`]).
+    ///
+    /// [`RosterCounts::joins_in`]: owncord_client::types::RosterCounts::joins_in
+    pub joins: u64,
+    /// How often the server sent the roster again as a whole.
+    pub resyncs: u64,
 }
 
 /// The parts of the call an edge is measured on.
@@ -230,15 +236,14 @@ impl VoiceSounds {
 }
 
 /// Someone else joined or left the channel the user stayed in. One who came
-/// and left between two looks is heard as a join.
+/// and left between two looks is heard as a join. One nobody counted was
+/// there before the user.
 fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
     let (was, now) = (&prev.others, &next.others);
-    if next.place.is_none() || now.counts.resyncs != was.counts.resyncs {
-        return None;
-    }
-    if now.counts.joins != was.counts.joins || now.users.difference(&was.users).next().is_some() {
+    next.place?;
+    if now.joins != was.joins {
         Some(AppSound::Join)
-    } else if was.users.difference(&now.users).next().is_some() {
+    } else if now.resyncs == was.resyncs && was.users.difference(&now.users).next().is_some() {
         Some(AppSound::Leave)
     } else {
         None
@@ -269,6 +274,12 @@ mod tests {
             },
             ..joining(channel)
         }
+    }
+
+    /// `view` after `joins` joins of others.
+    fn after(joins: u64, mut view: CallView) -> CallView {
+        view.others.joins = joins;
+        view
     }
 
     /// Drives the rules and writes down what is heard.
@@ -386,7 +397,8 @@ mod tests {
         assert!(c.to(moved(joining(8))).is_empty());
         assert_eq!(c.to(moved(within(8, &[]))), [AppSound::Moved]);
         assert_eq!(c.rules.due(), None);
-        assert_eq!(c.to(moved(within(8, &[2]))), [AppSound::Join], "them");
+        let them = after(1, moved(within(8, &[2])));
+        assert_eq!(c.to(them), [AppSound::Join], "them");
 
         assert!(c.to(CallView::default()).is_empty());
         assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
@@ -398,23 +410,39 @@ mod tests {
     }
 
     #[test]
-    fn others_are_heard_but_not_a_roster_sent_again() {
+    fn others_are_heard_when_they_come_and_go() {
         let mut c = Call::new(within(7, &[2]));
-        assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
-        assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
-        let mut again = within(7, &[2, 3, 4]);
-        again.others.counts.resyncs = 1;
-        assert!(c.to(again.clone()).is_empty());
-        assert!(c.to(again).is_empty());
+        assert_eq!(c.to(after(1, within(7, &[2, 3]))), [AppSound::Join]);
+        assert_eq!(c.to(after(1, within(7, &[3]))), [AppSound::Leave]);
         // One who is gone again before the roster was looked at.
-        let mut passed = within(7, &[2]);
-        let mut c = Call::new(passed.clone());
-        passed.others.counts.joins += 1;
+        let passed = after(2, within(7, &[3]));
         assert_eq!(c.to(passed.clone()), [AppSound::Join]);
         assert!(c.to(passed).is_empty());
         // Nobody else is heard without a call.
         let mut c = Call::new(CallView::default());
-        assert!(c.to(CallView::default()).is_empty());
+        let mut elsewhere = CallView::default();
+        elsewhere.others.joins = 1;
+        assert!(c.to(elsewhere).is_empty());
+    }
+
+    /// Edge cases: the list of who was there when the user joined comes
+    /// after the join, and a roster sent again as a whole brings somebody.
+    #[test]
+    fn only_who_was_there_before_the_user_is_not_heard() {
+        let mut c = Call::new(CallView::default());
+        c.to(joining(7));
+        assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+        assert!(c.to(within(7, &[2, 3, 4])).is_empty());
+
+        let again = |joins, others: &[i64]| {
+            let mut view = after(joins, within(7, others));
+            view.others.resyncs = 1;
+            view
+        };
+        assert!(c.to(again(0, &[2, 3])).is_empty(), "gone, but not now");
+        assert_eq!(c.to(again(1, &[2, 3, 9])), [AppSound::Join]);
+        let mut c = Call::new(within(7, &[2]));
+        assert_eq!(c.to(again(1, &[2])), [AppSound::Join], "gone again");
     }
 
     #[test]
@@ -428,8 +456,9 @@ mod tests {
         assert_eq!(c.to(set(true, false, &[])), [AppSound::Mute]);
         assert_eq!(c.to(set(false, false, &[])), [AppSound::Unmute]);
         assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
-        assert!(c.to(set(true, true, &[2])).is_empty());
-        assert_eq!(c.to(set(false, false, &[2])), [AppSound::Undeafen]);
+        assert!(c.to(after(1, set(true, true, &[2]))).is_empty());
+        let back = after(1, set(false, false, &[2]));
+        assert_eq!(c.to(back), [AppSound::Undeafen]);
     }
 
     /// Edge case: a short drop, a long one, and one nobody heard.

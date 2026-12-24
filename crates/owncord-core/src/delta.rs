@@ -4,6 +4,7 @@
 //! `rev`, and rows as `Arc`s. Deltas produced by one source event form a
 //! [`DeltaGroup`]; groups are applied in source order and never split.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use owncord_proto::payloads::VoiceStateRow;
@@ -58,16 +59,42 @@ pub enum JumpLanding {
     Failed,
 }
 
+/// Voice channels whose joins [`RosterCounts`] tells apart.
+const COUNTED_CHANNELS: usize = 64;
+
 /// What a voice roster went through, for the sounds of a join and a leave.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RosterCounts {
     /// How often the server sent the roster again as a whole: when it moved,
-    /// the difference to the roster before is no live join or leave.
+    /// who is missing from it did not leave just now.
     pub resyncs: u64,
-    /// How often somebody else came live into the voice channel this user is
-    /// in. It moves for one who is gone again before the roster is looked
-    /// at, too.
-    pub joins: u64,
+    joins: u64,
+    /// The number of the last join into each channel.
+    last: BTreeMap<ChannelId, u64>,
+    /// The newest of those no longer in `last`.
+    earlier: u64,
+}
+
+impl RosterCounts {
+    /// Rises whenever somebody else comes into `channel`, also for one who
+    /// is gone again before the roster is looked at. Who was there when the
+    /// user joined does not count.
+    pub fn joins_in(&self, channel: ChannelId) -> u64 {
+        self.last.get(&channel).copied().unwrap_or(self.earlier)
+    }
+
+    pub(crate) fn joined(&mut self, channel: ChannelId) {
+        self.joins += 1;
+        self.last.insert(channel, self.joins);
+        if self.last.len() > COUNTED_CHANNELS
+            && let Some((oldest, at)) = (self.last.iter())
+                .min_by_key(|(_, at)| **at)
+                .map(|(c, at)| (*c, *at))
+        {
+            self.last.remove(&oldest);
+            self.earlier = at;
+        }
+    }
 }
 
 /// What changed.

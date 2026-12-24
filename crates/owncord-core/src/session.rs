@@ -285,7 +285,13 @@ struct AttemptCtx {
     replayed: bool,
     /// The newest voice frame applied on this attempt, per user.
     voice_seqs: HashMap<UserId, u64>,
+    /// The channel of the last `voice_token` until its `voice_config`: who
+    /// is there comes in between, and until this moment is no news.
+    roster_due: Option<(ChannelId, Instant)>,
 }
+
+/// How long after its `voice_token` a join waits for who is in the channel.
+const ROSTER_WAIT: Duration = Duration::from_secs(10);
 
 /// The shortest and the longest a server's `Retry-After` holds the next
 /// dial.

@@ -821,7 +821,8 @@ impl VoiceRoster {
             .collect();
         Others {
             users: Arc::new(users),
-            counts: self.counts,
+            joins: self.counts.joins_in(channel),
+            resyncs: self.counts.resyncs,
         }
     }
 

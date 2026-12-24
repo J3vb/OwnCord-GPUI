@@ -979,6 +979,9 @@ impl DomainState {
         let voice: BTreeMap<UserId, VoiceStateRow> =
             voice.iter().map(|v| (v.user_id, v.clone())).collect();
         let voice_changed = voice != self.voice;
+        for row in voice.values() {
+            self.note_voice_join(row);
+        }
         self.voice = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
@@ -991,7 +994,7 @@ impl DomainState {
             out.extend(self.members.apply_ready(m));
         }
         if voice_changed {
-            self.voice_resynced();
+            self.voice_counts.resyncs += 1;
             out.push(self.voice_roster_changed());
         }
         let seeds: Vec<(ChannelId, UnreadRow)> = match dms {
@@ -1347,34 +1350,37 @@ impl DomainState {
     /// `voice_state`. Returns whether the roster changed (then the session
     /// sends [`DomainState::voice_roster_changed`]).
     pub fn apply_voice_state(&mut self, row: &VoiceStateRow) -> bool {
+        self.note_voice_join(row);
+        self.list_voice_state(row)
+    }
+
+    /// The row of somebody who was in the channel when the user joined it:
+    /// [`DomainState::apply_voice_state`], but no join.
+    pub fn list_voice_state(&mut self, row: &VoiceStateRow) -> bool {
         if self.voice.get(&row.user_id) == Some(row) {
             return false;
         }
-        let old = self.voice.insert(row.user_id, row.clone());
-        let came = old.is_none_or(|old| old.channel_id != row.channel_id);
-        if came
-            && let Some(me) = self.me.as_ref().map(|m| m.id)
-            && row.user_id != me
-            && self.voice_channel_of(me) == Some(row.channel_id)
-        {
-            self.voice_counts.joins += 1;
-        }
+        self.voice.insert(row.user_id, row.clone());
         self.retain_voice_keys();
         true
+    }
+
+    /// Before `row` is applied: counts it when it brings somebody else into
+    /// a channel.
+    fn note_voice_join(&mut self, row: &VoiceStateRow) {
+        if self.voice_channel_of(row.user_id) != Some(row.channel_id)
+            && self.me.as_ref().is_none_or(|me| me.id != row.user_id)
+        {
+            self.voice_counts.joined(row.channel_id);
+        }
     }
 
     /// The whole voice roster as a delta.
     pub fn voice_roster_changed(&self) -> DeltaKind {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
-            counts: self.voice_counts,
+            counts: self.voice_counts.clone(),
         }
-    }
-
-    /// The roster changes that follow came as a whole, not as live joins
-    /// and leaves.
-    pub fn voice_resynced(&mut self) {
-        self.voice_counts.resyncs += 1;
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -3257,30 +3263,61 @@ mod tests {
     }
 
     /// Only the last roster of a batch is looked at: one who came and left
-    /// within it still shows in the count.
+    /// within it still shows in the count of the channel.
     #[test]
-    fn a_join_into_the_users_voice_channel_is_counted() {
+    fn a_join_counts_for_its_channel() {
+        let (here, other) = (10, 11);
         let joins = |s: &DomainState| match s.voice_roster_changed() {
-            DeltaKind::VoiceRosterChanged { counts, .. } => counts.joins,
+            DeltaKind::VoiceRosterChanged { counts, .. } => {
+                [here, other].map(|c| counts.joins_in(ChannelId::new(c).unwrap()))
+            }
             other => panic!("{other:?}"),
         };
         let mut s = state();
         let me = s.me().unwrap().id.get();
-        let (here, other) = (10, 11);
-        s.apply_voice_state(&voice_row(50, here, false));
         s.apply_voice_state(&voice_row(me, here, false));
-        assert_eq!(joins(&s), 0, "there before the user, and the user");
+        s.list_voice_state(&voice_row(50, here, false));
+        let nobody = joins(&s);
+        assert_eq!(nobody, [0, 0], "the user, and who was there");
         let roster = roster_of(&s.voice_roster_changed());
         s.apply_voice_state(&voice_row(99, here, false));
         s.apply_voice_left(ChannelId::new(here).unwrap(), UserId::new(99).unwrap());
         assert_eq!(roster_of(&s.voice_roster_changed()), roster);
-        assert_eq!(joins(&s), 1);
-        // A mute is no join, nor is one elsewhere; a move here is.
+        let once = joins(&s);
+        assert!(once[0] > 0 && once[1] == 0, "{once:?}");
+        // A mute is no join, nor is a join elsewhere one here. Where the
+        // user is does not matter; a move here is a join.
         s.apply_voice_state(&voice_row(50, here, true));
+        s.apply_voice_state(&voice_row(me, other, false));
         s.apply_voice_state(&voice_row(99, other, false));
-        assert_eq!(joins(&s), 1);
+        let moved = joins(&s);
+        assert!(moved[0] == once[0] && moved[1] > 0, "{moved:?}");
         s.apply_voice_state(&voice_row(99, here, false));
-        assert_eq!(joins(&s), 2);
+        assert!(joins(&s)[0] > moved[0]);
+        // A `ready` counts only who was not there before it.
+        let before = joins(&s);
+        let mut ready = |rows: &[VoiceStateRow]| {
+            s.apply_ready(&[], Capabilities::default(), rows, None);
+            joins(&s)
+        };
+        let all = [50, 99].map(|user| voice_row(user, here, false));
+        assert_eq!(ready(&all), before);
+        assert_eq!(ready(&all[..1]), before);
+        assert!(ready(&all)[0] > before[0]);
+    }
+
+    /// The count of a channel rises with each join however many other
+    /// channels are joined around it.
+    #[test]
+    fn joins_in_many_channels_hide_none() {
+        let mut counts = RosterCounts::default();
+        let ch = |id| ChannelId::new(id).unwrap();
+        for _ in 0..3 {
+            let before = counts.joins_in(ch(1));
+            counts.joined(ch(1));
+            (2..200).for_each(|id| counts.joined(ch(id)));
+            assert!(counts.joins_in(ch(1)) > before);
+        }
     }
 
     /// The roster delta goes out for a change only: a new or changed row,

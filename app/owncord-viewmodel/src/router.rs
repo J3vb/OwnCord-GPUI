@@ -839,7 +839,7 @@ impl ViewModels {
                 DeltaKind::VoiceRosterChanged { roster, counts } => {
                     let known = self.rosters.entry(session).or_default();
                     known.set(session, Arc::clone(roster));
-                    known.set_counts(*counts);
+                    known.set_counts(counts.clone());
                     voice = true;
                     // Who is in a DM's call is part of what the DM shows.
                     calls = true;

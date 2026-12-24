@@ -665,8 +665,9 @@ the engine's, as it needs state.
   member shows as "Unknown member". The member list's speaker icon reads
   the same tree.
 - The view looks only at the newest roster of a batch, so the change also
-  counts who came live into the user's channel (`joins`): one who is gone
-  again by then is still heard as a join.
+  counts who came into each channel (`RosterCounts::joins_in`): one who is
+  gone again by then is still heard as a join, and so is one who came while
+  the connection was away. Who was there when the user joined does not count.
 - Rosters are kept per session in the view model: the tree lists the
   roster of the session it shows (none: nobody), and the call's moderation
   comes from the call's own session.

@@ -13,11 +13,12 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use owncord_core::{
-    ConnectionState, DeltaView, ServerSession, SessionCommand, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, VisiblePanes, VoiceSignal,
+    ConnectionState, DeltaKind, DeltaView, RosterCounts, ServerSession, SessionCommand,
+    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, VoiceSignal,
 };
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, SessionId};
@@ -40,6 +41,7 @@ struct Harness {
     handle: SessionHandle,
     acc: Arc<SharedAccumulator>,
     view: DeltaView,
+    counts: RosterCounts,
     voice: mpsc::Receiver<VoiceSignal>,
     /// Who is in which channel by the signals alone, as the call held in
     /// each of them hears it.
@@ -89,6 +91,7 @@ impl Harness {
             session: Some(session),
             acc,
             view: DeltaView::default(),
+            counts: RosterCounts::default(),
             voice,
             heard: BTreeSet::new(),
             resyncs: 0,
@@ -110,6 +113,11 @@ impl Harness {
             self.hear();
         }
         let groups = self.acc.take_all();
+        for d in groups.iter().flat_map(|g| g.deltas.iter()) {
+            if let DeltaKind::VoiceRosterChanged { counts, .. } = &d.kind {
+                self.counts = counts.clone();
+            }
+        }
         self.view.apply_all(groups.iter());
     }
 
@@ -149,6 +157,20 @@ impl Harness {
                     .collect(),
             ),
         ]
+    }
+
+    /// Moves with each join that sounds in a call held in `channel`.
+    fn joins(&self, channel: i64) -> u64 {
+        self.counts.joins_in(ChannelId::new(channel).unwrap())
+    }
+
+    /// Sends `texts` in one burst; returns whether a join in [`VOICE`] was
+    /// among them.
+    async fn burst(&mut self, texts: &[String]) -> bool {
+        let before = self.joins(VOICE);
+        texts.iter().for_each(|text| self.server.inject(text));
+        self.settle().await;
+        self.joins(VOICE) != before
     }
 
     fn join(&self, channel: i64) {
@@ -315,5 +337,80 @@ async fn a_forgotten_call_is_signalled_as_left() {
     h.server.inject_wrong(&group_open(VOICE));
     h.settle().await;
     assert_eq!(h.others(), [vec![], vec![]]);
+    h.finish().await;
+}
+
+/// Whoever comes into the channel of the call counts, however short the
+/// visit and wherever the server puts the user meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_visit_counts_wherever_the_user_is_shown() {
+    let mut h = Harness::connected(256).await;
+    h.join(VOICE);
+    h.settle().await;
+    let visit = [state(99, VOICE), leave(99, VOICE)];
+    assert!(h.burst(&visit).await);
+    let moved = [
+        state(ME, 11),
+        state(99, VOICE),
+        state(ME, VOICE),
+        leave(99, VOICE),
+    ];
+    assert!(h.burst(&moved).await);
+    assert!(!h.burst(&[state(ME, VOICE)]).await);
+    assert!(!h.burst(&[state(99, 11), state(2, 11)]).await, "elsewhere");
+    h.finish().await;
+}
+
+/// The list of who is in the channel belongs to a join: it is silent then,
+/// and not read at any other time.
+#[tokio::test(start_paused = true)]
+async fn who_was_there_is_told_once_a_join() {
+    let mut h = Harness::connected(256).await;
+    let refused = |h: &Harness| {
+        let counters = h.handle.counters();
+        counters.voice_frames_refused.load(Ordering::SeqCst)
+    };
+    let list = || roster(VOICE, &[row(2, VOICE), row(3, VOICE)]);
+    assert!(!h.burst(&[list()]).await);
+    assert_eq!((h.others()[1].len(), refused(&h)), (0, 2), "no join");
+
+    h.join(VOICE);
+    h.settle().await;
+    assert!(!h.burst(&[list()]).await, "there before the user");
+    assert_eq!((h.others()[1].len(), refused(&h)), (2, 2));
+    // Somebody who left may be listed again, but not in silence; nor may
+    // anybody long after the join.
+    let back = [leave(3, VOICE), list()];
+    assert!(h.burst(&back).await);
+    let config = json!({"channel_id": VOICE, "quality": "high", "bitrate": 64_000,
+        "max_users": 0});
+    let late = roster(VOICE, &[row(99, VOICE)]);
+    assert!(!h.burst(&[frame("voice_config", &config), late]).await);
+    assert_eq!((h.others()[1].len(), refused(&h)), (2, 3), "all told");
+
+    h.join(11);
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    h.settle().await;
+    let before = h.joins(11);
+    h.server.inject(&roster(11, &[row(4, 11)]));
+    h.settle().await;
+    assert!(h.joins(11) != before && h.heard.contains(&(11, 4)));
+    h.finish().await;
+}
+
+/// A new connection lists everybody again: only who was not there before it
+/// counts as a join.
+#[tokio::test(start_paused = true)]
+async fn after_a_reconnect_only_somebody_new_counts() {
+    let mut h = Harness::connected(256).await;
+    h.join(VOICE);
+    h.settle().await;
+    h.burst(&[state(2, VOICE), state(3, VOICE)]).await;
+    let before = h.joins(VOICE);
+    h.reconnect(vec![listed(ME, VOICE), listed(2, VOICE)]).await;
+    assert_eq!((h.joins(VOICE), h.others()[1].len()), (before, 1));
+    let rows = [ME, 2, 99].map(|user| listed(user, VOICE));
+    h.reconnect(rows.to_vec()).await;
+    assert!(h.joins(VOICE) > before);
     h.finish().await;
 }

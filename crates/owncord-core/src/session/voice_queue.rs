@@ -5,6 +5,7 @@ use std::sync::Arc;
 use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceRosterFrame, VoiceStateRow};
 use owncord_proto::{ChannelId, UserId};
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::time::Instant;
 
 use super::{Task, VOICE_PARKED, VoiceSignal, bump};
 
@@ -22,15 +23,27 @@ impl Task {
         self.voice(VoiceSignal::State(row));
     }
 
-    /// `voice_roster`: states, then keys, then watch sets (protocol.md).
-    pub(super) fn voice_roster(&mut self, r: VoiceRosterFrame) {
+    /// `voice_roster`: states, then keys, then watch sets (protocol.md). The
+    /// server lists who is in a channel only between the token and the
+    /// configuration of a join (`due`); any other list of states is not
+    /// read. After a resume it sends the keys and the watch sets alone.
+    pub(super) fn voice_roster(&mut self, r: VoiceRosterFrame, due: Option<(ChannelId, Instant)>) {
+        let due = due.filter(|(channel, _)| *channel == r.channel_id);
+        let quiet = due.is_some_and(|(_, until)| Instant::now() < until);
         let mut changed = false;
         for s in r.states {
-            changed |= self.domain.apply_voice_state(&s);
+            if due.is_none() || s.channel_id != r.channel_id {
+                bump(&self.counters.voice_frames_refused);
+                continue;
+            }
+            changed |= if quiet {
+                self.domain.list_voice_state(&s)
+            } else {
+                self.domain.apply_voice_state(&s)
+            };
             self.voice(VoiceSignal::State(s));
         }
         if changed {
-            self.domain.voice_resynced();
             self.roster_changed();
         }
         for a in r.keys {
