@@ -370,7 +370,7 @@ pub(crate) fn offer_button(
             }),
     };
     match on_click {
-        Some(f) => button
+        Some(f) => owncord_ui::pressable(button, cx)
             .cursor_pointer()
             .hover(move |s| match offer {
                 Offer::Join => s,

@@ -235,6 +235,8 @@ keys! {
     PickMove = "move";
     /// What Enter does with the picked message.
     PickMenu = "menu";
+    /// What Enter does with the picked line of blocked messages.
+    PickShow = "show";
     /// What R does with it.
     PickReply = "reply";
     /// What E does with it.

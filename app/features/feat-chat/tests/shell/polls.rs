@@ -9,7 +9,7 @@ use owncord_client::types::{
 };
 
 /// The poll drawn in row 11, the last: `votes` per answer, `mine` picked.
-fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageRow> {
+pub(super) fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageRow> {
     let answer = |(answer_id, text): (i64, &str)| PollAnswer {
         answer_id,
         text: text.into(),
@@ -36,12 +36,17 @@ fn poll(votes: [u64; 3], mine: &[i64], multi: bool, ended: bool) -> Arc<MessageR
     Arc::new(r)
 }
 
-fn show(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, row: Arc<MessageRow>) {
+pub(super) fn show(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    row: Arc<MessageRow>,
+) {
     let window = WindowKey(ch(fixtures::GENERAL));
     apply(models, vcx, rev, DeltaKind::MessageReplaced { window, row });
 }
 
-fn vote(answers: &[i64]) -> PollAction {
+pub(super) fn vote(answers: &[i64]) -> PollAction {
     PollAction::Vote {
         message: row_id(11),
         answers: answers.to_vec(),

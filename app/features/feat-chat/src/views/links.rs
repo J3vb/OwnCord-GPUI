@@ -23,7 +23,7 @@ use owncord_client::types::{ImageHash, LinkPreview, LinkPreviewImage, MessageRow
 use owncord_ui::RichText;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, Key, Text, Theme, UserText, over_picture, over_picture_button,
+    Button, ButtonKind, Key, Text, Theme, UserText, over_picture, over_picture_button, pressable,
 };
 use owncord_viewmodel::embeds::{
     CardImage, Embed, EmbedKinds, SitePicture, YOUTUBE_STILL, embeds as plan, site_card,
@@ -414,8 +414,7 @@ fn thumbnail(
         ImageState::Loading => div().size_full().bg(c.bg_tertiary).into_any_element(),
         ImageState::Failed(_) => {
             let source = pic.source.clone();
-            div()
-                .id(id)
+            pressable(div().id(id), cx)
                 .size_full()
                 .flex()
                 .items_center()
@@ -457,8 +456,7 @@ fn shell(cx: &App) -> gpui::Div {
 fn title_link(open: &Arc<str>, text: UserText, id: ElementId, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     let url = Arc::clone(open);
-    div()
-        .id(id)
+    pressable(div().id(id), cx)
         .text_size(t.text.md)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(t.colors.text_link)
@@ -610,11 +608,8 @@ fn video_still(
         } else {
             Key::YouTubePlay
         };
-        over_picture_button(round, cx)
-            .id(ElementId::NamedInteger(
-                format!("video-link-play-{ix}").into(),
-                row as u64,
-            ))
+        let id = ElementId::NamedInteger(format!("video-link-play-{ix}").into(), row as u64);
+        over_picture_button(round.id(id), cx)
             .debug_selector(move || format!("video-link-play-{row}-{ix}"))
             .cursor_pointer()
             .tooltip(owncord_ui::kit::tooltip(Text::new(tip).resolve()))
@@ -656,21 +651,19 @@ fn video_foot((row, ix): (usize, usize), url: &Arc<str>, cx: &App) -> AnyElement
             .into_any_element();
     }
     let url = Arc::clone(url);
-    line.id(ElementId::NamedInteger(
-        format!("video-link-browser-{ix}").into(),
-        row as u64,
-    ))
-    .debug_selector(move || format!("video-link-browser-{row}-{ix}"))
-    .self_start()
-    .flex()
-    .items_center()
-    .gap(px(6.))
-    .cursor_pointer()
-    .hover(|s| s.text_color(c.text_normal))
-    .on_click(move |_, _, cx| cx.open_url(&url))
-    .child(icon(IconName::ExternalLink).size(px(12.)))
-    .child(Text::new(Key::YouTubeOpenBrowser).resolve())
-    .into_any_element()
+    let id = ElementId::NamedInteger(format!("video-link-browser-{ix}").into(), row as u64);
+    pressable(line.id(id), cx)
+        .debug_selector(move || format!("video-link-browser-{row}-{ix}"))
+        .self_start()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.text_color(c.text_normal))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(icon(IconName::ExternalLink).size(px(12.)))
+        .child(Text::new(Key::YouTubeOpenBrowser).resolve())
+        .into_any_element()
 }
 
 fn video(

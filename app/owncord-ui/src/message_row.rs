@@ -17,6 +17,7 @@ use owncord_client::types::Byline;
 
 use crate::avatar::{Avatar, AvatarPicture};
 use crate::components::{AuthorTag, ClickHandler, HoverBar, HoverSlot, OnPerson, opens_person};
+use crate::row_focus::{pressable_if, stops};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 
@@ -636,6 +637,8 @@ pub struct ReplyLine {
     quote: ReplyQuote,
     look: RowLook,
     on_click: Option<(ElementId, ClickHandler)>,
+    /// Whether Tab stops at it.
+    stops: bool,
 }
 
 impl ReplyLine {
@@ -645,6 +648,7 @@ impl ReplyLine {
             quote,
             look: RowLook::Cosy,
             on_click: None,
+            stops: stops(),
         }
     }
 
@@ -741,8 +745,7 @@ impl RenderOnce for ReplyLine {
             ReplyQuote::Deleted => line.child(words(Key::ReplyDeleted)),
         };
         match self.on_click {
-            Some((id, f)) => line
-                .id(id)
+            Some((id, f)) => pressable_if(self.stops, line.id(id), cx)
                 .cursor_pointer()
                 .hover(|s| s.text_color(c.text_normal))
                 .on_click(move |_, window, cx| f(window, cx))

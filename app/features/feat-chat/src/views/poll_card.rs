@@ -21,7 +21,7 @@ use owncord_client::types::{
 use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, pressable};
 use owncord_viewmodel::now_unix_ms;
 
 use super::message_actions::Gates;
@@ -348,7 +348,8 @@ fn choice(
             if !on {
                 return d.opacity(0.6);
             }
-            d.cursor_pointer()
+            pressable(d, cx)
+                .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     drop(shell.update(cx, |s, cx| s.pick_answer(at, id, multi, cx)));
@@ -484,7 +485,8 @@ fn foot(
             .child(Text::new(key).resolve())
             .when_some(why.filter(|_| !on), |d, why| d.tooltip(tooltip(why)))
             .when(on, |d| {
-                d.cursor_pointer()
+                pressable(d, cx)
+                    .cursor_pointer()
                     .on_click(move |_: &ClickEvent, window, cx| {
                         drop(shell.update(cx, |s, cx| act(s, window, cx)));
                     })

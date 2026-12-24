@@ -33,13 +33,46 @@ pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
     }]
 }
 
-/// Makes `el` a stop for Tab that Enter and Space click. A press of the
-/// mouse leaves the focus where it is, as a press of a button does.
+thread_local! {
+    /// Whether Tab stops at what is built now ([`with_stops`]).
+    static STOPS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Runs `build`. Tab stops at the buttons and [`pressable`]s made in it only
+/// if `on`: a long list keeps one stop, and the parts of its picked row are
+/// the only others.
+pub fn with_stops<R>(on: bool, build: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            STOPS.set(self.0);
+        }
+    }
+    let _before = Before(STOPS.replace(on));
+    build()
+}
+
+/// Whether Tab stops at what is built now. A component that is drawn later
+/// than it is made asks for this when it is made.
+pub(crate) fn stops() -> bool {
+    STOPS.get()
+}
+
+/// Makes `el` a stop for Tab that Enter and Space click, unless
+/// [`with_stops`] says no. A press of the mouse leaves the focus where it
+/// is, as a press of a button does.
 pub fn pressable(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    pressable_if(stops(), el, cx)
+}
+
+/// A [`pressable`] that Tab stops at only if `stop`.
+pub(crate) fn pressable_if(stop: bool, el: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    let el = el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+    if !stop {
+        return el;
+    }
     let ring = focus_ring(cx);
-    el.tab_index(0)
-        .focus_visible(move |s| s.shadow(ring))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    el.tab_index(0).focus_visible(move |s| s.shadow(ring))
 }
 
 /// Which arrows go to another row.

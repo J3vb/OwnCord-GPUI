@@ -11,7 +11,7 @@ use owncord_client::types::{
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, pressable};
 use owncord_viewmodel::ViewModels;
 
 use super::shell::ServerShell;
@@ -80,7 +80,7 @@ pub(crate) fn failed_line(
         .unwrap_or_else(|| (Text::new(why(reason)), can_retry(reason)));
     let link = |name: &'static str, key: Key, act: Act| {
         let (shell, desk) = (shell.clone(), desk.as_ref().map(|d| Arc::clone(&d.actions)));
-        owncord_ui::pressable(div().id((name, ix)), cx)
+        pressable(div().id((name, ix)), cx)
             .debug_selector(move || format!("{name}-{ix}"))
             .flex_none()
             .cursor_pointer()

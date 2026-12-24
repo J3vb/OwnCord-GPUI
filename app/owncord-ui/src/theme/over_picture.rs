@@ -3,7 +3,9 @@
 //! The dark film under it is the same in every theme, light ones too, so
 //! its text never takes the theme's own text colour.
 
-use gpui::{App, Hsla, InteractiveElement, Styled};
+use gpui::{App, Div, Hsla, InteractiveElement as _, Stateful, Styled};
+
+use crate::pressable;
 
 use super::{Colors, Theme};
 
@@ -13,10 +15,11 @@ pub fn over_picture<E: Styled>(el: E, cx: &App) -> E {
     el.bg(c.bg_overlay).text_color(c.on_fill)
 }
 
-/// [`over_picture`] for a button: the film gets darker under the pointer.
-pub fn over_picture_button<E: Styled + InteractiveElement>(el: E, cx: &App) -> E {
+/// [`over_picture`] for a [`pressable`]: the film gets darker under the
+/// pointer.
+pub fn over_picture_button(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let hover = hover_film(&Theme::of(cx).colors);
-    over_picture(el, cx).hover(move |s| s.bg(hover))
+    pressable(over_picture(el, cx), cx).hover(move |s| s.bg(hover))
 }
 
 fn hover_film(c: &Colors) -> Hsla {

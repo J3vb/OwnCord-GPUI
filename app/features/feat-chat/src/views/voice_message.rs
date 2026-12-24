@@ -22,7 +22,7 @@ use owncord_client::types::{Attachment, SessionId};
 use owncord_services::clips::{ClipView, Clips, VoiceView};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, Key, Text, Theme};
+use owncord_ui::{Button, Key, Text, Theme, pressable};
 use owncord_viewmodel::files::clip_time;
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
@@ -98,7 +98,8 @@ pub(crate) fn card(
                 .tooltip(tooltip(Text::new(label).resolve()))
                 .when(loading, |d| d.opacity(0.6))
                 .when(!loading, |d| {
-                    d.cursor_pointer()
+                    pressable(d, cx)
+                        .cursor_pointer()
                         .on_click(move |_, _, cx| Clips::toggle(session, &on_play, cx))
                 })
                 .child(icon(glyph).size(px(18.))),
@@ -125,8 +126,7 @@ pub(crate) fn card(
                                 .child(SharedString::from(time_left(clip.length, at))),
                         )
                         .child(
-                            div()
-                                .id(id("speed"))
+                            pressable(div().id(id("speed")), cx)
                                 .debug_selector(move || format!("voice-speed-{row}-{ix}"))
                                 .px(px(6.))
                                 .border_1()

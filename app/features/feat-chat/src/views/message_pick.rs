@@ -1,6 +1,7 @@
 //! A message picked with the keyboard (UI-143): Shift+Tab in a message box
-//! picks the newest message in view, the arrows go to another one, and a line
-//! under the box says what the keys do.
+//! picks the newest message in view, the arrows go to another one, Tab goes
+//! through its buttons and pictures, and a line under the box says what the
+//! keys do.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,20 +14,31 @@ use gpui::{
 use owncord_client::types::{MessageKey, MessageRow};
 use owncord_ui::kit::{IconName, icon, menu_focused, open_menu};
 use owncord_ui::{Key, MessageListEvent, Text, Theme, focus_ring};
+use owncord_viewmodel::Fold;
 
 use super::chat_bar::{Place, note_place};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::shell::ServerShell;
 
-/// The picked message. Its row has the focus.
+/// The picked message. Its row has the focus, or a part of it.
 pub(crate) struct Picked {
     row: Arc<MessageRow>,
     shown: Shown,
     focus: FocusHandle,
     /// Where its row was drawn.
     place: Place,
-    _events: [Subscription; 2],
+    /// Around the row and the line above it that hides a blocked person's
+    /// messages again.
+    around: FocusHandle,
+    _events: [Subscription; 4],
+}
+
+impl Picked {
+    /// Whether the keyboard is on the message or on a part of it.
+    fn holds(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx) || self.around.contains_focused(window, cx)
+    }
 }
 
 /// What the keys do with the picked message besides the menu.
@@ -34,6 +46,8 @@ pub(crate) struct Picked {
 pub(crate) struct PickKeys {
     pub(crate) reply: bool,
     pub(crate) edit: bool,
+    /// It is the line of blocked messages: Enter shows them.
+    pub(crate) folded: bool,
 }
 
 impl ServerShell {
@@ -54,6 +68,11 @@ impl ServerShell {
         self.picked.as_ref().map(|p| p.place.get())
     }
 
+    /// What goes around the picked row and the line above it.
+    pub(super) fn around_pick(&self) -> Option<&FocusHandle> {
+        self.picked.as_ref().map(|p| &p.around)
+    }
+
     /// A key pressed anywhere, before what has the focus sees it. Returns
     /// whether it was for picking a message.
     pub(super) fn pick_key(
@@ -63,10 +82,11 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) -> bool {
         let m = &k.modifiers;
-        if m.control || m.alt || m.platform || m.function {
+        // The menu of the message is drawn in its row and has its own keys.
+        if m.control || m.alt || m.platform || m.function || menu_focused(window, cx) {
             return false;
         }
-        let Some(p) = (self.picked.as_ref()).filter(|p| p.focus.is_focused(window)) else {
+        let Some(p) = (self.picked.as_ref()).filter(|p| p.holds(window, cx)) else {
             return m.shift && k.key == "tab" && self.pick_newest(window, cx);
         };
         if m.shift {
@@ -74,23 +94,49 @@ impl ServerShell {
         }
         let row = Arc::clone(&p.row);
         let to = {
-            let rows = p.shown.list.read(cx).window().read(cx).rows();
+            let shown = p.shown.list.read(cx).window().read(cx);
+            let rows = shown.rows();
             let last = rows.len().saturating_sub(1);
             let here = rows.iter().position(|r| r.row.key == row.key);
+            // A folded message is not drawn; the line above it is.
             let to = match (k.key.as_str(), here) {
-                ("up", Some(at)) => Some(at.saturating_sub(1)),
-                ("down", Some(at)) => Some((at + 1).min(last)),
+                ("up", Some(at)) => Some(shown.drawn_row(at.saturating_sub(1))),
+                ("down", Some(at)) => shown.next_drawn(at).or(Some(at)),
                 ("home", _) => Some(0),
-                ("end", _) => Some(last),
+                ("end", _) => Some(shown.drawn_row(last)),
                 _ => None,
             };
             to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row))
         };
+        let on_part = !p.focus.is_focused(window);
         if let Some(to) = to {
+            window.focus(&p.focus.clone(), cx);
             self.go_to(to, cx);
             return true;
         }
+        if on_part && !matches!(k.key.as_str(), "tab" | "escape") {
+            return false;
+        }
+        let folded = self.pick_keys(&row, cx).folded;
         match k.key.as_str() {
+            "escape" if on_part => window.focus(&p.focus.clone(), cx),
+            "tab" => {
+                window.focus_next(cx);
+                if !(self.picked.as_ref()).is_some_and(|p| p.holds(window, cx)) {
+                    self.leave_pick(window, cx);
+                }
+            }
+            "escape" => self.back_to_box(window, cx),
+            "enter" if folded => {
+                let shown = p.shown.list.read(cx).window().clone();
+                shown.update(cx, |w, cx| {
+                    if w.toggle_run(row.key) {
+                        cx.notify();
+                    }
+                });
+            }
+            // The keys act on a message that is shown.
+            _ if folded => return false,
             "enter" => {
                 // Nothing opens for a line that offers nothing.
                 if !self
@@ -100,7 +146,6 @@ impl ServerShell {
                     open_menu(window, cx);
                 }
             }
-            "escape" | "tab" => self.back_to_box(window, cx),
             "e" if self.gates_for(&row, cx).can.edit => self.start_edit(&row, window, cx),
             _ => {
                 let items = self.message_menu(&cx.entity().downgrade(), &row, cx);
@@ -131,20 +176,30 @@ impl ServerShell {
         let Some(shown) = place.and_then(|(_, channel)| self.shown(channel, cx)) else {
             return false;
         };
-        let row = {
+        let (row, held) = {
             let list = shown.list.read(cx);
             let newest = list.newest_in_view();
-            let rows = list.window().read(cx).rows();
-            (rows.iter().find(|r| Some(r.row.key) == newest))
-                .or(rows.last())
-                .map(|r| Arc::clone(&r.row))
+            let held = list.window().clone();
+            let w = held.read(cx);
+            let rows = w.rows();
+            let at = (rows.iter().position(|r| Some(r.row.key) == newest))
+                .unwrap_or(rows.len().saturating_sub(1));
+            let row = rows.get(w.drawn_row(at)).map(|r| Arc::clone(&r.row));
+            (row, held)
         };
         let Some(row) = row else {
             return false;
         };
         let focus = cx.focus_handle().tab_stop(true);
+        let around = cx.focus_handle();
         let events = [
-            cx.on_blur(&focus, window, Self::settle_pick),
+            cx.on_focus_out(&focus, window, |this, _, window, cx| {
+                this.settle_pick(window, cx);
+            }),
+            cx.on_focus_out(&around, window, |this, _, window, cx| {
+                this.settle_pick(window, cx);
+            }),
+            cx.observe(&held, |this, _, cx| this.follow_folds(cx)),
             cx.subscribe_in(&shown.list, window, |this, _, ev, window, cx| {
                 if matches!(ev, MessageListEvent::HeldRowGone { .. }) && this.picked.is_some() {
                     this.back_to_box(window, cx);
@@ -157,6 +212,7 @@ impl ServerShell {
             shown,
             focus,
             place: Place::default(),
+            around,
             _events: events,
         });
         self.go_to(row, cx);
@@ -180,22 +236,71 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// The window changed: a picked message that is folded away now leaves
+    /// the pick to its line, and the keys may do something else.
+    fn follow_folds(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = &self.picked else {
+            return;
+        };
+        let to = {
+            let shown = p.shown.list.read(cx).window().read(cx);
+            let rows = shown.rows();
+            let here = rows.iter().rposition(|r| r.row.key == p.row.key);
+            here.and_then(|at| rows.get(shown.drawn_row(at)))
+                .map(|r| Arc::clone(&r.row))
+        };
+        let Some(to) = to else {
+            return;
+        };
+        if to.key != p.row.key {
+            self.go_to(to, cx);
+            return;
+        }
+        let of = p.shown.message_box.clone();
+        let keys = self.pick_keys(&to, cx);
+        of.update(cx, |b, cx| b.set_pick_keys(Some(keys), cx));
+    }
+
     fn pick_keys(&self, row: &Arc<MessageRow>, cx: &mut Context<Self>) -> PickKeys {
         let can = self.gates_for(row, cx).can;
+        let folded = self.picked.as_ref().is_some_and(|p| {
+            let shown = p.shown.list.read(cx).window().read(cx);
+            let at = shown.rows().iter().rposition(|r| r.row.key == row.key);
+            at.is_some_and(|at| matches!(shown.fold_at(at), Fold::Head { open: false, .. }))
+        });
         PickKeys {
-            reply: can.reply,
-            edit: can.edit,
+            reply: can.reply && !folded,
+            edit: can.edit && !folded,
+            folded,
         }
+    }
+
+    /// The part that had the keyboard is gone (a choice once the vote is
+    /// in): the message takes it. Returns whether one is picked.
+    pub(super) fn regain_pick(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let focus = (self.picked.as_ref())
+            .map(|p| p.focus.clone())
+            .filter(|f| f.is_rendered(window));
+        if let Some(focus) = &focus {
+            window.focus(focus, cx);
+        }
+        focus.is_some()
     }
 
     /// Ends the pick; the message box takes the keyboard back.
     fn back_to_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = &self.picked else {
-            return;
-        };
-        let composer = p.shown.message_box.read(cx).composer.clone();
         // A menu or a dialog of the message keeps the focus it has.
-        if p.focus.is_focused(window) {
+        if (self.picked.as_ref()).is_some_and(|p| p.holds(window, cx)) {
+            self.leave_pick(window, cx);
+        } else {
+            self.end_pick(cx);
+        }
+    }
+
+    /// Ends the pick and puts the keyboard in the message box.
+    fn leave_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = &self.picked {
+            let composer = p.shown.message_box.read(cx).composer.clone();
             composer.focus(window, cx);
         }
         self.end_pick(cx);
@@ -207,7 +312,7 @@ impl ServerShell {
         let Some(p) = &self.picked else {
             return;
         };
-        if !p.focus.is_focused(window) && !menu_focused(window, cx) {
+        if !p.holds(window, cx) && !menu_focused(window, cx) {
             self.end_pick(cx);
         }
     }
@@ -270,6 +375,11 @@ pub(super) fn hint(of: &Entity<MessageBox>, cx: &App) -> Option<AnyElement> {
             .children(chips.into_iter().map(chip))
             .child(Text::new(words).resolve())
     };
+    let enter = if keys.folded {
+        Key::PickShow
+    } else {
+        Key::PickMenu
+    };
     let name = |s: &'static str| vec![s.into_any_element()];
     let arrow = |i| icon(i).size(px(11.)).into_any_element();
     let arrows = vec![arrow(IconName::ArrowUp), arrow(IconName::ArrowDown)];
@@ -283,7 +393,7 @@ pub(super) fn hint(of: &Entity<MessageBox>, cx: &App) -> Option<AnyElement> {
             .text_size(t.text.xs)
             .text_color(c.text_muted)
             .child(part(arrows, Key::PickMove))
-            .child(part(name("Enter"), Key::PickMenu))
+            .child(part(name("Enter"), enter))
             .when(keys.reply, |d| d.child(part(name("R"), Key::PickReply)))
             .when(keys.edit, |d| d.child(part(name("E"), Key::PickEdit)))
             .child(part(name("Esc"), Key::PickBack))

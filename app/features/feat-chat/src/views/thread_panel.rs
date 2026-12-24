@@ -28,7 +28,7 @@ use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    RichAction, RichTextView, Text, Theme, UserText, relative_text, time_text,
+    RichAction, RichTextView, Text, Theme, UserText, pressable, relative_text, time_text,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, local_time, now_unix, parse_rfc3339};
 
@@ -1160,9 +1160,8 @@ pub(crate) fn thread_chip(
     }
     let models = models.clone();
     Some(
-        div()
+        pressable(div().id(("thread-chip", ix)), cx)
             .debug_selector(move || format!("thread-chip-{ix}"))
-            .id(ElementId::NamedInteger("thread-chip".into(), ix as u64))
             .mt(t.space.s1)
             .px(t.space.s2)
             .py(t.space.s1)

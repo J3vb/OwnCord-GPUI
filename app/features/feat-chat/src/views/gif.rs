@@ -353,8 +353,8 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
     };
     let selector = format!("{name}-{}", if playing { "pause" } else { "play" });
     let toggled = player.clone();
-    let button = over_picture_button(div(), cx)
-        .id(ElementId::Name(selector.clone().into()))
+    let id = ElementId::Name(selector.clone().into());
+    let button = over_picture_button(div().id(id), cx)
         .debug_selector(move || selector)
         .size(side)
         .rounded_full()

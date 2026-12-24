@@ -10,15 +10,15 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
-    MouseButton, ObjectFit, ParentElement as _, RenderImage, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _, ObjectFit,
+    ParentElement as _, RenderImage, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::images::{DecodeFailure, ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, over_picture};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, over_picture, pressable};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
 use super::gif::{GifPlayer, Place, overlay, player};
@@ -174,13 +174,13 @@ fn covered(
 pub(super) fn spoiler_cover(el: Stateful<Div>, reveal: Reveal, cx: &App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    el.bg(c.bg_tertiary)
+    pressable(el, cx)
+        .bg(c.bg_tertiary)
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(c.bg_active))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| reveal(window, cx))
         .child(
             over_picture(div(), cx)
@@ -273,13 +273,11 @@ pub(super) fn picture_box(
             None => place,
         };
         let (on_click, on_menu) = (opener.clone(), target.clone());
-        let el = place
-            .id(id)
+        // A press leaves the focus where it was, and the viewer gives it back
+        // there.
+        let el = pressable(place.id(id), cx)
             .debug_selector(move || selector)
             .cursor_pointer()
-            // The focus stays where it was, so the viewer gives it back
-            // there: the shell would take it on the press.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(move |_, window, cx| on_click.open(&target, window, cx))
             .when_some(gif, |d, gif| {
                 d.on_hover(move |on, _, cx| gif.update(cx, |g, cx| g.set_hovered(*on, cx)))

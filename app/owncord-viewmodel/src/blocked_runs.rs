@@ -64,6 +64,20 @@ impl MessageWindow {
         }
     }
 
+    /// The row that stands for row `ix`: the line of its run while it is
+    /// folded away, else itself.
+    pub fn drawn_row(&self, ix: usize) -> usize {
+        match self.fold_at(ix) {
+            Fold::Hidden => self.run_at(ix).start,
+            _ => ix,
+        }
+    }
+
+    /// The next row after `ix` that is drawn.
+    pub fn next_drawn(&self, ix: usize) -> Option<usize> {
+        (ix + 1..self.rows.len()).find(|i| self.fold_at(*i) != Fold::Hidden)
+    }
+
     /// Whether `user`'s words are hidden here.
     pub fn is_blocked(&self, user: UserId) -> bool {
         self.folds.blocked.binary_search(&user).is_ok()
@@ -303,6 +317,18 @@ mod tests {
         assert!(w.toggle_run(key(11)));
         assert_eq!(folds(&w), folded);
         assert!(!w.toggle_run(key(10)), "no run there");
+    }
+
+    #[test]
+    fn a_folded_row_is_stood_for_by_its_line() {
+        let mut w = win(&[7, SPAM, SPAM, SPAM, 7, SPAM, SPAM]);
+        assert_eq!([0, 1, 3, 4, 6].map(|i| w.drawn_row(i)), [0, 1, 1, 4, 5]);
+        assert_eq!(
+            [0, 1, 4, 5].map(|i| w.next_drawn(i)),
+            [Some(1), Some(4), Some(5), None]
+        );
+        w.toggle_run(key(11));
+        assert_eq!((w.drawn_row(3), w.next_drawn(1)), (3, Some(2)));
     }
 
     #[test]

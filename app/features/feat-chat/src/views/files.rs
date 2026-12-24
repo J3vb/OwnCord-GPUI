@@ -215,8 +215,7 @@ fn poster(
                 .items_center()
                 .justify_center()
                 .child(
-                    over_picture_button(div(), cx)
-                        .id(id("play"))
+                    over_picture_button(div().id(id("play")), cx)
                         .debug_selector(move || format!("video-play-{row}-{ix}"))
                         .size(px(56.))
                         .rounded_full()

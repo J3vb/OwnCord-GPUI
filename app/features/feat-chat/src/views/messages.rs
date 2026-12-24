@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -32,6 +32,7 @@ use owncord_viewmodel::{
 };
 
 use super::blocked_run::blocked_line;
+use super::chat_bar::Place;
 use super::memo::Memo;
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
@@ -98,6 +99,13 @@ pub(crate) struct RowContext {
     pub(crate) plans: super::links::Plans,
 }
 
+impl RowContext {
+    /// The focus and the place of `row` while it is picked with the keyboard.
+    fn picked(&self, row: &MessageRow, cx: &App) -> Option<(FocusHandle, Place)> {
+        self.shell.upgrade()?.read(cx).picked_row(row)
+    }
+}
+
 /// A quoted text as one line, its mentions not yet named.
 pub(crate) type Quotes = Memo<String, Rc<str>>;
 
@@ -149,7 +157,12 @@ fn alt_press_stays(ev: &MouseDownEvent, _: &mut Window, cx: &mut App) {
 /// Draws the main pane's rows.
 pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
     let ctx = Rc::new(ctx);
-    Rc::new(move |r, ix, window, cx| row(r, ix, &ctx, window, cx))
+    Rc::new(move |r, ix, window, cx| {
+        // Tab goes through the parts of the picked message only: a chat has
+        // hundreds of them.
+        let picked = ctx.picked(&r.row, cx).is_some();
+        owncord_ui::with_stops(picked, || row(r, ix, &ctx, window, cx))
+    })
 }
 
 fn day_text(label: DayLabel) -> SharedString {
@@ -492,11 +505,19 @@ fn row(
     };
     let dividers = (day, new_line, look);
     let line = blocked_line((ix, r.row.key), (count, open), dividers, ctx, cx);
+    let picked = ctx.picked(&r.row, cx);
     if !open {
-        return line;
+        let el = div().id(("blocked-line", ix)).child(line);
+        return super::message_pick::picked_look(el, picked.as_ref(), cx).into_any_element();
     }
     let first = message(r, ix, (None, false, true, time), ctx, window, cx);
-    div().child(line).child(first).into_any_element()
+    let around = (picked.is_some().then(|| ctx.shell.upgrade()).flatten())
+        .and_then(|s| s.read(cx).around_pick().cloned());
+    div()
+        .when_some(around, |d, around| d.track_focus(&around))
+        .child(line)
+        .child(first)
+        .into_any_element()
 }
 
 /// The message of row `ix`, or its line when the server wrote it, under its
@@ -554,7 +575,7 @@ fn message(
             .upgrade()
             .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
-        let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row));
+        let picked = ctx.picked(&r.row, cx);
         if !gates.can.delete && picked.is_none() {
             return el;
         }
@@ -738,10 +759,11 @@ fn message(
         window,
         cx,
     );
-    let editing = ctx
-        .shell
-        .upgrade()
-        .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
+    let editing = ctx.shell.upgrade().and_then(|s| {
+        owncord_ui::with_stops(true, || {
+            super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx)
+        })
+    });
     let poll = r
         .row
         .poll
@@ -818,7 +840,7 @@ fn message(
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row));
+    let picked = ctx.picked(&r.row, cx);
     let el = play_on_hover(div().id(row_element(key)), &picture);
     let el = super::message_pick::picked_look(el, picked.as_ref(), cx)
         .debug_selector(move || format!("message-row-{ix}"))

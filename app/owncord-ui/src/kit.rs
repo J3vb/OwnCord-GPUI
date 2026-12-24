@@ -1104,6 +1104,7 @@ impl Button {
             ButtonKind::Success => b.success(),
             ButtonKind::Ghost => b.ghost(),
         };
+        let inner = inner.tab_stop(crate::row_focus::stops());
         Self { inner }
     }
 

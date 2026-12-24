@@ -8,13 +8,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_client::types::MessageKey;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::message_row::{RowLook, under_dividers};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, pressable};
 
 use super::messages::RowContext;
 
@@ -55,8 +55,7 @@ pub(super) fn blocked_line(
         .child(lead.child(icon(IconName::Ban).size(px(16.)).text_color(c.text_muted)))
         .child(div().min_w_0().truncate().child(text.resolve()))
         .child(
-            div()
-                .id(ElementId::NamedInteger("blocked-run".into(), ix as u64))
+            pressable(div().id(("blocked-run", ix)), cx)
                 .debug_selector(move || format!("blocked-toggle-{ix}"))
                 .flex_none()
                 .cursor_pointer()

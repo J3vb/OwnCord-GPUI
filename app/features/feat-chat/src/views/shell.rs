@@ -332,7 +332,7 @@ impl ServerShell {
             // What had the focus is gone (a closed dialog or panel): the
             // shell takes it, so its keys keep working (D-278).
             cx.on_focus_lost(window, |this, window, cx| {
-                if this.overlay.read(cx).depth() == 0 {
+                if this.overlay.read(cx).depth() == 0 && !this.regain_pick(window, cx) {
                     window.focus(&this.focus, cx);
                 }
             }),

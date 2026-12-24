@@ -24,7 +24,7 @@ use owncord_viewmodel::files::FileKind;
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
-use crate::row_focus::RowHandle;
+use crate::row_focus::{RowHandle, pressable_if, stops};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme, ThemeTokens};
 
@@ -1103,6 +1103,8 @@ pub struct ReactionChips {
     add_off: Option<SharedString>,
     dimmed: bool,
     tooltip: Option<ChipTooltip>,
+    /// Whether Tab stops at the chips.
+    stops: bool,
 }
 
 impl ReactionChips {
@@ -1116,6 +1118,7 @@ impl ReactionChips {
             add_off: None,
             dimmed: false,
             tooltip: None,
+            stops: stops(),
         }
     }
 
@@ -1161,7 +1164,7 @@ impl RenderOnce for ReactionChips {
         let c = t.colors;
         let mut tint = c.accent;
         tint.a = 0.15;
-        let dimmed = self.dimmed;
+        let (dimmed, stops) = (self.dimmed, self.stops);
         let add_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "add".into());
         let add_chip = move || {
             div()
@@ -1185,7 +1188,7 @@ impl RenderOnce for ReactionChips {
                     .tooltip(crate::kit::tooltip(why)),
             ),
             (None, Some(f)) => Some(
-                add_chip()
+                pressable_if(self.stops, add_chip(), cx)
                     .cursor_pointer()
                     .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
                     .tooltip(crate::kit::tooltip(
@@ -1245,7 +1248,7 @@ impl RenderOnce for ReactionChips {
                 match &self.on_click {
                     Some(f) => {
                         let f = std::rc::Rc::clone(f);
-                        chip_el
+                        pressable_if(stops, chip_el, cx)
                             .cursor_pointer()
                             .hover(move |s| s.border_color(c.border_strong))
                             .on_click(move |_, window, cx| f(ix, window, cx))
@@ -1459,6 +1462,13 @@ impl HoverBar {
 
 impl RenderOnce for HoverBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The keyboard has the menu of the message, which holds all of these.
+        crate::with_stops(false, || self.bar(cx))
+    }
+}
+
+impl HoverBar {
+    fn bar(self, cx: &mut App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let c = t.colors;
         let menu_open = self.menu_open;
