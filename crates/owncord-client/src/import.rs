@@ -1,8 +1,9 @@
 //! One-time, read-only import from the current client (section 11.4, O-03,
 //! D-180, D-183): its saved servers, certificate pins, voice peer pins and
 //! the preferences that have a setting here, with the notification choices
-//! per server, the volumes per person, the trusted sites, the games and the
-//! user's own themes.
+//! per server, the volumes per person, the trusted sites, the games, the
+//! user's own themes, the arrangement of the server tabs and the sidebar, and
+//! the text left unsent.
 //!
 //! [`ImportSource::read`] reads the current client's own files in its app
 //! data folder and never writes there. Its keychain entries (passwords,
@@ -11,6 +12,9 @@
 //! live stores, so the import and the app's own changes go through the same
 //! locks and the same write path; an entry already here always stays.
 
+mod consent;
+mod drafts;
+mod layout;
 mod share;
 
 use std::collections::BTreeMap;
@@ -21,7 +25,7 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    GamesFile, MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES,
+    GamesFile, ImportStateFile, MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES,
     NotifyChoicesFile, PeerVolumeFile, ThemesFile, WebStore, read_capped, read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
@@ -37,6 +41,9 @@ use crate::sounds::SoundSwitch;
 use crate::themes::{self, ThemeStore};
 use crate::trusted_sites::{self, TrustedSites};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
+
+pub use drafts::FoundDrafts;
+pub use layout::FoundLayout;
 
 /// The current client's settings file; saved servers are under
 /// [`PROFILES_KEY`].
@@ -99,6 +106,11 @@ pub struct Found {
     pub games: GamesFile,
     /// The user's own themes, and the one in use.
     pub themes: ThemesFile,
+    /// How the server tabs and the sidebar were arranged. The view models own
+    /// that here, so the app takes it over for the servers that were added.
+    pub layout: FoundLayout,
+    /// The text left unsent.
+    pub drafts: FoundDrafts,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -139,16 +151,17 @@ pub struct ImportReport {
     pub issues: Vec<(ImportPart, ImportIssue)>,
 }
 
-/// Receives the time the import was answered, to queue a disk write.
+/// Receives every change of the import's state, to queue a disk write.
 pub trait ImportStateSink: Send + Sync + 'static {
-    /// The import was answered at `at` (unix seconds).
-    fn answered(&self, at: i64);
+    /// The state is `file` now.
+    fn state_changed(&self, file: &ImportStateFile);
 }
 
 /// Whether the user answered the one-time import (imported, or chose Not
-/// now), so the first-run offer is shown once.
+/// now), so the first-run offer is shown once, and the servers whose unsent
+/// text still waits for a sign-in.
 pub struct ImportState {
-    answered_at: std::sync::Mutex<Option<i64>>,
+    file: std::sync::Mutex<ImportStateFile>,
     sink: Option<Arc<dyn ImportStateSink>>,
 }
 
@@ -163,9 +176,9 @@ impl std::fmt::Debug for ImportState {
 impl ImportState {
     /// The state loaded from disk, written through `sink`.
     #[must_use]
-    pub fn new(answered_at: Option<i64>, sink: Option<Arc<dyn ImportStateSink>>) -> Self {
+    pub fn new(file: ImportStateFile, sink: Option<Arc<dyn ImportStateSink>>) -> Self {
         Self {
-            answered_at: std::sync::Mutex::new(answered_at),
+            file: std::sync::Mutex::new(file),
             sink,
         }
     }
@@ -173,23 +186,28 @@ impl ImportState {
     /// Whether the import was answered.
     #[must_use]
     pub fn answered(&self) -> bool {
-        self.lock().is_some()
+        self.lock().answered_at.is_some()
     }
 
     /// Records the answer at `now` (unix seconds); a later answer keeps
     /// the first time.
     pub fn answer(&self, now: i64) {
-        let mut at = self.lock();
-        if at.is_none() {
-            *at = Some(now);
-            if let Some(sink) = &self.sink {
-                sink.answered(now);
-            }
+        self.change(|file| {
+            file.answered_at.get_or_insert(now);
+        });
+    }
+
+    fn change(&self, f: impl FnOnce(&mut ImportStateFile)) {
+        let mut file = self.lock();
+        let before = file.clone();
+        f(&mut file);
+        if let Some(sink) = self.sink.as_ref().filter(|_| *file != before) {
+            sink.state_changed(&file);
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<i64>> {
-        self.answered_at
+    fn lock(&self) -> std::sync::MutexGuard<'_, ImportStateFile> {
+        self.file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -302,11 +320,15 @@ impl ImportSource {
                 Some((name.to_owned(), serde_json::from_str(v).ok()?))
             })
             .collect();
+        let now = jiff::Timestamp::now();
         found.notify = notify_choices::from_current_client(
             &parsed,
             |host| server_key(host).map(|(key, _)| key),
-            jiff::Timestamp::now().as_millisecond(),
+            now.as_millisecond(),
         );
+        consent::put_on(&mut found.servers, parsed.get("externalContentConsent"));
+        found.layout = layout::read(&prefs);
+        found.drafts = drafts::read(&prefs, now);
         found.volumes =
             peer_volumes::from_current_client(&parsed, |host| server_key(host).map(|(key, _)| key));
         found.games = games::from_current_client(&parsed);
@@ -435,6 +457,7 @@ impl ImportTarget {
                     .push((ImportPart::Servers, ImportIssue::NotSaved));
             } else {
                 report.servers = self.profiles.import(&found.servers);
+                (self.state).wait_for_drafts(&report.servers.added_keys, &found.drafts);
             }
         }
         if !found.cert_pins.certs.is_empty() {
@@ -1194,6 +1217,58 @@ mod tests {
                 .read(owncord_proto::UserId::new(42).unwrap()),
             owncord_voice_api::PinRead::Pinned(p) if &*p == "KA==_KB=="
         ));
+        again.stop().await;
+    }
+
+    /// Unsent text waits in the current client for the first sign-in to its
+    /// server, also over a restart, and comes once. A server that was here
+    /// already gets none: it has text of its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn unsent_text_waits_for_the_first_sign_in_to_an_added_server() {
+        let ours = Scratch::new("drafts-ours");
+        let root = PersistRoot::At(ours.path().to_owned());
+        let draft = r#"{"5":{"content":"see you","savedAt":1}}"#.to_owned();
+        let host = |h: &str| format!("owncord:drafts:{h}:7");
+        let prefs = ["new", "here", "gone"]
+            .map(|h| (host(&format!("{h}.example.org")), draft.clone()))
+            .into();
+        let mut found = Found {
+            servers: ["new", "here", "gone"]
+                .map(|n| serde_json::json!({"name": n, "host": format!("{n}.example.org")}))
+                .map(|entry| server_entry(&entry).unwrap())
+                .into(),
+            drafts: drafts::read(&prefs, jiff::Timestamp::UNIX_EPOCH),
+            ..Found::default()
+        };
+        let consent = serde_json::json!({
+            "New.example.org:443": "auto", "here.example.org": "auto", "gone.example.org": 1,
+        });
+        consent::put_on(&mut found.servers, Some(&consent));
+        let me = owncord_proto::UserId::new(7).unwrap();
+
+        let p = Persistence::open(&root);
+        p.profiles.add("Here", "here.example.org").unwrap();
+        assert_eq!(apply(&found, &p).servers.added, 2);
+        let choice = |key: &str| p.profiles.external_content(key);
+        assert_eq!(
+            choice("new.example.org"),
+            Some(crate::profiles::ExternalChoice::Auto)
+        );
+        assert_eq!(choice("here.example.org"), None, "what is here stays");
+        assert_eq!(choice("gone.example.org"), None);
+        let target = ImportTarget::new(&p);
+        let take = |t: &ImportTarget, f: Option<&Found>, key| t.take_drafts(f, key, me).len();
+        assert_eq!(take(&target, Some(&found), "here.example.org"), 0);
+        assert_eq!(take(&target, None, "new.example.org"), 0, "not read yet");
+        target.forget_drafts("gone.example.org");
+        p.stop().await;
+
+        let again = Persistence::open(&root);
+        let target = ImportTarget::new(&again);
+        assert!(target.answered());
+        assert_eq!(take(&target, Some(&found), "gone.example.org"), 0);
+        assert_eq!(take(&target, Some(&found), "new.example.org"), 1);
+        assert_eq!(take(&target, Some(&found), "new.example.org"), 0, "once");
         again.stop().await;
     }
 

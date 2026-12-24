@@ -106,10 +106,8 @@ impl PinSink for DocSink<PinFile> {
 }
 
 impl ImportStateSink for DocSink<ImportStateFile> {
-    fn answered(&self, at: i64) {
-        self.changed(ImportStateFile {
-            answered_at: Some(at),
-        });
+    fn state_changed(&self, file: &ImportStateFile) {
+        self.changed(file.clone());
     }
 }
 
@@ -341,7 +339,7 @@ impl Persistence {
             pins: Arc::new(PinStore::new(None)),
             profiles: Arc::new(ProfileStore::new(None)),
             peer_pins: PeerPinStore::in_memory(),
-            import_state: Arc::new(ImportState::new(None, None)),
+            import_state: Arc::new(ImportState::new(ImportStateFile::default(), None)),
             notify_choices: Arc::default(),
             notify_blocked: false,
             layout: (LayoutFile::default(), None),
@@ -576,19 +574,23 @@ fn load_pins(path: PathBuf, outbox: &Arc<Outbox>, problems: &mut Vec<LoadProblem
 /// The import answer. A file that does not load counts as answered and is
 /// never written: the first-run offer stays away, and the link still works.
 fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
+    let answered = || ImportStateFile {
+        answered_at: Some(0),
+        ..ImportStateFile::default()
+    };
     match DocFile::<ImportStateFile>::load(&path) {
         Ok(doc) if doc.access() == owncord_persist::Access::ReadWrite => {
-            let at = doc.value.answered_at;
+            let file = doc.value.clone();
             let sink = Arc::new(DocSink {
                 doc: Mutex::new(doc),
                 outbox: Arc::clone(outbox),
             }) as Arc<dyn ImportStateSink>;
-            ImportState::new(at, Some(sink))
+            ImportState::new(file, Some(sink))
         }
-        Ok(doc) => ImportState::new(Some(doc.value.answered_at.unwrap_or(0)), None),
+        Ok(_) => ImportState::new(answered(), None),
         Err(e) => {
             tracing::warn!(error = %e, "import answer not loaded; the file is left as it is");
-            ImportState::new(Some(0), None)
+            ImportState::new(answered(), None)
         }
     }
 }

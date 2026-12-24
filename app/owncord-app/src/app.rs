@@ -277,7 +277,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let save_notice = persistence
             .disk()
             .map(|(_, writer)| crate::save_notice::follow(writer.unsaved(), cx));
-        let connect = ClientConnect::new(handle.clone(), &persistence);
+        let connect = ClientConnect::new(handle.clone(), &persistence).arranging(&layout);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
             connect.clone(),

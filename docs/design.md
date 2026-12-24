@@ -485,7 +485,8 @@ time, so the current client is also the reference for any state not drawn.
   found, a card tops the server list: the servers found (first five, then
   +N), a line that trusted certificates and voice keys come along, a line
   that passwords are not copied, and Not now or Import.
-- Done: "N servers imported, M already here", each row marked, then Done.
+- Done: "N servers imported, M already here", each row marked, what came along
+  and what did not, then Done.
 - Not now hides the card; a link under Add server and an entry in Settings >
   Advanced offer the import again.
 - In Settings > Advanced the entry is a row with an Import… button; pressing it
