@@ -57,7 +57,7 @@ fn last_trigger(text: &str, c: char) -> Option<(usize, &str)> {
     Some((before.len(), after))
 }
 
-fn char_before(text: &str, at: usize) -> Option<char> {
+pub(super) fn char_before(text: &str, at: usize) -> Option<char> {
     text.get(..at)?.chars().next_back()
 }
 

@@ -1,6 +1,7 @@
 //! The mentions picked from the list, as they are sent and read back.
 
 use super::MentionSuggestion;
+use super::token::char_before;
 
 /// A mention picked from the list: the text it put in the draft
 /// (`@alice`, `@Night Owls`) and the token the server stores for it
