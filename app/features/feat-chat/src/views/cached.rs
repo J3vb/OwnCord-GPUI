@@ -12,26 +12,24 @@ use gpui::{
 use owncord_viewmodel::{Audience, ViewModels};
 
 use super::panels;
+use super::search_panel::search_panel;
 use super::shell::ServerShell;
 
 type Draw = fn(&ServerShell, &mut Context<ServerShell>) -> AnyElement;
 
-/// Draws `view` again whenever something changed that `part` shows, in the
-/// models or in the shell, while the subscriptions live.
-pub(crate) fn follow(
-    part: Audience,
+/// What a part shows of the shell, as one value.
+type Shows<M> = fn(&ServerShell, &App) -> M;
+
+/// Draws `view` again whenever something changed that `part` shows of the
+/// models, or that `shows` tells of the shell, while the subscriptions live.
+pub(crate) fn follow<M: PartialEq + 'static>(
+    (models, part): (&Entity<ViewModels>, Audience),
+    (shell, shows): (&Entity<ServerShell>, Shows<M>),
     view: EntityId,
-    models: &Entity<ViewModels>,
-    shell: &Entity<ServerShell>,
     cx: &mut App,
 ) -> Vec<Subscription> {
     let mut subs = ViewModels::follow(models, part, view, cx);
-    subs.push(match part {
-        Audience::Sidebar => follow_shell(shell, view, ServerShell::sidebar_shows, cx),
-        Audience::Members => follow_shell(shell, view, ServerShell::members_show, cx),
-        Audience::Messages => follow_shell(shell, view, ServerShell::messages_show, cx),
-        Audience::Everything => cx.observe(shell, move |_, cx| cx.notify(view)),
-    });
+    subs.push(follow_shell(shell, view, shows, cx));
     subs
 }
 
@@ -41,7 +39,7 @@ pub(crate) fn follow(
 fn follow_shell<M: PartialEq + 'static>(
     shell: &Entity<ServerShell>,
     view: EntityId,
-    shows: fn(&ServerShell, &App) -> M,
+    shows: Shows<M>,
     cx: &mut App,
 ) -> Subscription {
     let mut last = None;
@@ -70,7 +68,8 @@ impl CachedColumn {
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
         let draw: Draw = |shell, cx| panels::sidebar(shell, cx).into_any_element();
-        Self::new(models, Audience::Sidebar, draw, cx)
+        let shows = ServerShell::sidebar_shows;
+        Self::new((models, Audience::Sidebar), shows, draw, cx)
     }
 
     /// The right member list.
@@ -78,12 +77,22 @@ impl CachedColumn {
         models: &Entity<ViewModels>,
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
-        Self::new(models, Audience::Members, panels::member_list, cx)
+        let shows = ServerShell::members_show;
+        Self::new((models, Audience::Members), shows, panels::member_list, cx)
     }
 
-    fn new(
+    /// The results of a message search.
+    pub(crate) fn search(
         models: &Entity<ViewModels>,
-        part: Audience,
+        cx: &mut Context<ServerShell>,
+    ) -> Entity<Self> {
+        let shows = ServerShell::search_shows;
+        Self::new((models, Audience::Messages), shows, search_panel, cx)
+    }
+
+    fn new<M: PartialEq + 'static>(
+        models: (&Entity<ViewModels>, Audience),
+        shows: Shows<M>,
         draw: Draw,
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
@@ -92,7 +101,7 @@ impl CachedColumn {
             shell: shell.downgrade(),
             draw,
             draws: 0,
-            _subscriptions: follow(part, cx.entity_id(), models, &shell, cx),
+            _subscriptions: follow(models, (&shell, shows), cx.entity_id(), cx),
         })
     }
 

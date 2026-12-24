@@ -38,7 +38,7 @@ use super::messages::{Names, Revealed};
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
-use super::search_panel::SearchMode;
+use super::search_panel::{PANEL_WIDTH, SearchMode};
 use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
 use super::voice_password::VoicePasswordDialog;
@@ -168,9 +168,11 @@ pub struct ServerShell {
     /// What the viewer picked in polls (UI-99).
     pub(crate) polls: super::poll_card::PollCards,
     pub(super) member_rows: super::member_rows::MemberRows,
-    /// The channel sidebar and the member list, drawn only on change.
+    /// The channel sidebar, the member list and the results of a search,
+    /// drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
     pub(super) member_pane: Entity<CachedColumn>,
+    search_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -570,6 +572,7 @@ impl ServerShell {
         };
         let sidebar_pane = CachedColumn::sidebar(&models, cx);
         let member_pane = CachedColumn::members(&models, cx);
+        let search_pane = CachedColumn::search(&models, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
         let member_rows = super::member_rows::MemberRows::new(window, cx);
         subs.push(
@@ -590,6 +593,7 @@ impl ServerShell {
         let mut shell = Self {
             sidebar_pane,
             member_pane,
+            search_pane,
             models,
             tray,
             chat,
@@ -729,11 +733,9 @@ impl ServerShell {
     /// (tests).
     pub fn draws(&self, cx: &gpui::App) -> [u64; 3] {
         let list = self.open.as_ref().map(|o| o.list.read(cx).draws());
-        [
-            self.sidebar_pane.read(cx).draws(),
-            self.member_pane.read(cx).draws(),
-            list.unwrap_or_default(),
-        ]
+        let panes = [&self.sidebar_pane, &self.member_pane];
+        let [sidebar, members] = panes.map(|p| p.read(cx).draws());
+        [sidebar, members, list.unwrap_or_default()]
     }
 
     /// The typing line's text now (tests).
@@ -1556,14 +1558,14 @@ impl Render for ServerShell {
                         )
                     })
                     .when(search_in_layout, |d| {
-                        d.child(super::search_panel::search_panel(self, cx))
+                        d.child(CachedColumn::column(&self.search_pane, px(PANEL_WIDTH)))
                     })
                     .when(searching && !search_in_layout, |d| {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "search-overlay".into())
                                 .right(t.space.s2)
-                                .child(super::search_panel::search_panel(self, cx)),
+                                .child(CachedColumn::column(&self.search_pane, px(PANEL_WIDTH))),
                         )
                     })
                     .when(self.members_overlay, |d| {

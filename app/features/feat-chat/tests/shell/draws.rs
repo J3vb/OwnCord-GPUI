@@ -49,6 +49,16 @@ impl Parts {
         std::array::from_fn(|i| now[i] != before[i])
     }
 
+    /// Whether `act` had the results of the search drawn again.
+    fn searched(&mut self, act: impl FnOnce(&mut Self)) -> bool {
+        let draws = |p: &Self| p.vcx.read(|cx| p.shell.read(cx).search_draws(cx));
+        self.vcx.run_until_parked();
+        let before = draws(self);
+        act(self);
+        self.vcx.run_until_parked();
+        draws(self) != before
+    }
+
     fn apply(&mut self, session: SessionId, kind: DeltaKind) {
         self.models.update(&mut self.vcx, |m, cx| {
             m.apply_group(DeltaGroup::new(session, Rev(90), vec![kind]), cx);
@@ -244,4 +254,49 @@ fn presence_draws_the_member_list(cx: &mut TestAppContext) {
     assert_eq!(idle, MEMBERS);
     let gone = p.changed(|p| p.apply(session(), presence(UserStatus::Offline)));
     assert_eq!(gone, [true, true, false], "one fewer online");
+}
+
+fn wheel(vcx: &mut VisualTestContext, over: &'static str) {
+    let at = bounds(vcx, over).center();
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-60.))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+}
+
+/// The results of a search are a part of their own: scrolling them draws
+/// none of the others, and what happens beside them does not draw them.
+#[gpui::test]
+fn the_search_results_draw_for_themselves(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let hits = (1..=30)
+        .map(|n| fixtures::search_hit(n, 1, "general", 3, "the harbour map"))
+        .collect();
+    script(&p.sent, 0, Ok(fixtures::search_page(hits, None)));
+    search_for(&mut p.vcx, "harbour");
+    let steps = |p: &mut Parts| p.vcx.simulate_keystrokes("down");
+    steps(&mut p);
+    assert!(p.searched(steps), "a step through them");
+    p.vcx.simulate_keystrokes("up up up");
+    assert!(
+        p.searched(|p| p.vcx.simulate_keystrokes("up")),
+        "a step at the first one, which scrolls back to it"
+    );
+    let name = person(3, "heron", "Grey heron");
+    assert!(p.searched(|p| p.apply(session(), name)), "a name in them");
+    let typing = |m: &Entity<ViewModels>, cx: &mut App| {
+        fixtures::set_typing(m, session(), 1, &[2], cx);
+        fixtures::set_unread(m, session(), 2, 3, 1, cx);
+    };
+    assert!(!p.searched(|p| p.models(typing)), "typing and a count");
+
+    // The first move after a key draws the window for the focus ring.
+    hover(&mut p.vcx, "search");
+    assert!(!p.searched(|p| hover(&mut p.vcx, "server-tab-0")), "a bar");
+    let mut drawn = false;
+    let others = p.changed(|p| drawn = p.searched(|p| wheel(&mut p.vcx, "search-body")));
+    assert!(drawn, "scrolling them");
+    assert_eq!(others, NONE, "scrolling the results");
 }

@@ -60,10 +60,12 @@ impl ServerShell {
             voice_panel: _, room_info: _,
             // The rows give and take it; the focus draws the window itself.
             channel_rows: _, focus: _,
+            // Shown by the results of a search alone (`search_shows`).
+            search_panel: _, age_gate: _,
             // The bars, the panes beside the parts, and what lies over them.
-            composer: _, tray: _, posting: _, age_gate: _, tabs_width: _, tab_over: _,
+            composer: _, tray: _, posting: _, tabs_width: _, tab_over: _,
             search: _, search_pick: _, jump_list: _, jump_scroll: _, search_mode: _,
-            search_panel: _, search_suggest: _, members_overlay: _, sidebar_overlay: _,
+            search_suggest: _, members_overlay: _, sidebar_overlay: _,
             status_menu: _, own_status: _, overlay: _, group: _, pins: _, thread_pins_of: _,
             thread_pins: _, threads: _, media: _, popout_focus: _, popout_buttons: _,
             popout_rows: _, reaction_picker: _, picker_shut_at: _, confirm: _,
@@ -73,7 +75,7 @@ impl ServerShell {
             // Not drawn.
             own_typing: _, sent_edit: _, edits_sent: _, escape_ends_composition: _,
             pins_ticket: _, reactors: _, flash_seq: _, pending_thread: _, pending_hit: _,
-            clock: _, unread_rev: _, sidebar_pane: _, member_pane: _, _subscriptions: _,
+            clock: _, unread_rev: _, sidebar_pane: _, member_pane: _, search_pane: _, _subscriptions: _,
             _new_day: _,
         } = self;
         Shown {
@@ -154,5 +156,21 @@ impl ServerShell {
             (s.waved.clone(), s.polls.1),
             (timeout, s.chat.developer_mode()),
         )
+    }
+
+    /// What the results of a search show of the shell.
+    pub(in super::super) fn search_shows(&self, cx: &App) -> impl PartialEq + use<> {
+        let panel = self.search_panel.as_ref().map(|p| {
+            let r = &p.results;
+            let results = (r.generation(), r.status(), r.hits().len(), r.has_more());
+            (p.session, results, p.scope, p.sort, p.pick, p.steps)
+        });
+        let open = self.open.as_ref().map(|o| (o.session, o.channel));
+        (panel, open, self.today, self.asks_age(), self.session(cx))
+    }
+
+    /// Times the results of a search were drawn (tests).
+    pub fn search_draws(&self, cx: &App) -> u64 {
+        self.search_pane.read(cx).draws()
     }
 }

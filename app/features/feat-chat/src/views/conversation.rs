@@ -106,8 +106,10 @@ impl Conversation {
         ];
         // A cached list hears of nothing by itself (G-781).
         if let Some(shell) = parts.cached.as_ref().and_then(WeakEntity::upgrade) {
-            let (part, list) = (Audience::Messages, parts.list.entity_id());
-            subscriptions.extend(cached::follow(part, list, &parts.models, &shell, cx));
+            let list = parts.list.entity_id();
+            let models = (&parts.models, Audience::Messages);
+            let shell = (&shell, ServerShell::messages_show as fn(&_, &_) -> _);
+            subscriptions.extend(cached::follow(models, shell, list, cx));
             subscriptions.push(cx.observe_self(move |_, cx| App::notify(cx, list)));
         }
         let mut this = Self {
