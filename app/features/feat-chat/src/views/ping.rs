@@ -21,7 +21,7 @@ use super::shell::{Fold, ServerShell};
 pub(super) fn quality_look(quality: CallQuality, cx: &App) -> (Hsla, Key) {
     let c = Theme::of(cx).colors;
     match quality {
-        CallQuality::Good => (c.green, Key::QualityGood),
+        CallQuality::Good => (c.text_positive, Key::QualityGood),
         CallQuality::Fair => (c.text_warning, Key::QualityFair),
         CallQuality::Poor => (c.text_danger, Key::QualityPoor),
         CallQuality::Bad => (c.text_danger, Key::QualityBad),

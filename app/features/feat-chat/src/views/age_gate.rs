@@ -230,7 +230,7 @@ pub(super) fn question(shell: &ServerShell, cx: &Context<ServerShell>) -> Option
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(c.yellow)
+                .text_color(c.text_warning)
                 .child(icon(IconName::ShieldAlert).size(px(28.))),
         )
         .child(
@@ -295,7 +295,7 @@ pub(super) fn bar(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<AnyE
                 icon(IconName::ShieldAlert)
                     .size(px(14.))
                     .flex_none()
-                    .text_color(c.yellow),
+                    .text_color(c.text_warning),
             )
             .child(
                 div()

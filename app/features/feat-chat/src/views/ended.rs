@@ -116,7 +116,7 @@ fn tint(end: SessionEnd, t: &ThemeTokens) -> Hsla {
     match end {
         SessionEnd::Banned => t.colors.text_danger,
         SessionEnd::SignedOut | SessionEnd::Elsewhere => t.colors.accent,
-        _ => t.colors.yellow,
+        _ => t.colors.text_warning,
     }
 }
 

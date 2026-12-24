@@ -420,7 +420,7 @@ fn custom_row(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement 
                     .debug_selector(|| "custom-status-count".into())
                     .pt(px(2.))
                     .text_size(t.text.xs)
-                    .text_color(if over { c.red } else { c.text_muted })
+                    .text_color(if over { c.text_danger } else { c.text_muted })
                     .child(line.resolve()),
             )
         })
@@ -636,7 +636,7 @@ fn actions(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
         })
         .child(
             action("log-out", Key::LogOut)
-                .text_color(c.red)
+                .text_color(c.text_danger)
                 .on_click(cx.listener(|this, _, window, cx| this.confirm_log_out(window, cx))),
         )
         .into_any_element()

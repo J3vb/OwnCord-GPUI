@@ -320,7 +320,7 @@ impl ComposerRing {
                 .bg(c.red.opacity(0.16))
                 .text_size(t.text.sm)
                 .text_color(c.text_normal)
-                .child(icon(sign).flex_none().text_color(c.red))
+                .child(icon(sign).flex_none().text_color(c.text_danger))
                 // Wraps: the end of the line says what to do.
                 .child(div().flex_1().min_w_0().child(text.resolve()))
                 .children(as_file.filter(|_| self.is_too_long()))

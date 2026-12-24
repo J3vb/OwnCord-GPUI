@@ -409,7 +409,7 @@ pub(crate) fn kind_row(
     let c = t.colors;
     let (lead, text) = match &line.look {
         Look::Quiet => (c.text_muted, c.text_muted),
-        Look::Green => (c.green, c.text_muted),
+        Look::Green => (c.text_positive, c.text_muted),
         Look::Missed => (c.text_danger, c.text_danger),
         Look::Welcome(..) => (c.text_normal, c.text_normal),
     };

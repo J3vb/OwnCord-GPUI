@@ -225,7 +225,12 @@ impl Render for OfflineBanner {
             .border_b_1()
             .border_color(c.yellow.opacity(0.5))
             .text_size(t.text.md)
-            .child(div().flex_none().text_color(c.yellow).child(icon(sign)))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(c.text_warning)
+                    .child(icon(sign)),
+            )
             .child(
                 div()
                     .flex_1()

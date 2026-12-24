@@ -566,6 +566,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn a_scroll_bar_shows_on_every_surface_of_every_theme() {
         for name in NAMES {
@@ -573,6 +574,24 @@ mod tests {
             for bg in [k.bg_primary, k.bg_secondary, k.bg_tertiary] {
                 let r = contrast(k.scrollbar_thumb, bg);
                 assert!(r >= 3., "{name}: {r:.2}:1");
+            }
+        }
+    }
+
+    /// Green, yellow and red words and signs.
+    #[test]
+    fn coloured_words_read_on_every_surface_of_every_theme() {
+        for name in NAMES {
+            let k = ThemeTokens::by_name(name).unwrap().colors;
+            for (what, text) in [
+                ("text_positive", k.text_positive),
+                ("text_warning", k.text_warning),
+                ("text_danger", k.text_danger),
+            ] {
+                for bg in [k.bg_primary, k.bg_secondary, k.bg_tertiary] {
+                    let r = contrast(text, bg);
+                    assert!(r >= 4.5, "{name}: {what} is {r:.2}:1");
+                }
             }
         }
     }

@@ -956,7 +956,7 @@ fn failed_state(
         SearchFailure::RateLimited => state_block(
             "search-rate-limited",
             IconName::Timer,
-            c.yellow,
+            c.text_warning,
             Text::new(Key::SearchRateLimited),
             None,
             None,
@@ -965,7 +965,7 @@ fn failed_state(
         SearchFailure::BadQuery => state_block(
             "search-bad-filter",
             IconName::TriangleAlert,
-            c.yellow,
+            c.text_warning,
             Text::new(Key::SearchBadFilter),
             None,
             None,
@@ -976,7 +976,7 @@ fn failed_state(
             state_block(
                 "search-failed",
                 IconName::CircleAlert,
-                c.red,
+                c.text_danger,
                 Text::new(Key::SearchFailed),
                 None,
                 Some(retry_button("search-retry", retry)),
@@ -1038,7 +1038,7 @@ fn hit_list(
         out.push(state_block(
             "search-too-broad",
             IconName::Funnel,
-            c.yellow,
+            c.text_warning,
             Text::new(Key::SearchTooBroad).arg("count", SEARCH_PAGE.to_string()),
             None,
             None,

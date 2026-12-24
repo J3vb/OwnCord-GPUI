@@ -33,12 +33,20 @@ fn look(kind: ShieldKind, t: &ThemeTokens) -> (IconName, Hsla, Key) {
     let c = t.colors;
     match kind {
         ShieldKind::Own => (IconName::Shield, c.text_muted, Key::ShieldOwn),
-        ShieldKind::Verified => (IconName::ShieldCheck, c.green, Key::ShieldVerified),
-        ShieldKind::FirstSight => (IconName::ShieldCheck, c.green, Key::ShieldFirstSight),
-        ShieldKind::Changed => (IconName::ShieldAlert, c.yellow, Key::ShieldChanged),
-        ShieldKind::Blocked => (IconName::ShieldAlert, c.red, Key::ShieldBlocked),
-        ShieldKind::Unverified => (IconName::ShieldAlert, c.red, Key::ShieldUnverified),
-        ShieldKind::Unknown => (IconName::ShieldQuestionMark, c.yellow, Key::ShieldUnknown),
+        ShieldKind::Verified => (IconName::ShieldCheck, c.text_positive, Key::ShieldVerified),
+        ShieldKind::FirstSight => (
+            IconName::ShieldCheck,
+            c.text_positive,
+            Key::ShieldFirstSight,
+        ),
+        ShieldKind::Changed => (IconName::ShieldAlert, c.text_warning, Key::ShieldChanged),
+        ShieldKind::Blocked => (IconName::ShieldAlert, c.text_danger, Key::ShieldBlocked),
+        ShieldKind::Unverified => (IconName::ShieldAlert, c.text_danger, Key::ShieldUnverified),
+        ShieldKind::Unknown => (
+            IconName::ShieldQuestionMark,
+            c.text_warning,
+            Key::ShieldUnknown,
+        ),
     }
 }
 
@@ -411,6 +419,26 @@ impl Render for IdentityDialog {
         match self.opens {
             ShieldOpens::Keys => self.keys(&t, cx),
             ShieldOpens::Warning => self.warning(&t, cx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shield is read like a word; a fill is too pale for that in the
+    /// light theme.
+    #[test]
+    fn the_shields_have_the_colours_of_words() {
+        let t = ThemeTokens::light();
+        let c = t.colors;
+        for (kind, color) in [
+            (ShieldKind::Verified, c.text_positive),
+            (ShieldKind::Changed, c.text_warning),
+            (ShieldKind::Blocked, c.text_danger),
+        ] {
+            assert_eq!(look(kind, &t).1, color, "{kind:?}");
         }
     }
 }

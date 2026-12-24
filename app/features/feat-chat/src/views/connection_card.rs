@@ -279,7 +279,7 @@ impl Render for ConnectionCard {
                             .when(link.secured, |d| {
                                 d.child(
                                     div()
-                                        .text_color(c.green)
+                                        .text_color(c.text_positive)
                                         .child(Text::new(Key::VoiceSecured).resolve()),
                                 )
                             }),
