@@ -501,3 +501,22 @@ async fn a_join_that_is_given_up_is_left() {
         s.h.shutdown().await;
     }
 }
+
+/// The five minutes count from when the server was last heard, also when the
+/// connection goes on and the end of the call is among what was missed.
+#[tokio::test(start_paused = true)]
+async fn the_time_away_counts_after_a_resume() {
+    let s = Setup::held().await;
+    s.offline().await;
+    s.clock.jump(4 * 60 * 1000);
+    s.server
+        .script(|x| x.refuse_joins = vec![(10, "VOICE_ERROR")]);
+    let left = json!({"channel_id": 10, "user_id": 7});
+    s.server.broadcast("voice_leave", left);
+    s.conn.fail_next_dials(0);
+    until("tried", || s.sent("voice_join") > 1).await;
+    assert!(s.joining());
+    tokio::time::sleep(Duration::from_secs(62)).await;
+    assert!(s.idle());
+    s.h.shutdown().await;
+}

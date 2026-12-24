@@ -639,8 +639,9 @@ struct SessionVoice {
     /// join: the call, if the server answers the later join of its channel
     /// `ALREADY_JOINED`.
     spare: Option<(Option<RequestId>, TokenSignal)>,
-    /// When the socket last resumed since the held call was granted.
-    resumed_at: Option<Instant>,
+    /// When the socket last resumed since the held call was granted, and how
+    /// long the server was not heard before.
+    resumed_at: Option<(Instant, Duration)>,
     /// When the last `voice_token_refresh` was queued.
     refreshed_at: Option<Instant>,
     /// The call in this channel was left before its refresh was answered:
@@ -2701,7 +2702,7 @@ impl VoiceOrchestrator {
             }
             resumed = s
                 .resumed_at
-                .is_some_and(|at| now.saturating_duration_since(at) < REPLAY_WINDOW);
+                .is_some_and(|(at, _)| now.saturating_duration_since(at) < REPLAY_WINDOW);
             switching = s.outstanding.is_some();
             let held = held_here.map(|o| o.request_id);
             if me == Some(user) && s.leave_ends_earlier_stay(channel, held, now) {
