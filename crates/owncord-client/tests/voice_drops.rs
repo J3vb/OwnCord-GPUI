@@ -332,7 +332,15 @@ async fn a_switch_cut_before_its_token_goes_on_in_the_new_channel() {
 /// the reconnect is their phone, whose call goes on there.
 #[tokio::test(start_paused = true)]
 async fn a_switch_that_came_to_nothing_takes_no_call_from_another_device() {
-    for (full, went_out) in [(false, false), (true, false), (true, true)] {
+    // The last two: the PC slept for that time, and its monotonic clock
+    // stood still.
+    for (full, went_out, asleep) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (false, true, true),
+    ] {
         let s = Setup::held().await;
         s.server.script(|x| {
             x.force_full = full;
@@ -342,7 +350,11 @@ async fn a_switch_that_came_to_nothing_takes_no_call_from_another_device() {
             s.conn.fail_next_dials(1_000);
             s.h.join_voice(s.sid, ch(11)).unwrap();
             until("cut", || !s.connected()).await;
-            tokio::time::sleep(Duration::from_secs(40)).await;
+            if asleep {
+                s.clock.jump(2 * 60 * 1000);
+            } else {
+                tokio::time::sleep(Duration::from_secs(40)).await;
+            }
         } else {
             s.offline().await;
             s.h.join_voice(s.sid, ch(11)).unwrap();
