@@ -4,9 +4,11 @@
 
 use gpui::{
     AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, ParentElement as _, Render, Styled as _, Window, actions, div,
+    MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Window, actions, div,
 };
 use gpui_kit::base::FocusTrapElement as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 
 use crate::theme::Theme;
 
@@ -40,6 +42,8 @@ struct Overlay {
     back: Option<FocusHandle>,
     /// A click on the scrim leaves it open.
     keep_on_scrim: bool,
+    /// Where it is scrolled to, in a window smaller than it is.
+    scroll: ScrollHandle,
 }
 
 /// The overlay stack of one window.
@@ -88,6 +92,7 @@ impl OverlayHost {
             on_dismiss,
             back,
             keep_on_scrim: false,
+            scroll: ScrollHandle::new(),
         });
         window.focus(&self.focus, cx);
         cx.notify();
@@ -212,6 +217,8 @@ impl Render for OverlayHost {
                     .id("overlay-scrim")
                     .absolute()
                     .inset_0()
+                    // What is behind takes no press, hover or right click.
+                    .occlude()
                     .bg(scrim)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -225,7 +232,26 @@ impl Render for OverlayHost {
                         }),
                     ),
             )
-            .child(div().id("overlay-top").occlude().child(top.view.clone()))
+            // As large as the overlay, and never larger than the window:
+            // the rest is reached by scrolling.
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .occlude()
+                    .max_w_full()
+                    .max_h_full()
+                    .child(
+                        div()
+                            .id("overlay-top")
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&top.scroll)
+                            .child(top.view.clone()),
+                    )
+                    .vertical_scrollbar(&top.scroll),
+            )
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| this.dismiss(window, cx)))
             // Tab stays in the dialog.
             .focus_trap("overlay-host", &self.focus)

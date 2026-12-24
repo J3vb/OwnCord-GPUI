@@ -24,9 +24,9 @@ use owncord_client::platform::server_key_of;
 use owncord_client::types::{ChannelId, SecretString, SessionId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
     OverlayHost, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText, streamer,

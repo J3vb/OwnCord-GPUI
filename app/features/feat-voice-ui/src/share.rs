@@ -95,20 +95,29 @@ impl ShareChoice {
         }
     }
 
-    /// Another mode, with the size and rate that go with it (the current
-    /// client's presets).
+    /// Another mode picked for a new share, with the size and rate the
+    /// current client gives it: moving pictures keep the size, but are not
+    /// sent in the lowest.
     #[must_use]
     pub fn with_mode(self, mode: ShareMode) -> Self {
-        let (quality, fps) = match mode {
-            ShareMode::Detail => (ShareQuality::High, 30),
-            ShareMode::Motion => (ShareQuality::Medium, 60),
+        let quality = match (mode, self.quality) {
+            (ShareMode::Detail, _) | (_, ShareQuality::Low) => ShareQuality::High,
+            (ShareMode::Motion, quality) => quality,
         };
         Self {
-            mode,
             quality,
-            fps,
-            ..self
+            ..self.running_in(mode)
         }
+    }
+
+    /// Another mode for the share that runs: the viewers keep its size.
+    #[must_use]
+    fn running_in(self, mode: ShareMode) -> Self {
+        let fps = match mode {
+            ShareMode::Detail => 30,
+            ShareMode::Motion => 60,
+        };
+        Self { mode, fps, ..self }
     }
 
     /// The rate `fps` stands for: crisp text in the lowest quality has a rate
@@ -539,6 +548,32 @@ mod tests {
         };
         assert_eq!(ShareChoice::of(&store), now);
         assert_eq!(now.with_mode(ShareMode::Detail), first);
+    }
+
+    /// A game goes out as large as before the press on "Smooth motion".
+    #[test]
+    fn smooth_motion_keeps_the_size() {
+        let sent = |mode, quality, fps| ShareChoice {
+            mode,
+            quality,
+            fps,
+            sound: true,
+        };
+        let (detail, motion) = (ShareMode::Detail, ShareMode::Motion);
+        for quality in [
+            ShareQuality::Medium,
+            ShareQuality::High,
+            ShareQuality::Source,
+        ] {
+            let text = sent(detail, quality, 30);
+            assert_eq!(text.with_mode(motion), sent(motion, quality, 60));
+            // While it is shared, there and back.
+            assert_eq!(text.running_in(motion), sent(motion, quality, 60));
+            assert_eq!(text.running_in(motion).running_in(detail), text);
+        }
+        let low = sent(detail, ShareQuality::Low, 15);
+        assert_eq!(low.with_mode(motion).quality, ShareQuality::High);
+        assert_eq!(low.running_in(motion).quality, ShareQuality::Low);
     }
 
     #[test]

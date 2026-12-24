@@ -151,6 +151,10 @@ impl CallActions for ClientCall {
         self.1.open_dm(session, user, cx);
     }
 
+    fn show_main_window(&self, cx: &mut App) {
+        crate::platform::bring_forward(cx);
+    }
+
     fn can_keep_above(&self, window: &Window) -> bool {
         native(window).is_some_and(native_window::can_keep_above)
     }

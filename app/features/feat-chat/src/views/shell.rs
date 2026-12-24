@@ -943,11 +943,8 @@ impl ServerShell {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = owncord_services::Clips::player(cx) {
-            media.push(cx.observe(&player, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
+        let clips = owncord_services::Clips::follow_rows(&list, (session, channel), cx);
+        media.extend(clips);
         let pane = {
             let parts = ConversationParts {
                 models: self.models.clone(),
@@ -984,9 +981,9 @@ impl ServerShell {
         self.own_typing.put(&draft);
         // A dialog may stay open over a change of place, which a click on a
         // notification brings: the keyboard is its own until it closes.
-        let back = self.composer.focus_handle(cx);
+        let back = self.tray.read(cx).box_handle(cx);
         if !self.overlay.update(cx, |o, _| o.return_to(back)) {
-            self.composer.focus(window, cx);
+            self.tray.update(cx, |t, cx| t.focus_box(window, cx));
         }
         self.message_box
             .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
@@ -1085,7 +1082,7 @@ impl ServerShell {
 
     /// Gives the main composer the keyboard focus (the DM popup folded).
     pub(crate) fn focus_composer(&self, window: &mut Window, cx: &mut App) {
-        self.composer.focus(window, cx);
+        self.tray.update(cx, |t, cx| t.focus_box(window, cx));
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1406,7 +1403,7 @@ impl ServerShell {
         } else if self.escape_writing(window, cx) || self.escape_recording(window, cx) {
             cx.stop_propagation();
         } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
-            // The "+N" menu, the Direct panel, or the DM popup closed.
+            // The DM popup closed.
             cx.stop_propagation();
         } else if self.editing.is_some() {
             self.cancel_edit(window, cx);
@@ -1593,7 +1590,8 @@ impl Render for ServerShell {
                                 )),
                         )
                     })
-                    .children(popout),
+                    .children(popout)
+                    .children(self.narrow_preview(fold, &t)),
             )
             .child(super::chrome::bottom_bar(self, fold, window, cx))
             .children(self.mini_player())

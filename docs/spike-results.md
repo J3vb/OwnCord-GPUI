@@ -158,6 +158,40 @@ per frame in ms, before and after the member list builds only its rows in view.
 A batch of 100 presence changes among 2,000 members went from 4.3 ms to
 0.08 ms in the view model (release build, best of 20).
 
+## B1: Linux start with many fonts (2026-12-24)
+
+**Environment.** Container: Ubuntu 24.04.5, 4 vCPU (Intel Xeon @ 2.30 GHz), no
+graphics card, Mesa lavapipe, Xvfb 1920x1080 with openbox, files in the cache.
+With `fonts-noto-core` and `fonts-noto-extra`, so 2,036 font faces, about what
+a Linux desktop has (G-880).
+
+**Build.** Release build of `app/owncord-app/examples/measure.rs`, before and
+after D-581 and D-582, eight starts of each in turns.
+
+| | Before | After |
+| --- | --- | --- |
+| B1 Start to channel list, median | 354 ms | 294 ms |
+| B1c First frame, median | 228 ms | 226 ms |
+| Memory, all and own | 241 MB, 73 MB | 242 MB, 73 MB |
+
+The text system alone, 1,957 faces, `cosmic-text` in a program of its own:
+
+| | Before | After |
+| --- | --- | --- |
+| First text of a weight or style | 27 to 34 ms | 0.3 ms |
+| First character no fallback list covers | 53 ms, +16 MB mapped | 53 ms, +2 MB mapped |
+| First character no font has | 280 ms, +20 MB own, +193 MB mapped | 0.2 ms |
+| The same one again | 16 ms | 0.1 ms |
+
+The fonts picked are the same in 673,000 texts (every script, with marks, two
+weights) with five sets of installed fonts.
+
+**OpenGL beside Vulkan**, in a program that only lists the graphics cards: 12
+MB own and 13 MB mapped memory, 12 to 17 ms. The container has no graphics card,
+so the start above still loads both; a PC with one saves this.
+
+---
+
 ## B1, B2, B7: first numbers (step 1)
 
 ### Linux, headless (2026-12-16)

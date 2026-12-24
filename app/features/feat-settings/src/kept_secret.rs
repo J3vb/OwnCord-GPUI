@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::{ExposeSecret as _, SecretString};
 use owncord_ui::dialog::modal;
-use owncord_ui::theme::MONO_FONT;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use crate::account::{AccountPage, Hold};

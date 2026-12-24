@@ -94,7 +94,7 @@ fn a_link_is_ready_to_copy(cx: &mut TestAppContext) {
     open(&mut vcx);
     assert_eq!(sent.invites.take(), [InviteCall::List]);
     assert!(shown(&mut vcx, "invite-shared") && !shown(&mut vcx, "invite-1"));
-    click(&mut vcx, "invite-copy-link");
+    super::row_keys::press(&mut vcx, "enter");
     assert_eq!(clipboard(&mut vcx), Some(invite(1).link));
     click(&mut vcx, "invite-copy-2");
     assert_eq!(clipboard(&mut vcx), Some(invite(2).link));

@@ -17,10 +17,10 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, DragMoveEvent,
-    ElementId, Entity, ExternalPaths, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    WeakEntity, Window, canvas, div, img, px, relative,
+    ElementId, Entity, ExternalPaths, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement as _,
+    IntoElement, MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
 use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
@@ -357,6 +357,21 @@ impl UploadTray {
     /// Whether files wait to go with the next message.
     pub(crate) fn has_files(&self, cx: &App) -> bool {
         !self.files(cx).is_empty()
+    }
+
+    /// Gives the keyboard to the message box, or to the voice message in its
+    /// place.
+    pub(super) fn focus_box(&self, window: &mut Window, cx: &mut App) {
+        match self.voice.read(cx).keyboard() {
+            Some(bar) => window.focus(&bar, cx),
+            None => self.composer.focus(window, cx),
+        }
+    }
+
+    /// What [`Self::focus_box`] gives the keyboard to.
+    pub(super) fn box_handle(&self, cx: &App) -> FocusHandle {
+        let bar = self.voice.read(cx).keyboard();
+        bar.unwrap_or_else(|| self.composer.focus_handle(cx))
     }
 
     /// Drops the voice message being recorded; whether there was one.
@@ -894,14 +909,16 @@ impl UploadTray {
             .items_center()
             .gap(px(2.))
             .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if failure.is_some() {
-                c.danger_fill
-            } else {
-                c.border_strong
-            })
             .bg(c.bg_primary)
             .tooltip(owncord_ui::kit::tooltip(hint))
+            .child(owncord_ui::edge(
+                if failure.is_some() {
+                    c.danger_fill
+                } else {
+                    c.border_strong
+                },
+                t.radius.sm,
+            ))
             .child(picture)
             .child(
                 div()

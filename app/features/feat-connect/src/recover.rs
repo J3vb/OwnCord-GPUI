@@ -8,7 +8,7 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 use owncord_client::types::SecretString;
-use owncord_ui::theme::MONO_FONT;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
 
 use crate::backend::RecoverForm;
