@@ -9,7 +9,8 @@
 )]
 
 use owncord_text::{
-    BlockKind, HeadingLevel, LinkForm, ListMarker, RichText, RunKind, Style, TimestampStyle, parse,
+    BlockKind, HeadingLevel, LinkForm, ListMarker, RichText, RunKind, Style, TimestampStyle,
+    is_direction_control, parse,
 };
 use serde_json::{Value, json};
 
@@ -165,7 +166,12 @@ fn parser_matches_the_current_client_on_the_corpus() {
         let input = expected["input"].as_str().unwrap().to_owned();
         expected.as_object_mut().unwrap().remove("input");
         for b in expected["blocks"].as_array_mut().unwrap() {
-            let runs = b["runs"].take();
+            let mut runs = b["runs"].take();
+            // This client does not draw them; the current one does.
+            for run in runs.as_array_mut().unwrap() {
+                let shown = run["t"].as_str().unwrap().replace(is_direction_control, "");
+                run["t"] = json!(shown);
+            }
             b["runs"] = runs_json(runs.as_array().unwrap().iter().cloned());
         }
         let actual = normalise(&parse(&input));

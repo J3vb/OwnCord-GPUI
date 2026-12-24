@@ -34,6 +34,7 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
+use crate::components::body_text;
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
@@ -226,11 +227,7 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
             let text = (link.form == LinkForm::Masked).then(|| label(rich, ix));
             let other = text.as_ref().is_some_and(|text| {
                 let plain: String = text.chars().filter(|c| !is_hidden(*c)).collect();
-                let turned = text.contains(is_bidi_control);
                 names_other_site(&plain, &check.host)
-                    // Marks can turn the text around in the message.
-                    || (turned
-                        && names_other_site(&plain.chars().rev().collect::<String>(), &check.host))
             });
             let says = text.map(|text| text.replace(is_bidi_control, ""));
             let doubt = check.doubt.or(other.then_some(LinkDoubt::OtherSite));
@@ -555,7 +552,7 @@ fn tip(
 ) -> Option<SharedString> {
     let link = run.link.and_then(|ix| rich.links().get(ix as usize));
     if let Some(link) = link.filter(|l| l.form == LinkForm::Masked) {
-        return Some(user_text(link.target.to_string()));
+        return Some(body_text(&link.target));
     }
     let to = |key, id| {
         r.channel_label(id)
@@ -1302,16 +1299,26 @@ mod tests {
             Some((Some("bank.com".to_owned()), Some(LinkDoubt::OtherSite)))
         );
         // Characters that do not show do not hide a name.
-        for (text, says) in [
-            ("[\u{202e}moc.knab](https://a.example/)", "moc.knab"),
-            ("[b\u{200b}ank.com](https://a.example/)", "b\u{200b}ank.com"),
-        ] {
-            let doubt = Some(LinkDoubt::OtherSite);
-            assert_eq!(ask(text), Some((Some(says.to_owned()), doubt)));
-        }
+        assert_eq!(
+            ask("[b\u{200b}ank.com](https://a.example/)"),
+            Some((
+                Some("b\u{200b}ank.com".to_owned()),
+                Some(LinkDoubt::OtherSite)
+            ))
+        );
+        // Nothing turns the text around: it is drawn as the question has it.
+        assert_eq!(
+            ask("[\u{202e}moc.knab](https://a.example/)"),
+            Some((Some("moc.knab".to_owned()), None))
+        );
         assert_eq!(
             ask("https://me@a.example/"),
             Some((None, Some(LinkDoubt::UserName)))
+        );
+        // An address that reads as another one than it opens.
+        assert_eq!(
+            ask("https://a.example/\u{202e}gro.knab//:sptth"),
+            Some((None, Some(LinkDoubt::LookAlike)))
         );
         assert_eq!(ask("https://a.example/"), None);
         let trusted = owncord_text::parse("[docs](https://a.example/)");

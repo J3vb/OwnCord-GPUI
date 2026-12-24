@@ -60,12 +60,17 @@ pub const FSI: char = '\u{2068}';
 /// Pop Directional Isolate: closes the span opened by [`FSI`].
 pub const PDI: char = '\u{2069}';
 
+/// The characters that set the direction of the text after them, up to one
+/// that ends it: embeddings, overrides and isolates. The marks LRM, RLM and
+/// ALM are not among them: each is a letter that does not show, which orders
+/// the punctuation beside it and cannot turn letters around.
+pub fn is_direction_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Bidi formatting characters that change the direction of text around them.
 pub fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}') || is_direction_control(c)
 }
 
 /// Invisible characters that take no width: kept singly (a zero-width
@@ -139,8 +144,8 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
                 if zero_width_run >= 1 {
                     return false;
                 }
+                // The marks after it still stand on the same letter.
                 zero_width_run = 1;
-                combining_run = 0;
             } else if is_combining_mark(m) {
                 if combining_run >= limits.max_combining_run {
                     return false;
@@ -174,6 +179,28 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
     match out {
         Some(s) => Cow::Owned(s),
         None => Cow::Borrowed(input),
+    }
+}
+
+/// Appends `text`, a part of a message, to `out` as messages show it: a
+/// direction is not forced on it ([`is_direction_control`]), and a letter has
+/// no more marks than [`PlainTextLimits::TEXT`] allows. Everything else stays,
+/// LRM, RLM, ALM and joiners too: right-to-left scripts and emoji need them.
+/// `marks` counts the marks on the last letter, for text that comes in parts.
+pub(crate) fn push_message_text(out: &mut String, text: &str, marks: &mut usize) {
+    for c in text.chars() {
+        if is_direction_control(c) {
+            continue;
+        }
+        if is_combining_mark(c) {
+            if *marks >= PlainTextLimits::TEXT.max_combining_run {
+                continue;
+            }
+            *marks = marks.saturating_add(1);
+        } else if !is_zero_width(c) {
+            *marks = 0;
+        }
+        out.push(c);
     }
 }
 
@@ -258,6 +285,11 @@ mod tests {
         assert_eq!(
             sanitize_plain(&zalgo, PlainTextLimits::NAME),
             "a\u{0301}\u{0301}b"
+        );
+        let joined = format!("a{}b", "\u{0301}\u{200D}".repeat(50));
+        assert_eq!(
+            sanitize_plain(&joined, PlainTextLimits::NAME),
+            "a\u{0301}\u{200D}\u{0301}\u{200D}b"
         );
         let hidden = format!("a{}b", "\u{200B}".repeat(30));
         assert_eq!(sanitize_plain(&hidden, LONG), "a\u{200B}b");

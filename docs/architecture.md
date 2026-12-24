@@ -1150,6 +1150,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **REN-5** Code highlighting off the UI thread, size cap 20 KB, backtrack
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
+  Message text is drawn without the characters that force a direction and with
+  at most four marks on a letter. Editing and copying use the text as sent.
 - **REN-7** No embedded web content but YouTube's player, in a web view that
   loads nothing else, keeps nothing and can ask the app for nothing (D-456).
 - **REN-8** Notification text is plain; Linux escapes body markup when the

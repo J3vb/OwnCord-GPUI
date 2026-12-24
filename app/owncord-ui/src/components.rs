@@ -1045,6 +1045,12 @@ pub fn label_text(s: &str) -> SharedString {
     sanitize_plain(s, PlainTextLimits::NAME).into_owned().into()
 }
 
+/// A longer text from the server, made safe to draw: its lines stay, and
+/// nothing in it turns the text around.
+pub fn body_text(s: &str) -> SharedString {
+    sanitize_plain(s, PlainTextLimits::TEXT).into_owned().into()
+}
+
 /// An emoji in a box of `side`: its picture (an empty box while it loads),
 /// or `text` when it has none.
 pub fn emoji_or_text(

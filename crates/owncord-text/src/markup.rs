@@ -6,6 +6,11 @@
 //! nest two deep), inline markup, then the reference tokens of each text run.
 //! Linear in the input: no backtracking regex, nesting capped, closer
 //! searches memoised.
+//!
+//! What a run shows is the message's text without the characters that force a
+//! direction and without piles of marks on one letter
+//! (`sanitize::push_message_text`). The grammar and the link targets see the
+//! text as it was sent, so both clients find the same markup in it.
 
 mod blocks;
 mod inline;
@@ -18,6 +23,7 @@ use crate::rich::{
     Block, BlockKind, HeadingLevel, Link, LinkForm, ListMarker, RichText, RichTextParts, Run,
     RunKind, Style, TextRange,
 };
+use crate::sanitize::push_message_text;
 use blocks::{ProseBlock, Segment};
 use inline::Inline;
 use owncord_proto::{RoleId, UserId};
@@ -33,7 +39,11 @@ pub const MAX_INBOUND_UNITS: usize = 32_000;
 /// hold within the caps comes back as plain text.
 pub fn parse(text: &str) -> RichText {
     let bounded = bound_inbound(text);
-    try_parse(&bounded).unwrap_or_else(|| RichText::plain(&bounded))
+    try_parse(&bounded).unwrap_or_else(|| {
+        let mut shown = String::with_capacity(bounded.len());
+        push_message_text(&mut shown, &bounded, &mut 0);
+        RichText::plain(&shown)
+    })
 }
 
 /// The parse of already bounded text; `None` past the [`RichText`] caps.
@@ -104,6 +114,8 @@ struct Builder {
     blocks: Vec<Block>,
     links: Vec<Link>,
     spoilers: u32,
+    /// Marks on the last letter of `text`.
+    marks: usize,
     overflow: bool,
 }
 
@@ -113,6 +125,7 @@ impl Builder {
         if let Some(last) = self.blocks.last_mut() {
             last.end_run = at;
         }
+        self.marks = 0;
         self.blocks.push(Block {
             kind,
             quote_depth,
@@ -122,15 +135,15 @@ impl Builder {
     }
 
     fn push(&mut self, text: &str, style: Style, kind: RunKind, o: &Overlay) {
-        if text.is_empty() && kind == RunKind::Text {
-            return;
-        }
         let Ok(start) = u32::try_from(self.text.len()) else {
             self.overflow = true;
             return;
         };
-        self.text.push_str(text);
+        push_message_text(&mut self.text, text, &mut self.marks);
         let end = u32::try_from(self.text.len()).unwrap_or(u32::MAX);
+        if start == end && kind == RunKind::Text {
+            return;
+        }
         // Adjacent plain text with the same overlays is one run; code spans
         // stay one run each.
         let in_block = self
@@ -458,6 +471,57 @@ mod tests {
         let cut = parse(&emoji);
         assert_eq!(cut.text(), format!("a{}\u{2026}", "😀".repeat(15_999)));
         assert_eq!(parse("short").text(), "short");
+    }
+
+    /// Characters that force a direction are not drawn, wherever they stand;
+    /// the link they are in still opens what was written.
+    #[test]
+    fn a_message_does_not_force_a_direction() {
+        let url = "https://a.example/\u{202E}moc.knab//:sptth";
+        let input = format!(
+            "\u{202E}a **\u{2067}b** `\u{202D}c` ||\u{2066}d||\n> {url}\n```\n\u{202E}e\n```"
+        );
+        let r = parse(&input);
+        assert!(!r.text().contains(crate::is_direction_control));
+        assert_eq!(r.text(), "a b c dhttps://a.example/moc.knab//:sptthe");
+        assert_eq!(&*r.links()[0].target, url);
+        assert_eq!(r.spoiler_count(), 1);
+        // Nothing is left to draw or to click on.
+        for empty in ["\u{202E}", "[\u{202E}](https://a.example)", "||\u{2069}||"] {
+            let r = parse(empty);
+            assert!(r.text().is_empty() && r.links().is_empty() && r.spoiler_count() == 0);
+        }
+    }
+
+    #[test]
+    fn a_letter_has_few_marks() {
+        let pile = "\u{0301}".repeat(200);
+        let four = "\u{0301}".repeat(4);
+        assert_eq!(parse(&format!("a{pile}b")).text(), format!("a{four}b"));
+        // Neither markup nor a joiner starts the count again; a letter does.
+        let styled = parse(&format!("a{four}**{pile}**\u{200D}{pile}b{pile}"));
+        assert_eq!(styled.text(), format!("a{four}\u{200D}b{four}"));
+        // The plain fallback too.
+        let many = format!("\u{202E}a{pile}{}", "a\n- b\n".repeat(8_000));
+        assert!(try_parse(&many).is_none());
+        assert!(parse(&many).text().starts_with(&format!("a{four}a\n")));
+    }
+
+    /// Scripts written from right to left, their marks and points, joined
+    /// emoji and flags come through as they were sent.
+    #[test]
+    fn scripts_and_emoji_stay_as_sent() {
+        for text in [
+            // Pointed and accented Hebrew, with a left-to-right mark.
+            "\u{5d1}\u{5bc}\u{5b0}\u{5e8}\u{5b5}\u{5d0}\u{5e9}\u{5c1}\u{5b4}\u{596}\u{5d9}\u{5ea}\u{200E}!",
+            // Vocalised Arabic, Persian with a joiner, and both other marks.
+            "\u{200F}\u{645}\u{64f}\u{62d}\u{64e}\u{645}\u{651}\u{64e}\u{62f} 12\u{61C}% \u{645}\u{6cc}\u{200C}\u{62e}",
+            "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{2764}\u{FE0F}\u{200D}\u{1F525} \u{1F3F4}\u{E0067}\u{E0062}\u{E007F} 1\u{FE0F}\u{20E3}",
+            // Devanagari and Thai.
+            "\u{915}\u{94d}\u{200D}\u{937}\u{93f} \u{e01}\u{e33}\u{e49}",
+        ] {
+            assert_eq!(parse(text).text(), text);
+        }
     }
 
     #[test]
