@@ -2,6 +2,11 @@
 //! models' `CallGrid` says what is popped out; [`init`] opens and closes the
 //! windows for it. A window the user closes brings its video or call back.
 
+mod keys;
+
+pub(crate) use keys::on_tab;
+use keys::{let_keys_go, voice_keys};
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -20,7 +25,7 @@ use owncord_ui::components::live_badge;
 use owncord_ui::kit::IconName;
 use owncord_ui::toast::Toasts;
 use owncord_ui::{Button, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{StreamEnded, ViewModels};
 
 use crate::bar::DOCK;
 use crate::call_view::{CONTROLS_IDLE, CallView};
@@ -29,7 +34,7 @@ use crate::preview::PreviewPlace;
 use crate::surface::{Shape, Surface, open, open_own};
 use crate::tile::shown_name;
 use crate::volume::Volume;
-use crate::watching::{chips, stream, volume_strip};
+use crate::watching::{chips, ended_cover, say_ended, stream, volume_strip};
 use crate::{CallActions, Own, Pickers, ToggleFullScreen};
 
 /// The key context of a video's own window.
@@ -130,7 +135,14 @@ pub(crate) fn init(
         own: own.clone(),
         windows: HashMap::new(),
         raised: 0,
-        _subscriptions: vec![cx.observe(&grid, |this: &mut PopOuts, _, cx| this.sync(cx))],
+        _subscriptions: vec![
+            cx.observe(&grid, |this: &mut PopOuts, _, cx| this.sync(cx)),
+            cx.subscribe(&grid, |_, _, over: &StreamEnded, cx| {
+                if over.popped {
+                    say_ended(over, cx);
+                }
+            }),
+        ],
     });
     cx.on_window_closed(move |cx, id| {
         outs.update(cx, |o, cx| o.closed(id, cx));
@@ -272,52 +284,6 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     });
 }
 
-/// The voice shortcuts work in the call's own windows as in the main one.
-fn voice_keys(content: gpui::Div, actions: &Rc<dyn CallActions>) -> gpui::Div {
-    let (down, up, held) = (Rc::clone(actions), Rc::clone(actions), Rc::clone(actions));
-    content
-        .capture_key_down(move |event, _, cx| {
-            if down.key_down(event, cx) {
-                cx.stop_propagation();
-            }
-        })
-        .capture_key_up(move |event, _, cx| up.key_up(Some(&event.keystroke.key), cx))
-        .on_modifiers_changed(move |event, _, cx| {
-            if !event.modifiers.control {
-                held.key_up(None, cx);
-            }
-        })
-}
-
-/// Calls `f` on Tab in `window`, which brings the buttons over a picture.
-pub(crate) fn on_tab<V: 'static>(
-    window: &Window,
-    cx: &mut Context<V>,
-    mut f: impl FnMut(&mut V, &mut Context<V>) + 'static,
-) -> Subscription {
-    let here = window.window_handle().window_id();
-    // The observers hear the keys of every window.
-    cx.observe_keystrokes(move |this, ev, window, cx| {
-        if ev.keystroke.key == "tab" && window.window_handle().window_id() == here {
-            f(this, cx);
-        }
-    })
-}
-
-/// Keys held when the window loses the focus go up unseen.
-fn let_keys_go<V: 'static>(
-    actions: &Rc<dyn CallActions>,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Subscription {
-    let actions = Rc::clone(actions);
-    cx.observe_window_activation(window, move |_, window, cx| {
-        if !window.is_window_active() {
-            actions.key_up(None, cx);
-        }
-    })
-}
-
 /// One video in a window of its own: only the picture, and its buttons while
 /// the pointer moves on it or the keyboard is on them.
 pub struct PopOut {
@@ -421,7 +387,10 @@ impl PopOut {
     fn name_window(&mut self, window: &mut Window, cx: &App) {
         let grid = self.models.read(cx).call_grid.read(cx);
         let title = Text::new(Key::CallWindowTitle)
-            .arg("name", shown_name(grid.person(self.source.user)))
+            .arg(
+                "name",
+                shown_name(grid.person(self.source.user).or(grid.ended(self.source))),
+            )
             .resolve();
         if title != self.title {
             window.set_window_title(&title);
@@ -468,7 +437,9 @@ impl PopOut {
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let grid = self.models.read(cx).call_grid.read(cx);
-        let name = shown_name(grid.person(self.source.user));
+        let ended = grid.ended(self.source);
+        let name = shown_name(grid.person(self.source.user).or(ended));
+        let live = self.source.kind == VideoKind::Screen && ended.is_none();
         let full = window.is_fullscreen();
         let (glyph, label) = if full {
             (IconName::Minimize, Key::CallExitFullScreen)
@@ -506,7 +477,7 @@ impl PopOut {
                     .gap(px(6.))
                     .h(px(24.))
                     .child(div().min_w_0().truncate().child(name))
-                    .when(self.source.kind == VideoKind::Screen, |d| {
+                    .when(live, |d| {
                         let chips = chips(grid, self.source, Some(&self.surface), cx);
                         d.child(live_badge(cx)).child(chips)
                     }),
@@ -566,7 +537,8 @@ impl Render for PopOut {
             && self.focus.contains_focused(window, cx);
         let controls = self.controls || self.keyed;
         let header = controls.then(|| self.header(window, cx));
-        let volume = (self.volume.as_ref().filter(|_| controls))
+        let ended = ended_cover(self.models.read(cx).call_grid.read(cx), self.source, cx);
+        let volume = (self.volume.as_ref().filter(|_| controls && ended.is_none()))
             .map(|v| volume_strip(v.line(&self.music, cx), cx));
         let refused = self.surface.read(cx).state() == VideoState::Refused;
         let picture = div()
@@ -612,6 +584,7 @@ impl Render for PopOut {
                         .child(Text::new(Key::CallRefused).resolve()),
                 )
             })
+            .children(ended)
             .children(header)
             .children(volume);
         // A zoomed picture moves in its window.

@@ -16,7 +16,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId, VideoKind, VideoSource};
 use owncord_ui::kit::FocusTrapElement as _;
 use owncord_ui::{Key, RowFocus, Text, Theme};
-use owncord_viewmodel::{CallGrid, PeoplePlace, TileKey, ViewModels};
+use owncord_viewmodel::{CallGrid, PeoplePlace, StreamEnded, TileKey, ViewModels};
 
 use crate::music::Music;
 use crate::popout::{Press, on_tab};
@@ -25,6 +25,7 @@ use crate::share::{AboveButtons, ScreenShares};
 use crate::surface::{Shape, Surface, open, open_own};
 use crate::tile::tile_id;
 use crate::volume::Volume;
+use crate::watching::say_ended;
 use crate::{CALL_CONTEXT, CallActions, Own, ToggleFullScreen};
 
 /// A tile lower than this has room for one button and no words.
@@ -115,6 +116,11 @@ impl CallView {
                 }
             }),
             cx.observe_in(&grid, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.subscribe(&grid, |this: &mut Self, _, over: &StreamEnded, cx| {
+                if this.full_screen() == Some(over.source) {
+                    say_ended(over, cx);
+                }
+            }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx);
             }),

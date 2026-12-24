@@ -2,6 +2,10 @@
 //! and notifies only the entities that changed (section 4.7: chatty data
 //! never wakes the message list).
 
+mod ended;
+
+pub use ended::ENDED_COVER;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1374,11 +1378,16 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
-        self.call_grid.update(cx, |g, cx| {
+        let ended = self.call_grid.update(cx, |g, cx| {
+            let before = g.endings();
             if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
+            before + 1..=g.endings()
         });
+        for number in ended {
+            ended::let_go(self.call_grid.downgrade(), number, cx);
+        }
         if was != place {
             self.follow_call(was, place, cx);
         }

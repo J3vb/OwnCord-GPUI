@@ -8,12 +8,12 @@ use gpui::{
 };
 use owncord_client::types::{SharedSound, SoundSource, UserId, VideoKind, VideoSource};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{CallGrid, CallPerson};
+use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
+use owncord_viewmodel::{CallGrid, CallPerson, StreamEnded};
 
 use crate::call_view::CallView;
 use crate::surface::{Quality, Surface};
-use crate::tile::{dark, shown_name};
+use crate::tile::{dark, shown_name, tile_line};
 use crate::volume::Volume;
 
 /// So many names are listed; the rest is counted.
@@ -52,6 +52,29 @@ fn quality_text(q: Quality) -> SharedString {
             .arg("fps", rate.to_string()),
     }
     .resolve()
+}
+
+fn ended_text(who: &CallPerson) -> Text {
+    Text::new(Key::WatchEnded).arg("name", shown_name(Some(who)))
+}
+
+/// Over the picture of the watched screen `source` for the moment after it
+/// ended.
+pub(crate) fn ended_cover(grid: &CallGrid, source: VideoSource, cx: &App) -> Option<gpui::Div> {
+    let t = Theme::of(cx);
+    let words = tile_line(ended_text(grid.ended(source)?).resolve(), cx);
+    Some(
+        words
+            .debug_selector(|| "stream-ended".into())
+            .bg(t.colors.bg_tertiary)
+            .rounded(t.radius.md),
+    )
+}
+
+/// Says that a screen is over where its picture went away with a window, the
+/// full screen or the mini player.
+pub(crate) fn say_ended(over: &StreamEnded, cx: &mut App) {
+    Toast::new(ToastKind::Info, ended_text(&over.who)).show_in_call(cx);
 }
 
 fn chip(glyph: IconName, words: SharedString, cx: &App) -> gpui::Div {
