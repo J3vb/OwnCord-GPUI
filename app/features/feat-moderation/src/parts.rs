@@ -10,7 +10,7 @@ use gpui::{
 use owncord_client::moderation::QueueState;
 use owncord_ui::components::label_text;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
+use owncord_ui::{Button, ButtonKind, ComposerEditor, Key, Text, Theme, pressable, streamer};
 
 use owncord_ui::moderation_words::state_key;
 
@@ -238,6 +238,17 @@ pub(crate) fn choices(
         .into_any_element()
 }
 
+/// A text that can't be sent any more, to read and copy, and `why` under it.
+pub(crate) fn unsent(id: &'static str, field: &ComposerEditor, why: Key, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(move || id.into())
+        .my(t.space.s2)
+        .child(field.render_area(id.into()))
+        .child(hint_key(why, cx))
+        .into_any_element()
+}
+
 /// The label over a field of a window.
 pub(crate) fn field_label(label: impl Into<Text>, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
@@ -249,40 +260,28 @@ pub(crate) fn field_label(label: impl Into<Text>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A choice of which one is picked, side by side; `focus` has one handle per
-/// label.
+/// A choice of which one is picked, side by side.
 pub(crate) fn chips(
     id: &'static str,
     labels: &[Key],
     picked: usize,
-    focus: &[FocusHandle],
-    on_pick: OnPick,
-    window: &Window,
+    on_pick: &OnPick,
     cx: &App,
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let chips = labels.iter().zip(focus).enumerate();
-    let chips = chips.map(|(i, (label, focus))| {
+    let chips = labels.iter().enumerate().map(|(i, label)| {
         let on = picked == i;
         let id = SharedString::from(format!("{id}-{i}"));
         let sel = id.to_string();
-        let (click, key) = (Rc::clone(&on_pick), Rc::clone(&on_pick));
-        div()
-            .id(id)
+        let click = Rc::clone(on_pick);
+        pressable(div().id(id), cx)
             .debug_selector(move || sel.clone())
-            .track_focus(focus)
             .px(t.space.s3)
             .py(px(5.))
             .rounded(t.radius.sm)
             .border_1()
-            .border_color(if focus.is_focused(window) {
-                c.focus_ring
-            } else if on {
-                c.accent
-            } else {
-                c.border_control
-            })
+            .border_color(if on { c.accent } else { c.border_control })
             .when(on, |d| d.bg(c.bg_active))
             .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
             .cursor_pointer()
@@ -290,12 +289,6 @@ pub(crate) fn chips(
             .text_color(c.text_normal)
             .child(Text::new(*label).resolve())
             .on_click(move |_, window, cx| click(i, window, cx))
-            .on_key_down(move |ev, window, cx| {
-                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                    key(i, window, cx);
-                    cx.stop_propagation();
-                }
-            })
     });
     div()
         .flex()

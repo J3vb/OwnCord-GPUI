@@ -12,21 +12,23 @@ mod rows;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnchoredPositionMode, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    anchored, deferred, div, prelude::FluentBuilder as _, px, size,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    WeakEntity, Window, anchored, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture};
 use owncord_ui::components::status_label;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
+use owncord_ui::status_end::status_clears;
 use owncord_ui::streamer;
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
-use owncord_viewmodel::{Audience, Member, ViewModels};
+use owncord_viewmodel::{Audience, Member, ViewModels, now_unix_ms};
 
 pub(crate) use self::place::GAP;
 use self::place::{EDGE, arrow, beside};
@@ -38,6 +40,7 @@ use crate::note::NoteField;
 pub(crate) const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
 pub const PANEL_WIDTH: Pixels = px(340.);
+const MINUTE: Duration = Duration::from_secs(60);
 const BANNER: Pixels = px(104.);
 const PICTURE: Pixels = px(76.);
 /// The picture's edge, in the card's colour.
@@ -68,6 +71,7 @@ pub struct ProfileCard {
     connected: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+    _minutes: Task<()>,
 }
 
 impl ProfileCard {
@@ -88,6 +92,20 @@ impl ProfileCard {
         _subscriptions.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.follow_connection(window, cx);
         }));
+        // "for 23 min" goes on while the profile stands there.
+        let _minutes = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(MINUTE).await;
+                let there = this.update(cx, |this: &mut Self, cx| {
+                    if this.plays(cx) {
+                        cx.notify();
+                    }
+                });
+                if there.is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             connected: connected(models.read(cx), person, cx),
             models,
@@ -100,6 +118,7 @@ impl ProfileCard {
             note,
             focus: cx.focus_handle(),
             _subscriptions,
+            _minutes,
         }
     }
 
@@ -132,12 +151,23 @@ impl ProfileCard {
     }
 
     pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
+        let name = (member(self.models.read(cx), self.person, cx))
+            .map_or_else(SharedString::default, |m| m.name.to_string().into());
         if let Some(note) = &self.note {
-            let m = self.models.read(cx);
-            let name = member(m, self.person, cx).map_or_else(String::new, |p| p.name.to_string());
-            let name = UserText::new(name).0;
             note.update(cx, |n, cx| n.closed(name, cx));
         }
+    }
+
+    /// When the custom status goes: the server tells only the viewer about
+    /// their own.
+    fn clears(&self, member: &Member, cx: &App) -> Option<SharedString> {
+        let m = self.models.read(cx);
+        let until = (member.presence.custom_until_ms).filter(|_| is_me(m, self.person, cx));
+        status_clears(m, until, now_unix_ms(), cx)
+    }
+
+    fn plays(&self, cx: &App) -> bool {
+        member(self.models.read(cx), self.person, cx).is_some_and(|m| m.presence.activity.is_some())
     }
 
     /// What closes this profile.
@@ -247,7 +277,7 @@ impl Render for ProfileCard {
                         div()
                             .debug_selector(|| "profile-name".into())
                             .truncate()
-                            .text_size(px(17.))
+                            .text_size(t.text.between(17.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(c.header_primary)
                             .child(words(&member.name)),
@@ -268,6 +298,13 @@ impl Render for ProfileCard {
                     .rounded(t.radius.sm)
                     .bg(c.bg_tertiary)
                     .child(streamer::line(status, cx).0)
+                    .children(self.clears(member, cx).map(|clears| {
+                        div()
+                            .debug_selector(|| "profile-status-clears".into())
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(clears)
+                    }))
             }))
             .child(self.rows(member, list, &t, cx))
             .children(about.filter(filled).map(|about| {

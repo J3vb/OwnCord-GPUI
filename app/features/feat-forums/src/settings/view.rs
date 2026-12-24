@@ -8,7 +8,7 @@ use owncord_client::forums::MAX_FORUM_TAGS;
 use owncord_ui::dialog::{error_line, help};
 use owncord_ui::kit::{IconName, Toggle};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
-use owncord_viewmodel::{ForumEditor, TagDraft, TagKey};
+use owncord_viewmodel::TagDraft;
 
 use super::{ForumSettingsView, Line, Row};
 
@@ -29,23 +29,46 @@ impl ForumSettingsView {
             "" => Text::new(Key::ForumTagUnnamed).resolve(),
             name => UserText::new(name.to_owned()).0,
         };
-        let button = |part: &str, glyph, label: Key, off: bool, f: fn(&mut ForumEditor, TagKey)| {
-            let me = cx.entity().downgrade();
+        let label = |label: Key| Text::new(label).arg("name", name.clone());
+        let shown = |part: &str, button: Button| {
             let selector = id(part);
-            let label = Text::new(label).arg("name", name.clone());
             div()
                 .flex_none()
                 .debug_selector(move || selector.to_string())
-                .child(
-                    Button::icon(id(part), glyph, label)
-                        .small()
-                        .disabled(off)
-                        .on_click(move |window, cx| {
-                            drop(me.update(cx, |v, cx| v.change(window, cx, |e| f(e, key))));
-                        }),
-                )
+                .child(button)
         };
-        let last = at + 1 == self.rows.len();
+        let shift = |up: bool| {
+            let me = cx.entity().downgrade();
+            let (part, glyph, words, focus, off) = if up {
+                let off = at == 0;
+                ("up", IconName::ChevronUp, Key::ForumTagUp, &row.up, off)
+            } else {
+                let off = at + 1 == self.rows.len();
+                (
+                    "down",
+                    IconName::ChevronDown,
+                    Key::ForumTagDown,
+                    &row.down,
+                    off,
+                )
+            };
+            // Of the tag, not of its place.
+            let id = SharedString::from(format!("forum-tag-{part}-of-{}", key.get()));
+            let button = Button::icon(id, glyph, label(words))
+                .small()
+                .disabled(off)
+                .track_focus(focus)
+                .on_click(move |window, cx| {
+                    drop(me.update(cx, |v, cx| v.shift(key, up, window, cx)));
+                });
+            shown(part, button)
+        };
+        let me = cx.entity().downgrade();
+        let remove = Button::icon(id("remove"), IconName::Trash, label(Key::ForumTagRemove))
+            .small()
+            .on_click(move |window, cx| {
+                drop(me.update(cx, |v, cx| v.change(window, cx, |e| e.remove(key))));
+            });
         let (emoji_id, name_id) = (id("emoji"), id("name"));
         div()
             .flex()
@@ -71,27 +94,9 @@ impl ForumSettingsView {
                     })
                     .child(row.name.render(name_id.into())),
             )
-            .child(button(
-                "up",
-                IconName::ChevronUp,
-                Key::ForumTagUp,
-                at == 0,
-                |e, k| e.shift(k, true),
-            ))
-            .child(button(
-                "down",
-                IconName::ChevronDown,
-                Key::ForumTagDown,
-                last,
-                |e, k| e.shift(k, false),
-            ))
-            .child(button(
-                "remove",
-                IconName::Trash,
-                Key::ForumTagRemove,
-                false,
-                ForumEditor::remove,
-            ))
+            .child(shift(true))
+            .child(shift(false))
+            .child(shown("remove", remove))
             .into_any_element()
     }
 

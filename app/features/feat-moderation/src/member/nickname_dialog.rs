@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use owncord_client::moderation::ModerationError;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present_form};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -71,7 +71,7 @@ impl NicknameDialog {
                 _field,
             }
         });
-        present(host, &dialog, window, cx);
+        present_form(host, &dialog, window, cx);
         dialog.update(cx, |d, cx| d.name.focus_all(window, cx));
     }
 

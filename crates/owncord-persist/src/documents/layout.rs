@@ -1,10 +1,11 @@
 //! How the user left the window, `<config>/layout.json` (section 11.1): where
 //! it stood, whether the member list was hidden, and per server the folded
-//! sidebar groups and the open DM tabs. And what the user last picked in the
-//! emoji picker, and the thread panel's width.
+//! groups of the sidebar and the member list and the open DM tabs. And what
+//! the user last picked in the emoji picker, and the widths of the member
+//! list and the thread panel.
 //!
 //! Persistence only; the view models decide what a value does. A group is
-//! kept under the id the channel tree gives it, which no rename changes.
+//! kept under the id its list gives it, which no rename changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -158,6 +159,9 @@ pub struct LayoutFile {
     /// The thread panel's width in logical pixels, once the user chose one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_width: Option<u32>,
+    /// The member list's width in logical pixels, once the user chose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_width: Option<u32>,
     /// The server shown last, by key: a launch shows it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown_server: Option<String>,
@@ -180,6 +184,7 @@ impl Document for LayoutFile {
         "recent_emoji",
         "skin_tone",
         "thread_width",
+        "member_width",
         "shown_server",
         "tabs",
         "servers",
@@ -265,6 +270,7 @@ mod tests {
         doc.value.recent_emoji = vec!["\u{1F440}".into(), ":wave:".into()];
         doc.value.skin_tone = 3;
         doc.value.thread_width = Some(512);
+        doc.value.member_width = Some(300);
         doc.value.tabs = vec![
             TabPlace::Server("home.example".into()),
             TabPlace::Folder(TabFolder {
@@ -304,6 +310,7 @@ mod tests {
         assert_eq!((read.window, read.members_hidden), (None, false));
         assert!(!read.hide_muted);
         assert_eq!((read.skin_tone, read.thread_width), (0, None));
+        assert_eq!(read.member_width, None);
         assert!(read.recent_emoji.is_empty() && read.tabs.is_empty());
         let home = &read.servers["chat.example"];
         assert!(home.folded.contains("cat:7") && home.dm_tabs.is_empty());

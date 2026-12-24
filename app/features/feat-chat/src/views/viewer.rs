@@ -21,8 +21,9 @@ use gpui::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render,
-    RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px,
+    RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
+    Window, canvas, div, img, px,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::images::{ImageKey, ImageSource, ImageState};
@@ -472,6 +473,8 @@ pub(crate) struct ImageViewer {
     over_menu: bool,
     /// The stage's bounds at the last frame, for the wheel's pointer.
     stage: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the strip of thumbnails is: the picture on show is in view.
+    strip: ScrollHandle,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -497,6 +500,8 @@ impl ImageViewer {
         if let Some(jobs) = Downloads::jobs(cx) {
             subs.push(cx.observe(&jobs, |_, _, cx| cx.notify()));
         }
+        let strip = ScrollHandle::new();
+        strip.scroll_to_item(at);
         Self {
             host: host.downgrade(),
             models: opener.models.clone(),
@@ -518,6 +523,7 @@ impl ImageViewer {
             asked: None,
             over_menu: false,
             stage: Rc::default(),
+            strip,
             focus: cx.focus_handle(),
             _subscriptions: subs,
         }
@@ -550,6 +556,7 @@ impl ImageViewer {
         }
         self.items = list;
         self.at = at;
+        self.strip.scroll_to_item(at);
         cx.notify();
     }
 
@@ -563,6 +570,7 @@ impl ImageViewer {
     fn go(&mut self, to: usize, cx: &mut Context<Self>) {
         if to < self.items.len() && to != self.at {
             self.at = to;
+            self.strip.scroll_to_item(to);
             self.view.fit();
             self.drag = None;
             cx.notify();
@@ -998,7 +1006,15 @@ impl ImageViewer {
     fn strip(&self, me: &WeakEntity<Self>, cx: &mut Context<Self>) -> Div {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let mut thumbs = div().flex().items_center().gap(t.space.s2);
+        let mut thumbs = div()
+            .id("image-viewer-strip")
+            .debug_selector(|| "image-viewer-strip".into())
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .overflow_x_scroll()
+            .track_scroll(&self.strip);
         for (i, item) in self.items.iter().enumerate() {
             let state = item.small_state(self.session, cx);
             let me = me.clone();
@@ -1008,6 +1024,7 @@ impl ImageViewer {
                     i as u64,
                 ))
                 .debug_selector(move || format!("image-viewer-thumb-{i}"))
+                .flex_none()
                 .w(px(48.))
                 .h(px(40.))
                 .rounded(t.radius.sm)
@@ -1040,11 +1057,13 @@ impl ImageViewer {
             .right_0()
             .bottom_0()
             .h(px(BOTTOM))
+            .px(px(EDGE))
             .flex()
             .items_center()
             .justify_center()
             .child(
                 div()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(t.space.s3)
@@ -1055,6 +1074,7 @@ impl ImageViewer {
                     .child(
                         div()
                             .debug_selector(|| "image-viewer-position".into())
+                            .flex_none()
                             .px(t.space.s2)
                             .text_size(t.text.sm)
                             .child(

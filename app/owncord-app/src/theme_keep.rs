@@ -11,7 +11,7 @@ use gpui::{
     Styled as _, Subscription, Window, actions, div, prelude::FluentBuilder as _, px, rgb,
 };
 use owncord_services::ThemeDesk;
-use owncord_ui::{Key, Text};
+use owncord_ui::{Key, Text, Theme};
 
 actions!(
     themes,
@@ -136,7 +136,7 @@ impl Render for KeepTheme {
                 .border_t_2()
                 .border_color(rgb(0x5865f2))
                 .bg(rgb(0x1e1f22))
-                .text_size(px(14.))
+                .text_size(Theme::of(cx).text.md)
                 .text_color(rgb(0xf2f3f5))
                 .child(
                     Text::new(Key::ThemeKeepAsk)

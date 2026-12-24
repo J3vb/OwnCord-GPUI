@@ -150,8 +150,7 @@ const SAYS: &[(Key, &[Key])] = &[
     (Key::VoiceOutputFailed, &[Key::Settings, Key::TabVoiceVideo]),
 ];
 
-/// Short marks, date patterns and formats that are capitals only, and the
-/// headings of a profile, which what draws them does not turn to capitals.
+/// Short marks, date patterns and formats that are capitals only.
 const CAPITALS: &[Key] = &[
     Key::ComposerGif,
     Key::GifMark,
@@ -169,12 +168,6 @@ const CAPITALS: &[Key] = &[
     Key::AppearanceDateMdy,
     Key::AppearanceDateDmy,
     Key::AppearanceDateYmd,
-    Key::PersonRole,
-    Key::PersonJoined,
-    Key::PersonVoice,
-    Key::PersonPlaying,
-    Key::PersonAbout,
-    Key::PersonNote,
 ];
 
 /// Titles of windows and headings with a count: the dash there is a sign

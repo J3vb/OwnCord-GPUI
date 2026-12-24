@@ -122,6 +122,10 @@ keys! {
     NoticeTitle = "Warning from the moderators";
     /// The same with several servers signed in.
     NoticeTitleOn = "Warning from the moderators of {server}";
+    /// A timeout started.
+    NoticeTimedOut = "You're timed out until {time}.";
+    /// The same with several servers signed in.
+    NoticeTimedOutOn = "You're timed out on {server} until {time}.";
     /// When it was given.
     NoticeIssued = "Issued {time}";
     /// The user has read it.
@@ -154,6 +158,12 @@ keys! {
     AlarmReview = "Review new members";
     /// Takes the alarm away.
     AlarmDismiss = "Dismiss";
+    /// Under a note for a report that moved on before the note was added.
+    ModUnsentNote = "This note was not saved, and you can't add it to this report any more. You can still copy it.";
+    /// The same for the text of a decision.
+    ModUnsentDecision = "This text was not sent, and you can't decide this appeal any more. You can still copy it.";
+    /// "alex for 7 days": who, in the line that says they are banned.
+    ModBannedFor = "{name} for {length}";
     /// The window that reports a message.
     ReportMessageTitle = "Report message";
     /// The window that reports a member.

@@ -9,17 +9,18 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "common/chat_window.rs"]
+mod chat_window;
 mod common;
 
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
-use owncord_app::shell::AppShell;
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use owncord_client::types::{KeyChange, PeerTrust, SessionId, TrustedKey};
+use owncord_ui::ToastKind;
 use owncord_ui::toast::shown;
-use owncord_ui::{DestinationRegistry, ToastKind};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 const KEYS: &str = "trusted-keys";
@@ -52,15 +53,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
         fixtures::call(&m, session, Duration::from_secs(5), cx);
         m
     });
-    let mut registry = DestinationRegistry::new();
-    let actions = Rc::clone(&chat);
-    cx.update(|cx| feat_chat::register(&mut registry, models.clone(), actions, None, cx));
-    let (m, registry) = (models.clone(), Rc::new(registry));
-    let (_, _, vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
-            cx.new(|cx| AppShell::new(m, registry, w, cx))
-        });
-    vcx.run_until_parked();
+    let vcx = chat_window::open(&models, chat.clone(), cx);
     Rig { models, chat, vcx }
 }
 

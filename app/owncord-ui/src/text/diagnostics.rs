@@ -65,9 +65,9 @@ keys! {
     DiagStepMedia = "Media";
     /// A step works on it.
     DiagChecking = "Checking…";
-    /// The last step waits for sound.
+    /// The last step waits for sound and video.
     DiagListening =
-        "Listening for sound from the call for a few seconds. Ask someone in it to speak.";
+        "Waiting a few seconds for sound and video from the call. Ask someone in it to speak.";
     /// The server answered.
     DiagServerReached =
         "This client reached the server through its normal certificate-checked connection.";
@@ -119,18 +119,26 @@ keys! {
         "Your current call is not connected. Wait until it recovers, or leave and join the channel again.";
     /// The user is in no call.
     DiagVoiceNoCall = "Join a voice channel yourself, then run this test again.";
-    /// Sound arrived.
+    /// Sound arrived, and no video.
     DiagMediaHeard =
-        "Sound from the call arrived during this check. This does not test your speakers, what you send, or the other person's identity.";
+        "Sound from the call arrived during this check, video did not. That is right while you watch no camera or screen. This does not test your speakers, what you send, or the other person's identity.";
+    /// Video arrived, and no sound.
+    DiagMediaSeen =
+        "Video from the call arrived during this check, sound did not. Ask someone in it to speak and retry. If they already are, check voice permissions and your network.";
+    /// Both arrived.
+    DiagMediaHeardAndSeen =
+        "Sound and video from the call arrived during this check. This does not test your speakers, what you send, or the other person's identity.";
     /// None arrived.
     DiagMediaQuiet =
-        "No sound arrived from the call. Ask someone in it to speak and retry. If they already are, check voice permissions, encryption warnings and your network.";
+        "No sound or video arrived from the call. Ask someone in it to speak and retry. If they already are, check voice permissions, encryption warnings and your network.";
     /// The call changed meanwhile.
     DiagMediaCallChanged = "The call changed during the check. Run it again in your current call.";
     /// The user is in no call.
-    DiagMediaNoCall = "Join a call with another person speaking to test incoming sound.";
+    DiagMediaNoCall =
+        "Join a call with another person speaking to test incoming sound and video.";
     /// The call has to connect first.
-    DiagMediaNoVoice = "The voice connection has to work before incoming sound can be checked.";
+    DiagMediaNoVoice =
+        "The voice connection has to work before incoming sound and video can be checked.";
     /// The heading over what to send when asking for help.
     HelpTitle = "Get help";
     /// Copies a report about the app.

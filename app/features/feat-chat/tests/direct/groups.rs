@@ -26,12 +26,16 @@ fn u(n: i64) -> UserId {
 }
 
 /// The sample people: owl 1 (the viewer), fox 2, heron 3, lynx 4, otter 5.
-fn group(owner: Option<i64>, name: &str, peers: &[i64]) -> Arc<DmRow> {
+pub(super) fn group(owner: Option<i64>, name: &str, peers: &[i64]) -> Arc<DmRow> {
     fixtures::group(GROUP, name, owner, peers, "hi")
 }
 
 /// A shell whose DM list is a 1:1 DM with ann0 and `rows` (the group's).
-fn open_group(cx: &mut TestAppContext, window: gpui::Size<gpui::Pixels>, group: Arc<DmRow>) -> Rig {
+pub(super) fn open_group(
+    cx: &mut TestAppContext,
+    window: gpui::Size<gpui::Pixels>,
+    group: Arc<DmRow>,
+) -> Rig {
     let mut r = open_rows(
         cx,
         window,

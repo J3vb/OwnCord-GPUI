@@ -16,8 +16,8 @@ use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
 use super::dm_bar::{count_pill, probe};
+use super::dm_data::PANEL_W;
 use super::dm_data::Pill;
-use super::dm_data::{PANEL_H, PANEL_W};
 
 impl DirectDock {
     /// One of the panel's two tabs, underlined while it is the one shown.
@@ -107,14 +107,15 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// The Direct panel with the body of its tab.
+    /// The Direct panel with the body of its tab, `height` high and with its
+    /// lower edge at `bottom`.
     pub(super) fn panel(
         &self,
         session: SessionId,
         now: i64,
         waiting: usize,
-        bottom: Pixels,
-        window: &Window,
+        (bottom, height): (Pixels, Pixels),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -128,7 +129,7 @@ impl DirectDock {
             .bottom(bottom)
             .right_0()
             .w(px(PANEL_W))
-            .h(px(PANEL_H))
+            .h(height)
             .flex()
             .flex_col()
             .rounded(t.radius.lg)
@@ -164,7 +165,7 @@ impl DirectDock {
             )
             .map(|d| {
                 if tab == DirectTab::People {
-                    d.child(self.people_body(session, cx))
+                    d.child(self.people_body(session, window, cx))
                 } else if tab == DirectTab::Requests {
                     d.child(self.requests_body(session, now, window, cx))
                 } else {

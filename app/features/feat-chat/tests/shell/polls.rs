@@ -53,6 +53,16 @@ pub(super) fn vote(answers: &[i64]) -> PollAction {
     }
 }
 
+/// How a poll ask of a test ends, when `poll_wait` is over.
+pub(super) fn answer(sent: &Sent, cx: &App) -> gpui::Task<Option<ActionOutcome>> {
+    let outcome = sent.poll_outcome.get();
+    let timer = cx.background_executor().timer(sent.poll_wait.get());
+    cx.background_executor().spawn(async move {
+        timer.await;
+        outcome
+    })
+}
+
 /// Pick, Vote, then the results; Remove vote takes it back.
 #[gpui::test]
 fn a_poll_is_voted_on_and_shows_its_results(cx: &mut TestAppContext) {
@@ -312,6 +322,38 @@ fn the_poll_row_can_be_hidden(cx: &mut TestAppContext) {
     vcx.update(|_, cx| bar.set(cx));
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
+}
+
+/// Close to tray drops the window: an answer that was picked there is there
+/// in the next one, and what the server says in between counts.
+#[gpui::test]
+fn a_picked_answer_outlives_a_closed_window(cx: &mut TestAppContext) {
+    let size = size(px(1280.), px(900.));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size);
+    show(&models, &mut vcx, 10, poll([1, 0, 0], &[], false, false));
+    click(&mut vcx, "poll-choice-11-2");
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+
+    let wait = Duration::from_secs(5);
+    sent.poll_wait.set(wait);
+    let limited = ActionOutcome::Refused(Some(WsErrorCode::RateLimited));
+    sent.poll_outcome.set(Some(limited));
+    let (shell, mut vcx) = reopen::reopen_with(cx, &models, size, &sent);
+    click(&mut vcx, "poll-vote-11");
+    assert_eq!(*sent.polls.borrow(), [vote(&[2])]);
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+
+    let (_shell, mut vcx) = reopen::reopen_with(cx, &models, size, &sent);
+    assert!(vcx.debug_bounds("poll-error-11").is_none());
+    vcx.executor().advance_clock(wait);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("poll-error-11").is_some());
+    click(&mut vcx, "poll-vote-11");
+    assert_eq!(*sent.polls.borrow(), [vote(&[2]), vote(&[2])]);
 }
 
 /// A box that takes no messages offers no poll either.
