@@ -1352,7 +1352,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_leave` broadcast for the user in the held channel (one that
     belongs to an earlier stay in it is ignored). The user's own
     `voice_state` for another channel, with no join outstanding and not
-    within 5 s of a resume, ends it as a call moved to another device.
+    within 5 s of a resume, ends it as a call moved to another device. A
+    switch can overtake such a row: one for a channel the user was in before
+    is passed over until the `voice_leave` there, 10 s at most.
   - Core reads who is in a channel from a `voice_roster` only between the
     `voice_token` and the `voice_config` of a join; after a resume the frame
     brings keys and watch sets.
