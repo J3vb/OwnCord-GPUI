@@ -177,7 +177,8 @@ pub(super) fn update_info(
     let mut info = inner.info.write();
     info.kind = TrackKind::try_from(new_info.r#type()).unwrap();
     info.source = TrackSource::from(new_info.source());
-    info.encryption_type = new_info.encryption().into();
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    // The encryption type stays what it was when the track was published.
     info.proto_info = new_info.clone();
     info.name = new_info.name.clone();
     info.sid = new_info.sid.clone().try_into().unwrap();

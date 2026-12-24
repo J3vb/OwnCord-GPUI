@@ -2466,7 +2466,7 @@ impl RoomSession {
                     track: track.clone(),
                     publication: publication.clone(),
                 };
-                e2ee_manager.on_track_subscribed(track, publication, participant);
+                e2ee_manager.on_track_subscribed(track, publication, participant.identity());
                 dispatcher.dispatch(&event);
             }
         });

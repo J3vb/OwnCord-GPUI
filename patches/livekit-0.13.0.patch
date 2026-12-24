@@ -2,7 +2,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 --- a/livekit-0.13.0/src/room/e2ee/manager.rs
 +++ b/livekit-0.13.0/src/room/e2ee/manager.rs
 @@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI: the cryptors of local tracks. See patches/README.md.
++// Modified for OwnCord-GPUI: the cryptors of local and received tracks. See patches/README.md.
  // Copyright 2025 LiveKit, Inc.
  //
  // Licensed under the Apache License, Version 2.0 (the "License");
@@ -38,7 +38,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      }
  
      /// Register to e2ee state changes
-@@ -108,6 +120,23 @@
+@@ -108,15 +120,45 @@
          self.inner.lock().options.is_some()
      }
  
@@ -62,19 +62,61 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      pub(crate) fn on_track_subscribed(
          &self,
          track: RemoteTrack,
-@@ -147,6 +176,11 @@
-         if !self.initialized() || publication.encryption_type() == EncryptionType::None {
-             return;
-         }
-+        // The one of `on_media_track` stays, unless the handler above took its place.
-+        let key = (identity.clone(), publication.sid());
-+        if packet_trailer_handler.is_none() && self.inner.lock().frame_cryptors.contains_key(&key) {
+         publication: RemoteTrackPublication,
+-        participant: RemoteParticipant,
++        identity: ParticipantIdentity,
+     ) {
+-        let identity = participant.identity();
+         let receiver = track.transceiver().unwrap().receiver();
+-        let mut packet_trailer_handler = None;
++
++        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++        // The receiver has one place for what goes over its frames, and with E2EE options that
++        // is the cryptor's: no trailers are read then.
++        if self.initialized() {
++            let key = (identity.clone(), publication.sid());
++            if publication.encryption_type() == EncryptionType::None {
++                // Not listed, so that nobody takes it for encrypted. The cryptor stays on the
++                // receiver, and nothing plain passes it.
++                self.remove_frame_cryptor(key.0, key.1);
++            } else if !self.inner.lock().frame_cryptors.contains_key(&key) {
++                self.on_media_track(key.0, key.1, receiver);
++            }
 +            return;
 +        }
  
-         let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
-         if let Some(handler) = packet_trailer_handler.as_ref() {
-@@ -162,9 +196,8 @@
+         let needs_packet_trailer_handler = needs_video_receiver_packet_trailer_handler(
+             &publication.proto_info().packet_trailer_features,
+@@ -128,8 +170,7 @@
+                     LkRuntime::instance().pc_factory(),
+                     &receiver,
+                 );
+-                video_track.set_packet_trailer_handler(handler.clone());
+-                packet_trailer_handler = Some(handler);
++                video_track.set_packet_trailer_handler(handler);
+                 log::info!(
+                     "attached packet_trailer handler for subscribed track {} from {}",
+                     publication.sid(),
+@@ -143,28 +184,14 @@
+                 );
+             }
+         }
+-
+-        if !self.initialized() || publication.encryption_type() == EncryptionType::None {
+-            return;
+-        }
+-
+-        let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
+-        if let Some(handler) = packet_trailer_handler.as_ref() {
+-            frame_cryptor.set_packet_trailer_handler(handler);
+-        }
+-        self.setup_cryptor(&frame_cryptor);
+-
+-        let mut inner = self.inner.lock();
+-        inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
+     }
+ 
+     pub(crate) fn on_local_track_published(
          &self,
          track: LocalTrack,
          publication: LocalTrackPublication,
@@ -85,7 +127,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          let sender = track.transceiver().unwrap().sender();
  
          let packet_trailer_handler = if let LocalTrack::Video(video_track) = &track {
-@@ -187,7 +220,8 @@
+@@ -187,7 +214,8 @@
              None
          };
  
@@ -95,7 +137,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
              return;
          }
  
-@@ -198,6 +232,10 @@
+@@ -198,6 +226,10 @@
          self.setup_cryptor(&frame_cryptor);
  
          let mut inner = self.inner.lock();
@@ -106,7 +148,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
      }
  
-@@ -216,9 +254,27 @@
+@@ -216,9 +248,27 @@
          publication: LocalTrackPublication,
          participant: LocalParticipant,
      ) {
@@ -134,7 +176,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      /// Called by the room
      pub(crate) fn on_track_unsubscribed(
          &self,
-@@ -301,7 +357,11 @@
+@@ -301,7 +351,11 @@
          frame_cryptor
      }
  
@@ -147,7 +189,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          log::debug!("removing frame cryptor for {}", participant_identity);
  
          let mut inner = self.inner.lock();
-@@ -356,7 +416,61 @@
+@@ -356,7 +410,114 @@
  
  #[cfg(test)]
  mod tests {
@@ -155,20 +197,28 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 +    use livekit_protocol as proto;
 +
      use super::*;
-+    use crate::{e2ee::key_provider::KeyProviderOptions, track::LocalAudioTrack};
++    use crate::{
++        e2ee::key_provider::KeyProviderOptions,
++        track::{LocalAudioTrack, RemoteVideoTrack},
++    };
++
++    fn manager() -> E2eeManager {
++        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
++        let options = E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider };
++        E2eeManager::new(Some(options), false)
++    }
++
++    fn sid(sid: &str) -> TrackSid {
++        sid.to_owned().try_into().unwrap()
++    }
 +
 +    /// The server answers without encryption, and with one id for two tracks.
 +    #[test]
 +    fn a_local_track_is_sent_encrypted_whatever_the_server_answers() {
-+        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
-+        let options = E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider };
-+        let manager = E2eeManager::new(Some(options), false);
++        let manager = manager();
 +        // Outlives the tracks made below.
 +        let runtime = LkRuntime::instance();
-+        let pc = runtime
-+            .pc_factory()
-+            .create_peer_connection(RtcConfiguration::default())
-+            .unwrap();
++        let pc = runtime.pc_factory().create_peer_connection(RtcConfiguration::default()).unwrap();
 +        let publish = |track: &LocalAudioTrack| {
 +            let init = RtpTransceiverInit {
 +                direction: RtpTransceiverDirection::SendOnly,
@@ -205,6 +255,51 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 +        // Published again after a reconnect: another cryptor, another number.
 +        publish(&first);
 +        assert_eq!([sent(&first), sent(&second)], [Some(3), Some(2)]);
++    }
++
++    /// Encrypted when it was published and plain when the track is here, with trailers.
++    #[test]
++    fn a_received_track_has_its_cryptor_or_is_not_listed() {
++        use proto::encryption::Type;
++
++        let manager = manager();
++        let runtime = LkRuntime::instance();
++        let pc = runtime.pc_factory().create_peer_connection(RtcConfiguration::default()).unwrap();
++        let info = |encryption: Type| proto::TrackInfo {
++            sid: "TR_1".into(),
++            r#type: proto::TrackType::Video as i32,
++            encryption: encryption as i32,
++            packet_trailer_features: vec![PacketTrailerFeature::PtfFrameId as i32],
++            ..Default::default()
++        };
++        let identity = ParticipantIdentity::from("user-1".to_owned());
++        for (published, now, listed) in [
++            (Type::Gcm, Type::Gcm, true),
++            (Type::None, Type::None, false),
++            (Type::Gcm, Type::None, true),
++            (Type::None, Type::Gcm, false),
++        ] {
++            let init = RtpTransceiverInit {
++                direction: RtpTransceiverDirection::RecvOnly,
++                stream_ids: Vec::new(),
++                send_encodings: Vec::new(),
++            };
++            let transceiver = pc.add_transceiver_for_media(MediaType::Video, init).unwrap();
++            let receiver = transceiver.receiver();
++            let Some(MediaStreamTrack::Video(rtc)) = receiver.track() else { panic!("no video") };
++            let video = RemoteVideoTrack::new(sid("TR_1"), String::new(), rtc);
++            video.set_transceiver(Some(transceiver));
++            manager.on_media_track(identity.clone(), sid("TR_1"), receiver);
++            let publication = RemoteTrackPublication::new(info(published), None, true);
++            publication.update_info(info(now));
++            let track = RemoteTrack::Video(video.clone());
++            manager.on_track_subscribed(track, publication.clone(), identity.clone());
++            let encrypted = publication.encryption_type() != EncryptionType::None;
++            assert_eq!(encrypted, listed, "{published:?} {now:?}");
++            let has = manager.frame_cryptors().contains_key(&(identity.clone(), sid("TR_1")));
++            assert_eq!(has, listed, "{published:?} {now:?}");
++            assert!(video.packet_trailer_handler().is_none());
++        }
 +    }
  
      #[test]
@@ -422,6 +517,15 @@ diff -ruN a/livekit-0.13.0/src/room/mod.rs b/livekit-0.13.0/src/room/mod.rs
  
          let _ = tx.send(());
      }
+@@ -2447,7 +2466,7 @@
+                     track: track.clone(),
+                     publication: publication.clone(),
+                 };
+-                e2ee_manager.on_track_subscribed(track, publication, participant);
++                e2ee_manager.on_track_subscribed(track, publication, participant.identity());
+                 dispatcher.dispatch(&event);
+             }
+         });
 @@ -2794,6 +2813,14 @@
      }
  }
@@ -640,6 +744,16 @@ diff -ruN a/livekit-0.13.0/src/room/publication/mod.rs b/livekit-0.13.0/src/room
  pub(super) fn new_inner(
      info: proto::TrackInfo,
      track: Option<Track>,
+@@ -163,7 +177,8 @@
+     let mut info = inner.info.write();
+     info.kind = TrackKind::try_from(new_info.r#type()).unwrap();
+     info.source = TrackSource::from(new_info.source());
+-    info.encryption_type = new_info.encryption().into();
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    // The encryption type stays what it was when the track was published.
+     info.proto_info = new_info.clone();
+     info.name = new_info.name.clone();
+     info.sid = new_info.sid.clone().try_into().unwrap();
 diff -ruN a/livekit-0.13.0/src/room/track/local_video_track.rs b/livekit-0.13.0/src/room/track/local_video_track.rs
 --- a/livekit-0.13.0/src/room/track/local_video_track.rs
 +++ b/livekit-0.13.0/src/room/track/local_video_track.rs
@@ -937,3 +1051,27 @@ diff -ruN a/livekit-0.13.0/src/rtc_engine/rtc_session.rs b/livekit-0.13.0/src/rt
      let on_message: libwebrtc::data_channel::OnMessage = Box::new(move |buffer: DataBuffer| {
          if !buffer.binary {
              log::error!("Received non-binary message");
+diff -ruN a/livekit-0.13.0/tests/packet_trailer_test.rs b/livekit-0.13.0/tests/packet_trailer_test.rs
+--- a/livekit-0.13.0/tests/packet_trailer_test.rs
++++ b/livekit-0.13.0/tests/packet_trailer_test.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: no trailers with E2EE options. See patches/README.md.
+ // Copyright 2026 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -108,6 +109,7 @@
+ }
+ 
+ #[test_log::test(tokio::test)]
++#[ignore = "with E2EE options no trailers are read (patches/README.md, D-501)"]
+ async fn test_timestamp_and_frame_id_vp8_e2ee() -> Result<()> {
+     run_packet_trailer_test(PacketTrailerTestParams {
+         attach_timestamp: true,
+@@ -149,6 +151,7 @@
+ }
+ 
+ #[test_log::test(tokio::test)]
++#[ignore = "with E2EE options no trailers are read (patches/README.md, D-501)"]
+ async fn test_user_data_vp8_e2ee() -> Result<()> {
+     let payload = b"encrypted-user-data".to_vec();
+     run_packet_trailer_test(PacketTrailerTestParams {
