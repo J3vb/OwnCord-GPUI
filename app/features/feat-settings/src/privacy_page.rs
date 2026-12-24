@@ -303,9 +303,8 @@ impl PrivacyPage {
         let m = self.models.read(cx);
         let members = m.shown_members().read(cx);
         members
-            .members()
-            .iter()
-            .find(|x| x.user == user && members.session() == self.state.session)
+            .member(user)
+            .filter(|_| members.session() == self.state.session)
             .map_or_else(
                 || (Text::new(Key::PrivacyUnknownUser).resolve(), None),
                 |x| {

@@ -6,8 +6,10 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    px,
 };
+use owncord_client::types::SessionId;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::DirectTab;
@@ -16,9 +18,6 @@ use super::direct::DirectDock;
 use super::dm_bar::{count_pill, probe};
 use super::dm_data::Pill;
 use super::dm_data::{PANEL_H, PANEL_W};
-use super::dm_people::Person;
-use super::dm_requests::RequestLine;
-use super::dm_rows::Chats;
 
 impl DirectDock {
     /// One of the panel's two tabs, underlined while it is the one shown.
@@ -109,22 +108,18 @@ impl DirectDock {
     }
 
     /// The Direct panel with the body of its tab.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one call site: the dock's render"
-    )]
     pub(super) fn panel(
         &self,
-        chats: &Chats,
-        people: &[Person],
-        requests: &[RequestLine],
+        session: SessionId,
+        now: i64,
         waiting: usize,
-        tab: DirectTab,
         bottom: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let tab = self.models.read(cx).navigator.read(cx).direct_tab();
         div()
             .id("direct-panel")
             .debug_selector(|| "direct-panel".into())
@@ -169,11 +164,11 @@ impl DirectDock {
             )
             .map(|d| {
                 if tab == DirectTab::People {
-                    d.child(self.people_body(people, cx))
+                    d.child(self.people_body(session, cx))
                 } else if tab == DirectTab::Requests {
-                    d.child(self.requests_body(requests, cx))
+                    d.child(self.requests_body(session, now, window, cx))
                 } else {
-                    d.child(self.chats_body(chats, cx))
+                    d.child(self.chats_body(session, now, cx))
                 }
             })
             .into_any_element()
