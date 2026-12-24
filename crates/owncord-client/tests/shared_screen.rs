@@ -416,6 +416,59 @@ async fn the_engine_knows_whether_somebody_watches() {
     h.shutdown().await;
 }
 
+/// A connection that drops for a moment changes nothing about who watches,
+/// until the server says who does now.
+#[tokio::test(start_paused = true)]
+async fn who_watches_is_kept_over_a_short_drop() {
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let (sid, call) = held(&server, &h).await;
+    let frame = async |kind: &str, payload: Value| {
+        server.inject_to(A, &json!({"type": kind, "payload": payload}).to_string());
+        settle().await;
+    };
+    for user in [2, 3] {
+        let row = json!({"channel_id": 10, "user_id": user, "username": "b", "muted": false,
+            "deafened": false, "camera": false, "screenshare": false,
+            "server_muted": false, "server_deafened": false});
+        frame("voice_state", row).await;
+    }
+    h.share_screen(Some(SHARE), false);
+    frame("voice_watching", json!({"user_id": 2, "user_ids": [7]})).await;
+    engine.take_directives();
+    let mut status = h.call_status();
+    let watching = |status: &CallStatus| match status {
+        CallStatus::Held { media, .. } => {
+            let users = media.watching.iter().map(|w| w.user_id.get());
+            users.collect::<Vec<_>>()
+        }
+        _ => panic!("no call"),
+    };
+    assert_eq!(watching(&status.borrow_and_update()), [2]);
+
+    let state = h.connection_state(sid).unwrap();
+    let up = || matches!(*state.borrow(), ConnectionState::Connected { .. });
+    server.cut_token(A);
+    until("away", || !up()).await;
+    until("back", up).await;
+    // Every step on the way, not only the last one.
+    let end = Instant::now() + Duration::from_secs(1);
+    while let Ok(Ok(())) = tokio::time::timeout_at(end, status.changed()).await {
+        assert_eq!(watching(&status.borrow_and_update()), [2]);
+    }
+    let roster = |watching: Value| json!({"channel_id": 10, "watching": watching});
+    let three = json!([{"user_id": 3, "user_ids": [7]}]);
+    frame("voice_roster", roster(three)).await;
+    assert_eq!(watching(&status.borrow_and_update()), [3], "2 stopped");
+    // One that comes with a join adds to what is known.
+    frame("voice_roster", roster(json!([]))).await;
+    assert_eq!(watching(&status.borrow_and_update()), [3]);
+    let watched = |d: &VoiceDirective| matches!(d, VoiceDirective::ScreenWatched { owner, .. } if *owner == call);
+    assert!(!engine.take_directives().iter().any(watched));
+    h.shutdown().await;
+}
+
 /// The window picked in place of another is gone: the earlier one goes on in
 /// the engine, and gets its own sound back. The user reads it once.
 #[tokio::test(start_paused = true)]
