@@ -737,9 +737,9 @@ reach participants whatever they focus.
   focused thread, or a DM) or **stale** (anything else, including the recent
   channel cache).
 - A window that loses its subscription is marked stale at once.
-- On refocus: paint from cache with a stale marker, then revalidate (fetch after
+- On refocus: paint from cache, then revalidate (fetch after
   the newest known id, plus `messages/around` for the scroll anchor), then mark
-  live. Edits and deletes missed while stale are picked up by the refetch.
+  live. Nothing shows that the rows are from the cache. Edits and deletes missed while stale are picked up by the refetch.
 - A channel or thread is read once more 2 s after it is focused: a message
   posted between its first read and the server applying the focus comes by
   neither.
@@ -764,8 +764,10 @@ reach participants whatever they focus.
 - A `channel_activity` hint for the channel on screen that names a message
   the window does not hold starts a revalidation: the message was stored
   before the focus took hold.
-- A failed revalidation is tried again after 1, 2 and 4 s; after that the
-  window stays stale until the next `auth_ok`. A newer revalidation of a
+- A failed revalidation is tried again after 1, 2 and 4 s; after that a
+  window on screen is read again 30 s later, and at once after the next
+  `auth_ok`. Until a read lands, nothing in it counts as read: messages may
+  be missing above what arrives live. A newer revalidation of a
   window stops the one still running for it.
 - **History paging.** A window reads older history with `before` pages
   (`HistoryQuery::Before`, newest first, 100 rows) and, when it no longer

@@ -808,7 +808,8 @@ impl Outbox {
         changed
     }
 
-    /// User Retry with the same id.
+    /// User Retry with the same id. A reply the server refused as a bad
+    /// request goes out as a plain message.
     ///
     /// # Errors
     ///
@@ -825,11 +826,18 @@ impl Outbox {
             EntryState::Pending => Err(OutboxError::InFlight),
             EntryState::Failed(FailReason::Expired) => Err(OutboxError::Expired),
             EntryState::Failed(_) if e.held => Err(OutboxError::NotUploaded),
-            EntryState::Failed(_) => {
+            EntryState::Failed(reason) => {
+                // What a reply is refused for is its original, deleted
+                // meanwhile: the same reply would be refused each time.
+                let plain = reason == FailReason::Refused(Some(WsErrorCode::BadRequest))
+                    && e.reply.take().is_some();
                 e.state = EntryState::Pending;
                 e.written_at = None;
                 e.request = None;
                 e.resends = 0;
+                if plain {
+                    self.keep();
+                }
                 Ok(())
             }
         }
@@ -924,6 +932,14 @@ fn cards(files: &Arc<[Attachment]>) -> Arc<[Attachment]> {
         .collect()
 }
 
+/// When the message was sent, from its id (the server's clock), as the server
+/// writes its times.
+fn sent_at(id: ClientMessageId) -> Arc<str> {
+    let ms = i64::try_from(id.millis()).ok();
+    ms.and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(|| Arc::from(""), |t| Arc::from(t.to_string()))
+}
+
 fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
     MessageRow {
         key: MessageKey::Local(e.id),
@@ -935,7 +951,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         kind: None,
         content: Arc::clone(&e.content),
         rich: Arc::clone(&e.rich),
-        timestamp: Arc::from(""),
+        timestamp: sent_at(e.id),
         edited_at: None,
         attachments: cards(&e.files),
         link_cards: Default::default(),
@@ -1379,6 +1395,38 @@ mod tests {
         assert_eq!(f.reply_to, None);
         assert!(!f.reply_ping);
         assert!(o.echo_row(b, me, &name).unwrap().reply.is_none());
+    }
+
+    /// The original was deleted before the reply arrived: Retry sends the
+    /// text alone. Another refusal keeps the reply.
+    #[test]
+    fn a_reply_refused_for_its_original_is_retried_as_a_plain_message() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let to = ReplyTo {
+            id: MessageId::new(40).unwrap(),
+            ping: true,
+        };
+        let a = o
+            .enqueue_reply(ch(), "yes", Some(to), NOW_MS, [3; 16])
+            .unwrap();
+        o.frame_for(a, req(1), t).unwrap();
+        o.refuse(req(1), Some(WsErrorCode::SlowMode));
+        o.retry(a).unwrap();
+        assert!(o.frame_for(a, req(2), t).unwrap().reply_to.is_some());
+        o.refuse(req(2), Some(WsErrorCode::BadRequest));
+        o.retry(a).unwrap();
+        let f = o.frame_for(a, req(3), t).unwrap();
+        assert_eq!((f.reply_to, f.content.as_str()), (None, "yes"));
+    }
+
+    /// An unsent message shows when it was written, on the server's clock.
+    #[test]
+    fn an_echo_has_a_time() {
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
+        let echo = o.echo_row(a, UserId::new(1).unwrap(), &"me".into());
+        assert_eq!(&*echo.unwrap().timestamp, "2027-01-15T08:00:00Z");
     }
 
     #[derive(Default)]

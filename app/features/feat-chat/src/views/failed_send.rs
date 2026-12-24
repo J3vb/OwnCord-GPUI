@@ -43,7 +43,10 @@ fn why(reason: FailReason) -> Key {
 
 /// Whether sending the same message again can work.
 fn can_retry(reason: FailReason) -> bool {
-    reason != FailReason::Expired
+    !matches!(
+        reason,
+        FailReason::Expired | FailReason::Refused(Some(WsErrorCode::AlreadyDeleted))
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -144,7 +147,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_refusal_says_why_and_only_an_expired_one_cannot_be_retried() {
+    fn every_refusal_says_why_and_one_that_cannot_work_has_no_retry() {
         let refused = |c| FailReason::Refused(Some(c));
         assert_eq!(why(refused(WsErrorCode::SlowMode)), Key::SendFailSlowMode);
         assert_eq!(why(refused(WsErrorCode::Internal)), Key::SendFailRejected);
@@ -152,5 +155,7 @@ mod tests {
         assert!(can_retry(FailReason::Timeout));
         assert!(can_retry(refused(WsErrorCode::Forbidden)));
         assert!(!can_retry(FailReason::Expired));
+        // It was stored and then deleted: the server keeps saying so.
+        assert!(!can_retry(refused(WsErrorCode::AlreadyDeleted)));
     }
 }
