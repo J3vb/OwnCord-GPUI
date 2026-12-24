@@ -581,7 +581,7 @@ impl SignInFlow {
         // A token that was held was never in the keychain.
         let in_keychain = token_saved || (kept_as_remembered && held.is_none());
         for old in held.into_iter().chain(before) {
-            if !same_token(&old, token) {
+            if !same_token(&old, &token) {
                 end(old);
             }
         }
