@@ -20,8 +20,8 @@ pub const FRAME: usize = SAMPLE_RATE as usize / 100;
 /// alternate between sound and silence.
 pub const PRIME: usize = SAMPLE_RATE as usize * 30 / 1000;
 
-/// A ring that outgrows this (the device clock running slower than the
-/// sender's) drops its oldest audio back to [`PRIME`].
+/// A ring that outgrows this (the device stood still for a while) drops its
+/// oldest audio back to [`PRIME`].
 pub const MAX_QUEUED: usize = SAMPLE_RATE as usize * 200 / 1000;
 
 /// The latency trim: a ring still holding more than [`PRIME`] plus one

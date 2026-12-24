@@ -446,7 +446,9 @@ the engine's, as it needs state.
   for) mixes every ring with the current client's rules: a ring plays only
   once it holds 30 ms, primes again after running dry, drops its oldest
   audio back to 30 ms above 200 ms, and trims a backlog that stays above
-  30 ms plus one period for 2 s. Peers, gains (per user, 0 to 200 %, 0 is
+  30 ms plus one period for 2 s. The mix follows the clock of the output
+  device by taking a few samples more or less than it plays, so the rings
+  neither run dry nor fill up over a long call (D-513). Peers, gains (per user, 0 to 200 %, 0 is
   the local mute; kept for the call so a later track plays at it) and
   deafen (silence, rings emptied) reach the callback on a command ring; a
   removed ring goes back on a return ring and is freed off the audio

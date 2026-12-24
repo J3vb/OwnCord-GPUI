@@ -23,6 +23,7 @@ mod lookahead;
 mod loudness;
 mod mixer;
 mod noise_floor;
+mod pace;
 mod probe;
 mod process;
 mod recording;
