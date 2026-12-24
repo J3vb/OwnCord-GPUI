@@ -71,7 +71,7 @@ fn ask<T>(
         tracing::info!(target: "owncord_platform", %error, "sound server not asked");
         match error {
             Fail::Io(_) => SoundProblem::Unsupported,
-            Fail::Refused(_) => SoundProblem::Failed,
+            Fail::Refused(_) | Fail::Unread(..) => SoundProblem::Failed,
         }
     })
 }
@@ -319,6 +319,13 @@ impl Link {
                 }
                 // The app went in between, or it may not be recorded.
                 Err(Fail::Refused(why)) => self.refuse(stream, &why),
+                // The server may have made it all the same.
+                Err(Fail::Unread(error, made)) => {
+                    if let Some(channel) = made {
+                        self.wire.send(&Command::DeleteRecordStream(channel))?;
+                    }
+                    self.refuse(stream, &error.to_string());
+                }
                 Err(error) => return Err(error),
             }
         }

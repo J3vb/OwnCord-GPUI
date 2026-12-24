@@ -33,6 +33,10 @@ pub(super) enum Fail {
     /// The server said no; the connection is fine.
     #[error("refused: {0}")]
     Refused(String),
+    /// The answer cannot be read; the next packet starts where it should.
+    /// With the first number in it, which names what was made.
+    #[error("not read: {0}")]
+    Unread(ProtocolError, Option<u32>),
     /// The connection is not.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -121,8 +125,15 @@ impl Packet {
             .map(|(_, reply)| reply)
             .map_err(|error| match error {
                 ProtocolError::ServerError(error) => Fail::Refused(error.to_string()),
-                other => Fail::Io(into_io(other)),
+                other => Fail::Unread(other, self.first()),
             })
+    }
+
+    /// The first number of an answer. The command and the number of the
+    /// request come before it, each with a byte that says what follows.
+    fn first(&self) -> Option<u32> {
+        let number = self.payload().get(11..15)?;
+        Some(u32::from_be_bytes(number.try_into().ok()?))
     }
 }
 
