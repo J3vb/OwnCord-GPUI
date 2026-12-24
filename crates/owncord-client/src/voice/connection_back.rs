@@ -1,6 +1,5 @@
 //! What becomes of a call when the connection of its session is back.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use owncord_proto::payloads::{CallEnd, VoiceStateRow};
@@ -8,7 +7,7 @@ use owncord_proto::{SessionId, UserId};
 use owncord_voice_api::{CallOwnership, DisconnectReason, VoiceDirective, VoiceOwner};
 use tokio::time::Instant;
 
-use super::{JoinWhy, REJOIN_WITHIN, State, Told, VoiceNotice, VoiceOrchestrator};
+use super::{JoinWhy, LOST_SETTLE, REJOIN_WITHIN, State, Told, VoiceNotice, VoiceOrchestrator};
 
 /// The fields of a [`VoiceSignal::Ready`](owncord_core::VoiceSignal::Ready).
 pub(super) struct ReadySignal {
@@ -36,11 +35,18 @@ impl VoiceOrchestrator {
             away,
         } = ready;
         let held_here = self.keep_after(st, held, away);
+        self.keep_lost_call_after(st, session, away);
+        Self::retry_lost_call(st, session, Duration::ZERO);
         if let Some(s) = st.sessions.get_mut(&session) {
             s.server_left = None;
-            // A new socket: no older `voice_leave` comes any more.
-            s.stays.clear();
+            // A new socket: no older `voice_leave` comes any more. A join of
+            // the lost call can be out on it already, behind a leave.
+            if s.outstanding.is_none_or(|o| o.why != JoinWhy::Lost) {
+                s.stays.clear();
+            }
             s.spare = None;
+            s.late_refresh = None;
+            s.forget_old_cut(away);
         }
         if let Some(owner) = held_here
             && !after_restart
@@ -79,13 +85,20 @@ impl VoiceOrchestrator {
             self.on_roster(st, session, Some(me), &roster, None, None);
             if !elsewhere {
                 // Away longer than the server keeps a call.
-                self.rejoin(st, session, Some(owner), owner.channel, JoinWhy::Lost);
+                self.call_lost(st, owner, away);
             }
             return;
         }
         self.on_roster(st, session, Some(me), &roster, held_here, None);
         if let Some(owner) = held_here {
             Self::refresh_soon(st, owner);
+        } else if st.lost_call_of(session).is_some()
+            && complete
+            && !roster.iter().any(|r| r.user_id == me)
+            && let Some(s) = st.sessions.get_mut(&session)
+        {
+            // The server did not take the last join, or left it.
+            s.cut = None;
         }
     }
 
@@ -98,23 +111,25 @@ impl VoiceOrchestrator {
         (me, after_restart, away): (UserId, bool, Duration),
     ) {
         let held_here = self.keep_after(st, held, away);
+        self.keep_lost_call_after(st, session, away);
         if let Some(s) = st.sessions.get_mut(&session) {
             let now = Instant::now();
-            s.resumed_at = Some(now);
+            s.resumed_at = Some((now, away));
+            s.late_refresh = None;
+            s.earlier_joins_are_over();
+            s.forget_old_cut(away);
             s.cut_is_told(now);
-            if s.set_me(me) {
-                self.counters
-                    .security_dropped
-                    .fetch_add(1, Ordering::Relaxed);
-            }
         }
+        self.note_me(st, session, me);
         if let Some(owner) = held_here {
             if after_restart {
                 // The server lost the call with its restart: one
                 // ordinary voice_join brings it back.
-                self.rejoin(st, session, Some(owner), owner.channel, JoinWhy::Lost);
+                self.call_lost(st, owner, away);
                 return;
             }
+            // What was missed comes first.
+            st.lost = st.lost.map(|_| Instant::now() + LOST_SETTLE);
             Self::refresh_soon(st, owner);
             self.submit(st, VoiceDirective::Resumed { owner });
             // A resumed socket gets no roster: frames queued while
@@ -123,6 +138,14 @@ impl VoiceOrchestrator {
             st.told = Told::default();
             st.videos.trust_row();
             self.sync_self(st, owner);
+        } else {
+            // What was missed comes first here, too.
+            let wait = if after_restart {
+                Duration::ZERO
+            } else {
+                LOST_SETTLE
+            };
+            Self::resume_lost_call(st, session, wait);
         }
     }
 

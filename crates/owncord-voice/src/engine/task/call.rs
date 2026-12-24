@@ -148,7 +148,8 @@ pub(super) struct Call {
     pub(super) media: Media,
     /// Joins that failed in a row.
     pub(super) failures: u32,
-    /// A room was joined once in this call: retries are reconnects.
+    /// A room was joined once in this call, or in the lost one it goes on
+    /// for: retries are reconnects.
     pub(super) was_live: bool,
     /// When the call lost its room; kept over rooms that did not last.
     pub(super) lost_at: Option<Instant>,

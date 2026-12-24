@@ -1,6 +1,6 @@
 //! One connection attempt: sign in, run until it ends, and say how it ended.
 
-use super::socket::{auth_text, reader_task, writer_task};
+use super::socket::{auth_text, reader_task, since, writer_task};
 use crate::error::TerminalReason;
 use crate::session::{
     AttemptCtx, AttemptId, CseqTracker, Inbound, Live, Outbound, READER_QUEUE, RESTART_GRACE,
@@ -43,6 +43,12 @@ pub(in crate::session) fn healthy(ctx: &AttemptCtx) -> Option<Duration> {
         Phase::Connected(since) => Some(Instant::now().saturating_duration_since(since)),
         Phase::AwaitingAuth => None,
     }
+}
+
+/// Nothing was read since the last suspected wake.
+fn wake_unanswered(ctx: &AttemptCtx) -> bool {
+    ctx.wake_at
+        .is_some_and(|at| ctx.last_rx.load(Ordering::Acquire) < since(ctx.base, at))
 }
 
 pub(in crate::session) fn interval(period: Duration) -> Interval {
@@ -326,20 +332,24 @@ impl Task {
     pub(in crate::session) fn silence_deadline(&self, ctx: &AttemptCtx) -> Instant {
         let last = ctx.base + Duration::from_millis(ctx.last_rx.load(Ordering::Acquire));
         let silence = last + self.cfg.silence;
-        match (ctx.wake_at, ctx.wake_deadline) {
-            (Some(at), Some(d)) if last <= at => silence.min(d),
+        match ctx.wake_deadline {
+            Some(d) if wake_unanswered(ctx) => silence.min(d),
             _ => silence,
         }
     }
 
     /// A suspected wake: ping now, shorten the deadline to 15 s (never
-    /// extending one due sooner), and mark the next dials `wake`.
+    /// extending that of an earlier wake without an answer yet), and mark the
+    /// next dials `wake`.
     pub(in crate::session) fn wake(&mut self, live: &Live, ctx: &mut AttemptCtx) {
         let now = Instant::now();
-        let _ = write(live, None, &Ping {});
         let d = now + self.cfg.wake_deadline;
-        ctx.wake_deadline = Some(ctx.wake_deadline.map_or(d, |old| old.min(d)));
+        let earlier = ctx.wake_deadline.filter(|_| wake_unanswered(ctx));
+        ctx.wake_deadline = Some(earlier.map_or(d, |old| old.min(d)));
         ctx.wake_at = Some(now);
+        // What was read in this millisecond came before the ping.
+        (ctx.last_rx).fetch_min(since(ctx.base, now).saturating_sub(1), Ordering::AcqRel);
+        let _ = write(live, None, &Ping {});
         self.wake_next_dial = true;
     }
 
@@ -360,6 +370,7 @@ impl Task {
                 request,
                 code: None,
                 sent: true,
+                retry_after: None,
             });
         }
     }

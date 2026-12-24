@@ -130,6 +130,7 @@ struct Sent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VoiceAsk {
     Join(SessionId, ChannelId),
+    CancelJoin(SessionId, ChannelId),
     Leave(SessionId),
     Control(VoiceControl),
 }
@@ -471,6 +472,10 @@ impl ChatActions for Chat {
         let password = password.expose_secret().to_owned();
         self.0.password_joins.borrow_mut().push((channel, password));
         true
+    }
+    fn cancel_voice_join(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        let ask = VoiceAsk::CancelJoin(session, channel);
+        self.0.voice.borrow_mut().push(ask);
     }
     fn keep_identity_key(&self, _: &mut App) {
         self.0.keys_kept.set(self.0.keys_kept.get() + 1);

@@ -62,7 +62,10 @@ impl VoicePasswordDialog {
             });
             // Escape, Cancel or a click beside it.
             let gone = cx.on_release(|this, cx| {
-                this.voice.update(cx, |v, _| v.password_closed());
+                let waits = this.voice.update(cx, |v, _| v.password_closed());
+                if let Some((session, channel)) = waits {
+                    this.chat.cancel_voice_join(session, channel, cx);
+                }
             });
             Self {
                 voice,

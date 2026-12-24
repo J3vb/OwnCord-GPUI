@@ -333,11 +333,18 @@ fn a_voice_channel_with_a_password_asks_for_it(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("voice-password").is_none(), "joined");
 
-    assert!(refuse(&mut vcx, Some(WsErrorCode::PasswordRequired)));
-    assert!(vcx.debug_bounds("voice-password").is_some());
-    vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("voice-password").is_none());
+    // Closed with nothing sent, there is nothing to take back.
+    for (typed, keys) in [("", "escape"), ("guess", "enter escape")] {
+        assert!(refuse(&mut vcx, Some(WsErrorCode::PasswordRequired)));
+        assert!(vcx.debug_bounds("voice-password").is_some());
+        assert_eq!(*sent.voice.borrow(), []);
+        vcx.simulate_input(typed);
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("voice-password").is_none());
+    }
+    let taken_back = VoiceAsk::CancelJoin(session(), lounge);
+    assert_eq!(*sent.voice.borrow(), [taken_back]);
     assert!(
         refuse(&mut vcx, Some(WsErrorCode::WrongPassword)),
         "late answer"

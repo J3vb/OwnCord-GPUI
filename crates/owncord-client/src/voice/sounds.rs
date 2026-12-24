@@ -50,10 +50,9 @@ impl HeldSounds {
         self.listening
     }
 
-    /// The held call ended; `lost`: with the connection, and it is joined
-    /// again.
-    pub(super) fn lost(&mut self, lost: bool) {
-        self.back = lost;
+    /// The held call was lost with the connection, and is joined again.
+    pub(super) fn lost(&mut self) {
+        self.back = true;
     }
 
     /// A join is sent; `lost`: for a call that was lost.

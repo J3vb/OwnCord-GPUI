@@ -2,6 +2,7 @@
 //! frames, counters and the exit.
 
 use crate::error::TerminalReason;
+use crate::session::SelfState;
 use owncord_proto::payloads::{
     CallEnd, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
@@ -152,6 +153,8 @@ pub enum VoiceSignal {
         code: Option<WsErrorCode>,
         /// It went out, so that the server may have taken it.
         sent: bool,
+        /// How long the server wants no other one.
+        retry_after: Option<Duration>,
     },
     /// `voice_e2ee_announce` of a peer in this user's voice channel (live
     /// or from `voice_roster`). Core keeps the latest per peer for
@@ -186,6 +189,16 @@ pub enum VoiceSignal {
         request: RequestId,
         /// The refusal code, when this build knows it.
         code: Option<WsErrorCode>,
+    },
+    /// The server refused the last [`VoiceFrame::Mute`] or
+    /// [`VoiceFrame::Deafen`].
+    SelfStateRefused {
+        /// Which one.
+        state: SelfState,
+        /// The refusal code, when this build knows it.
+        code: Option<WsErrorCode>,
+        /// How long the server wants no other one.
+        retry_after: Option<Duration>,
     },
     /// The most this server lets a person send in video, in bit/s (`0`: no
     /// limit). Sent once it is known and when it changes.
@@ -283,11 +296,13 @@ impl std::fmt::Debug for VoiceSignal {
                 request,
                 code,
                 sent,
+                retry_after,
             } => f
                 .debug_struct("JoinFailed")
                 .field("request", request)
                 .field("code", code)
                 .field("sent", sent)
+                .field("retry_after", retry_after)
                 .finish(),
             Self::Announce(a) => f
                 .debug_struct("Announce")
@@ -322,6 +337,16 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("video", video)
                 .field("request", request)
                 .field("code", code)
+                .finish(),
+            Self::SelfStateRefused {
+                state,
+                code,
+                retry_after,
+            } => f
+                .debug_struct("SelfStateRefused")
+                .field("state", state)
+                .field("code", code)
+                .field("retry_after", retry_after)
                 .finish(),
             Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
             Self::SessionOver => f.write_str("SessionOver"),
