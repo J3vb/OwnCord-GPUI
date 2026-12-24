@@ -15,6 +15,8 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+#[path = "voice_drops/cancelled_join.rs"]
+mod cancelled_join;
 #[path = "voice_drops/lost_call.rs"]
 mod lost_call;
 

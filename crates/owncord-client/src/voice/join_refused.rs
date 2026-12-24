@@ -78,10 +78,6 @@ impl VoiceOrchestrator {
                 until: Instant::now() + CUT_WITHIN,
             });
         }
-        if back && joined {
-            // Back to the call the user never left.
-            return;
-        }
         self.join_over(st, session, out, failure);
     }
 
@@ -96,6 +92,11 @@ impl VoiceOrchestrator {
     ) {
         if out.why == JoinWhy::Lost {
             self.lost_join_failed(st, session, out, failure);
+            return;
+        }
+        let there = |o: VoiceOwner| o.session_id == session && o.channel == out.channel;
+        if st.held.is_some_and(there) {
+            // Back to the call the user never left.
             return;
         }
         self.notify_user(VoiceNotice::JoinRefused {

@@ -799,6 +799,10 @@ impl ChatActions for ClientChat {
             .is_ok()
     }
 
+    fn cancel_voice_join(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        self.0.cancel_voice_join(session, channel);
+    }
+
     fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {
         self.0.peer_sound(session, user)
     }
