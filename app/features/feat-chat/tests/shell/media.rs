@@ -118,6 +118,11 @@ fn the_window_lists_the_channels_files(cx: &mut TestAppContext) {
         bounds(&mut vcx, "media-item-c.png"),
     );
     assert_eq!((a.top(), a.size), (c.top(), c.size), "one row");
+    // The search has the keyboard.
+    vcx.simulate_input("a");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.media.last().name, "a");
+    vcx.simulate_keystrokes("backspace enter");
     let panel = bounds(&mut vcx, "media-panel").size;
     assert!(panel.width > px(1000.) && panel.height > px(600.));
 

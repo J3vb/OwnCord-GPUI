@@ -1,4 +1,4 @@
-//! A menu in a window that is lower than the menu.
+//! Menus: one higher than the window, and one whose row moves.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,8 +11,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton, Render,
-    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, Window, div, point, px, size,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+    ParentElement as _, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
+    Styled as _, TestAppContext, Window, div, point, px, size,
 };
 use owncord_ui::kit::{MenuItem, context_menu};
 use owncord_ui::text::UserText;
@@ -60,4 +61,82 @@ fn a_menu_higher_than_the_window_scrolls(cx: &mut TestAppContext) {
     vcx.simulate_click(point(px(80.), px(240. - 8. - 16.)), Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(picked.get(), ITEMS);
+}
+
+/// Two rows with a menu each, under room that can grow.
+struct Rows {
+    above: f32,
+    picked: Rc<Cell<usize>>,
+}
+
+impl Render for Rows {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let row = |n: usize| {
+            let picked = Rc::clone(&self.picked);
+            let row = div().id(n).h(px(30.)).w_full().focusable().tab_index(0);
+            context_menu(row, move |_| {
+                let picked = Rc::clone(&picked);
+                vec![MenuItem::user(
+                    UserText::new(format!("Row {n}")),
+                    move |_, _| picked.set(n),
+                )]
+            })
+        };
+        div()
+            .size_full()
+            .child(div().h(px(self.above)))
+            .child(row(1))
+            .child(row(2))
+    }
+}
+
+/// The Menu key opens the menu of what has the keyboard, as Shift+F10 does.
+#[gpui::test]
+fn the_menu_key_opens_the_menu(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let picked = Rc::new(Cell::new(0));
+    let count = Rc::clone(&picked);
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |_, cx| {
+            cx.new(|_| Rows {
+                above: 60.,
+                picked: count,
+            })
+        });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab tab menu down enter");
+    vcx.run_until_parked();
+    assert_eq!(picked.get(), 2);
+}
+
+/// Its menu stays where it opened, for the row it was opened on, also when
+/// the other row now lies there.
+#[gpui::test]
+fn a_menu_stays_open_when_its_row_moves(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let picked = Rc::new(Cell::new(0));
+    let count = Rc::clone(&picked);
+    let (rows, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |_, cx| {
+            cx.new(|_| Rows {
+                above: 60.,
+                picked: count,
+            })
+        });
+    vcx.run_until_parked();
+    let on_second = point(px(40.), px(105.));
+    vcx.simulate_mouse_down(on_second, MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(on_second, MouseButton::Right, Modifiers::none());
+    vcx.run_until_parked();
+
+    for above in [90., 0.] {
+        rows.update(&mut vcx, |rows, cx| {
+            rows.above = above;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    }
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(picked.get(), 2);
 }

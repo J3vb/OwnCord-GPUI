@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -27,7 +27,7 @@ use owncord_viewmodel::{KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons_from_cancel, close_later, error_line, frame, help, present};
 
 fn look(kind: ShieldKind, t: &ThemeTokens) -> (IconName, Hsla, Key) {
     let c = t.colors;
@@ -122,12 +122,15 @@ impl ServerShell {
                 keys: None,
                 busy: None,
                 error: None,
+                first: cx.focus_handle(),
                 _watch: watch,
             };
             dialog.load(cx);
             dialog
         });
         present(&self.overlay, &dialog, window, cx);
+        let first = dialog.read(cx).first.clone();
+        window.focus(&first, cx);
     }
 }
 
@@ -148,6 +151,8 @@ pub(crate) struct IdentityDialog {
     /// The key being confirmed or forgotten.
     busy: Option<Arc<str>>,
     error: Option<Key>,
+    /// Done or Cancel, which has the keyboard at first.
+    first: FocusHandle,
     _watch: Subscription,
 }
 
@@ -323,6 +328,7 @@ impl IdentityDialog {
                             ButtonKind::Primary,
                             Text::new(Key::TrustedKeysDone),
                         )
+                        .track_focus(&self.first)
                         .on_click(move |_, cx| {
                             drop(me.update(cx, |d, cx| d.close(cx)));
                         }),
@@ -369,12 +375,12 @@ impl IdentityDialog {
             .when_some(self.error, |d, e| {
                 d.child(error_line(t, "identity-error", Text::new(e)))
             })
-            .child(buttons(
+            .child(buttons_from_cancel(
                 t,
                 "identity",
                 Text::new(Key::IdentityTrust),
-                key.is_some(),
-                self.busy.is_some(),
+                (key.is_some(), self.busy.is_some()),
+                &self.first,
                 move |_, cx| {
                     drop(cancel.update(cx, |d, cx| d.close(cx)));
                 },

@@ -184,6 +184,12 @@ pub fn application() -> gpui::Application {
 pub fn init(cx: &mut App) {
     crate::fonts::install(cx);
     gpui_kit::init(cx);
+    // The kit has Shift+F10 only.
+    cx.bind_keys([gpui::KeyBinding::new(
+        "menu",
+        gpui_kit::component::menu::ShowContextMenu,
+        None,
+    )]);
     Theme::install(ThemeTokens::gunmetal(), cx);
 }
 
