@@ -21,6 +21,7 @@
 //! identity keys are `Zeroizing`) and prints as `[redacted]` in `Debug`
 //! (E2E-4).
 
+mod digest;
 mod encoding;
 mod error;
 mod exchange;
@@ -28,6 +29,7 @@ mod identity;
 mod pins;
 mod sealed;
 
+pub use digest::sha256_hex;
 pub use error::CryptoError;
 pub use exchange::{
     EphemeralKey, EphemeralPublic, Epoch, KeySlot, OfferVersion, Placement, ROOM_KEY_BYTES,
@@ -38,18 +40,6 @@ pub use identity::{
 };
 pub use pins::{MAX_PINS_PER_USER, PinOutcome, PinSet};
 pub use sealed::FileKey;
-
-/// SHA-256 of `data` as 64 lower-case hex digits (directory names derived
-/// from server keys, section 11.1).
-pub fn sha256_hex(data: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let d = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
-    let mut out = String::with_capacity(64);
-    for b in d.as_ref() {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
-}
 
 #[cfg(test)]
 mod golden;

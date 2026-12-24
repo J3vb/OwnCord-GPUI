@@ -30,8 +30,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::addr::ServerKey;
 use crate::error::TransportError;
+use crate::pins::PendingCert;
 use crate::provider::crypto_provider;
-use crate::tls::PendingCert;
 
 /// A TLS listener on `127.0.0.1` with a caller-supplied certificate.
 pub struct TlsWsListener {

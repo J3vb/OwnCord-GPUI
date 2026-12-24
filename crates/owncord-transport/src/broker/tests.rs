@@ -8,9 +8,20 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+use super::cache::Reservation;
+use super::clients::ClientKey;
+use super::destination::{VettedResolver, classify_addr, v4_in, v6_in, vet_addrs, vet_url};
+use super::fetch::Fetched;
+use super::handles::MAX_HANDLES;
+use super::page::{MAX_FIELD_CHARS, OgTags, parse_oembed, parse_og_tags, sniff_image};
 use super::*;
+use crate::provider::crypto_provider;
+use crate::web_pki::web_pki_config;
 use rustls::pki_types::CertificateDer;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use url::Url;
 
 // --- The shared corpus ------------------------------------------------
 

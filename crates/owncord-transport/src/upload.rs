@@ -19,7 +19,8 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::error::{Phase, TransportError};
-use crate::rest::{MAX_ERROR_BODY_BYTES, Transport, bearer_value, read_capped};
+use crate::transport::Transport;
+use crate::transport::rest::{MAX_ERROR_BODY_BYTES, bearer_value, read_capped};
 
 /// The wait for the reply, in stall limits, once every byte reached the
 /// server. See [`reply_wait`].
