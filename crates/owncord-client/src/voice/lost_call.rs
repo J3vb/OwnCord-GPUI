@@ -5,9 +5,14 @@
 //! | lost | `State::held`, with `State::lost` | [`LOST_SETTLE`](super::LOST_SETTLE) is over, or the connection is back without the call: joined again |
 //! | waiting to try | `State::lost_call`, [`Next::At`] | that time is there, or the connection is back: joined again |
 //! | joining | `State::lost_call`, [`Next::Answer`], and the session's `outstanding` | the token comes: held; it fails in a way that passes: waiting to try |
+//! | listed | `State::lost_call`, [`Next::Left`] | the `voice_leave` of an earlier join comes: joined again; none does: given up |
 //! | given up | nothing: `State::lost_call` is `None` | |
 //!
-//! Each of the first three is given up at once when the user leaves or joins
+//! *Listed*: the server has the user in the channel. That is from a join that
+//! got no answer and was left, or from another device: a join now would take
+//! the call off that one.
+//!
+//! Each of them is given up at once when the user leaves or joins
 //! a call, on any server, when the server says why the call ended or moves
 //! the user, when the account is in a call on another device, when a refusal
 //! will not pass, and with its session. While it waits it is also given up
@@ -21,6 +26,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use owncord_core::ConnectionState;
 use owncord_core::connection::jitter;
 use owncord_proto::payloads::CallEnd;
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
@@ -37,6 +43,8 @@ use super::{
 /// each one up to [`RETRY_MOST`].
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_MOST: Duration = Duration::from_secs(30);
+/// How long the `voice_leave` of a join that was left may take.
+const LEFT_WITHIN: Duration = Duration::from_secs(5);
 
 /// What a lost call waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +53,8 @@ enum Next {
     At(Instant),
     /// The answer to the join that is out.
     Answer,
+    /// The `voice_leave` of an earlier join, until then.
+    Left(Instant),
 }
 
 /// A call that was held here and is joined again.
@@ -64,6 +74,7 @@ impl LostCall {
     pub(super) fn due(&self) -> Option<Instant> {
         match self.next {
             Next::At(at) => Some(at.min(self.until)),
+            Next::Left(at) => Some(at),
             Next::Answer => None,
         }
     }
@@ -207,6 +218,11 @@ impl VoiceOrchestrator {
         if lost.due().is_none_or(|at| at > now) {
             return;
         }
+        if let Next::Left(_) = lost.next
+            && self.listed_for_good(st, lost)
+        {
+            return;
+        }
         if lost.until > now {
             self.join_lost_call(st);
             return;
@@ -302,6 +318,51 @@ impl VoiceOrchestrator {
         }
     }
 
+    /// As [`Self::retry_lost_call`], for a connection that went on: what the
+    /// server listed before still counts.
+    pub(super) fn resume_lost_call(st: &mut State, session: SessionId, wait: Duration) {
+        if let Some(lost) = st.lost_call_of(session)
+            && let Next::Left(until) = &mut lost.next
+        {
+            *until = Instant::now() + LEFT_WITHIN;
+            return;
+        }
+        Self::retry_lost_call(st, session, wait);
+    }
+
+    /// The user left `channel`, by the server: that was an earlier join of
+    /// the lost call.
+    pub(super) fn lost_call_left(st: &mut State, session: SessionId, channel: ChannelId) {
+        if let Some(lost) = st.lost_call_of(session)
+            && lost.channel == channel
+            && matches!(lost.next, Next::Left(_))
+        {
+            lost.next = Next::At(Instant::now());
+        }
+    }
+
+    /// The server went on listing the user in the channel of the lost call,
+    /// so they are there on another device. While the connection is away it
+    /// cannot say more: returns whether that is waited for, or settled.
+    fn listed_for_good(&self, st: &mut State, lost: LostCall) -> bool {
+        let Some(s) = st.sessions.get_mut(&lost.session) else {
+            return false;
+        };
+        let state = s.handle.state();
+        if !matches!(*state.borrow(), ConnectionState::Connected { .. }) {
+            let now = Instant::now();
+            if let Some(lost) = st.lost_call.as_mut() {
+                lost.next = Next::Left(lost.until.min(now + LEFT_WITHIN));
+            }
+            return lost.until > now;
+        }
+        let channel = lost.channel;
+        s.ownership = CallOwnership::ElsewhereOnAccount { channel };
+        st.changed = true;
+        self.give_up_lost_call(st, lost.session, CallEnd::OtherDevice);
+        true
+    }
+
     /// The server lists the user of `session` in `channel`, and no call is
     /// held here: that is from a join of this client, or the account is in a
     /// call on another device. Never a leave from here.
@@ -316,12 +377,21 @@ impl VoiceOrchestrator {
             return;
         };
         let asked = s.outstanding.is_some_and(|o| o.channel == channel);
-        // A join of the lost call that got no answer, and is left.
-        let cut = lost.is_some()
-            && (s.cut).is_some_and(|c| c.join.channel == channel && Instant::now() < c.until);
-        if asked || cut {
+        if asked {
             return;
         }
+        // A join of the lost call that got no answer, and is left.
+        let now = Instant::now();
+        let cut = (s.cut).is_some_and(|c| c.join.channel == channel && now < c.until);
+        if cut && let Some(lost) = st.lost_call_of(session) {
+            if let Next::At(_) = lost.next {
+                lost.next = Next::Left(now + LEFT_WITHIN);
+            }
+            return;
+        }
+        let Some(s) = st.sessions.get_mut(&session) else {
+            return;
+        };
         s.ownership = CallOwnership::ElsewhereOnAccount { channel };
         st.changed = true;
         // One that is out may still bring the call back here.

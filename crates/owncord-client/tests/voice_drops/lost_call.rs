@@ -98,23 +98,39 @@ async fn a_refusal_that_passes_ends_no_call() {
     }
 }
 
-/// The `voice_leave` of a join that was cut off trails the token of the next
-/// one: it does not end the call that is back.
+/// The server lists the user by a join that was cut off: the next one waits
+/// for its `voice_leave`. One that is not listed, and whose `voice_leave`
+/// trails the token of the next join, does not end the call that is back.
 #[tokio::test(start_paused = true)]
 async fn a_late_leave_of_a_cut_join_does_not_end_the_call() {
-    for full in [false, true] {
+    for (listed, full) in [(true, true), (true, false), (false, false)] {
         let s = Setup::held().await;
         s.server.script(|x| {
-            x.cut_at_join = true;
+            x.cut_at_join = listed;
+            x.swallow_joins = !listed;
             x.force_full = true;
             x.silent_leaves = true;
         });
         s.server.cut_token(A);
         until("cut off", || s.sent("voice_join") == 2).await;
-        s.server.script(|x| x.force_full = full);
-        until("held again", || s.connects() == 2).await;
+        s.server.script(|x| {
+            x.swallow_joins = false;
+            x.force_full = full;
+        });
+        if listed {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert_eq!((s.sent("voice_join"), s.joining()), (2, true));
+        } else {
+            // Something to resume after.
+            let row = json!({"channel_id": 12, "user_id": 2, "username": "kim"});
+            s.server.broadcast("voice_state", row);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            s.server.cut_token(A);
+            until("held again", || s.connects() == 2).await;
+        }
         let left = json!({"channel_id": 10, "user_id": 7});
         s.server.broadcast("voice_leave", left);
+        until("held again", || s.connects() == 2).await;
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert_eq!((s.held_in(), s.connects()), (Some(ch(10)), 2));
         assert_eq!(s.notices(), []);
@@ -402,5 +418,59 @@ async fn a_late_token_of_an_earlier_try_is_not_taken() {
         });
     assert_eq!(last.as_deref(), Some("try 3"));
     assert_eq!(s.notices(), []);
+    s.h.shutdown().await;
+}
+
+/// A join of the lost call got no answer, and the user goes on in the same
+/// channel on their phone: the call stays there, whether this PC hears of it
+/// when it is back or while it waits.
+#[tokio::test(start_paused = true)]
+async fn a_lost_call_taken_on_another_device_in_its_channel_stays_there() {
+    for (offline, full) in [(true, true), (true, false), (false, false)] {
+        let s = Setup::trying().await;
+        if offline {
+            s.offline().await;
+        } else {
+            until("given up", || s.sent("voice_leave") == 1).await;
+        }
+        let joins = s.sent("voice_join");
+        let _phone = s.phone_joins(10);
+        s.server.script(|x| x.force_full = full);
+        s.conn.fail_next_dials(0);
+        let elsewhere = CallOwnership::ElsewhereOnAccount { channel: ch(10) };
+        until("on the phone", || s.h.ownership(s.sid) == elsewhere).await;
+        s.stays_out().await;
+        assert_eq!(s.sent("voice_join"), joins);
+        assert_eq!(s.server.call_of_token(PHONE), Some(10));
+        let told = VoiceNotice::Disconnected {
+            session: s.sid,
+            channel: ch(10),
+            end: CallEnd::OtherDevice,
+        };
+        assert_eq!(s.notices(), [told]);
+        s.h.shutdown().await;
+    }
+}
+
+/// The same row, from the join itself, and the connection drops again before
+/// the server says that it was left: the call still comes back.
+#[tokio::test(start_paused = true)]
+async fn a_drop_before_the_leave_of_a_cut_join_ends_no_call() {
+    let s = Setup::held().await;
+    s.server.script(|x| {
+        x.force_full = true;
+        x.cut_at_join = true;
+        x.silent_leaves = true;
+    });
+    s.server.cut_token(A);
+    until("listed", || s.server.auth_count() == 3 && s.connected()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    s.offline().await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(s.joining());
+    s.server.script(|x| x.force_full = true);
+    s.conn.fail_next_dials(0);
+    until("held again", || s.held_in() == Some(ch(10))).await;
+    assert_eq!((s.on_server(), s.notices()), (Some(10), vec![]));
     s.h.shutdown().await;
 }
