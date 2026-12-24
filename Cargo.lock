@@ -7024,6 +7024,7 @@ dependencies = [
  "owncord-crypto",
  "owncord-persist",
  "owncord-proto",
+ "owncord-testserver",
  "owncord-text",
  "owncord-transport",
  "proptest",
@@ -7191,13 +7192,10 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.1.0"
 dependencies = [
- "jiff 1.1.1",
  "owncord-core",
- "owncord-persist",
  "owncord-proto",
  "owncord-transport",
  "rcgen",
- "secrecy",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
