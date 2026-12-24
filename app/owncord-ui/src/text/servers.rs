@@ -10,7 +10,7 @@ keys! {
     /// A saved server that answered that something is failing.
     ServerDegraded = "Having problems";
     /// The marker on a saved server that signs in at launch, named like the
-    /// tick box of the form ([`Key::AutoConnect`]).
+    /// tick box of the form (`Key::AutoConnect`).
     ServersAutoLogin = "Auto connect";
     /// Row menu: sign in to this server at launch.
     ServersAutoLoginOn = "Turn on Auto connect";
