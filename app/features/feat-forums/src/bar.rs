@@ -190,7 +190,7 @@ impl ForumView {
     fn topic(&self, cx: &gpui::App) -> Option<SharedString> {
         let topic = self.channel(cx)?.topic.clone()?;
         let topic = topic.trim();
-        (!topic.is_empty()).then(|| UserText::new(topic.to_owned()).0)
+        (!topic.is_empty()).then(|| owncord_ui::streamer::written(topic, cx))
     }
 
     fn guidelines_button(

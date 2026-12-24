@@ -495,7 +495,7 @@ impl NewPostDialog {
                         .text_color(t.colors.header_primary)
                         .child(Text::new(Key::ForumGuidelines).resolve()),
                 )
-                .child(UserText::new(topic.to_owned()).0)
+                .child(owncord_ui::streamer::written(topic, cx))
                 .into_any_element(),
         )
     }

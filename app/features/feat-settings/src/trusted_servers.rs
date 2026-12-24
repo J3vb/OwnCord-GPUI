@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use owncord_services::TrustedServer;
-use owncord_ui::theme::MONO_FONT;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, UserText, streamer,
 };

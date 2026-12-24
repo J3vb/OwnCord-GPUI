@@ -20,7 +20,7 @@ pub(crate) fn bar(models: &Entity<ViewModels>, cx: &App) -> Option<AnyElement> {
     let (server, layout) = (entry.key.clone(), m.layout.clone());
     let t = *Theme::of(cx);
     let c = t.colors;
-    let shown = UserText::new(text.to_string()).0;
+    let shown = owncord_ui::streamer::written(&text, cx);
     Some(
         div()
             .debug_selector(|| "welcome-bar".into())

@@ -17,7 +17,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture, people_chat};
-use owncord_ui::components::{status_color, status_label};
+use owncord_ui::components::{body_text, status_color, status_label};
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, MenuSide, tooltip};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
@@ -605,7 +605,7 @@ impl Render for ProfileCard {
                     .flex_col()
                     .gap(px(4.))
                     .child(eyebrow(Key::PersonAbout, &t))
-                    .child(div().child(words(about)))
+                    .child(div().child(body_text(about)))
             }))
             .children(self.note.clone().map(|note| {
                 div()

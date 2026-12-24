@@ -723,6 +723,7 @@ impl MediaWindow {
                     .max_w_full()
                     .px(t.space.s2)
                     .truncate()
+                    .text_ellipsis_middle()
                     .child(name)
                     .into_any_element(),
             ]
@@ -801,6 +802,7 @@ impl MediaWindow {
                     .child(
                         div()
                             .truncate()
+                            .text_ellipsis_middle()
                             .text_color(c.text_normal)
                             .child(file_name(a)),
                     )

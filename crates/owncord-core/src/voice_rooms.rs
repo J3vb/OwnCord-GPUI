@@ -14,6 +14,8 @@ use std::sync::Arc;
 use owncord_proto::payloads::{MAX_VOICE_STATUS_CHARS, VoiceChannelSession};
 use owncord_proto::{ChannelId, UserId};
 
+use crate::rows::clean_name;
+
 /// Ended sessions remembered; past it the one with the lowest channel id
 /// goes.
 const MAX_ENDED: usize = 512;
@@ -59,13 +61,14 @@ pub struct VoiceRooms {
 /// `offset` is the server's clock minus this device's, in ms.
 fn held(s: &VoiceChannelSession, offset: i64) -> Held {
     let status: String = s.status.chars().take(MAX_VOICE_STATUS_CHARS).collect();
+    let status = clean_name(&status);
     Held {
         rev: s.rev,
         room: VoiceRoom {
             channel: s.channel_id,
             started_at_ms: (s.started_at_ms > 0).then(|| s.started_at_ms.saturating_sub(offset)),
             status_by: s.status_by.filter(|_| !status.is_empty()),
-            status: status.into(),
+            status,
         },
     }
 }

@@ -1291,7 +1291,7 @@ pub fn main_pane(
                 ch.topic
                     .as_ref()
                     .filter(|t| !t.is_empty() && content.is_none())
-                    .map(|t| t.to_string().into()),
+                    .map(|t| owncord_ui::streamer::written(t, cx)),
             )
         });
     let call_button = (shell.models.read(cx).navigator.read(cx).session())

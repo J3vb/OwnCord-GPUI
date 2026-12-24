@@ -151,7 +151,7 @@ impl DirectDock {
             count_pill(line.count, line.pill(), cx).group_hover(hovered.clone(), |s| s.opacity(0.))
         });
         let pictures = DmPictures::of(line, ["dm-row", "dm-row-2"]);
-        let row = play_on_hover(div().id(("direct-row", ix)), pictures.all())
+        let row = play_on_hover(div().id(row_key(id)), pictures.all())
             .group(hovered.clone())
             .debug_selector(move || format!("direct-row-{ix}"))
             .relative()
@@ -297,7 +297,7 @@ impl DirectDock {
             Key::DmCloseDm
         };
         div()
-            .id(("direct-row-close", ix))
+            .id(("direct-row-close", id.get().unsigned_abs()))
             .debug_selector(move || format!("direct-row-close-{ix}"))
             .absolute()
             .right(t.space.s2)

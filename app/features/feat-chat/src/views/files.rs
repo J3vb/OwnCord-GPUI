@@ -107,7 +107,9 @@ fn card(
                     div()
                         .id(id("name"))
                         .debug_selector(move || format!("file-name-{row}-{ix}"))
+                        // The end says what kind of file it is.
                         .truncate()
+                        .text_ellipsis_middle()
                         .text_color(c.text_link)
                         .cursor_pointer()
                         .hover(|s| s.underline())
@@ -264,6 +266,7 @@ fn poster(
                         .text_size(t.text.xs)
                         .text_color(c.text_normal)
                         .truncate()
+                        .text_ellipsis_middle()
                         .child(UserText::new(label).0),
                 )
                 .when_some(failed, |d, failed| {

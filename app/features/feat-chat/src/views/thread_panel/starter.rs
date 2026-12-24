@@ -175,6 +175,7 @@ fn message(
     let files = row.attachments.iter().map(|a| {
         div()
             .truncate()
+            .text_ellipsis_middle()
             .text_size(t.text.sm)
             .text_color(c.text_muted)
             .child(UserText::new(shown_file_name(&a.filename)).0)

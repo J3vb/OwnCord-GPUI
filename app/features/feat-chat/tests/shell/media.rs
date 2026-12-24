@@ -305,7 +305,7 @@ fn files_of_blocked_people_are_left_out(cx: &mut TestAppContext) {
     click(&mut vcx, "media-tab-files");
     assert_eq!(names(&shell, &mut vcx), Vec::<String>::new());
     assert!(!drawn(&mut vcx, "media-empty"));
-    row_keys::press(&mut vcx, "tab enter");
+    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
     assert_eq!(names(&shell, &mut vcx), ["e.zip"]);
     assert!(drawn(&mut vcx, "media-panel") && !drawn(&mut vcx, "left-out"));
     vcx.simulate_keystrokes("escape");

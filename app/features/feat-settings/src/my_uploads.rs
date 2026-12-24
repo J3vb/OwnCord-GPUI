@@ -489,6 +489,7 @@ impl UploadsPage {
                     .child(
                         div()
                             .truncate()
+                            .text_ellipsis_middle()
                             .text_size(t.text.sm)
                             .text_color(c.text_normal)
                             .child(shown_name(&a.filename)),

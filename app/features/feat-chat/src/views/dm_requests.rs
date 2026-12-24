@@ -627,7 +627,7 @@ impl DirectDock {
             let sel = format!("request-{}-{i}", how.slug());
             div().debug_selector(move || sel.clone()).flex_none().child(
                 Button::new(
-                    (how.slug(), i),
+                    (how.slug(), id.get().unsigned_abs()),
                     if how == Decision::Accept {
                         ButtonKind::Primary
                     } else {
