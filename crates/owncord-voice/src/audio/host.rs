@@ -120,6 +120,28 @@ fn err(what: &str, e: impl std::fmt::Display) -> BackendError {
     BackendError(format!("{what}: {e}"))
 }
 
+/// The default first, then the others, each device once with whether it is the
+/// default. Its handle is the one of the full list: on Windows a stream on
+/// cpal's handle for "the default" ends when the default moves, also when the
+/// device was chosen and is still there (G-863). Who plays on the default
+/// follows it by listing again.
+fn by_id<D>(
+    default: Option<(DeviceId, D)>,
+    all: impl Iterator<Item = (DeviceId, D)>,
+) -> Vec<(DeviceId, bool, D)> {
+    let mut listed: Vec<_> = default
+        .into_iter()
+        .map(|(id, handle)| (id, true, handle))
+        .collect();
+    for (id, handle) in all {
+        match listed.iter_mut().find(|(l, ..)| *l == id) {
+            Some((.., own)) => *own = handle,
+            None => listed.push((id, false, handle)),
+        }
+    }
+    listed
+}
+
 /// Where a backend stands in cpal's own preference (on Linux PulseAudio,
 /// then ALSA).
 fn rank(id: cpal::HostId) -> usize {
@@ -214,34 +236,28 @@ impl CpalHost {
                 self.host.output_devices()?.collect::<Vec<_>>(),
             ),
         };
-        let mut listed: Vec<(DeviceInfo, cpal::Device)> = Vec::new();
-        let default_count = usize::from(default.is_some());
-        for (n, device) in default.into_iter().chain(all).enumerate() {
-            let Ok(id) = device.id() else {
-                continue;
-            };
-            if direction == Direction::Input && is_monitor(&id) {
-                continue;
-            }
-            let id = DeviceId(Arc::from(id.to_string()));
-            if listed.iter().any(|(l, _)| l.id == id) {
-                continue;
-            }
-            let name = device
-                .description()
-                .map(|d| Arc::<str>::from(d.name()))
-                .unwrap_or_else(|_| id.0.clone());
-            listed.push((
-                DeviceInfo {
+        let named = |device: cpal::Device| {
+            let id = device.id().ok()?;
+            let heard = direction == Direction::Input && is_monitor(&id);
+            (!heard).then(|| (DeviceId(Arc::from(id.to_string())), device))
+        };
+        let listed = by_id(default.and_then(named), all.into_iter().filter_map(named));
+        Ok(listed
+            .into_iter()
+            .map(|(id, is_default, device)| {
+                let name = device
+                    .description()
+                    .map(|d| Arc::<str>::from(d.name()))
+                    .unwrap_or_else(|_| id.0.clone());
+                let info = DeviceInfo {
                     id,
                     name,
                     kind,
-                    is_default: n < default_count,
-                },
-                device,
-            ));
-        }
-        Ok(listed)
+                    is_default,
+                };
+                (info, device)
+            })
+            .collect())
     }
 
     fn find(&self, direction: Direction, id: &DeviceId) -> Result<cpal::Device, BackendError> {
@@ -527,6 +543,28 @@ mod tests {
         ] {
             assert_eq!(classify(kind), Fault::Fatal, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_device_that_is_the_default_keeps_the_handle_of_its_own() {
+        let id = |id: &str| DeviceId(Arc::from(id));
+        let own = || {
+            ["monitor", "headset"]
+                .into_iter()
+                .map(|name| (id(name), name))
+        };
+        assert_eq!(
+            by_id(Some((id("headset"), "the default")), own()),
+            [
+                (id("headset"), true, "headset"),
+                (id("monitor"), false, "monitor")
+            ]
+        );
+        // One that is missing from the list is still there to open.
+        let alone = by_id(Some((id("default"), "the default")), own());
+        assert_eq!(alone[0], (id("default"), true, "the default"));
+        assert_eq!(alone.len(), 3);
+        assert!(by_id(None, own()).iter().all(|(_, default, _)| !default));
     }
 
     #[test]
