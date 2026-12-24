@@ -1061,6 +1061,13 @@ impl ClientHandle {
             .is_ok()
     }
 
+    /// How loud the viewer set the people of `server`.
+    fn volumes_at(&self, server: Option<&ServerAddr>) -> ServerVolumes {
+        server.map_or_else(ServerVolumes::in_memory, |s| {
+            lock(&self.inner.peer_volumes).server(s.key().as_str())
+        })
+    }
+
     /// Starts a session. Waits (bounded) until the UI acknowledged the
     /// `SessionEnded` barrier of the profile's previous session.
     ///
@@ -1122,17 +1129,12 @@ impl ClientHandle {
             // Registered and routed before the entry is visible, so a
             // teardown always finds both. Lock order: registry, then the
             // orchestrator's state (never the reverse).
-            let volumes = params
-                .server
-                .as_ref()
-                .map_or_else(ServerVolumes::in_memory, |s| {
-                    lock(&inner.peer_volumes).server(s.key().as_str())
-                });
+            let volumes = self.volumes_at(params.server.as_ref());
             inner
                 .voice
                 .register(id, session.handle(), params.identity_public_key, volumes);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
-            let handle = session.handle();
+            status::hand_over(&inner.settings, &session.handle());
             if let Some(server) = params.server {
                 // Visible to the engine before any join can name the session.
                 inner.servers.insert(id, server);
@@ -1164,7 +1166,6 @@ impl ClientHandle {
                     _filter_watch: filter_watch,
                 },
             );
-            status::hand_over(&inner.settings, &handle);
             if let Some(identity) = identity {
                 // Joins answer `VoiceNotReady` until the security is set.
                 identity.finish(Arc::clone(&inner.voice), id, inner.root.clone());

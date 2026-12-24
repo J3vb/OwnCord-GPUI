@@ -139,9 +139,8 @@ impl Playground for NoGames {
     fn share(&self, _: Option<&PlayedGame>) {}
 }
 
-/// The other way: what the search finds a page by is marked on that page.
-#[gpui::test]
-fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
+/// What the search finds `tab` by is marked on that page.
+fn every_text_is_marked(tab: SettingsTab, cx: &mut TestAppContext) {
     cx.update(|cx| owncord_services::init_themes(std::sync::Arc::default(), cx));
     let (_, fake, mut vcx, models) = open(cx);
     vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
@@ -150,22 +149,51 @@ fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
         owncord_services::games::init_games_with(games, settings, &models, Rc::new(NoGames), cx);
     });
     vcx.simulate_resize(size(px(1400.), px(2400.)));
-    for &tab in BUILT {
-        // Its rows show only with the whole app's keymap.
-        if tab == SettingsTab::Keybinds {
-            continue;
-        }
+    open_tab(&mut vcx, &models, tab);
+    for key in pages::page_texts(tab) {
+        let text = Text::new(key).resolve();
+        search(&mut vcx, &text);
         open_tab(&mut vcx, &models, tab);
-        for key in pages::page_texts(tab) {
-            let text = Text::new(key).resolve();
-            search(&mut vcx, &text);
-            open_tab(&mut vcx, &models, tab);
-            assert!(
-                hit(&mut vcx, &text).is_some() || hit(&mut vcx, &text.to_uppercase()).is_some(),
-                "{tab:?} does not show {text:?}"
-            );
-        }
+        assert!(
+            hit(&mut vcx, &text).is_some() || hit(&mut vcx, &text.to_uppercase()).is_some(),
+            "{tab:?} does not show {text:?}"
+        );
     }
+}
+
+/// A test for each page: all in one took a minute.
+macro_rules! pages_found_by_their_texts {
+    ($($name:ident: $tab:ident,)+) => {
+        $(
+            #[gpui::test]
+            fn $name(cx: &mut TestAppContext) {
+                every_text_is_marked(SettingsTab::$tab, cx);
+            }
+        )+
+
+        #[test]
+        fn every_page_is_looked_up() {
+            // The rows of Keybinds show only with the whole app's keymap.
+            let tested = [SettingsTab::Keybinds, $(SettingsTab::$tab),+];
+            let left: Vec<_> = BUILT.iter().filter(|t| !tested.contains(t)).collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+    };
+}
+
+pages_found_by_their_texts! {
+    account_is_found_by_its_texts: Account,
+    privacy_is_found_by_its_texts: PrivacySafety,
+    uploads_are_found_by_their_texts: MyUploads,
+    appearance_is_found_by_its_texts: Appearance,
+    accessibility_is_found_by_its_texts: Accessibility,
+    voice_is_found_by_its_texts: VoiceVideo,
+    images_are_found_by_their_texts: TextImages,
+    notifications_are_found_by_their_texts: Notifications,
+    streamer_mode_is_found_by_its_texts: StreamerMode,
+    advanced_is_found_by_its_texts: Advanced,
+    logs_are_found_by_their_texts: Logs,
+    about_is_found_by_its_texts: About,
 }
 
 #[gpui::test]

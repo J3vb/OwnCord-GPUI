@@ -11,6 +11,8 @@
 //! live stores, so the import and the app's own changes go through the same
 //! locks and the same write path; an entry already here always stays.
 
+mod share;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -651,8 +653,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         };
         Some(text(layout))
     });
-    // Smooth motion brings its own size and rate until one is saved.
-    let smooth = pref("screenShareMode").is_some_and(|v| v == "motion");
+    let (share_quality, share_fps) = share::size_and_rate(&pref);
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.accent", accent),
@@ -738,18 +739,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_chat", flag("callChatOpen")),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.share_mode", word("screenShareMode")),
-        (
-            "voice.share_quality",
-            word("screenShareQuality").or_else(|| smooth.then(|| text("medium"))),
-        ),
-        (
-            "voice.share_fps",
-            // It hides 120, and shares with 60 then.
-            pref("screenShareFps")
-                .and_then(|v| v.as_u64())
-                .map(|fps| text(&fps.min(60).to_string()))
-                .or_else(|| smooth.then(|| text("60"))),
-        ),
+        ("voice.share_quality", share_quality),
+        ("voice.share_fps", share_fps),
         ("voice.share_cursor", flag("screenShareCursor")),
         ("voice.share_copy", flag("screenShareBackupLayer")),
         ("voice.video_format", word("videoCodec")),

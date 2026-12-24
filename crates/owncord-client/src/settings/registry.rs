@@ -8,6 +8,8 @@
 //! one-time import from the current client maps onto. Never reuse a key for
 //! a different meaning; add a new key (and a migration if old values move).
 
+mod unlisted;
+
 use std::sync::Arc;
 
 /// A setting's value.
@@ -469,10 +471,10 @@ fn text(s: &'static str) -> SettingValue {
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
-    use SettingKind::{Bool, Choice, Color, Device, Int, Level, Version};
+    use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
-        vec![
+        let mut all = vec![
             def(
                 THEME,
                 Appearance,
@@ -586,9 +588,6 @@ pub fn all() -> &'static [SettingDef] {
                 &["speakers", "headphones", "headset"],
             ),
             def(CAMERA_DEVICE, Voice, Device, text(""), &["webcam", "video"]),
-            def(INPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
-            def(OUTPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
-            def(CAMERA_DEVICE_NAME, Voice, Device, text(""), &[]),
             def(
                 INPUT_VOLUME,
                 Voice,
@@ -1066,42 +1065,6 @@ pub fn all() -> &'static [SettingDef] {
                 &["update", "upgrade", "version", "github"],
             ),
             def(
-                STATUS,
-                App,
-                Choice(&["online", "idle", "dnd", "invisible"]),
-                text("online"),
-                &[],
-            ),
-            def(
-                STATUS_UNTIL,
-                App,
-                Int {
-                    min: 0,
-                    max: i64::MAX,
-                },
-                SettingValue::Int(0),
-                &[],
-            ),
-            def(
-                STATUS_CHOSEN,
-                App,
-                Int {
-                    min: 0,
-                    max: i64::MAX,
-                },
-                SettingValue::Int(0),
-                &[],
-            ),
-            def(UPDATE_NOTICE, App, Bool, SettingValue::Bool(false), &[]),
-            def(SEEN_VERSION, App, Version, text(""), &[]),
-            def(
-                FEEDBACK,
-                App,
-                Choice(&["none", "due", "done"]),
-                text("none"),
-                &[],
-            ),
-            def(
                 DEVELOPER_MODE,
                 App,
                 Bool,
@@ -1136,7 +1099,9 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["game", "playing", "activity", "status"],
             ),
-        ]
+        ];
+        all.extend(unlisted::unlisted());
+        all
     })
 }
 
