@@ -29,8 +29,9 @@ pub(crate) struct ChannelList {
     /// The keyboard on them.
     pub(super) keys: RowFocus,
     rows: VirtualRows<RowId>,
-    /// How many lines each had at the last draw.
-    lines: RefCell<Vec<usize>>,
+    /// How many each had at the last draw: rows for the keyboard, and lines
+    /// of a voice channel's status.
+    lines: RefCell<Vec<(usize, usize)>>,
     places: places::Places,
 }
 
@@ -213,17 +214,23 @@ impl ChannelList {
                 }
                 (None, None) => Vec::new(),
             };
-            lines.push(names.len());
+            let room = (row.channel.as_ref()).filter(|c| !c.is_text());
+            let status = plan.session.zip(room).map_or(0, |(session, c)| {
+                voice_rooms::status_key::lines(shell, session, &c.row, cx)
+            });
+            lines.push((names.len(), status));
             for name in names {
                 self.keys.row_in(ix, name, cx);
             }
         }
         self.keys.end(plan.open.map(row_key).as_ref());
         // Somebody joined a voice channel out of view: it is higher now.
+        // With another number of channels it may be any of them.
         let before = self.lines.replace(lines);
         let lines = self.lines.borrow();
-        if before.len() == lines.len() {
-            for (ix, _) in (before.iter().zip(&*lines).enumerate()).filter(|(_, (a, b))| a != b) {
+        let other = before.len() != lines.len();
+        for (ix, now) in lines.iter().enumerate() {
+            if other || before.get(ix) != Some(now) {
                 self.rows.resized(ix);
             }
         }

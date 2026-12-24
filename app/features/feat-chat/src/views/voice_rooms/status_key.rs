@@ -1,4 +1,5 @@
-//! What names a voice channel's status line among the rows of the sidebar.
+//! A voice channel's status line among the rows of the sidebar: what names it
+//! there, and how high it makes the channel's row.
 
 use gpui::{App, ElementId};
 use owncord_client::types::{ChannelId, ChannelRow, SessionId};
@@ -17,6 +18,21 @@ pub(in super::super) fn of(
     let writing = e.is_some_and(|e| e.channel == row.id && e.session == session);
     let may = !writing && shell.room_info(session, row, cx).can_set_status;
     may.then(|| id(row.id).into())
+}
+
+/// How many lines the status of voice channel `row` takes: a second one has
+/// the hint while it is being written.
+pub(in super::super) fn lines(
+    shell: &ServerShell,
+    session: SessionId,
+    row: &ChannelRow,
+    cx: &App,
+) -> usize {
+    let info = shell.room_info(session, row, cx);
+    if info.can_set_status && shell.rooms.writes(row.id) {
+        return 2;
+    }
+    usize::from(info.can_set_status || !info.status.is_empty())
 }
 
 impl super::Rooms {

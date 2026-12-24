@@ -2,7 +2,7 @@
 //! and the keyboard reach all of them.
 
 use owncord_client::types::{
-    DeltaGroup, DeltaKind, JumpLanding, MessageId, MessageKey, MessageRow, Rev,
+    DeltaGroup, DeltaKind, JumpLanding, MessageId, MessageKey, MessageRow, Rev, VoiceRoom,
 };
 
 use super::row_keys::{press, tab_to};
@@ -29,10 +29,21 @@ fn wheel(vcx: &mut VisualTestContext, over: &'static str, by: f32) {
 
 /// The sample's channels with 300 more text channels above the voice ones.
 pub(super) fn many_channels(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64) {
+    channels_like(2, 100..400, models, vcx, rev);
+}
+
+/// The sample's channels with `more`, which are like channel `like`.
+fn channels_like(
+    like: i64,
+    more: std::ops::Range<i64>,
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+) {
     let mut channels = fixtures::channels().to_vec();
-    let games = channels.iter().position(|c| c.id == ch(2)).unwrap();
-    let more = (100..400).map(|n| {
-        let mut row = (*channels[games]).clone();
+    let like = channels.iter().position(|c| c.id == ch(like)).unwrap();
+    let more = more.map(|n| {
+        let mut row = (*channels[like]).clone();
         (row.id, row.position) = (ch(n), n);
         row.name = format!("talk-{n}").into();
         Arc::new(row)
@@ -79,6 +90,36 @@ fn the_rows_of_the_channel_list_stand_one_pixel_apart(cx: &mut TestAppContext) {
     assert_eq!(gap(&mut vcx, "participant-3", "channel-11"), px(1.));
     many_channels(&models, &mut vcx, 50);
     assert_eq!(gap(&mut vcx, "channel-100", "channel-101"), px(1.));
+}
+
+/// A channel that gets a line more while it is out of view is that much
+/// higher when the wheel brings it back.
+#[gpui::test]
+fn a_status_set_out_of_view_moves_nothing(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(480.)));
+    channels_like(11, 500..540, &models, &mut vcx, 50);
+    while shown(&mut vcx, "channel-10".into()) || !shown(&mut vcx, "channel-500".into()) {
+        wheel(&mut vcx, "sidebar", -20.);
+    }
+    let top = |vcx: &mut VisualTestContext| bounds(vcx, "channel-500").top();
+    let before = top(&mut vcx);
+    let room = VoiceRoom {
+        channel: ch(10),
+        started_at_ms: None,
+        status: "Quiz night".into(),
+        status_by: None,
+    };
+    let rooms = Arc::from([room]);
+    apply(
+        &models,
+        &mut vcx,
+        51,
+        DeltaKind::VoiceRoomsChanged { rooms },
+    );
+    assert_eq!(top(&mut vcx), before);
+    wheel(&mut vcx, "sidebar", 30.);
+    assert!(shown(&mut vcx, "voice-room-status-10".into()));
+    assert_eq!(top(&mut vcx), before + px(30.));
 }
 
 /// Each server's list is where the reader left it.
