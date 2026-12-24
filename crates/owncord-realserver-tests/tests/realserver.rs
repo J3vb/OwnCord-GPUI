@@ -26,6 +26,8 @@ mod actions;
 mod channels;
 #[path = "scenarios/connection.rs"]
 mod connection;
+#[path = "scenarios/device_codes.rs"]
+mod device_codes;
 #[path = "scenarios/dm_calls.rs"]
 mod dm_calls;
 #[path = "scenarios/forums.rs"]

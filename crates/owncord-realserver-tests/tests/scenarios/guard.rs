@@ -42,13 +42,6 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "resume_after_certificate",
     // The connection test calls it.
     "ping",
-    // The pinned server cannot add a phone by a code. `account_security` fails
-    // once it can, and these leave the list.
-    "AddPhoneApi::only_here",
-    "AddPhoneApi::open",
-    "AddPhoneApi::news",
-    "AddPhoneApi::approve",
-    "AddPhoneApi::cancel",
 ];
 
 /// How the scenarios call the functions of a trait: by a receiver that says

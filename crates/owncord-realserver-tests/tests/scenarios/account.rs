@@ -90,11 +90,6 @@ async fn account_security() {
     assert_eq!(devices.iter().filter(|d| d.is_current).count(), 1);
     assert!(devices.len() >= 2, "{devices:?}");
 
-    // The pinned server cannot add a phone by a code. When this fails it can:
-    // write the scenario, and take the calls off the list in `guard.rs`.
-    let phones = account.phones().unwrap();
-    assert!(!phones.supported().await.unwrap());
-
     // Password: a wrong one is refused; a change signs the others out.
     assert_eq!(
         account
