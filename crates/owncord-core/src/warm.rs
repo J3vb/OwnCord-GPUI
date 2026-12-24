@@ -19,7 +19,7 @@ use owncord_persist::{
 use owncord_proto::payloads::{ChannelKind, NotificationLevel, UserStatus};
 use owncord_proto::{CategoryId, ChannelId, MessageId};
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::rows::StatusTimer;
 use crate::rows::UNREAD_CAP;
 use crate::rows::{ChannelRow, UnreadRow, VoiceRules, clean_name};
@@ -40,7 +40,7 @@ pub struct WarmStart {
     /// The channel open in the main pane last.
     pub last_channel: Option<ChannelId>,
     /// The viewer's Idle was chosen, not automatic
-    /// ([`crate::presence::PresenceOut::idle_chosen`]).
+    /// ([`crate::session::PresenceOut::idle_chosen`]).
     pub idle_chosen: bool,
     /// The viewer's status ends by itself.
     pub status_timer: Option<StatusTimer>,

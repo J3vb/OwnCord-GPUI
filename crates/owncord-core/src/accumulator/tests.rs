@@ -5,13 +5,17 @@
 
 use super::*;
 use crate::delta::Rev;
+use crate::delta::{DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, WindowKey};
 use crate::rows::{Byline, MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
+use crate::rows::{MessageKey, MessageRow};
 use crate::state::{DomainState, Me};
 use owncord_proto::payloads::{
     ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel, Timestamp,
     UserStatus,
 };
+use owncord_proto::{ChannelId, SessionId};
 use owncord_proto::{ClientMessageId, MessageId, RequestId, RoleId, UserId, WsErrorCode};
+use std::sync::Arc;
 
 const STATUSES: [UserStatus; 3] = [UserStatus::Online, UserStatus::Idle, UserStatus::Offline];
 use proptest::prelude::*;

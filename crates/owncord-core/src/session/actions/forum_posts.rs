@@ -1,18 +1,18 @@
-//! Forums (protocol.md "Forum posts"): a forum's tags and rules, what a
-//! post row carries on top of its thread, the order of the post list, and
-//! the posts sent and waiting for their answer.
+//! Forum posts (protocol.md "Forum posts"): a new post, the posts sent and
+//! waiting for their answer, and sending them again.
 //!
-//! The order and the rules of a new post are those of J3vb/OwnCord
-//! (AGPL-3.0): `Client/src/features/forums/{forumModel,NewPostDialog}.ts`.
+//! The rules of a new post are those of J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/features/forums/NewPostDialog.ts`.
 
+use crate::session::handle::random_bytes;
+use crate::session::thread_name_is_valid;
+use crate::session::{Live, Task, write};
+use owncord_proto::payloads::{
+    ForumPostCreate, ForumPostCreateOk, MAX_POST_TAGS, message_too_long,
+};
+use owncord_proto::{ChannelId, ClientMessageId, RequestId, TagId, WsErrorCode};
 use std::fmt;
 use std::time::Duration;
-
-use owncord_proto::payloads::{ForumPostCreate, MAX_POST_TAGS, message_too_long};
-
-pub use crate::rows::{ForumBoard, ForumSort, ForumTag, Opening, PostRank, PostRow, has_a_tag};
-use crate::threads::thread_name_is_valid;
-use owncord_proto::{ChannelId, ClientMessageId, RequestId, TagId, WsErrorCode};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -238,6 +238,47 @@ impl PendingPosts {
     /// The earliest deadline.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         self.attempts.iter().filter_map(|a| a.deadline).min()
+    }
+}
+
+impl Task {
+    pub(in crate::session) fn create_post(
+        &mut self,
+        live: Option<&Live>,
+        request: RequestId,
+        post: NewPost,
+        reply: PostReply,
+    ) {
+        let frame = live.filter(|_| post.is_valid()).and_then(|live| {
+            let fresh = ClientMessageId::new(self.server_now_ms(), random_bytes())?;
+            let frame = self.posts.frame(&post, fresh)?;
+            write(live, Some(request), &frame).then_some(frame)
+        });
+        match frame {
+            Some(f) => {
+                let id = f.client_message_id;
+                (self.posts).sent(request, id, post, Instant::now(), reply);
+            }
+            None => {
+                let _ = reply.try_send(PostOutcome::NotSent);
+            }
+        }
+    }
+
+    /// `forum_post_create_ok`: the post is known before the writer hears of
+    /// it.
+    pub(in crate::session) fn on_post_created(
+        &mut self,
+        request: Option<RequestId>,
+        ok: ForumPostCreateOk,
+    ) {
+        if let Some(t) = &ok.thread {
+            let d = self.domain.apply_thread_created(t);
+            self.emit(d);
+        }
+        let post = ok.thread.map(|t| t.id);
+        let skipped = ok.skipped_attachment_ids;
+        (self.posts).created(ok.client_message_id, request, post, skipped);
     }
 }
 

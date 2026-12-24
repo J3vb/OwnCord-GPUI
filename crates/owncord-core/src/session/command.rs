@@ -6,11 +6,11 @@ use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, MessageId, RequestI
 use secrecy::SecretString;
 use tokio::sync::oneshot;
 
-use super::{HeldFiles, LeaveOutcome, VoiceFrame, dm_requests, thread_actions};
-use crate::actions::{ActionOutcome, MessageAction};
+use super::{HeldFiles, LeaveOutcome, VoiceFrame, actions, dm_requests};
 use crate::delta::WindowKey;
 use crate::outbox::{OutboxError, ReplyTo};
 use crate::rows::{FailReason, MessageRow};
+use crate::session::{ActionOutcome, MessageAction};
 
 /// A session command (UI -> client -> session).
 #[non_exhaustive]
@@ -74,7 +74,7 @@ pub enum SessionCommand {
         id: ClientMessageId,
     },
     /// The viewer types in a channel: a `typing_start` goes out at most once
-    /// per [`crate::typing::TYPING_SEND_INTERVAL`] and channel. Dropped
+    /// per [`crate::session::TYPING_SEND_INTERVAL`] and channel. Dropped
     /// while offline and where the viewer may not send.
     Typing {
         /// The channel, DM or thread.
@@ -168,14 +168,14 @@ pub enum SessionCommand {
     VoiceFrame(VoiceFrame),
     /// The viewer's own status and, when set, custom status line (`""`
     /// clears it). Waits for the server's budget ([`crate::presence`]).
-    SetPresence(crate::presence::PresenceChange),
+    SetPresence(crate::session::PresenceChange),
     /// The user is away (no input for the auto-idle delay) or back: an
     /// Online becomes an automatic Idle, and only that Idle becomes Online
-    /// again ([`crate::presence::PresenceOut::away`]).
+    /// again ([`crate::session::PresenceOut::away`]).
     Away(bool),
     /// The game that runs on this device, `None` for none or while the user
-    /// does not share it ([`crate::game::GameOut`]).
-    Playing(Option<crate::game::PlayedGame>),
+    /// does not share it ([`crate::session::GameOut`]).
+    Playing(Option<crate::session::PlayedGame>),
     /// The OS reports the network came back, or the user pressed Retry
     /// now: probe at once (section 4.5). A backoff wait ends at once; an
     /// announced restart or `SERVER_BUSY` wait does not.
@@ -288,12 +288,12 @@ pub enum SessionCommand {
         reply: oneshot::Sender<ActionOutcome>,
     },
     /// A DM call or voice moderation command (see
-    /// [`crate::actions::CallAction`]).
+    /// [`crate::session::CallAction`]).
     CallAct {
         /// The envelope id of the frame.
         request: RequestId,
         /// What to do.
-        action: crate::actions::CallAction,
+        action: crate::session::CallAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -309,7 +309,7 @@ pub enum SessionCommand {
         /// The envelope id of the frame.
         request: RequestId,
         /// What to do.
-        action: crate::polls::PollAction,
+        action: crate::session::PollAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -332,7 +332,7 @@ pub enum SessionCommand {
         /// The envelope id of the frame.
         request: RequestId,
         /// What to do.
-        action: crate::threads::ThreadAction,
+        action: crate::session::ThreadAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -341,9 +341,9 @@ pub enum SessionCommand {
         /// The envelope id of the frame.
         request: RequestId,
         /// The post.
-        post: crate::forums::NewPost,
+        post: crate::session::NewPost,
         /// What became of it.
-        reply: crate::forums::PostReply,
+        reply: crate::session::PostReply,
     },
     /// Pins or unpins a channel or DM in the viewer's sidebar. The new
     /// list arrives as [`DeltaKind::SidebarPinsChanged`].
@@ -364,7 +364,7 @@ pub enum SessionCommand {
         /// Open or archived, and the cursor.
         query: crate::history::ThreadQuery,
         /// The page.
-        reply: thread_actions::ThreadsReply,
+        reply: actions::ThreadsReply,
     },
     /// Read `thread` alone (REST); it joins the known set before the reply.
     LoadThread {

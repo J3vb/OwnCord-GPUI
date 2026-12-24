@@ -6,12 +6,12 @@ use owncord_proto::UserId;
 use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceStateRow};
 use tokio::sync::mpsc::error::TrySendError;
 
-use super::{Task, VOICE_PARKED, VoiceSignal, bump};
+use crate::session::{Task, VOICE_PARKED, VoiceSignal, bump};
 
 impl Task {
     /// Before `row` is applied: another user it moves out of a channel has
     /// left that one, which the call held there has to hear.
-    pub(super) fn voice_left_behind(&mut self, row: &VoiceStateRow) {
+    pub(in crate::session) fn voice_left_behind(&mut self, row: &VoiceStateRow) {
         let user = row.user_id;
         if self.domain.me().is_some_and(|me| me.id == user) {
             return;
@@ -28,7 +28,7 @@ impl Task {
     /// A peer's announce: refused outside the server's limits, kept for a
     /// resync, and signalled only when kept (an announce from outside this
     /// user's channel reaches nobody).
-    pub(super) fn voice_announce(&mut self, a: VoiceE2eeAnnounceIn) {
+    pub(in crate::session) fn voice_announce(&mut self, a: VoiceE2eeAnnounceIn) {
         if !a.within_limits() {
             bump(&self.counters.voice_frames_refused);
             return;
@@ -43,7 +43,7 @@ impl Task {
     /// Signals again each stored announce whose identity key, filled from
     /// its member, differs from `before` (the member's published key
     /// changed), so the engine verifies it with the key published now.
-    pub(super) fn resignal_refilled(&mut self, before: &[(UserId, Option<String>)]) {
+    pub(in crate::session) fn resignal_refilled(&mut self, before: &[(UserId, Option<String>)]) {
         for (user, fill) in self.domain.voice_identity_fills() {
             let changed = before.iter().any(|(u, old)| *u == user && *old != fill);
             if changed && let Some(a) = self.domain.voice_key_of(user) {
@@ -56,7 +56,7 @@ impl Task {
     /// is dropped and a resync is owed, one worth nothing late
     /// ([`VoiceSignal::Speaking`]) is dropped; any other is parked and sent,
     /// in order, once there is room. Nothing overtakes a waiting signal.
-    pub(super) fn voice(&mut self, sig: VoiceSignal) {
+    pub(in crate::session) fn voice(&mut self, sig: VoiceSignal) {
         if self.stop.is_cancelled() {
             return;
         }
@@ -70,11 +70,11 @@ impl Task {
         }
     }
 
-    pub(super) fn voice_backlog(&self) -> bool {
+    pub(in crate::session) fn voice_backlog(&self) -> bool {
         self.voice_resync_owed || self.voice_resync_after || !self.voice_parked.is_empty()
     }
 
-    pub(super) fn park_voice(&mut self, sig: VoiceSignal) {
+    pub(in crate::session) fn park_voice(&mut self, sig: VoiceSignal) {
         if sig.is_passing() {
             bump(&self.counters.voice_dropped);
             return;
@@ -96,7 +96,7 @@ impl Task {
 
     /// Sends the owed resync, then the parked signals, then the resync owed
     /// after them, while there is room.
-    pub(super) fn flush_voice(&mut self) {
+    pub(in crate::session) fn flush_voice(&mut self) {
         if self.voice_tx.capacity() == 0 {
             return;
         }
@@ -151,7 +151,7 @@ impl Task {
 
     /// Owes a [`VoiceSignal::Resync`] (not lossy), after the parked signals
     /// when there are any, and sends what has room.
-    pub(super) fn owe_voice_resync(&mut self) {
+    pub(in crate::session) fn owe_voice_resync(&mut self) {
         if self.stop.is_cancelled() {
             return;
         }
@@ -164,7 +164,7 @@ impl Task {
     }
 
     /// The `reserve` arm found room in the voice queue.
-    pub(super) fn on_voice_room<T>(&mut self, permit: T) {
+    pub(in crate::session) fn on_voice_room<T>(&mut self, permit: T) {
         // The slot is released and taken again by the first waiting signal;
         // the session task is the queue's only sender.
         drop(permit);

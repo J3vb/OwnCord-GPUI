@@ -1,10 +1,13 @@
 //! The session side of message actions: edit, delete, reactions and pins
-//! (see [`crate::actions`]), and the rechecks of reaction totals that
+//! (see `pending`), and the rechecks of reaction totals that
 //! [`crate::state`] asks for after a history page lands.
 
-use std::sync::Arc;
-use std::time::Duration;
-
+use super::{Live, Task, write};
+use crate::delta::WindowKey;
+use crate::error::ApiError;
+use crate::history::HistoryQuery;
+use crate::rows::MessageRow;
+use crate::state::RecheckTicket;
 use owncord_proto::payloads::{
     ChatDelete, ChatEdit, ChatPinned, MarkUnread, MessagePage, ReactionAction, ReactionAdd,
     ReactionRemove, ReactionTarget, ReactionUpdate, ReactionUser, message_too_long,
@@ -12,27 +15,41 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, MessageId, RequestId};
 use owncord_transport::TransportError;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::Instant;
 
-use super::{Live, Task, write};
-use crate::actions::{ActionOutcome, MessageAction, Waits};
-use crate::delta::WindowKey;
-use crate::error::ApiError;
-use crate::history::HistoryQuery;
-use crate::rows::MessageRow;
-use crate::state::RecheckTicket;
+mod forum_posts;
+mod forward;
+mod pending;
+mod polls;
+mod threads;
+
+pub(crate) use forum_posts::PendingPosts;
+pub use forum_posts::{NewPost, POST_TIMEOUT, PostOutcome, PostReply};
+pub use forward::ForwardAction;
+pub use pending::{ACTION_TIMEOUT, ActionOutcome, CallAction, MAX_PENDING_ACTIONS, MessageAction};
+pub(crate) use pending::{PendingActions, Waits};
+pub use polls::{PollAction, PollDraft, PollProblem};
+pub(in crate::session) use threads::ThreadsReply;
+pub use threads::{ThreadAction, auto_archive_is_valid, thread_name_is_valid};
 
 /// Pin calls running at once; one past it is not sent.
 pub(super) const MAX_ACTION_CALLS: usize = 4;
+
 /// Side reads (pins, one message, threads) running at once; the rest wait.
 pub(super) const MAX_READ_CALLS: usize = 4;
+
 /// Reads of who reacted running at once, apart from the other reads.
 pub(super) const MAX_HOVER_CALLS: usize = 2;
+
 /// The longest a read waits for a slot.
 const SLOT_WAIT: Duration = Duration::from_secs(10);
+
 /// Recheck reads running at once; the rest wait their turn.
 pub(super) const MAX_RECHECK_CALLS: usize = 2;
+
 /// A recheck read that failed waits this long per earlier attempt.
 const RECHECK_RETRY_DELAY: Duration = Duration::from_secs(2);
 
@@ -80,7 +97,7 @@ pub(super) enum ActResult {
         channel: ChannelId,
         query: crate::history::ThreadQuery,
         result: Result<owncord_proto::payloads::ThreadPage, ApiError>,
-        reply: super::thread_actions::ThreadsReply,
+        reply: super::actions::ThreadsReply,
         since: u64,
     },
 }

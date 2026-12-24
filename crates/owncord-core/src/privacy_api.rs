@@ -11,7 +11,7 @@ use owncord_transport::Transport;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
 
 /// Cap for every reply body (two flags, or a list of user ids).

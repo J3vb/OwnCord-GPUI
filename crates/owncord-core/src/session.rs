@@ -7,15 +7,25 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
+use owncord_proto::payloads::{Auth, ClientPayload, MessagePage, ServerPayload, VoiceWatching};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::time::Duration;
 
-use owncord_proto::payloads::{Auth, ClientPayload, MessagePage, ServerPayload, VoiceWatching};
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, RequestId, SessionId, UserId, WsErrorCode,
 };
+
+use crate::accumulator::DeltaSink;
+use crate::asset_api::AssetSource;
+use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
+use crate::dm_api::DmSource;
+use crate::error::TerminalReason;
+use crate::history::HistorySource;
+use crate::outbox::Delivery;
+use crate::state::{DomainState, FetchTicket, PageTicket};
+use owncord_transport::Unreached;
 use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
 use tokio::sync::{Notify, OwnedSemaphorePermit, mpsc, oneshot, watch};
@@ -23,48 +33,54 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::accumulator::DeltaSink;
-use crate::actions::PendingActions;
-use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
-use crate::asset_api::AssetSource;
-use crate::connection::{Backoff, Connector, CseqTracker, SeqState, SessionConfig, WallClock};
-use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
-use crate::dm_api::DmSource;
-use crate::error::TerminalReason;
-use crate::history::HistorySource;
-use crate::outbox::Delivery;
-use crate::state::{DomainState, FetchTicket, PageTicket};
-use crate::subscriptions::{Subscriptions, VisiblePanes};
-use owncord_transport::Unreached;
-
+mod actions;
 mod age_gate;
+mod alerts;
 mod attempt;
 mod blocks;
-mod call_frames;
+mod calls;
 mod command;
 mod commands;
+mod connection;
 mod dispatch;
 mod dm_requests;
-mod forum_posts;
-mod forward_actions;
 mod handle;
 mod history_fetch;
-mod msg_actions;
-mod poll_actions;
+mod own_status;
 mod server_frames;
 mod signals;
-mod thread_actions;
-mod voice_queue;
+mod subscriptions;
 mod warm_save;
+
+pub use actions::{
+    ACTION_TIMEOUT, ActionOutcome, CallAction, ForwardAction, MAX_PENDING_ACTIONS, MessageAction,
+    NewPost, POST_TIMEOUT, PollAction, PollDraft, PollProblem, PostOutcome, PostReply,
+    ThreadAction, auto_archive_is_valid, thread_name_is_valid,
+};
+pub(crate) use actions::{PendingActions, PendingPosts, Waits};
+pub use alerts::{AlertMemory, AlertSink, LiveAlert, MAX_UNTRACKED, REPLAY_WINDOW_MS, ReplayGate};
+pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, VoiceRooms};
+pub use connection::{
+    Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES,
+    SeqState, SeqVerdict, SessionConfig, Socket, SystemClock, TransportConnector, WRITER_QUEUE,
+    WallClock, gap_delay, jitter,
+};
+pub use own_status::{
+    GameOut, MAX_GAME_NAME_CHARS, PRESENCE_GAP, PRESENCE_RETRY, PlayedGame, PresenceChange,
+    PresenceOut, TYPING_SEND_INTERVAL, TypingOut, Waiting,
+};
+pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 use attempt::healthy;
 pub use command::{GroupDmOp, SessionCommand};
-pub use forward_actions::ForwardAction;
 use handle::random_bytes;
+
 pub use handle::{
     CommandRoom, HeldFiles, SendTicket, ServerSession, SessionHandle, SessionParams, new_request_id,
 };
+
 use signals::bump;
+
 pub use signals::{
     AttemptId, ConnectionState, LeaveOutcome, OwnVideo, SessionCounters, SessionExit, VoiceFrame,
     VoiceSignal,
@@ -373,7 +389,7 @@ struct Task {
     /// counts after a token of the channel: that one may have answered an
     /// earlier join.
     last_join: Option<RequestId>,
-    desk: call_frames::CallDesk,
+    desk: calls::CallDesk,
     /// The last `voice_camera` and `voice_screenshare` written, newest last,
     /// and whether they turn it on.
     video_frames: Vec<(OwnVideo, RequestId, bool)>,
@@ -381,10 +397,10 @@ struct Task {
     video_cap: u64,
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
-    presence: crate::presence::PresenceOut,
+    presence: crate::session::PresenceOut,
     /// The game this device shares.
-    game: crate::game::GameOut,
-    typing_out: crate::typing::TypingOut,
+    game: crate::session::GameOut,
+    typing_out: crate::session::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,
     terminal: Option<TerminalReason>,
@@ -422,12 +438,12 @@ struct Task {
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
-    act_tx: mpsc::Sender<msg_actions::ActResult>,
-    act_rx: mpsc::Receiver<msg_actions::ActResult>,
+    act_tx: mpsc::Sender<actions::ActResult>,
+    act_rx: mpsc::Receiver<actions::ActResult>,
     /// Edits, deletes and reactions waiting for their answer.
     actions: PendingActions,
     /// New forum posts without a final answer.
-    posts: crate::forums::PendingPosts,
+    posts: crate::session::PendingPosts,
     /// The messages with files still in the outbox: who learns what became
     /// of them.
     file_sends: HashMap<ClientMessageId, mpsc::Sender<Delivery>>,
@@ -472,7 +488,7 @@ impl Task {
         let (dm_tx, dm_rx) = mpsc::channel(HISTORY_QUEUE);
         let (lists_tx, lists_rx) = mpsc::channel(4);
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
-        let limits = msg_actions::call_limits();
+        let limits = actions::call_limits();
         let now = Instant::now();
         let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
         let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
@@ -553,13 +569,13 @@ impl Task {
             last_gap: None,
             outstanding_join: None,
             last_join: None,
-            desk: call_frames::CallDesk::default(),
+            desk: calls::CallDesk::default(),
             video_frames: Vec::new(),
             video_cap: 0,
             watching: Arc::default(),
-            presence: crate::presence::PresenceOut::new(idle_chosen, status_timer),
-            game: crate::game::GameOut::default(),
-            typing_out: crate::typing::TypingOut::default(),
+            presence: crate::session::PresenceOut::new(idle_chosen, status_timer),
+            game: crate::session::GameOut::default(),
+            typing_out: crate::session::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,
             close_reply: None,
@@ -570,14 +586,14 @@ impl Task {
             act_tx,
             act_rx,
             actions: PendingActions::default(),
-            posts: crate::forums::PendingPosts::default(),
+            posts: crate::session::PendingPosts::default(),
             file_sends: HashMap::new(),
             rereading_dms: false,
             clock_known: false,
             aux: JoinSet::new(),
             action_calls: limits.0,
-            read_calls: Arc::new(tokio::sync::Semaphore::new(msg_actions::MAX_READ_CALLS)),
-            hover_calls: Arc::new(tokio::sync::Semaphore::new(msg_actions::MAX_HOVER_CALLS)),
+            read_calls: Arc::new(tokio::sync::Semaphore::new(actions::MAX_READ_CALLS)),
+            hover_calls: Arc::new(tokio::sync::Semaphore::new(actions::MAX_HOVER_CALLS)),
             recheck_calls: limits.1,
             pinning: std::collections::HashSet::new(),
             rechecking: std::collections::HashSet::new(),

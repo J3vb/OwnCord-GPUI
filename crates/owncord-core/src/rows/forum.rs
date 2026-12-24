@@ -1,6 +1,8 @@
-//! Forum boards, tags, posts and their order.
+//! Forums (protocol.md "Forum posts"): a forum's tags and rules, what a post
+//! row carries on top of its thread, and the order of the post list.
 //!
-//! After J3vb/OwnCord (AGPL-3.0): `Client/src/features/forums/forumModel.ts`.
+//! The order is that of J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/features/forums/forumModel.ts`.
 
 use super::*;
 use crate::rows::{clean_name, rich_of};

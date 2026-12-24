@@ -1,4 +1,4 @@
-//! Dispatch of the server-wide frames reduced by [`crate::server_state`]
+//! Dispatch of the server-wide frames reduced by [`crate::state::ServerState`]
 //! and `nsfw_ack` (section 5.5, "Sidebar", "Emoji and stickers",
 //! "Policies"), kept out of the main dispatch so lanes do not collide in it.
 
@@ -13,8 +13,8 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
-use crate::actions::{ActionOutcome, Waits};
 use crate::error::ApiError;
+use crate::session::{ActionOutcome, Waits};
 use crate::state::ListRead;
 
 /// The emoji and sticker lists one `ready` asked for.

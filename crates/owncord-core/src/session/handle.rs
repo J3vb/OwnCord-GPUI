@@ -15,14 +15,14 @@ use super::{
     SessionCounters, SessionExit, Task, VoiceSignal,
 };
 use crate::accumulator::DeltaSink;
-use crate::alerts::AlertSink;
 use crate::asset_api::AssetSource;
-use crate::connection::{Connector, SessionConfig, WallClock};
 use crate::dm_api::DmSource;
 use crate::error::Busy;
 use crate::history::HistorySource;
 use crate::outbox::{Delivery, OutboxError, ReplyTo};
-use crate::subscriptions::VisiblePanes;
+use crate::session::AlertSink;
+use crate::session::VisiblePanes;
+use crate::session::{Connector, SessionConfig, WallClock};
 
 /// Everything a session needs.
 pub struct SessionParams {

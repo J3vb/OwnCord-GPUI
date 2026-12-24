@@ -1,4 +1,4 @@
-//! Reducers for polls (see [`crate::polls`]).
+//! Reducers for polls (see [`PollRow`]).
 
 use std::sync::Arc;
 

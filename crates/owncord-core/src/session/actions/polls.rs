@@ -1,21 +1,19 @@
 // The caps, the percent, winner and countdown rules follow J3vb/OwnCord
 // (AGPL-3.0) Client/src/features/messaging/pollModel.ts.
-//! Polls (protocol.md "poll_create" to "poll_update"): what a poll message
-//! shows, how its votes move, and the draft of a new one.
-//!
-//! Two commits can be sent out of order, so `version` decides: the counts
-//! follow the highest version seen, and the viewer's own answers the highest
-//! version that says anything about them. A poll that ended never reopens.
+//! What the viewer does with a poll (protocol.md "poll_create" to
+//! "poll_update"): voting, ending, and the draft of a new one.
 
-use std::fmt;
-
+use crate::session::{ActionOutcome, Waits};
+use crate::session::{Live, Task, random_bytes, write};
 use owncord_proto::payloads::{
     MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS, MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS,
-    NewPollAnswer, POLL_HOURS,
+    NewPollAnswer, POLL_HOURS, PollCreate, PollCreateOk, PollEnd, PollEndOk, PollUpdate, PollVote,
+    PollVoteOk,
 };
-
-pub use crate::rows::{PollAnswerRow, PollRow, TimeLeft};
-use owncord_proto::{ChannelId, ClientMessageId, MessageId};
+use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId};
+use std::fmt;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 /// What the user asked to do about polls.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +128,95 @@ impl PollDraft {
 fn has_control(text: &str) -> bool {
     text.chars()
         .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
+impl Task {
+    pub(in crate::session) fn poll_act(
+        &mut self,
+        live: Option<&Live>,
+        request: RequestId,
+        action: PollAction,
+        reply: oneshot::Sender<ActionOutcome>,
+    ) {
+        let Some(live) = live.filter(|_| self.actions.has_room()) else {
+            let _ = reply.send(ActionOutcome::NotSent);
+            return;
+        };
+        let sent = match action {
+            PollAction::Create { channel, id, draft } => {
+                draft.is_valid() && {
+                    let frame = PollCreate {
+                        client_message_id: id,
+                        channel_id: channel,
+                        question: draft.question.trim().to_owned(),
+                        answers: draft.wire_answers(),
+                        duration_hours: draft.hours,
+                        allow_multiselect: draft.multi,
+                    };
+                    write(live, Some(request), &frame)
+                }
+            }
+            PollAction::Vote { message, answers } => {
+                let frame = PollVote {
+                    message_id: message,
+                    answer_ids: answers,
+                };
+                write(live, Some(request), &frame)
+            }
+            PollAction::End { message } => {
+                let frame = PollEnd {
+                    message_id: message,
+                };
+                write(live, Some(request), &frame)
+            }
+        };
+        if sent {
+            self.actions
+                .add(request, Waits::Reply, Instant::now(), reply);
+        } else {
+            let _ = reply.send(ActionOutcome::NotSent);
+        }
+    }
+
+    /// A new id for a message that is not kept in the outbox, on the
+    /// server's clock: the server refuses one that looks too old.
+    pub(in crate::session) fn new_message_id(&self) -> Option<ClientMessageId> {
+        let floor = self.domain.capabilities().message_retry_floor_ms;
+        ClientMessageId::new(self.server_now_ms().max(floor), random_bytes())
+    }
+
+    pub(in crate::session) fn on_poll_update(&mut self, u: &PollUpdate) {
+        let d = self.domain.apply_poll_update(u);
+        self.emit(d);
+    }
+
+    pub(in crate::session) fn on_poll_created(
+        &mut self,
+        ok: &PollCreateOk,
+        request: Option<RequestId>,
+    ) {
+        // A poll counts for slow mode as any message does.
+        if !ok.deduplicated {
+            let d = self.domain.start_slow_mode(ok.channel_id, Instant::now());
+            self.emit(d);
+        }
+        self.reply_arrived(request);
+    }
+
+    pub(in crate::session) fn on_poll_ended(&mut self, _: PollEndOk, request: Option<RequestId>) {
+        self.reply_arrived(request);
+    }
+
+    /// The vote is stored: the row shows it before the caller hears so.
+    pub(in crate::session) fn on_poll_voted(
+        &mut self,
+        ok: &PollVoteOk,
+        request: Option<RequestId>,
+    ) {
+        let d = self.domain.apply_poll_vote_ok(ok);
+        self.emit(d);
+        self.reply_arrived(request);
+    }
 }
 
 #[cfg(test)]

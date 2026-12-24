@@ -1,9 +1,12 @@
 //! The session side of DM calls, voice moderation and voice channel
-//! sessions: the frames reduced by [`crate::calls`] and
-//! [`crate::voice_rooms`], and the commands the user starts.
+//! sessions: the frames reduced by `ring` and
+//! `rooms`, and the commands the user starts.
 
-use std::sync::Arc;
-
+use super::{Live, Task, decode, write};
+use crate::delta::DeltaKind;
+use crate::rows::CallsView;
+use crate::session::{ActionOutcome, CallAction, LiveAlert, Waits};
+use crate::state::DomainState;
 use owncord_proto::payloads::{
     CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, UserStatus,
     VoiceChannelSession, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
@@ -12,17 +15,16 @@ use owncord_proto::payloads::{
 use owncord_proto::{
     ChannelId, DecodeError, Envelope, RequestId, ServerMsgType, UserId, WsErrorCode,
 };
+use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::{Live, Task, decode, write};
-use crate::actions::{ActionOutcome, CallAction, Waits};
-use crate::alerts::LiveAlert;
-use crate::calls::{CallEvent, Calls, RING_SPACING, Rooms};
-use crate::delta::DeltaKind;
-use crate::rows::CallsView;
-use crate::state::DomainState;
-use crate::voice_rooms::VoiceRooms;
+mod ring;
+mod rooms;
+mod signals_out;
+
+pub use ring::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms};
+pub use rooms::VoiceRooms;
 
 /// A ring held back until the server takes the next one.
 #[derive(Debug)]

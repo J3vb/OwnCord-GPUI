@@ -21,15 +21,15 @@ use tokio::time::Instant;
 
 use super::{
     AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, call_frames, decode,
-    healthy, new_request_id, server_frames, write,
+    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
+    new_request_id, server_frames, write,
 };
-use crate::alerts::LiveAlert;
-use crate::connection::{SeqVerdict, gap_delay, jitter};
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
 use crate::outbox::Delivery;
 use crate::rows::clean_name;
+use crate::session::LiveAlert;
+use crate::session::{SeqVerdict, gap_delay, jitter};
 use crate::state::Me;
 use crate::state::ReadyMembers;
 
@@ -793,7 +793,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
-            k if call_frames::handles(k) => self.dispatch_call_frame(k, env),
+            k if calls::handles(k) => self.dispatch_call_frame(k, env),
             k if server_frames::handles(k) => {
                 let done = self.dispatch_server_frame(k, env);
                 self.follow_game_policy(live);
@@ -893,13 +893,13 @@ impl Task {
                 return None;
             }
             if let Some(waits) = self.actions.refused(req, code) {
-                if waits == crate::actions::Waits::ThreadCreate
+                if waits == crate::session::Waits::ThreadCreate
                     && code == Some(WsErrorCode::ThreadExists)
                     && let Some(t) = e.thread_id
                 {
                     self.read_thread(t, None);
                 }
-                if let crate::actions::Waits::Ring(channel) = waits {
+                if let crate::session::Waits::Ring(channel) = waits {
                     self.ring_refused(channel, code);
                 }
                 self.undo_refused(waits);

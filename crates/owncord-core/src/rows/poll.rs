@@ -1,6 +1,11 @@
 // The caps, the percent, winner and countdown rules follow J3vb/OwnCord
 // (AGPL-3.0) Client/src/features/messaging/pollModel.ts.
-//! A poll on a message: its answers, counts, countdown and vote frames.
+//! Polls (protocol.md "poll_create" to "poll_update"): what a poll message
+//! shows and how its votes move.
+//!
+//! Two commits can be sent out of order, so `version` decides: the counts
+//! follow the highest version seen, and the viewer's own answers the highest
+//! version that says anything about them. A poll that ended never reopens.
 
 use owncord_proto::payloads::{MAX_POLL_ANSWERS, MessagePoll, PollCount, PollUpdate};
 use std::fmt;

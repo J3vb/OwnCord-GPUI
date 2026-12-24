@@ -1,30 +1,115 @@
-//! The session side of threads: create, update, delete and follow (see
-//! [`crate::threads`]), the thread frames, and the thread list reads.
+//! What the viewer asks of a thread, and what its name and archive time may be.
 
-use super::msg_actions::slot;
-use std::sync::Arc;
-
+use crate::delta::JumpLanding;
+use crate::error::ApiError;
+use crate::history::ThreadQuery;
+use crate::session::actions::{ActResult, slot};
+use crate::session::{ActionOutcome, Waits};
+use crate::session::{Live, Task, write};
 use owncord_proto::payloads::{
     ChatMessage, MAX_POST_TAGS, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage,
     ThreadUpdate,
 };
-use owncord_proto::{ChannelId, RequestId};
+use owncord_proto::{ChannelId, MessageId, RequestId, TagId};
+use std::fmt;
+use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::msg_actions::ActResult;
-use super::{Live, Task, write};
-use crate::actions::{ActionOutcome, Waits};
-use crate::delta::JumpLanding;
-use crate::error::ApiError;
-use crate::history::ThreadQuery;
-use crate::threads::{ThreadAction, auto_archive_is_valid, thread_name_is_valid};
+/// What the user asked to do to a thread.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ThreadAction {
+    /// Start a thread on `message` of text channel `channel`.
+    Create {
+        /// The parent.
+        channel: ChannelId,
+        /// The starter message.
+        message: MessageId,
+        /// 1 to 100 characters.
+        name: String,
+        /// One of `AUTO_ARCHIVE_MINUTES`; `None` for the default (a day).
+        auto_archive_minutes: Option<u32>,
+    },
+    /// Change a thread (an absent field is unchanged).
+    Update {
+        /// The thread.
+        thread: ChannelId,
+        /// A new name.
+        name: Option<String>,
+        /// Archive or unarchive.
+        archived: Option<bool>,
+        /// Lock or unlock (moderators).
+        locked: Option<bool>,
+        /// A new idle period.
+        auto_archive_minutes: Option<u32>,
+        /// A forum post's tags, all of them (at most 5).
+        tags: Option<Vec<TagId>>,
+    },
+    /// Delete a thread and its messages (moderators).
+    Delete {
+        /// The thread.
+        thread: ChannelId,
+    },
+    /// Follow or unfollow a thread.
+    Follow {
+        /// The thread.
+        thread: ChannelId,
+        /// Follow (`true`) or unfollow.
+        follow: bool,
+    },
+}
+
+impl fmt::Debug for ThreadAction {
+    /// Never the name (LOG-1).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Create {
+                channel, message, ..
+            } => f
+                .debug_struct("Create")
+                .field("channel", channel)
+                .field("message", message)
+                .finish_non_exhaustive(),
+            Self::Update {
+                thread,
+                archived,
+                locked,
+                ..
+            } => f
+                .debug_struct("Update")
+                .field("thread", thread)
+                .field("archived", archived)
+                .field("locked", locked)
+                .finish_non_exhaustive(),
+            Self::Delete { thread } => f.debug_struct("Delete").field("thread", thread).finish(),
+            Self::Follow { thread, follow } => f
+                .debug_struct("Follow")
+                .field("thread", thread)
+                .field("follow", follow)
+                .finish(),
+        }
+    }
+}
+
+/// Whether `name` is a thread name the server would take: 1 to 100
+/// characters once trimmed, on one line.
+pub fn thread_name_is_valid(name: &str) -> bool {
+    let t = name.trim();
+    !t.is_empty()
+        && t.chars().count() <= owncord_proto::payloads::MAX_THREAD_NAME_CHARS
+        && !t.chars().any(char::is_control)
+}
+
+/// Whether `minutes` is an idle period the server takes.
+pub fn auto_archive_is_valid(minutes: Option<u32>) -> bool {
+    minutes.is_none_or(|m| owncord_proto::payloads::AUTO_ARCHIVE_MINUTES.contains(&m))
+}
 
 /// The answer to a thread list read: the page as read.
 pub type ThreadsReply = oneshot::Sender<Result<ThreadPage, ApiError>>;
 
 impl Task {
-    pub(super) fn thread_act(
+    pub(in crate::session) fn thread_act(
         &mut self,
         live: Option<&Live>,
         request: RequestId,
@@ -101,7 +186,7 @@ impl Task {
     /// Reads `thread` alone, so it joins the known set: a search hit may be
     /// in one the session does not know, and a create is refused when the
     /// message already has one (the caller finds it on the starter).
-    pub(super) fn read_thread(
+    pub(in crate::session) fn read_thread(
         &mut self,
         thread: ChannelId,
         reply: Option<oneshot::Sender<JumpLanding>>,
@@ -131,7 +216,7 @@ impl Task {
     }
 
     /// Reads a page of `channel`'s threads; they join the known set.
-    pub(super) fn load_threads(
+    pub(in crate::session) fn load_threads(
         &mut self,
         channel: ChannelId,
         query: ThreadQuery,
@@ -163,7 +248,7 @@ impl Task {
     }
 
     /// A thread read in the background: it joins the known set.
-    pub(super) fn on_thread_read(
+    pub(in crate::session) fn on_thread_read(
         &mut self,
         id: ChannelId,
         result: Result<Box<ThreadInfo>, ApiError>,
@@ -189,7 +274,7 @@ impl Task {
     }
 
     /// A thread list page arrived.
-    pub(super) fn on_threads_read(
+    pub(in crate::session) fn on_threads_read(
         &mut self,
         channel: ChannelId,
         query: &ThreadQuery,
@@ -205,7 +290,7 @@ impl Task {
     }
 
     /// The threads on the starter messages of a history page.
-    pub(super) fn learn_page_threads(&mut self, messages: &[ChatMessage], since: u64) {
+    pub(in crate::session) fn learn_page_threads(&mut self, messages: &[ChatMessage], since: u64) {
         let mut d = self.domain.forget_threads(messages, since);
         d.extend(
             self.domain

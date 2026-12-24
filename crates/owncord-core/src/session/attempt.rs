@@ -21,11 +21,11 @@ use super::{
     Live, MAX_BUSY_WAIT, MIN_BUSY_WAIT, Outbound, Phase, RESTART_GRACE, SessionCommand,
     SessionExit, Task, VoiceSignal, Wait, bump, new_request_id, write,
 };
-use crate::connection::{
+use crate::error::TerminalReason;
+use crate::session::SubAction;
+use crate::session::{
     CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES, Socket, WRITER_QUEUE,
 };
-use crate::error::TerminalReason;
-use crate::subscriptions::SubAction;
 
 pub(super) fn healthy(ctx: &AttemptCtx) -> Option<Duration> {
     match ctx.phase {
@@ -897,7 +897,7 @@ mod tests {
     struct Flood;
 
     impl FrameReader for Flood {
-        fn next(&mut self) -> crate::connection::BoxFuture<'_, Result<WsEvent, TransportError>> {
+        fn next(&mut self) -> crate::api::BoxFuture<'_, Result<WsEvent, TransportError>> {
             Box::pin(async { Ok(WsEvent::Text("x".repeat(MAX_WS_MESSAGE_BYTES))) })
         }
     }

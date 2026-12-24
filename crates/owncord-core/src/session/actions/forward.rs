@@ -7,8 +7,8 @@ use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::{Live, Task, write};
-use crate::actions::{ActionOutcome, Waits};
+use crate::session::{ActionOutcome, Waits};
+use crate::session::{Live, Task, write};
 
 /// One step of forwarding a message to one target.
 #[derive(Clone, PartialEq, Eq)]
@@ -55,7 +55,7 @@ impl std::fmt::Debug for ForwardAction {
 }
 
 impl Task {
-    pub(super) fn forward_act(
+    pub(in crate::session) fn forward_act(
         &mut self,
         live: Option<&Live>,
         request: RequestId,
@@ -96,7 +96,11 @@ impl Task {
     }
 
     /// The copy is stored. It counts for slow mode as any message does.
-    pub(super) fn on_forwarded(&mut self, ok: &ChatForwardOk, request: Option<RequestId>) {
+    pub(in crate::session) fn on_forwarded(
+        &mut self,
+        ok: &ChatForwardOk,
+        request: Option<RequestId>,
+    ) {
         if !ok.deduplicated {
             let d = self.domain.start_slow_mode(ok.channel_id, Instant::now());
             self.emit(d);
@@ -105,7 +109,7 @@ impl Task {
     }
 
     /// The direct reply to `request` arrived.
-    pub(super) fn reply_arrived(&mut self, request: Option<RequestId>) {
+    pub(in crate::session) fn reply_arrived(&mut self, request: Option<RequestId>) {
         if let Some(r) = request {
             self.actions.answered(r);
         }
