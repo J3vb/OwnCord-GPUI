@@ -719,8 +719,15 @@ impl EngineTask {
                 .failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
                 .await;
         };
-        let decode = self.connector.video_formats().await;
-        let encoders = self.connector.encoders().await;
+        // The first call loads the graphics driver for both, which can take
+        // seconds: side by side, and closing the app does not wait for it.
+        let formats =
+            futures_util::future::join(self.connector.video_formats(), self.connector.encoders());
+        let (decode, encoders) = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => return,
+            found = formats => found,
+        };
         let machine = match E2eeMachine::new(security, decode, crate::e2ee::SystemKeys) {
             Ok(m) => m,
             Err(why) => {

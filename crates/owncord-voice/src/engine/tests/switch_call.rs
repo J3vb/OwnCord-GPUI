@@ -1,5 +1,5 @@
-//! The user goes to another channel: its room does not wait for the one
-//! before.
+//! What a call waits for before its room is joined: not for the room of
+//! another channel, and not for long for the graphics driver.
 
 #![expect(
     clippy::disallowed_methods,
@@ -55,4 +55,24 @@ async fn only_the_same_channel_waits_for_a_room_that_closes() {
     assert_eq!(h.outputs(c).await, ["connected:true"]);
     assert_eq!(h.script.joins(), [1, 2, 3]);
     h.engine.close().await;
+}
+
+/// The first call asks the graphics driver for its formats, which can take
+/// long: once, and closing the app does not wait for it at all.
+#[tokio::test(start_paused = true)]
+async fn a_slow_graphics_driver_holds_up_the_first_call_only_once() {
+    const SLOW: Duration = Duration::from_secs(3);
+    let mut h = Harness::new();
+    *h.script.slow_driver.lock().unwrap() = Some(SLOW);
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    assert_eq!(h.outputs(a).await, ["connecting"]);
+    tokio::time::advance(SLOW).await;
+    assert_eq!(h.outputs(a).await, CONNECTED[1..]);
+
+    h.start(elsewhere(2), KeyRole::Holder);
+    h.settle().await;
+    let begun = tokio::time::Instant::now();
+    h.engine.close().await;
+    assert_eq!(begun.elapsed(), Duration::ZERO);
 }
