@@ -173,6 +173,41 @@ impl Tries {
     }
 }
 
+/// Windows takes the pictures of Desktop Duplication away when a game changes
+/// the screen's mode, and gives them back after that.
+const BACK_WITHIN: Duration = Duration::from_secs(5);
+
+/// A screen that Windows took away: since when it is refused for no reason
+/// that the user can end.
+#[derive(Debug)]
+pub(super) struct Refused(Instant);
+
+impl Refused {
+    pub(super) fn new(now: Instant) -> Self {
+        Self(now)
+    }
+
+    /// Whether to ask for it again. A lock screen, or a question for more
+    /// rights, keeps it for as long as the user likes.
+    pub(super) fn again(&mut self, locked: bool, now: Instant) -> bool {
+        if locked {
+            self.0 = now;
+        }
+        now.duration_since(self.0) <= BACK_WITHIN
+    }
+}
+
+/// Why a screen cannot be shared when Windows Graphics Capture says `capture`
+/// and Desktop Duplication `duplication`. That one counts when it `worked`
+/// before: the screen can be captured, only not now.
+pub(super) fn reason(
+    capture: ScreenProblem,
+    duplication: ScreenProblem,
+    worked: bool,
+) -> ScreenProblem {
+    if worked { duplication } else { capture }
+}
+
 /// How often a shared window is looked at.
 pub(super) const LOOK: Duration = Duration::from_secs(1);
 /// A window hidden for so long counts as closed: apps that go on in the tray
@@ -283,6 +318,29 @@ mod tests {
         assert_eq!(placed(size(1080, 1080), FULL_HD), [420, 0, 1500, 1080]);
         assert_eq!(placed(size(3840, 1080), FULL_HD), [0, 270, 1920, 810]);
         assert_eq!(placed(size(0, 0), size(2, 2)), [0, 0, 2, 2]);
+    }
+
+    #[test]
+    fn a_locked_screen_is_waited_for_and_another_refusal_is_not() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut refused = Refused::new(at(0));
+        assert!(refused.again(false, at(4)));
+        assert!(!refused.again(false, at(6)));
+        let mut refused = Refused::new(at(0));
+        for s in 1..=600 {
+            assert!(refused.again(true, at(s)));
+        }
+        // Unlocked: Windows may need a moment again.
+        assert!(refused.again(false, at(604)));
+        assert!(!refused.again(false, at(606)));
+    }
+
+    #[test]
+    fn a_screen_that_was_captured_does_not_become_impossible() {
+        use ScreenProblem::{Failed, Unsupported};
+        assert_eq!(reason(Unsupported, Failed, false), Unsupported);
+        assert_eq!(reason(Unsupported, Failed, true), Failed);
     }
 
     #[test]
