@@ -236,6 +236,7 @@ fn dm(id: i64) -> Arc<owncord_client::types::DmRow> {
         owner: None,
         icon: Arc::from(""),
         last_message: None,
+        last_author: None,
         preview: owncord_client::types::rich_of(""),
         last_at: Arc::from(""),
     })
@@ -1126,6 +1127,7 @@ fn calls_and_voice_sessions_follow_their_server(cx: &mut TestAppContext) {
         owner: None,
         icon: Arc::from(""),
         last_message: None,
+        last_author: None,
         preview: owncord_client::types::rich_of(""),
         last_at: Arc::from(""),
     });

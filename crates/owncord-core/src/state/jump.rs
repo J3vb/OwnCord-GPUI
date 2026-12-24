@@ -228,6 +228,10 @@ impl DomainState {
             None => Coverage::Never,
         };
         let edges = win.edges(w);
+        if live && !revalidate {
+            let last = win.newest();
+            Self::note_gone(&mut self.read, w, win, ticket.heard, last);
+        }
         let mut deltas = vec![self.snapshot(w, rev), edges];
         deltas.extend(self.read_sync());
         if let Some(win) = self.windows.get_mut(&w)

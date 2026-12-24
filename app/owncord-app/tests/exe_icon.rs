@@ -16,7 +16,7 @@ fn images(ico: &[u8]) -> Vec<&[u8]> {
 }
 
 #[test]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "G-800: the test reads the built binary"
 )]
@@ -38,7 +38,7 @@ fn the_binary_carries_every_size_of_the_app_icon() {
 /// Its version, as Windows shows it, and GPUI's manifest: sharp on every
 /// screen, and the current look of Windows' own dialogs.
 #[test]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "G-800: the test reads the built binary"
 )]

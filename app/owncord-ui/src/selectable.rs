@@ -109,7 +109,7 @@ fn copy_text(text: &str, range: &Range<usize>, parts: &[(Range<usize>, SharedStr
         if part.start >= range.end || part.end <= at {
             continue;
         }
-        out.push_str(&text[at..part.start.max(at)]);
+        out.push_str(text.get(at..part.start.max(at)).unwrap_or_default());
         out.push_str(copied);
         at = part.end;
     }

@@ -256,8 +256,9 @@ fn stored_tokens_read_as_names_and_turn_back() {
 
 #[test]
 fn a_command_is_all_the_box_holds() {
-    let query =
-        |text: &str, caret: usize| command_token(text, &text[..caret]).map(|t| (t.query, t.start));
+    let query = |text: &str, caret: usize| {
+        command_token(text, text.split_at(caret).0).map(|t| (t.query, t.start))
+    };
     assert_eq!(query("/", 1), Some((String::new(), 0)));
     assert_eq!(query("/Sh", 3), Some(("Sh".into(), 0)));
     assert_eq!(query("/sh", 2), None, "the caret is inside it");

@@ -404,7 +404,6 @@ fn follow(old: &[Target], at: usize, new: &[Target]) -> Option<usize> {
 /// The box the window-size decode asks for: the window in physical pixels,
 /// rounded up to [`QUANTUM`], within the store's largest side.
 fn large_box((w, h): (f32, f32), scale: f32) -> (u32, u32) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let q = |v: f32| ((v * scale / QUANTUM).ceil().max(1.0) * QUANTUM).min(16_384.0) as u32;
     (q(w), q(h))
 }
@@ -430,9 +429,7 @@ pub(super) fn copy_action(images: bool, target: &Target) -> Option<CopyAction> {
 }
 
 fn as_f32(v: i32) -> f32 {
-    #[allow(clippy::cast_precision_loss)]
-    let f = v.max(0) as f32;
-    f
+    v.max(0) as f32
 }
 
 /// A window-size decode the viewer keeps.
@@ -863,7 +860,6 @@ impl Render for ImageViewer {
             })
             .filter(|&(w, h)| w < self.large.0 && h < self.large.1);
         let dims = known.or(decoded_whole);
-        #[allow(clippy::cast_precision_loss)]
         let natural = dims.map(|(w, h)| (w as f32, h as f32)).or_else(|| {
             shown.as_ref().map(|i| {
                 let s = i.size(0);

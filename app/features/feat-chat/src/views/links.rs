@@ -100,7 +100,7 @@ pub(crate) fn text(
 /// which items from other sites need (consent is per server), and is asked
 /// only when such an item is drawn, and `opener` what opens the viewer on
 /// an image link.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub(crate) fn embeds(
     session: SessionId,
     server: impl Fn(&App) -> Option<Arc<str>>,
@@ -467,7 +467,7 @@ fn title_link(open: &Arc<str>, text: UserText, id: ElementId, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 fn card(
     session: SessionId,
     (row, ix): (usize, usize),
