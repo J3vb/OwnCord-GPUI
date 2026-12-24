@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gpui::{
     AnyView, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
 use owncord_services::{Spot, member_picture};
@@ -21,12 +21,14 @@ use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{
-    Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText, name_tooltip, name_width,
+    Button, ButtonKind, Ground, Key, MenuItem, ServerFace, Text, Theme, UserText, name_tooltip,
+    name_width, unread_mark,
 };
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
-use super::dm_bar::probe;
+use super::dm_bar::{probe, width_probe};
 use super::own_status::status_menu;
+use super::server_away;
 use super::server_folders::{
     FolderLook, folder_extra, folder_name, folder_row, folder_tab, movable, server_rows, tab_slots,
 };
@@ -145,7 +147,7 @@ fn server_tabs(
         .map(|(slot, name)| {
             let faces = match slot {
                 TabSlot::Server(_) => TAB_ICON,
-                TabSlot::Folder(f) => folder_extra(f.servers.len()),
+                TabSlot::Folder(f) => folder_extra(f, entries, active_key.as_ref()),
             };
             faces + tab_width(*name, mentions(slot))
         })
@@ -190,11 +192,24 @@ fn server_tabs(
         let e = &entries[i];
         let is_active = Some(i) == active;
         let name = name_of(i);
+        let away = server_away::sign(e, active_key.as_ref());
+        let group = SharedString::from(format!("server-tab-{i}"));
+        let ground = Ground::new(if is_active {
+            c.bg_primary
+        } else {
+            c.bg_tertiary
+        });
+        let ground = if is_active {
+            ground
+        } else {
+            ground.hover(group.clone(), c.bg_hover)
+        };
         let (models, session) = (shell.models.clone(), e.session);
         let key = e.key.to_string();
         let tab = (keys.row(key, cx).on(div().id(("server-tab", i)), cx))
             .debug_selector(move || format!("server-tab-{i}"))
             .top_bar_control()
+            .group(group)
             .relative()
             .h_full()
             .px(px(TAB_PAD))
@@ -219,35 +234,26 @@ fn server_tabs(
                                 .bg(c.accent),
                         )
                 } else {
-                    d.text_color(c.text_muted)
-                        .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+                    let (text, over) = match away {
+                        Some(_) => (c.text_faint, c.text_faint),
+                        None => (c.text_muted, c.text_normal),
+                    };
+                    d.text_color(text)
+                        .hover(move |s| s.bg(c.bg_hover).text_color(over))
                 }
             })
             .when_some(session.filter(|_| !is_active), |d, s| {
                 d.on_click(move |_, _, cx| open_server(&models, s, cx))
             })
             .child(
-                div()
-                    .flex_none()
-                    .relative()
-                    .child(ServerIcon::new(
-                        e.key.to_string(),
-                        name.clone(),
-                        px(TAB_ICON),
-                    ))
-                    .when(e.unread && e.mentions == 0, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(-2.))
-                                .right(px(-2.))
-                                .size(px(8.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(c.bg_tertiary)
-                                .bg(c.accent),
-                        )
-                    }),
+                ServerFace {
+                    key: e.key.to_string().into(),
+                    name: name.clone(),
+                    size: TAB_ICON,
+                    unread: e.unread && e.mentions == 0,
+                    away,
+                }
+                .draw(&ground, cx),
             )
             .map(|d| match mode {
                 TabMode::Full => d
@@ -269,7 +275,10 @@ fn server_tabs(
                     )
                 }),
             })
-            .when(cut, |d| d.tooltip(name_tooltip(name.clone(), None)));
+            .when(cut || away.is_some(), |d| {
+                let why = away.map(|_| server_away::why(e));
+                d.tooltip(name_tooltip(name.clone(), why))
+            });
         let key = SharedString::from(e.key.to_string());
         let item = TabItem::Server(Arc::clone(&e.key));
         let tab = movable(tab, item, key, name, shell, cx);
@@ -290,13 +299,15 @@ fn server_tabs(
         .into_iter()
         .map(|at| {
             let inside = slots[at].servers().iter().map(|i| &entries[*i]);
-            (&slots[at], server_rows(&shell.models, inside))
+            (&slots[at], server_rows(&shell.models, inside, cx))
         })
         .filter(|(_, rows)| !rows.is_empty())
         .collect();
     let more = (!hidden.is_empty()).then(|| {
         let count = hidden.len();
         let sum: u32 = hidden.iter().map(|(slot, _)| mentions(slot)).sum();
+        let mut inside = hidden.iter().flat_map(|(slot, _)| slot.servers());
+        let unread = sum == 0 && inside.any(|i| entries.get(*i).is_some_and(|e| e.unread));
         let items = hidden
             .into_iter()
             .flat_map(|(slot, rows)| match slot {
@@ -322,6 +333,12 @@ fn server_tabs(
                 )))
                 .with_menu(items),
             )
+            .when(unread, |d| {
+                let mark = unread_mark(&Ground::new(c.bg_tertiary), cx)
+                    .top(px(1.))
+                    .right(px(1.));
+                d.child(mark.debug_selector(|| "server-tabs-more-unread".into()))
+            })
             .when(sum > 0, |d| {
                 d.child(
                     div()
@@ -337,7 +354,6 @@ fn server_tabs(
         TabSlot::Folder(folder) => folder_row(folder.id),
     });
     keys.end(shown.as_ref());
-    let width = Rc::clone(&shell.tabs_width);
     div()
         .id("server-tabs")
         .on_key_down(cx.listener(|this, ev, window, cx| {
@@ -354,20 +370,7 @@ fn server_tabs(
         .items_center()
         .gap(px(TAB_GAP))
         .overflow_hidden()
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    let w = f32::from(bounds.size.width);
-                    if (width.get() - w).abs() > 0.5 {
-                        width.set(w);
-                        window.refresh();
-                    }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
+        .child(width_probe(Rc::clone(&shell.tabs_width)))
         .children(tabs)
         .children(more)
         .child(add)

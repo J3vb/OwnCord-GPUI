@@ -12,7 +12,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Render,
-    Styled as _, Subscription, WeakEntity, Window, canvas, div, px,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::kit::menu_focused;
@@ -22,6 +22,7 @@ use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 use super::call_card::on_card;
 use super::call_panel::{CallPanel, CallPlace};
 use super::conversation::Conversation;
+use super::dm_bar::width_probe;
 use super::dm_data::{ChatLine, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -700,7 +701,6 @@ impl Render for DirectDock {
                 .position(|l| l.id == open)
                 .map_or(0., |k| tab_right(visible.len(), more, k))
         });
-        let width = Rc::clone(&self.width);
         let on_row: Vec<ChannelId> = visible.iter().map(|l| l.id).collect();
         let ring = (self.tabs_focus.is_focused(window) && window.last_input_was_keyboard())
             .then(|| self.key_tab_index(&on_row));
@@ -776,20 +776,7 @@ impl Render for DirectDock {
             .items_center()
             .justify_end()
             .gap(px(GAP))
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let w = f32::from(bounds.size.width);
-                        if (width.get() - w).abs() > 0.5 {
-                            width.set(w);
-                            window.refresh();
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .child(width_probe(Rc::clone(&self.width)))
             .children(tabs)
             .children(more_button)
             .children(button)

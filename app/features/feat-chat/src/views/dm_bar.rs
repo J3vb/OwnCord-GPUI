@@ -541,6 +541,24 @@ pub(super) fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .size_full()
 }
 
+/// An invisible element that keeps its width in `cell`: what is fitted to it
+/// is drawn again when it changes.
+pub(super) fn width_probe(cell: Rc<Cell<f32>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let w = f32::from(bounds.size.width);
+            if (cell.get() - w).abs() > 0.5 {
+                cell.set(w);
+                // A frame asked for while this one is drawn is lost (G-583).
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 /// An invisible element that adds the tab's bounds, and the 6 px its x
 /// sticks out by, to the strip `cell` holds each frame.
 fn tab_probe(cell: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {

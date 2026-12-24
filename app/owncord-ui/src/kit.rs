@@ -21,6 +21,7 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch as KitSwitch;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
+use crate::server_marks::{AwaySign, Ground, ServerFace};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
@@ -1236,6 +1237,7 @@ struct ServerRow {
     key: SharedString,
     unread: bool,
     mentions: u32,
+    away: Option<AwaySign>,
 }
 
 /// What an entry is, with what a click does.
@@ -1288,8 +1290,8 @@ impl MenuItem {
     }
 
     /// An entry for the server `key`, called `name`: its icon before the
-    /// name, and at the end its unread mentions, or a dot while it has
-    /// `unread` messages without one.
+    /// name, with a dot while it has `unread` messages, and at the end its
+    /// unread mentions.
     pub fn server(
         key: impl Into<SharedString>,
         name: UserText,
@@ -1302,11 +1304,21 @@ impl MenuItem {
             key,
             unread,
             mentions,
+            away: None,
         });
         Self {
             server,
             ..Self::user(name, on_click)
         }
+    }
+
+    /// The entry's server is away: its icon says so and its name is faint.
+    #[must_use]
+    pub fn away(mut self, sign: Option<AwaySign>) -> Self {
+        if let Some(server) = &mut self.server {
+            server.away = sign;
+        }
+        self
     }
 
     /// An entry showing user content that opens `items` beside the menu.
@@ -1553,33 +1565,27 @@ fn server_entry(name: SharedString, server: ServerRow) -> PopupMenuItem {
     let spoken = name.clone();
     PopupMenuItem::element(move |_, cx| {
         let t = Theme::of(cx);
+        let face = ServerFace {
+            key: server.key.clone(),
+            name: name.clone(),
+            size: 20.,
+            unread: server.unread && server.mentions == 0,
+            away: server.away,
+        };
         div()
             .flex_1()
             .flex()
             .items_center()
             .gap(t.space.s2)
-            .child(crate::ServerIcon::new(
-                server.key.clone(),
-                name.clone(),
-                px(16.),
-            ))
+            .child(face.draw(&Ground::new(t.colors.bg_secondary), cx))
             .child(
                 div()
                     .flex_1()
                     .max_w(px(260.))
                     .truncate()
+                    .when(server.away.is_some(), |d| d.text_color(t.colors.text_faint))
                     .child(name.clone()),
             )
-            .when(server.unread && server.mentions == 0, |d| {
-                d.child(
-                    div()
-                        .debug_selector(|| "menu-server-unread".into())
-                        .flex_none()
-                        .size(px(8.))
-                        .rounded_full()
-                        .bg(t.colors.accent),
-                )
-            })
             .when(server.mentions > 0, |d| {
                 d.child(mention_pill(server.mentions, cx))
             })

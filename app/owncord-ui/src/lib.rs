@@ -38,6 +38,7 @@ mod row_focus;
 pub mod scroll_bar;
 mod selectable;
 pub mod server_icon;
+pub mod server_marks;
 mod span_tips;
 pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
@@ -73,6 +74,7 @@ pub use rich_text::{
 };
 pub use row_focus::{RowFocus, RowHandle, focus_ring, pressable, with_stops};
 pub use server_icon::{ServerIcon, ServerPictures};
+pub use server_marks::{AwaySign, Ground, ServerFace, away_mark, dimmed, unread_mark};
 pub use text::{
     Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,
 };

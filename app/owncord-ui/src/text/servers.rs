@@ -225,4 +225,11 @@ keys! {
     BrandTagline = "Self-hosted chat \u{2014} Your server, your rules";
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore = "+{count}";
+    /// On the tab of a server in the background without a connection.
+    TabOffline = "Offline. Trying again by itself.";
+    /// On the tab of a server in the background that signed the user out.
+    TabSignedOut = "Signed out. Click to sign in again.";
+    /// On the tab of a server in the background that shows another
+    /// certificate than before.
+    TabCertificate = "Its certificate needs your answer. Click to look.";
 }

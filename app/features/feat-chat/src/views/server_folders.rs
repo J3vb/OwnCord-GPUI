@@ -20,8 +20,8 @@ use owncord_ui::dialog::{buttons, close_later, frame, present};
 use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
-    Button, FieldEvent, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme, UserText,
-    name_tooltip,
+    AwaySign, Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerFace, ServerIcon, Text,
+    TextField, Theme, UserText, away_mark, dimmed, name_tooltip, unread_mark,
 };
 use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
@@ -30,6 +30,7 @@ use owncord_viewmodel::{
 use super::channel_fields::label;
 use super::chrome::open_server;
 use super::refused::keep_changed;
+use super::server_away;
 use super::server_menu::tab_items;
 use super::shell::ServerShell;
 use super::tabs::TabMode;
@@ -39,14 +40,35 @@ use crate::ChatActions;
 const FOLDER_ICONS: usize = 2;
 const FOLDER_ICON: f32 = 16.;
 const FOLDER_ICON_GAP: f32 = 2.;
+/// The gap after an icon with a sign on its corner.
+const FOLDER_SIGN_GAP: f32 = 6.;
 /// The arrow at the end of a folder's tab, with the gap before it.
 const FOLDER_ARROW: f32 = 14. + 8.;
 
-/// How much wider a folder's tab is than its name and count, without the
+/// The gap between the icons of `folder`: wider where the sign on the first
+/// needs room. `shown` is the server on screen.
+fn icon_gap(folder: &FolderSlot, entries: &[ServerEntry], shown: Option<&Arc<str>>) -> f32 {
+    let first = folder.servers.first().and_then(|i| entries.get(*i));
+    if first.is_some_and(|e| server_away::sign(e, shown).is_some()) {
+        FOLDER_SIGN_GAP
+    } else {
+        FOLDER_ICON_GAP
+    }
+}
+
+/// How much wider the tab of `folder` is than its name and count, without the
 /// padding a tab has.
-pub(super) fn folder_extra(servers: usize) -> f32 {
-    let shown = if servers > 1 { 2. } else { 1. };
-    shown * (FOLDER_ICON + FOLDER_ICON_GAP) - FOLDER_ICON_GAP + FOLDER_ARROW
+pub(super) fn folder_extra(
+    folder: &FolderSlot,
+    entries: &[ServerEntry],
+    shown: Option<&Arc<str>>,
+) -> f32 {
+    let icons = if folder.servers.len() > 1 {
+        2. * FOLDER_ICON + icon_gap(folder, entries, shown)
+    } else {
+        FOLDER_ICON
+    };
+    icons + FOLDER_ARROW
 }
 
 /// The tabs of the open servers in the order the user gave them.
@@ -238,27 +260,41 @@ pub(super) fn folder_tab(
         // Two of them in the room of one icon.
         9.
     };
-    let icons = (inside.iter().take(FOLDER_ICONS))
-        .map(|e| ServerIcon::new(e.key.to_string(), e.name.to_string(), px(size)));
+    let id = folder.id;
+    let shown = look.active.and_then(|a| entries.get(a)).map(|e| &e.key);
+    let group = SharedString::from(format!("server-folder-{id}"));
+    let ground = Ground::new(if active { c.bg_primary } else { c.bg_tertiary });
+    let ground = ground.hover(group.clone(), c.bg_hover);
+    let small = size < FOLDER_ICON;
+    let shows = (inside.iter().take(FOLDER_ICONS)).map(|e| (*e, server_away::sign(e, shown)));
+    // Icons this small have one sign together; the key needs the user.
+    let both = (shows.clone().filter_map(|(_, sign)| sign).filter(|_| small))
+        .max_by_key(|s| *s == AwaySign::NeedsUser);
+    let icons = shows.map(|(e, away)| {
+        let (key, name) = (e.key.to_string(), e.name.to_string());
+        if small {
+            return dimmed(ServerIcon::new(key, name, px(size)), away.is_some());
+        }
+        let face = ServerFace {
+            key: key.into(),
+            name: name.into(),
+            size,
+            unread: false,
+            away,
+        };
+        face.draw(&ground, cx)
+    });
     let faces = div()
         .flex_none()
         .relative()
         .flex()
-        .gap(px(FOLDER_ICON_GAP))
+        .gap(px(icon_gap(folder, &entries, shown)))
         .children(icons)
-        .when(unread, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(-2.))
-                    .right(px(-2.))
-                    .size(px(8.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(c.bg_tertiary)
-                    .bg(c.accent),
-            )
-        });
+        .when(unread, |d| d.child(unread_mark(&ground, cx)))
+        .children(both.map(|sign| {
+            away_mark(sign, FOLDER_ICON, &ground, cx)
+                .debug_selector(move || format!("server-folder-{id}-away"))
+        }));
     let content = div()
         .w_full()
         .flex()
@@ -280,7 +316,6 @@ pub(super) fn folder_tab(
                         .text_color(c.text_muted),
                 )
         });
-    let id = folder.id;
     let (models, chat, me) = (
         shell.models.clone(),
         Rc::clone(&shell.chat),
@@ -294,6 +329,7 @@ pub(super) fn folder_tab(
         .id(("server-folder", u64::from(id)))
         .debug_selector(move || format!("server-folder-{id}"))
         .top_bar_control()
+        .group(group)
         .relative()
         .flex_none()
         .h_full()
@@ -340,17 +376,21 @@ fn folder_now(models: &ViewModels, id: u32, cx: &App) -> Option<(FolderSlot, Vec
 pub(super) fn server_rows<'a>(
     models: &Entity<ViewModels>,
     servers: impl IntoIterator<Item = &'a ServerEntry>,
+    cx: &App,
 ) -> Vec<MenuItem> {
+    let shown = models.read(cx).servers.read(cx).active().map(|e| &e.key);
     let row = |e: &ServerEntry| {
+        let away = server_away::sign(e, shown);
         let (models, session) = (models.clone(), e.session?);
         let name = UserText::new(e.name.to_string());
-        Some(MenuItem::server(
+        let row = MenuItem::server(
             e.key.to_string(),
             name,
             e.unread,
             e.mentions,
             move |_, cx| open_server(&models, session, cx),
-        ))
+        );
+        Some(row.away(away))
     };
     servers.into_iter().filter_map(row).collect()
 }
@@ -365,7 +405,7 @@ fn folder_list(
     let Some((folder, inside)) = folder_now(models.read(cx), id, cx) else {
         return Vec::new();
     };
-    let mut items = server_rows(models, &inside);
+    let mut items = server_rows(models, &inside, cx);
     items.push(MenuItem::separator());
     let options = folder_options(models, shell, &folder, cx);
     items.push(MenuItem::submenu(Text::new(Key::FolderOptions), options).icon(IconName::Settings2));

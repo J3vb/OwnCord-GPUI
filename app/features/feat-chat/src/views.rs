@@ -95,6 +95,7 @@ pub mod search;
 pub mod search_panel;
 mod search_start;
 pub mod search_suggest;
+mod server_away;
 mod server_buttons;
 mod server_folders;
 pub(crate) mod server_menu;

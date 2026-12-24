@@ -6,7 +6,7 @@ use owncord_viewmodel::{TabSlot, arranged};
 use super::*;
 
 /// Three servers: the fixture's own at 0, "Book club" and "Work chat".
-fn open_three(
+pub(super) fn open_three(
     cx: &mut TestAppContext,
     width: f32,
 ) -> (Entity<ServerShell>, VisualTestContext, Entity<ViewModels>) {
@@ -47,7 +47,7 @@ fn within(b: Bounds<Pixels>, part: f32) -> Point<Pixels> {
 }
 
 /// Drags the tab `from` to `part` of the way over the tab `to`.
-fn drag(vcx: &mut VisualTestContext, from: &'static str, to: &'static str, part: f32) {
+pub(super) fn drag(vcx: &mut VisualTestContext, from: &'static str, to: &'static str, part: f32) {
     let start = bounds(vcx, from).center();
     let end = within(bounds(vcx, to), part);
     let (left, none) = (MouseButton::Left, Modifiers::none());
@@ -235,7 +235,7 @@ fn a_folders_list_marks_unread_servers(cx: &mut TestAppContext) {
         });
         vcx.run_until_parked();
         click(vcx, "server-folder-1");
-        let dot = vcx.debug_bounds("menu-server-unread").is_some();
+        let dot = vcx.debug_bounds("server-unread-work:8443").is_some();
         keys(vcx, "escape");
         dot
     };

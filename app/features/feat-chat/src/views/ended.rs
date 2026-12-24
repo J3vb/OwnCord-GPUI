@@ -112,6 +112,11 @@ fn look(end: SessionEnd) -> Look {
     }
 }
 
+/// What the page of a server that ended this way is called.
+pub(super) fn title(end: SessionEnd) -> Key {
+    look(end).title
+}
+
 fn tint(end: SessionEnd, t: &ThemeTokens) -> Hsla {
     match end {
         SessionEnd::Banned => t.colors.text_danger,

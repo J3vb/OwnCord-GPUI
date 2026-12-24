@@ -1325,6 +1325,8 @@ mod select;
 mod moderation;
 #[path = "shell/row_keys.rs"]
 mod row_keys;
+#[path = "shell/server_away.rs"]
+mod server_away;
 #[path = "shell/server_buttons.rs"]
 mod server_buttons;
 
