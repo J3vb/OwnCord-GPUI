@@ -386,6 +386,8 @@ keys! {
     SettingsSoundJoinLeave = "Join and leave";
     /// The tile of mute and deafen.
     SettingsSoundMuteDeafen = "Mute and deafen";
+    /// The tile of shared screens, and of who watches the user's own.
+    SettingsSoundStream = "Shared screens";
     /// The tile of a call dropping and coming back.
     SettingsSoundConnection = "Connection";
     /// "Play" (a tile's arrow).
