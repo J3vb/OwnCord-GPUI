@@ -57,29 +57,6 @@ pub use pump::start_pump;
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
 const ENDED_KEPT: usize = 64;
 
-/// What one group did (tests and counters).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Applied {
-    /// The group belonged to an ended session and was dropped.
-    pub dropped: bool,
-    /// The channel tree changed.
-    pub tree: bool,
-    /// The member list changed.
-    pub members: bool,
-    /// Unread counters or typing changed.
-    pub activity: bool,
-    /// The DM list changed.
-    pub dms: bool,
-    /// The waiting message requests changed.
-    pub requests: bool,
-    /// The blocked users changed.
-    pub blocks: bool,
-    /// Message windows that changed.
-    pub windows: usize,
-    /// The group ended its session.
-    pub ended: bool,
-}
-
 /// Called once per applied `SessionEnded` barrier (the app passes
 /// `ClientHandle::ack_session_ended`).
 pub type OnSessionEnded = Rc<dyn Fn(SessionId)>;

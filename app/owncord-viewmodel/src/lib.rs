@@ -82,7 +82,7 @@ pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
 pub use media::layout::{Mosaic, Tile, is_picture};
-pub use models::{Applied, Audience, ENDED_COVER, ViewModels, start_pump};
+pub use models::{Audience, ENDED_COVER, ViewModels, start_pump};
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
 pub use people::blocks::Blocks;
 pub use people::groups::{GroupEntry, GroupKind, MemberGroup};

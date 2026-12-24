@@ -7,6 +7,7 @@ use gpui::{App, AppContext as _, Context, Entity};
 use owncord_client::types::{ChannelId, ChannelPlace, SessionId, UserId, WindowKey};
 
 use super::ViewModels;
+use super::apply::Changed;
 use crate::channels::tree::{ChannelGroup, ChannelTree};
 use crate::conversation::window::MessageWindow;
 use crate::people::members::MemberList;
@@ -124,18 +125,12 @@ impl ViewModels {
         entry.session
     }
 
-    /// Tells the open windows whose messages fold away; adds the ones that
-    /// changed to `touched`.
-    pub(super) fn fold_blocked(
-        &self,
-        session: SessionId,
-        touched: &mut Vec<WindowKey>,
-        cx: &mut App,
-    ) {
+    /// Tells the open windows whose messages fold away.
+    pub(super) fn fold_blocked(&self, session: SessionId, changed: &mut Changed, cx: &mut App) {
         let users = self.blocks.read(cx).users(session).to_vec();
         for (key, w) in &self.windows {
-            if w.update(cx, |w, _| w.set_blocked(&users)) && !touched.contains(key) {
-                touched.push(*key);
+            if w.update(cx, |w, _| w.set_blocked(&users)) {
+                changed.window(*key);
             }
         }
     }
