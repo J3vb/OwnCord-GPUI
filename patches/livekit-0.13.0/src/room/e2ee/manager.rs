@@ -53,6 +53,12 @@ fn needs_video_receiver_packet_trailer_handler(features: &[i32]) -> bool {
     has_packet_trailer_features(features)
 }
 
+// OWNCORD-PATCH: not in upstream, which uses the identity (patches/README.md, D-501).
+/// The name of every cryptor. libwebrtc keeps a set of keys per name for as long as the room
+/// lives, derives each new key for all of them, and no frame passes meanwhile. This name is that
+/// of the call's own key (`KeyProvider::with_shared_key`), so there is one set.
+const CRYPTOR: &str = "shared";
+
 struct ManagerInner {
     options: Option<E2eeOptions>, // If Some, it means the e2ee was initialized
     enabled: bool,                // Used to enable/disable e2ee
@@ -141,11 +147,10 @@ impl E2eeManager {
     /// packets in comes after that, so none is taken without the cryptor.
     ///
     /// It takes no lock: another thread may hold one of ours while it waits for this thread.
-    /// The key is the call's (`KeyProvider::with_shared_key`), so the cryptor needs no name.
     pub(crate) fn on_receiver(&self, receiver: RtpReceiver) -> Option<ReceiverCryptor> {
         let cryptor = FrameCryptor::new_for_rtp_receiver(
             LkRuntime::instance().pc_factory(),
-            String::new(),
+            CRYPTOR.to_owned(),
             EncryptionAlgorithm::AesGcm,
             self.receive_key.clone()?,
             receiver,
@@ -237,7 +242,7 @@ impl E2eeManager {
             return;
         }
 
-        let frame_cryptor = self.setup_rtp_sender(&identity, sender);
+        let frame_cryptor = self.setup_rtp_sender(sender);
         if let Some(handler) = packet_trailer_handler.as_ref() {
             frame_cryptor.set_packet_trailer_handler(handler);
         }
@@ -331,17 +336,13 @@ impl E2eeManager {
         inner.options.as_ref().map(|opts| opts.encryption_type).unwrap_or(EncryptionType::None)
     }
 
-    fn setup_rtp_sender(
-        &self,
-        participant_identity: &ParticipantIdentity,
-        sender: RtpSender,
-    ) -> FrameCryptor {
+    fn setup_rtp_sender(&self, sender: RtpSender) -> FrameCryptor {
         let inner = self.inner.lock();
         let options = inner.options.as_ref().unwrap();
 
         let frame_cryptor = FrameCryptor::new_for_rtp_sender(
             LkRuntime::instance().pc_factory(),
-            participant_identity.to_string(),
+            CRYPTOR.to_owned(),
             EncryptionAlgorithm::AesGcm,
             options.key_provider.handle.clone(),
             sender,
@@ -424,6 +425,10 @@ mod tests {
         E2eeManager::new(Some(options), false)
     }
 
+    fn names(manager: &E2eeManager) -> Vec<String> {
+        manager.inner.lock().senders.values().map(|(_, c)| c.participant_id()).collect()
+    }
+
     fn sid(sid: &str) -> TrackSid {
         sid.to_owned().try_into().unwrap()
     }
@@ -466,6 +471,7 @@ mod tests {
         let sent = |track: &LocalAudioTrack| manager.sent_encrypted(&track.rtc_track().id());
         assert_eq!([sent(&first), sent(&second)], [Some(1), Some(2)]);
         assert_eq!(indices(), [1, 1]);
+        assert_eq!(names(&manager), [CRYPTOR, CRYPTOR]);
         manager.set_send_key_index(0);
         assert_eq!(indices(), [0, 0]);
         // Published again after a reconnect: another cryptor, another number.
@@ -505,7 +511,9 @@ mod tests {
             let Some(MediaStreamTrack::Video(rtc)) = receiver.track() else { panic!("no video") };
             let video = RemoteVideoTrack::new(sid("TR_1"), String::new(), rtc);
             video.set_transceiver(Some(transceiver));
-            video.set_cryptor(manager.on_receiver(receiver));
+            let cryptor = manager.on_receiver(receiver).unwrap();
+            assert_eq!(cryptor.0.participant_id(), CRYPTOR);
+            video.set_cryptor(Some(cryptor));
             let publication = RemoteTrackPublication::new(info(published), None, true);
             publication.update_info(info(now));
             let track = RemoteTrack::Video(video.clone());

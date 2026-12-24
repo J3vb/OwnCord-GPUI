@@ -16,7 +16,19 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          },
          packet_trailer,
      },
-@@ -57,11 +59,32 @@
+@@ -51,17 +53,44 @@
+     has_packet_trailer_features(features)
+ }
+ 
++// OWNCORD-PATCH: not in upstream, which uses the identity (patches/README.md, D-501).
++/// The name of every cryptor. libwebrtc keeps a set of keys per name for as long as the room
++/// lives, derives each new key for all of them, and no frame passes meanwhile. This name is that
++/// of the call's own key (`KeyProvider::with_shared_key`), so there is one set.
++const CRYPTOR: &str = "shared";
++
+ struct ManagerInner {
+     options: Option<E2eeOptions>, // If Some, it means the e2ee was initialized
+     enabled: bool,                // Used to enable/disable e2ee
      dc_encryption_enabled: bool,
      frame_cryptors: HashMap<(ParticipantIdentity, TrackSid), FrameCryptor>,
      data_packet_cryptor: Option<DataPacketCryptor>,
@@ -49,7 +61,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      state_changed: Arc<Mutex<Option<StateChangedHandler>>>,
  }
  
-@@ -76,12 +99,16 @@
+@@ -76,12 +105,16 @@
          });
  
          Self {
@@ -66,7 +78,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
              })),
              state_changed: Default::default(),
          }
-@@ -93,6 +120,7 @@
+@@ -93,6 +126,7 @@
              cryptor.set_enabled(false);
          }
          inner.frame_cryptors.clear();
@@ -74,7 +86,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      }
  
      /// Register to e2ee state changes
-@@ -108,16 +136,48 @@
+@@ -108,16 +142,47 @@
          self.inner.lock().options.is_some()
      }
  
@@ -83,11 +95,10 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 +    /// packets in comes after that, so none is taken without the cryptor.
 +    ///
 +    /// It takes no lock: another thread may hold one of ours while it waits for this thread.
-+    /// The key is the call's (`KeyProvider::with_shared_key`), so the cryptor needs no name.
 +    pub(crate) fn on_receiver(&self, receiver: RtpReceiver) -> Option<ReceiverCryptor> {
 +        let cryptor = FrameCryptor::new_for_rtp_receiver(
 +            LkRuntime::instance().pc_factory(),
-+            String::new(),
++            CRYPTOR.to_owned(),
 +            EncryptionAlgorithm::AesGcm,
 +            self.receive_key.clone()?,
 +            receiver,
@@ -127,7 +138,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          let needs_packet_trailer_handler = needs_video_receiver_packet_trailer_handler(
              &publication.proto_info().packet_trailer_features,
          );
-@@ -128,8 +188,7 @@
+@@ -128,8 +193,7 @@
                      LkRuntime::instance().pc_factory(),
                      &receiver,
                  );
@@ -137,7 +148,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
                  log::info!(
                      "attached packet_trailer handler for subscribed track {} from {}",
                      publication.sid(),
-@@ -143,28 +202,14 @@
+@@ -143,28 +207,14 @@
                  );
              }
          }
@@ -167,7 +178,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          let sender = track.transceiver().unwrap().sender();
  
          let packet_trailer_handler = if let LocalTrack::Video(video_track) = &track {
-@@ -187,7 +232,8 @@
+@@ -187,25 +237,30 @@
              None
          };
  
@@ -177,7 +188,8 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
              return;
          }
  
-@@ -195,17 +241,21 @@
+-        let frame_cryptor = self.setup_rtp_sender(&identity, sender);
++        let frame_cryptor = self.setup_rtp_sender(sender);
          if let Some(handler) = packet_trailer_handler.as_ref() {
              frame_cryptor.set_packet_trailer_handler(handler);
          }
@@ -203,7 +215,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
              }
          })));
      }
-@@ -216,9 +266,27 @@
+@@ -216,9 +271,27 @@
          publication: LocalTrackPublication,
          participant: LocalParticipant,
      ) {
@@ -231,7 +243,27 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      /// Called by the room
      pub(crate) fn on_track_unsubscribed(
          &self,
-@@ -282,26 +350,11 @@
+@@ -263,17 +336,13 @@
+         inner.options.as_ref().map(|opts| opts.encryption_type).unwrap_or(EncryptionType::None)
+     }
+ 
+-    fn setup_rtp_sender(
+-        &self,
+-        participant_identity: &ParticipantIdentity,
+-        sender: RtpSender,
+-    ) -> FrameCryptor {
++    fn setup_rtp_sender(&self, sender: RtpSender) -> FrameCryptor {
+         let inner = self.inner.lock();
+         let options = inner.options.as_ref().unwrap();
+ 
+         let frame_cryptor = FrameCryptor::new_for_rtp_sender(
+             LkRuntime::instance().pc_factory(),
+-            participant_identity.to_string(),
++            CRYPTOR.to_owned(),
+             EncryptionAlgorithm::AesGcm,
+             options.key_provider.handle.clone(),
+             sender,
+@@ -282,26 +351,11 @@
          frame_cryptor
      }
  
@@ -262,7 +294,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          log::debug!("removing frame cryptor for {}", participant_identity);
  
          let mut inner = self.inner.lock();
-@@ -356,7 +409,114 @@
+@@ -356,7 +410,121 @@
  
  #[cfg(test)]
  mod tests {
@@ -279,6 +311,10 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 +        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
 +        let options = E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider };
 +        E2eeManager::new(Some(options), false)
++    }
++
++    fn names(manager: &E2eeManager) -> Vec<String> {
++        manager.inner.lock().senders.values().map(|(_, c)| c.participant_id()).collect()
 +    }
 +
 +    fn sid(sid: &str) -> TrackSid {
@@ -323,6 +359,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 +        let sent = |track: &LocalAudioTrack| manager.sent_encrypted(&track.rtc_track().id());
 +        assert_eq!([sent(&first), sent(&second)], [Some(1), Some(2)]);
 +        assert_eq!(indices(), [1, 1]);
++        assert_eq!(names(&manager), [CRYPTOR, CRYPTOR]);
 +        manager.set_send_key_index(0);
 +        assert_eq!(indices(), [0, 0]);
 +        // Published again after a reconnect: another cryptor, another number.
@@ -362,7 +399,9 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
 +            let Some(MediaStreamTrack::Video(rtc)) = receiver.track() else { panic!("no video") };
 +            let video = RemoteVideoTrack::new(sid("TR_1"), String::new(), rtc);
 +            video.set_transceiver(Some(transceiver));
-+            video.set_cryptor(manager.on_receiver(receiver));
++            let cryptor = manager.on_receiver(receiver).unwrap();
++            assert_eq!(cryptor.0.participant_id(), CRYPTOR);
++            video.set_cryptor(Some(cryptor));
 +            let publication = RemoteTrackPublication::new(info(published), None, true);
 +            publication.update_info(info(now));
 +            let track = RemoteTrack::Video(video.clone());
