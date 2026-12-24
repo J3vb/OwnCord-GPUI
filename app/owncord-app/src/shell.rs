@@ -4,22 +4,18 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
-    AnyView, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StyleRefinement, Styled as _, Subscription, Task, Window, div,
+    AnyView, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StyleRefinement, Styled as _, Subscription, Window, div,
 };
 use owncord_client::types::SessionId;
 use owncord_ui::DestinationRegistry;
 use owncord_ui::chrome::window_frame;
 use owncord_ui::toast::{self, Toasts};
-use owncord_viewmodel::{Audience, RouteKind, ViewModels};
+use owncord_viewmodel::{RouteKind, ViewModels};
 
 use crate::metrics;
-
-/// How long a change on the screen behind the settings waits for others.
-const CATCH_UP: Duration = Duration::from_secs(1);
 
 /// The root view of the main window.
 pub struct AppShell {
@@ -38,10 +34,6 @@ pub struct AppShell {
     left: Option<FocusHandle>,
     /// Whether the settings window is open.
     settings: bool,
-    /// Whether the screen behind the settings stands still.
-    held: bool,
-    /// Draws that screen again soon.
-    catching_up: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,13 +57,7 @@ impl AppShell {
         if window.focused(cx).is_none() {
             window.focus(&rest, cx);
         }
-        // Notified when the screen behind the settings no longer shows what
-        // is so. Who types or speaks and what moves by itself does not count.
-        let behind = cx.new(|_| ());
-        let mut subs = vec![
-            cx.observe_in(&behind, window, |this, _, window, cx| {
-                this.catch_up(window, cx);
-            }),
+        let subs = vec![
             cx.on_focus_lost(window, |this, window, cx| {
                 let had = window.focused(cx);
                 if had.as_ref().is_none_or(|f| !f.is_rendered(window)) {
@@ -82,12 +68,8 @@ impl AppShell {
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
                 let settings = navigator.read(cx).settings().is_some();
                 if std::mem::replace(&mut this.settings, settings) != settings {
-                    // It may still settle, as a menu that closes without the
-                    // focus: `catch_up` holds it.
-                    this.held = false;
-                    this.catch_up(window, cx);
-                    // What was held shows what is so now, and the parts cached
-                    // in it know their place only as of its last draw (G-865).
+                    // The parts cached in the view under it know their place
+                    // only as of the last draw of that view (G-865).
                     window.refresh();
                 }
                 let server = navigator.read(cx).session();
@@ -125,13 +107,6 @@ impl AppShell {
                 });
             }),
         ];
-        for part in [Audience::Members, Audience::Messages] {
-            subs.extend(ViewModels::follow(&models, part, behind.entity_id(), cx));
-        }
-        let servers = models.read(cx).servers.clone();
-        subs.push(cx.observe(&servers, move |_, _, cx| {
-            behind.update(cx, |(), cx| cx.notify());
-        }));
         let shown = navigator.read(cx).session();
         let settings = navigator.read(cx).settings().is_some();
         Self {
@@ -143,8 +118,6 @@ impl AppShell {
             rest,
             left: None,
             settings,
-            held: false,
-            catching_up: None,
             _subscriptions: subs,
         }
     }
@@ -169,25 +142,6 @@ impl AppShell {
                 window.focus(&left, cx);
             }
         });
-    }
-
-    /// Draws the screen behind the settings again in a moment, once for all
-    /// that changes on it until then, and holds it as it is then.
-    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings || self.catching_up.is_some() {
-            return;
-        }
-        self.catching_up = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(CATCH_UP).await;
-            this.update_in(cx, |this, window, _| {
-                this.catching_up = None;
-                if this.settings {
-                    this.held = true;
-                    window.refresh();
-                }
-            })
-            .ok();
-        }));
     }
 
     /// The view of `kind`; one not there yet is built after this frame. A
@@ -220,21 +174,18 @@ impl Render for AppShell {
         self.give_back_focus(window, cx);
         let m = self.models.read(cx);
         let kind = m.navigator.read(cx).main().kind();
-        // Behind the settings, who speaks draws no frame: the tree is not read.
-        if kind == RouteKind::Server
-            && !self.settings
-            && !m.shown_tree().read(cx).groups().is_empty()
-        {
+        if kind == RouteKind::Server && !m.shown_tree().read(cx).groups().is_empty() {
             metrics::channel_list_drawn();
         }
         let content = self.view(kind, window, cx);
-        // Behind the settings it stands still (D-566).
+        // Under the settings it is drawn again on a change of its own, and
+        // not with each step in them.
         let content = content.map(|view| {
-            let full = StyleRefinement::default().size_full();
-            match (self.settings, self.held) {
-                (false, _) => view.into_any_element(),
-                (true, false) => view.cached(full).into_any_element(),
-                (true, true) => view.cached(full).held().into_any_element(),
+            if self.settings {
+                let full = StyleRefinement::default().size_full();
+                view.cached(full).into_any_element()
+            } else {
+                view.into_any_element()
             }
         });
         let toasts = Toasts::global(cx);
@@ -287,7 +238,7 @@ mod tests {
     use std::cell::RefCell;
     use std::sync::Arc;
 
-    use gpui::{TestAppContext, VisualTestContext, px, size};
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
     use owncord_client::SettingsStore;
     use owncord_client::types::SessionId;
     use owncord_viewmodel::{TimeZone, VoiceControl};
@@ -374,9 +325,8 @@ mod tests {
         }
     }
 
-    /// The screen under the settings window is not drawn with the settings.
-    /// It has a second to settle; then a change of its own waits until they
-    /// close.
+    /// The screen under the settings window is drawn on a change of its own,
+    /// and not with the settings.
     #[gpui::test]
     fn the_settings_do_not_draw_the_screen_behind(cx: &mut TestAppContext) {
         owncord_ui::testing::init(cx);
@@ -398,7 +348,6 @@ mod tests {
             owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |w, cx| {
                 cx.new(|cx| AppShell::new(m, registry, w, cx))
             });
-        let clock = vcx.executor();
         let mut drawn = |act: &dyn Fn(&mut gpui::App)| {
             vcx.run_until_parked();
             let before = draws.clone().map(|d| d.get());
@@ -424,10 +373,7 @@ mod tests {
         let step = |cx: &mut gpui::App| page.update(cx, |_, cx| cx.notify());
         assert_eq!(drawn(&step), [false, true], "a step in the settings");
         let own = |cx: &mut gpui::App| behind.update(cx, |_, cx| cx.notify());
-        assert!(drawn(&own)[0], "a menu that closes late");
-        clock.advance_clock(CATCH_UP);
-        assert_eq!(drawn(&step), [false, true], "a step in the settings");
-        assert_eq!(drawn(&own), [false; 2], "a change of its own");
+        assert!(drawn(&own)[0], "a change of its own");
         assert!(drawn(&settings(false))[0], "the settings close");
     }
 }

@@ -1,4 +1,3 @@
-// Modified for OwnCord-GPUI (see patches/README.md): `ViewElement::held`.
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
@@ -268,7 +267,6 @@ pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
-    held: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -291,7 +289,6 @@ impl<V: View> ViewElement<V> {
         ViewElement {
             entity_id,
             cached_style: None,
-            held: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -311,15 +308,6 @@ impl<V: View> ViewElement<V> {
     /// entity-backed by construction.
     pub(crate) fn cached(mut self, style: StyleRefinement) -> Self {
         self.cached_style = Some(style);
-        self
-    }
-
-    /// Holds a cached view still: a notify of it, or of anything it shows,
-    /// draws neither the view nor the window. It is drawn anew when its bounds
-    /// or text style change and on [`Window::refresh`], which the caller owes
-    /// it when the view is not held any more.
-    pub fn held(mut self) -> Self {
-        self.held = true;
         self
     }
 }
@@ -423,7 +411,6 @@ impl<V: View> Element for ViewElement<V> {
             let start = window.window_profiler.begin_view();
             let prepainted = prepaint_view(
                 entity_id,
-                self.held,
                 global_id,
                 bounds,
                 element,
@@ -531,7 +518,6 @@ fn request_layout_component(
 #[inline(never)]
 fn prepaint_view(
     entity_id: EntityId,
-    held: bool,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     element: &mut Option<AnyElement>,
@@ -560,16 +546,13 @@ fn prepaint_view(
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
-                    && (held || !window.dirty_views.contains(&entity_id))
+                    && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
-                    // The window hears of no entity that only a held view shows.
-                    if !held {
-                        cx.entities
-                            .extend_accessed(element_state.accessed_entities.iter().copied());
-                    }
+                    cx.entities
+                        .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
                     element_state.prepaint_range = prepaint_start..prepaint_end;
 
