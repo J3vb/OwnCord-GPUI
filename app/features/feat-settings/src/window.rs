@@ -733,7 +733,7 @@ impl SettingsWindow {
         let navigator = self.models.read(cx).navigator.clone();
         // A request the page cannot take now waits until it can.
         if session.is_some()
-            && !self.account.read(cx).locked()
+            && self.account.read(cx).may_review_devices()
             && navigator.update(cx, |n, _| n.take_devices_request())
         {
             self.account
@@ -868,11 +868,12 @@ impl SettingsWindow {
     }
 
     /// The active server's live session and name.
-    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, String)> {
+    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, SharedString)> {
         let m = self.models.read(cx);
         let servers = m.servers.read(cx);
         let e = servers.active()?;
-        Some((e.session?, e.name.to_string()))
+        let name = owncord_ui::streamer::server_name(&e.name, &e.key, cx);
+        Some((e.session?, name))
     }
 
     fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {

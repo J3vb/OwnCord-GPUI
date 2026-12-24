@@ -17,7 +17,7 @@ use owncord_client::notify::Level;
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{Button, ButtonKind, MenuItem};
 use owncord_ui::text::UserText;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, streamer};
 use owncord_viewmodel::{ViewModels, title_of};
 
 use crate::notifications::NotificationsPage;
@@ -239,7 +239,7 @@ impl NotificationsPage {
                     .with_menu(items),
             );
         let label = Text::new(Key::SettingsServerLevel)
-            .arg("server", s.name.to_string())
+            .arg("server", streamer::server_name(&s.name, &s.key, cx))
             .resolve();
         let desc = Text::new(Key::SettingsServerLevelDesc).resolve();
         Some(row(label, Some(desc), control, cx))

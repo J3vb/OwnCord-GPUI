@@ -84,6 +84,11 @@ impl ConnectView {
             part("import", div().mt(px(8.)).mx(px(-8.)).child(card))
         });
         let below = sign_in::below_form(cx).map(|v| part("below", div().child(v)));
+        // Its row over the form has no room here.
+        let settings = (room == Room::Small).then(|| {
+            let button = self.settings_button(cx);
+            part("settings", div().mt(px(8.)).flex().justify_center()).child(button)
+        });
         let page = div()
             .px(x)
             .py(y)
@@ -98,6 +103,7 @@ impl ConnectView {
                 part("logo", self.logo_row(cx))
             })
             .child(content)
+            .children(settings)
             .children(below);
         div()
             .id("connect-panel")
@@ -259,6 +265,12 @@ impl ConnectView {
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
                     .child(side.resolve())
+            }))
+            .children(picked.filter(|_| open).map(|server| {
+                div()
+                    .debug_selector(|| "server-fold-menu".into())
+                    .flex_none()
+                    .child(self.row_menu(server, cx))
             }))
             .child(icon(chevron).size(px(18.)).text_color(c.text_normal))
             .on_click(cx.listener(|v, _, _, cx| {

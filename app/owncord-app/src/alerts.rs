@@ -316,7 +316,9 @@ impl<'a> ModelView<'a> {
             session,
             me,
             key: Arc::clone(&entry.key),
-            label: (signed_in > 1).then(|| entry.name.to_string()),
+            label: (signed_in > 1).then(|| {
+                owncord_ui::streamer::server_name(&entry.name, &entry.key, cx).to_string()
+            }),
             members: models.members_of(session, cx),
         })
     }

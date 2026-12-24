@@ -56,6 +56,8 @@ impl Hooks {
         if self.remembered() {
             tracing::warn!("the new password was not saved: this PC asks for it next time");
             report(self.sign_ins.profiles.set_login(key, None, false));
+            // Without the password the session ends with this run too.
+            self.sign_ins.keep_no_longer(&*flow, key, user).await;
         }
     }
 

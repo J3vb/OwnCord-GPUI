@@ -29,7 +29,7 @@ use owncord_client::account::{
 use owncord_client::types::{ExposeSecret as _, SecretString, SessionId};
 use owncord_client::username_input::{UsernameError, check_new_username};
 use owncord_ui::qr::QrCode;
-use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
+use owncord_ui::{FieldEvent, Key, Text, TextField, UserText, streamer};
 use owncord_viewmodel::ViewModels;
 
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
@@ -187,6 +187,8 @@ pub struct AccountPage {
     awaits_secret: bool,
     /// Whose secret is on screen, known when it arrived.
     secret_of: SharedString,
+    /// The user typed in the open form.
+    typed: bool,
     /// What is wrong with the open form.
     problem: Option<Key>,
     /// The line under a row after its form did its work.
@@ -238,6 +240,8 @@ impl AccountPage {
                             // Clearing a field after a refusal keeps the reason.
                             FieldEvent::Changed if !field.value(cx).is_empty() => {
                                 this.problem = None;
+                                // The name's field starts with the name.
+                                this.typed |= *field.value(cx) != *this.own_name(cx);
                             }
                             FieldEvent::Changed => {}
                         }
@@ -262,6 +266,7 @@ impl AccountPage {
             busy: false,
             awaits_secret: false,
             secret_of: SharedString::default(),
+            typed: false,
             problem: None,
             done: None,
             done_count: 0,
@@ -334,13 +339,12 @@ impl AccountPage {
         let entry =
             (servers.entries().iter()).find(|e| e.session.is_some() && e.session == self.session);
         entry
-            .map(|e| match self.models.read(cx).own_name(e, cx) {
-                Some(user) => format!(
-                    "{} · {}",
-                    UserText::new(&*user).0,
-                    UserText::new(&*e.name).0
-                ),
-                None => UserText::new(&*e.name).0.to_string(),
+            .map(|e| {
+                let server = streamer::server_name(&e.name, &e.key, cx);
+                match self.models.read(cx).own_name(e, cx) {
+                    Some(user) => format!("{} · {server}", UserText::new(&*user).0),
+                    None => server.to_string(),
+                }
             })
             .unwrap_or_default()
             .into()
@@ -542,6 +546,7 @@ impl AccountPage {
         for field in fields {
             field.set_value("", window, cx);
         }
+        self.typed = false;
         self.problem = None;
         self.revoke_tokens = true;
         self.show_link = false;

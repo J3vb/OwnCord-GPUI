@@ -304,10 +304,12 @@ impl Invites {
     fn lead(&self, cx: &App) -> StyledText {
         let m = self.source.models.read(cx);
         let entry = m.servers.read(cx).entry(self.source.session);
-        let name = entry.map(|e| e.name.to_string()).unwrap_or_default();
+        let name = entry
+            .map(|e| streamer::server_name(&e.name, &e.key, cx))
+            .unwrap_or_default();
         let text = Text::new(Key::InviteLead).arg("server", name.clone());
         let text = text.resolve();
-        let at = text.rfind(&name).unwrap_or_default();
+        let at = text.rfind(&*name).unwrap_or_default();
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
             ..HighlightStyle::default()
