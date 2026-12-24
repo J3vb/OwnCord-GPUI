@@ -29,7 +29,7 @@ use owncord_viewmodel::{
 use super::shell::ServerShell;
 use super::status_menu::custom_status_text;
 
-mod each_second;
+pub(super) mod each_second;
 pub(super) mod status_key;
 
 /// The green time on a voice channel's row, its own view: it draws itself
@@ -49,9 +49,9 @@ impl RoomTimer {
 }
 
 impl Render for RoomTimer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_unix_ms();
-        self.tick = each_second::next(now, window, cx);
+        self.tick = Some(each_second::next(now, cx));
         let t = Theme::of(cx);
         let green = t.colors.green;
         div()
@@ -64,7 +64,10 @@ impl Render for RoomTimer {
             .text_size(t.text.xs)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(t.colors.text_positive)
-            .child(session_timer(self.started_at_ms, now))
+            .child(session_timer(
+                self.started_at_ms,
+                now - now.rem_euclid(1000),
+            ))
     }
 }
 
