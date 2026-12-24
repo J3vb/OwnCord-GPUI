@@ -17,6 +17,8 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, sign_in};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
+use crate::bad_ending;
+
 /// The card; it draws nothing once it was answered or `first` says no.
 pub struct FirstStart {
     /// Whether this is the one under the form.
@@ -25,6 +27,7 @@ pub struct FirstStart {
     models: Entity<ViewModels>,
     first: Rc<dyn Fn() -> bool>,
     _route: Subscription,
+    _bad_ending: Option<Subscription>,
 }
 
 impl FirstStart {
@@ -57,6 +60,7 @@ impl FirstStart {
             models,
             first,
             _route: cx.observe(&navigator, |_, _, cx| cx.notify()),
+            _bad_ending: bad_ending::follow(cx),
         })
     }
 
@@ -100,6 +104,7 @@ impl Render for FirstStart {
             || !signing_in
             || self.store.bool(registry::UPDATE_NOTICE)
             || !(self.first)()
+            || (!self.on_page && bad_ending::shows(cx))
         {
             return div();
         }

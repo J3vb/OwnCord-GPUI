@@ -139,6 +139,7 @@ fn infos(found: Vec<owncord_platform::camera::CameraDevice>) -> Vec<DeviceInfo> 
         name: c.name.into(),
         kind: DeviceKind::Camera,
         is_default: i == 0,
+        infrared: c.infrared,
     };
     found.into_iter().enumerate().map(device).collect()
 }

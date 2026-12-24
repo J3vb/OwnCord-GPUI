@@ -236,6 +236,7 @@ impl CpalHost {
                     name,
                     kind,
                     is_default: n < default_count,
+                    infrared: false,
                 },
                 device,
             ));

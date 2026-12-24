@@ -419,6 +419,12 @@ keys! {
     SettingsOutputVolume = "Output volume";
     /// The OS default device.
     SettingsDeviceDefault = "System default";
+    /// The same with the device it is now ({name}).
+    SettingsDeviceDefaultNamed = "System default ({name})";
+    /// A camera for infrared light ({name}).
+    DeviceInfrared = "{name} (infrared)";
+    /// One of several devices with one name ({name}, {n}).
+    DeviceNumbered = "{name} ({n})";
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing = "{name} (not connected)";
     /// Advanced section.

@@ -139,6 +139,7 @@ impl CallActions for Fake {
             name: "Desk camera".into(),
             kind: DeviceKind::Camera,
             is_default: false,
+            infrared: false,
         }])
     }
     fn set_camera(&self, on: bool, _: &mut App) {

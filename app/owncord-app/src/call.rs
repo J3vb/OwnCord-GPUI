@@ -18,6 +18,7 @@ use owncord_client::{ClientHandle, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::chat::ClientChat;
+use crate::device_names::told_apart;
 use crate::platform::native;
 
 /// Whether this client can share a screen of the system it runs on.
@@ -39,7 +40,7 @@ impl CallActions for ClientCall {
     fn cameras(&self, cx: &mut App) -> Task<Vec<DeviceInfo>> {
         let client = self.0.clone();
         cx.background_executor().spawn(async move {
-            let mut all = client.audio_devices();
+            let mut all = told_apart(client.audio_devices());
             all.retain(|d| d.kind == DeviceKind::Camera);
             all
         })

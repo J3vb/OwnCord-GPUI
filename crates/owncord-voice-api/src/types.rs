@@ -177,6 +177,8 @@ pub struct DeviceInfo {
     pub kind: DeviceKind,
     /// The OS default for its class.
     pub is_default: bool,
+    /// A camera for infrared light, which gives no usable picture.
+    pub infrared: bool,
 }
 
 /// Which devices to use; `None` follows the OS default.
@@ -1051,6 +1053,8 @@ pub struct VoiceStats {
     /// Sound from someone else in the call was decoded since the statistics
     /// before these; not set by silence, or by gaps the decoder filled in.
     pub audio_heard: bool,
+    /// The same for a picture of someone's camera or screen.
+    pub video_seen: bool,
 }
 
 /// How a device class does in a call.

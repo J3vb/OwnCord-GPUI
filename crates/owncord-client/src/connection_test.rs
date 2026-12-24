@@ -26,8 +26,8 @@ const SERVER_WAIT: Duration = Duration::from_secs(8);
 const PING_WAIT: Duration = Duration::from_secs(5);
 /// How long opening and hearing a microphone may take.
 const MICROPHONE_WAIT: Duration = Duration::from_secs(12);
-/// How long sound from the call is waited for: two of the engine's
-/// statistics, two seconds apart, and some room.
+/// How long sound and video from the call are waited for: two of the
+/// engine's statistics, two seconds apart, and some room.
 const MEDIA_WAIT: Duration = Duration::from_secs(6);
 
 /// A step of the test, in order.
@@ -44,7 +44,7 @@ pub enum TestStage {
     Microphone,
     /// The current call is connected.
     Voice,
-    /// Sound from the others in the call arrives.
+    /// Sound and video from the others in the call arrive.
     Media,
 }
 
@@ -80,7 +80,7 @@ pub enum StageStatus {
 pub enum StageDetail {
     /// Running.
     Checking,
-    /// Running: waiting for sound from the call.
+    /// Running: waiting for sound and video from the call.
     Listening,
     /// The server answered.
     ServerReached,
@@ -122,8 +122,12 @@ pub enum StageDetail {
     VoiceDisconnected,
     /// The user is in no call.
     VoiceNoCall,
-    /// Sound arrived.
+    /// Sound arrived, and no video.
     MediaHeard,
+    /// Video arrived, and no sound.
+    MediaSeen,
+    /// Both arrived.
+    MediaHeardAndSeen,
     /// None arrived; nobody may have spoken.
     MediaQuiet,
     /// The call ended or changed meanwhile.
@@ -396,37 +400,43 @@ impl ConnectionTest {
         if before == CallStatus::Idle {
             return (StageStatus::NotTested, StageDetail::MediaNoCall);
         }
-        let Some((owner, heard)) = connected(&before) else {
+        let Some((owner, before)) = connected(&before) else {
             return (StageStatus::NotTested, StageDetail::MediaNoVoice);
         };
-        let arrives = async {
-            loop {
+        let mut arrived = [false; 2];
+        // One that arrives says nothing about the other: both are waited for.
+        let both = async {
+            while arrived != [true; 2] {
                 if call.changed().await.is_err() {
                     return false;
                 }
                 let state = connected(&call.borrow_and_update());
-                match state {
-                    Some((o, now)) if o == owner && now > heard => return true,
-                    Some((o, _)) if o == owner => {}
-                    _ => return false,
-                }
+                let Some((_, now)) = state.filter(|(o, _)| *o == owner) else {
+                    return false;
+                };
+                arrived = std::array::from_fn(|i| now[i] > before[i]);
             }
+            true
         };
-        match tokio::time::timeout(MEDIA_WAIT, arrives).await {
-            Ok(true) => (StageStatus::Passed, StageDetail::MediaHeard),
-            Ok(false) => (StageStatus::Failed, StageDetail::MediaCallChanged),
-            Err(_) => (StageStatus::NotTested, StageDetail::MediaQuiet),
+        if let Ok(false) = tokio::time::timeout(MEDIA_WAIT, both).await {
+            return (StageStatus::Failed, StageDetail::MediaCallChanged);
+        }
+        match arrived {
+            [true, true] => (StageStatus::Passed, StageDetail::MediaHeardAndSeen),
+            [true, false] => (StageStatus::Passed, StageDetail::MediaHeard),
+            [false, true] => (StageStatus::Passed, StageDetail::MediaSeen),
+            [false, false] => (StageStatus::NotTested, StageDetail::MediaQuiet),
         }
     }
 }
 
-/// The connected call and how often sound was heard in it.
-fn connected(status: &CallStatus) -> Option<(owncord_voice_api::VoiceOwner, u32)> {
+/// The connected call and how often sound and video of others arrived in it.
+fn connected(status: &CallStatus) -> Option<(owncord_voice_api::VoiceOwner, [u32; 2])> {
     match status {
         CallStatus::Held { owner, media, .. }
             if matches!(media.state, Some(EngineState::Connected { .. })) =>
         {
-            Some((*owner, media.heard))
+            Some((*owner, [media.heard, media.seen]))
         }
         _ => None,
     }
@@ -636,5 +646,45 @@ mod tests {
         let got = run(None, None, call).await;
         assert_eq!(got[5].detail, StageDetail::MediaCallChanged);
         assert_eq!(got[5].status, StageStatus::Failed);
+    }
+
+    /// A call with sound can have a black screen, so each is named; what one
+    /// of them says does not stand for the other.
+    #[tokio::test(start_paused = true)]
+    async fn sound_and_video_are_told_apart() {
+        let with = |heard, seen| match held(1, IN, heard) {
+            CallStatus::Held {
+                owner,
+                media,
+                moved,
+            } => CallStatus::Held {
+                owner,
+                media: CallMedia { seen, ..media },
+                moved,
+            },
+            other => other,
+        };
+        for (steps, detail) in [
+            (vec![with(6, 5)], StageDetail::MediaHeard),
+            (vec![with(5, 6)], StageDetail::MediaSeen),
+            (vec![with(6, 5), with(6, 6)], StageDetail::MediaHeardAndSeen),
+        ] {
+            let (tx, call) = watch::channel(with(5, 5));
+            let test = run(None, None, call);
+            let arrives = async {
+                for step in steps {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    tx.send_replace(step);
+                }
+                // The call goes on.
+                std::future::pending::<()>().await;
+            };
+            let got = tokio::select! {
+                got = test => got,
+                () = arrives => unreachable!(),
+            };
+            assert_eq!(got[5].detail, detail);
+            assert_eq!(got[5].status, StageStatus::Passed);
+        }
     }
 }

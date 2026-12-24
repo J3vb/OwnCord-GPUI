@@ -74,3 +74,28 @@ fn a_share_mode_brings_its_size_and_rate(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-share_mode-detail");
     assert_eq!(saved(), ["high", "30"]);
 }
+
+/// The system's own choice says which device that is, and follows it.
+#[gpui::test]
+fn the_system_default_says_which_device_it_is(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let headset = |is_default| owncord_client::types::DeviceInfo {
+        is_default,
+        ..device("headset", "Headset", DeviceKind::AudioOutput)
+    };
+    fake.devices.borrow_mut().push(headset(true));
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let label = |vcx: &mut gpui::VisualTestContext, kind| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).device_label(kind, cx))
+    };
+    assert_eq!(
+        label(&mut vcx, DeviceKind::AudioOutput),
+        "System default (Headset)"
+    );
+    assert_eq!(label(&mut vcx, DeviceKind::AudioInput), "System default");
+    *fake.devices.borrow_mut().last_mut().unwrap() = headset(false);
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    assert_eq!(label(&mut vcx, DeviceKind::AudioOutput), "System default");
+}

@@ -86,7 +86,7 @@ impl SettingsWindow {
             DeviceKind::AudioOutput => "settings-output-device",
             DeviceKind::Camera => "settings-camera-device",
         };
-        let mut items = vec![MenuItem::new(Text::new(Key::SettingsDeviceDefault), {
+        let mut items = vec![MenuItem::new(self.default_device(kind), {
             let me = me.clone();
             move |_, cx| {
                 me.update(cx, |s, cx| s.pick_device(kind, "", cx)).ok();
@@ -122,6 +122,16 @@ impl SettingsWindow {
                     },
                 ),
             )
+    }
+
+    /// The system's own choice for `kind`, with the device it is now.
+    pub(crate) fn default_device(&self, kind: DeviceKind) -> Text {
+        let mut there = self.devices.iter().filter(|d| d.kind == kind);
+        match there.find(|d| d.is_default) {
+            Some(d) => Text::new(Key::SettingsDeviceDefaultNamed)
+                .arg("name", UserText::new(d.name.to_string()).0),
+            None => Text::new(Key::SettingsDeviceDefault),
+        }
     }
 
     /// Sets the on/off setting `key`.

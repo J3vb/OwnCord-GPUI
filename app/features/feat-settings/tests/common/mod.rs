@@ -338,6 +338,7 @@ pub fn device(id: &str, name: &str, kind: DeviceKind) -> DeviceInfo {
         name: Arc::from(name),
         kind,
         is_default: false,
+        infrared: false,
     }
 }
 

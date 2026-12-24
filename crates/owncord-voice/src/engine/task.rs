@@ -414,7 +414,7 @@ enum Done {
     /// A reading of room `id`'s counters ended.
     Counted {
         id: u64,
-        counters: Option<RoomCounters>,
+        counters: Option<Box<RoomCounters>>,
     },
     Closed,
 }
@@ -1404,12 +1404,13 @@ impl EngineTask {
                 c = AssertUnwindSafe(counters).catch_unwind() => c.unwrap_or(None),
                 () = stop.cancelled() => None,
             };
+            let counters = counters.map(Box::new);
             Done::Counted { id, counters }
         });
     }
 
     /// A reading ended: the statistics go out, and the next one is planned.
-    async fn counted(&mut self, id: u64, counters: Option<RoomCounters>) {
+    async fn counted(&mut self, id: u64, counters: Option<Box<RoomCounters>>) {
         let Some(Call {
             owner,
             media: Media::Live {
@@ -1427,7 +1428,7 @@ impl EngineTask {
         stats.due = Some(now + STATS_EVERY);
         if let Some(counters) = counters {
             let owner = *owner;
-            let stats = stats.meter.next(counters, now);
+            let stats = stats.meter.next(*counters, now);
             self.emit(owner, VoiceOutputKind::Stats(stats)).await;
         }
     }

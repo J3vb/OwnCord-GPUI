@@ -9,9 +9,9 @@
 //! identical repeat adds to a count instead of stacking.
 //!
 //! Any feature raises one with [`Toast::show`]. What the stack must stay
-//! clear of marks itself: the bottom bar with [`above_here`], the DM popup
-//! with [`beside_here`]. A mark lasts one frame, so whatever is not drawn any
-//! more no longer counts.
+//! clear of marks itself: the bottom bar and the cards in the corner with
+//! [`above_here`], the DM popup with [`beside_here`]. A mark lasts one frame,
+//! so whatever is not drawn any more no longer counts.
 
 mod call;
 
@@ -231,7 +231,7 @@ impl Entry {
 /// What the toasts stay clear of, as the frame being drawn told it.
 #[derive(Debug, Default, Clone, Copy)]
 struct Marks {
-    /// The bottom bar.
+    /// The bottom bar, or the card over it.
     bar: Option<Bounds<Pixels>>,
     /// The DM popup.
     popup: Option<Bounds<Pixels>>,
