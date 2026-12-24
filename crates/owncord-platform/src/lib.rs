@@ -28,7 +28,9 @@ mod windows;
 
 pub use capture::{app_sound, camera, screen};
 pub use install::{autostart, instance, scheme};
-pub use machine::{crash, graphics, idle, launchers, process, programs, region, system_record};
+pub use machine::{
+    crash, graphics, idle, launchers, process, programs, realtime, region, system_record,
+};
 pub use secrets::{keychain, perms, web_mark};
 pub use shell::{global_keys, notify, player, taskbar, tray, window};
 

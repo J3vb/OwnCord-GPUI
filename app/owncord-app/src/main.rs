@@ -20,6 +20,8 @@ use owncord_ui::text::{Key, Text};
 fn main() -> ExitCode {
     metrics::mark_start();
     panics::install();
+    // Before any thread starts: it counts for those that start later.
+    let realtime = os::realtime::refuse();
     // First, before the log file is opened: a second launch hands over its
     // request and exits (design note docs/architecture-notes/platform.md
     // section 2), so it says what went wrong itself.
@@ -70,6 +72,9 @@ fn main() -> ExitCode {
         os = std::env::consts::OS,
         "owncord-native starting"
     );
+    if let Some(limit) = realtime {
+        tracing::info!(%limit, "realtime threads");
+    }
     if let Some(e) = errors {
         tracing::warn!(error = %e, "what other libraries report is not kept");
     }
