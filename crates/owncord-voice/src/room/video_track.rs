@@ -28,6 +28,8 @@ pub(crate) enum Copies {
     Off,
     /// They are wanted, but the limit or the quality has no room for them.
     NoRoom,
+    /// As [`Self::NoRoom`], but they go out already: they stay, at a low rate.
+    Kept,
     On,
 }
 
@@ -62,6 +64,9 @@ const SHARE_COPIES: [(u32, u64, f64); 2] = [(720, 1_200_000, 15.0), (360, 450_00
 /// itself, in bit/s.
 const SHARE_BESIDE_COPY: u64 = 1_000_000;
 
+/// A copy that there is no room for gets this part of the rate beside it.
+const KEPT_PART: u64 = 4;
+
 /// The SDK takes two copies at most, and one for a small picture.
 const TWO_COPIES_FROM: u32 = 960;
 
@@ -79,17 +84,19 @@ impl VideoSpec {
         }
         let switched = matches!(
             (self.copies, other.copies),
-            (Copies::Off, Copies::On) | (Copies::On, Copies::Off)
+            (Copies::Off, Copies::On) | (Copies::On | Copies::Kept, Copies::Off)
         );
         same && (self.layers().is_some() || !switched)
     }
 
-    /// This one on a publication made with `sent`, which it fits: its copies
-    /// stay as they were settled then.
+    /// This one on a publication made with `sent`, which it fits: it has
+    /// copies or not as was settled then.
     pub(crate) fn settled(self, sent: &Self) -> Self {
         let copies = match (sent.copies, self.copies) {
             // Switched off meanwhile: switched on later they are wanted anew.
             (Copies::NoRoom, Copies::Off) => Copies::Off,
+            (Copies::On | Copies::Kept, Copies::NoRoom) => Copies::Kept,
+            (Copies::Kept, Copies::On) => Copies::On,
             (then, _) => then,
         };
         Self { copies, ..self }
@@ -116,7 +123,7 @@ impl VideoSpec {
     /// The smaller copies, smallest first: never larger than the picture,
     /// nor with a higher rate.
     fn copies(&self) -> Vec<VideoPreset> {
-        if self.copies != Copies::On || self.layers().is_some() {
+        if matches!(self.copies, Copies::Off | Copies::NoRoom) || self.layers().is_some() {
             return Vec::new();
         }
         let short = self.size.height.min(self.size.width);
@@ -136,6 +143,10 @@ impl VideoSpec {
     }
 
     fn copy(&self, &(height, rate, fps): &(u32, u64, f64)) -> VideoPreset {
+        let rate = match self.copies {
+            Copies::Kept => rate.min(self.bitrate / KEPT_PART),
+            _ => rate,
+        };
         VideoPreset {
             width: height * 16 / 9,
             height,
@@ -152,14 +163,15 @@ impl VideoSpec {
 
     /// What goes out on a publication that was made with `count` streams, the
     /// largest first. A window can have become too small for its copy, which
-    /// then has the size of the window.
+    /// then has half the size of the window.
     fn streams(&self, count: usize) -> Vec<RtpEncodingParameters> {
         let PictureSize { width, height } = self.size;
         let mut streams = self.copies();
         let most = count.saturating_sub(1);
         streams.drain(..streams.len().saturating_sub(most));
         if self.screen.is_some() && streams.len() < most {
-            streams.extend(SHARE_COPIES.last().map(|c| self.copy(c)));
+            let half = |&(_, rate, fps): &_| self.copy(&(height.min(width) / 2, rate, fps));
+            streams.extend(SHARE_COPIES.last().map(half));
         }
         streams.push(VideoPreset {
             width,
@@ -444,7 +456,7 @@ mod tests {
     /// after that only the user's own switch changes it.
     #[test]
     fn a_shared_screen_keeps_its_copy_in_a_small_window_and_under_a_limit() {
-        use Copies::{NoRoom, Off, On};
+        use Copies::{Kept, NoRoom, Off, On};
         let share = |copies| VideoSpec {
             screen: Some(ShareMode::Detail),
             copies,
@@ -452,8 +464,11 @@ mod tests {
         };
         for (sent, now, settled) in [
             (On, On, Some(On)),
-            (On, NoRoom, Some(On)),
+            (On, NoRoom, Some(Kept)),
             (On, Off, None),
+            (Kept, NoRoom, Some(Kept)),
+            (Kept, On, Some(On)),
+            (Kept, Off, None),
             (NoRoom, On, Some(NoRoom)),
             (NoRoom, Off, Some(Off)),
             (Off, NoRoom, Some(Off)),
@@ -485,7 +500,13 @@ mod tests {
             ..full
         };
         assert_eq!(sent(full, 2), streams(full));
-        assert_eq!(sent(tiny, 2), [(1.0, 400_000), (1.0, 400_000)]);
+        assert_eq!(sent(tiny, 2), [(1.0, 400_000), (2.0, 400_000)]);
+        assert_eq!(sent(share(Kept), 2), [(1.0, 3_000_000), (2.0, 450_000)]);
+        let limited = VideoSpec {
+            bitrate: 1_000_000,
+            ..share(Kept)
+        };
+        assert_eq!(sent(limited, 2), [(1.0, 1_000_000), (2.0, 250_000)]);
         assert_eq!(sent(full, 1), [(1.0, 3_000_000)]);
         for (width, height) in [(1920, 1080), (640, 480), (320, 240)] {
             let camera = spec(width, height, 2_000_000);

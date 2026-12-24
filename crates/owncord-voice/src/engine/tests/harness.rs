@@ -729,6 +729,7 @@ pub(super) fn connect(owner: VoiceOwner, role: KeyRole) -> VoiceDirective {
         initial_role: role,
         devices: DeviceSelection::default(),
         security: test_security(uid(ME)),
+        rejoin: false,
     }
 }
 

@@ -24,6 +24,7 @@ use super::backend::{
     OutputCallback, StreamHealth,
 };
 use super::beside::Beside;
+use super::device_name::device_name;
 use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
 use super::start::{Stuck, start_within};
 
@@ -266,10 +267,7 @@ impl CpalHost {
         Ok(listed
             .into_iter()
             .map(|(id, is_default, device)| {
-                let name = device
-                    .description()
-                    .map(|d| Arc::<str>::from(d.name()))
-                    .unwrap_or_else(|_| id.0.clone());
+                let name = device_name(|| device.description()).unwrap_or_else(|| id.0.clone());
                 let info = DeviceInfo {
                     id,
                     name,

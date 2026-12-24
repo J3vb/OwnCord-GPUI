@@ -15,8 +15,9 @@ impl EngineTask {
             _ => None,
         };
         // A retry counts only while it can run: a muted microphone or an
-        // unsecured call waits for the unmute (which publishes at once),
-        // so a retry time already passed must not wake the task again.
+        // unsecured call waits for the unmute (which publishes at once), and a
+        // connection that is being restored for its return, so a retry time
+        // already passed must not wake the task again.
         let can_publish =
             call.secured && !call.mic_muted() && !call.listen_only && self.audio.captures();
         let publish = match &call.media {
@@ -27,6 +28,7 @@ impl EngineTask {
                         mic: Mic::Failed { retry_at, .. },
                         ..
                     },
+                restoring: None,
                 ..
             } => *retry_at,
             _ => None,

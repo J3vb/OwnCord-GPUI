@@ -83,7 +83,7 @@ async fn the_share_before_comes_back_only_right_after_the_change() {
     let (mut h, a) = on_air().await;
     share(&h, a, Some(PICKED));
     h.settle().await;
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
     assert!(h.screens.captures()[0].1.is_some());
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(h.screens.captures(), [(FIRST, None), (WINDOW, Some(720))]);
@@ -171,7 +171,7 @@ async fn a_minimised_pick_in_the_desktops_dialog_says_so() {
     let (mut h, a) = asked_again().await;
     h.screens.tell(Event::Picked { window: true });
     h.settle().await;
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    tokio::time::sleep(Duration::from_secs(9)).await;
     assert_eq!(told(&mut h, a).await, ["ScreenShare(NoPicture)"]);
     assert_eq!(h.screens.captures()[0].1, None, "nobody expects it back");
     h.screens.picture(800, 600);

@@ -1,6 +1,7 @@
 // Modified for OwnCord-GPUI: web views under the window's content (patches/README.md).
 #![cfg(target_os = "windows")]
 
+mod by_explorer;
 mod clipboard;
 mod destination_list;
 mod dialog;
@@ -20,6 +21,7 @@ mod vsync;
 mod window;
 mod wrapper;
 
+pub(crate) use by_explorer::*;
 pub(crate) use clipboard::*;
 pub(crate) use destination_list::*;
 pub(crate) use direct_write::*;

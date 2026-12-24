@@ -14,11 +14,10 @@ use owncord_core::{SessionCommand, new_request_id};
 use owncord_proto::{ChannelId, RequestId, SessionId, WsErrorCode};
 use owncord_voice_api::EngineState;
 use tokio::sync::oneshot;
-use tokio::time::Instant;
 
 use crate::client::ClientHandle;
 use crate::error::ClientError;
-use crate::voice::{CallStatus, JOIN_ANSWER_WAIT};
+use crate::voice::CallStatus;
 
 /// How starting a DM call ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,16 +129,11 @@ impl ClientHandle {
     /// Waits until the call `join` asked for has its media, secured;
     /// `false` when it will not get any.
     async fn media_connected(&self, join: RequestId) -> bool {
+        self.voice().join_answered(join).await;
         let mut status = self.call_status();
-        // A refused switch leaves the held call as it is, so nothing says
-        // that it was refused: the join has this long.
-        let answer_by = Instant::now() + JOIN_ANSWER_WAIT;
-        let mut held = false;
         loop {
-            let now = status.borrow_and_update().clone();
-            match now {
+            match &*status.borrow_and_update() {
                 CallStatus::Held { owner, media, .. } if owner.request_id == join => {
-                    held = true;
                     if media.error.is_some() {
                         return false;
                     }
@@ -147,16 +141,9 @@ impl ClientHandle {
                         return true;
                     }
                 }
-                CallStatus::Idle => return false,
-                _ if held => return false,
-                _ => {}
+                _ => return false,
             }
-            // Cancel safety: `changed` is cancel-safe.
-            let changed = tokio::select! {
-                changed = status.changed() => changed.is_ok(),
-                () = tokio::time::sleep_until(answer_by), if !held => false,
-            };
-            if !changed {
+            if status.changed().await.is_err() {
                 return false;
             }
         }

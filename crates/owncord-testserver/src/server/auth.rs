@@ -6,7 +6,20 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::wire::patched;
-use super::{Out, State, frame, rows};
+use super::{FakeServer, Out, State, frame, rows};
+
+impl FakeServer {
+    /// Sends what `Script::hold_ready` held back, and stops holding.
+    pub fn release_ready(&self) {
+        let mut st = self.lock();
+        st.script.hold_ready = false;
+        for conn in std::mem::take(&mut st.held_ready) {
+            st.push_ready(conn);
+        }
+        drop(st);
+        self.touched();
+    }
+}
 
 impl State {
     pub(super) fn ready(&self, viewer: Option<i64>) -> Value {
@@ -238,16 +251,22 @@ impl State {
                 self.push_seq(conn, s, &k, &v);
             }
             self.resumed_pins(conn);
+        } else if self.script.hold_ready {
+            self.held_ready.push(conn);
         } else {
-            let patch = self.script.ready_patches.pop_front();
-            let viewer = self.author(conn);
-            let mut ready = self.ready(viewer);
-            if let Some(user) = viewer {
-                self.ready_pins(user, &mut ready);
-            }
-            let wrong = patch.is_some() && self.script.patches_are_wrong;
-            let ready = patched(ready, patch);
-            self.push_patched(conn, frame("ready", ready, None, None, None), wrong);
+            self.push_ready(conn);
         }
+    }
+
+    fn push_ready(&mut self, conn: u64) {
+        let patch = self.script.ready_patches.pop_front();
+        let viewer = self.author(conn);
+        let mut ready = self.ready(viewer);
+        if let Some(user) = viewer {
+            self.ready_pins(user, &mut ready);
+        }
+        let wrong = patch.is_some() && self.script.patches_are_wrong;
+        let ready = patched(ready, patch);
+        self.push_patched(conn, frame("ready", ready, None, None, None), wrong);
     }
 }

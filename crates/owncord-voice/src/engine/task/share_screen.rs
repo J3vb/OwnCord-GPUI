@@ -33,8 +33,9 @@ const BLACK_EVERY: Duration = Duration::from_millis(500);
 const REST_AFTER: Duration = Duration::from_secs(20);
 
 /// How long the source before comes back when another one does not work.
-/// Later nobody expects it on the air any more.
-const KEEP_FOR: Duration = Duration::from_secs(5);
+/// Later nobody expects it on the air any more. Longer than a desktop's own
+/// capture waits for its first picture.
+const KEEP_FOR: Duration = Duration::from_secs(8);
 
 /// Another source, which starts beside the one before.
 struct Next {

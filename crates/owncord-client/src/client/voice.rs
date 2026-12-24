@@ -34,6 +34,12 @@ impl ClientHandle {
         self.join(session, channel, Some(password))
     }
 
+    /// Gives up the join of `channel` while it waits for its answer (Cancel
+    /// in the password dialog); a call held meanwhile goes on.
+    pub fn cancel_voice_join(&self, session: SessionId, channel: ChannelId) {
+        self.inner.voice.cancel_join(session, channel);
+    }
+
     fn join(
         &self,
         session: SessionId,

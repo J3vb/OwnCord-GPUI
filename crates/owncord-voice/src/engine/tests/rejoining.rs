@@ -75,6 +75,29 @@ async fn a_call_that_never_had_a_room_ends_after_its_tries() {
     assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
 }
 
+/// A call that was lost with the connection had a room before: after a
+/// restart the media server may need as long as the server to come up.
+#[tokio::test(start_paused = true)]
+async fn a_call_joined_again_has_as_long_as_a_lost_room() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    for _ in 0..=MAX_JOIN_TRIES {
+        h.script.plan(Plan::Fail);
+    }
+    let mut again = connect(a, KeyRole::Holder);
+    if let VoiceDirective::Connect { rejoin, .. } = &mut again {
+        *rejoin = true;
+    }
+    h.submit(again);
+    let mut seen = Vec::new();
+    while seen.last().is_none_or(|s| s != "connected:true") {
+        seen.push(h.next(a).await.0);
+    }
+    let failed = seen.iter().filter(|s| *s == "reconnecting").count();
+    assert_eq!(failed, 1 + MAX_JOIN_TRIES as usize);
+    assert!(!seen.contains(&"error:Connect".to_owned()), "{seen:?}");
+}
+
 /// The tries are over, so nothing keeps the channel: it can be joined.
 #[tokio::test(start_paused = true)]
 async fn a_channel_can_be_joined_again_after_its_tries() {

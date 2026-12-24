@@ -385,6 +385,27 @@ mod tests {
     }
 
     #[test]
+    fn an_app_on_two_outputs_is_one_that_plays_when_either_does() {
+        // 10 plays on one output and is quiet on another; 11, which it
+        // started, is quiet on both.
+        let parents = Parents::from([(10, 1), (11, 10), (20, 1)]);
+        let session = |process, playing| Session { process, playing };
+        let (default, headset) = (
+            [session(10, false), session(11, false), session(20, false)],
+            [session(11, false), session(10, true)],
+        );
+        let file = |process| match process {
+            10 | 11 => Some("player.exe".to_owned()),
+            20 => Some("browser.exe".to_owned()),
+            _ => None,
+        };
+        for outputs in [[&default[..], &headset], [&headset, &default]] {
+            let apps = grouped(&outputs.concat(), &parents, &Family::default(), file);
+            assert_eq!(apps, [session(10, true), session(20, false)]);
+        }
+    }
+
+    #[test]
     fn file_names_come_from_both_kinds_of_path() {
         let path = r"C:\Program Files\foobar2000\Foobar2000.EXE";
         assert_eq!(file_name(path).as_deref(), Some("foobar2000.exe"));

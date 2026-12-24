@@ -43,10 +43,10 @@ const SLOW_RETRY: Duration = Duration::from_secs(30);
 impl EngineTask {
     /// Publishes the microphone when the room is live, keyed and secured,
     /// the media server takes a microphone from this user, it is not muted,
-    /// and a capture path exists. After a
-    /// failure it waits for its retry time unless `now` (an unmute, a
-    /// restored connection). The publish runs in the task set; its result comes back as
-    /// `Done::Published`.
+    /// and a capture path exists. After a failure it waits for its retry time
+    /// unless `now` (an unmute, a restored connection), and while the SDK
+    /// restores the connection it waits for that. The publish runs in the task
+    /// set; its result comes back as `Done::Published`.
     pub(super) fn publish_if_due(&mut self, now: bool) {
         if !self.audio.captures() {
             return;
@@ -58,7 +58,11 @@ impl EngineTask {
             return;
         }
         let Media::Live {
-            id, room, audio, ..
+            id,
+            room,
+            audio,
+            restoring: None,
+            ..
         } = &mut call.media
         else {
             return;
@@ -73,7 +77,8 @@ impl EngineTask {
         }
         let tries = match audio.mic {
             Mic::Failed { tries, .. } => tries,
-            _ => 0,
+            // In a new room the run of failures goes on, with quick tries.
+            _ => call.publish_tries.min(1),
         };
         let Some(publish) = room.publish_microphone(call.mic_bitrate) else {
             // No publish path in this room: no timed retry either.
@@ -153,7 +158,7 @@ impl EngineTask {
                     retry_at: Some(Instant::now() + wait),
                 };
                 // Told once per run of failures, and only who wants to be
-                // heard. In a new room the same run goes on.
+                // heard.
                 if muted {
                     return;
                 }

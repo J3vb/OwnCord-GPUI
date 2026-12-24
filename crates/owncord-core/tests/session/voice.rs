@@ -475,7 +475,8 @@ fn watched(sets: &[VoiceWatching]) -> String {
 }
 
 /// Who watches and listens follows the frames of this user's own channel,
-/// each change once; who leaves is out of it, and a resume starts over.
+/// each change once; who leaves is out of it, and after a resume it stays until
+/// the roster replaces it.
 #[tokio::test(start_paused = true)]
 async fn who_watches_and_listens_follows_the_channel() {
     async fn sets(h: &mut Harness) -> Vec<String> {
@@ -523,16 +524,19 @@ async fn who_watches_and_listens_follows_the_channel() {
     h.server.cut_all();
     tokio::time::sleep(Duration::from_secs(30)).await;
     assert_ne!(h.auths()[1]["payload"]["last_seq"], 0, "a resume");
-    assert_eq!(sets(&mut h).await, [""]);
+    assert_eq!(sets(&mut h).await, [""; 0], "still known");
     // The roster after it names who still does.
-    h.server.inject(
-        &json!({"type": "voice_roster", "payload": {
-            "channel_id": 10, "states": [], "keys": [],
-            "watching": [{"user_id": 3, "user_ids": [ME]}],
+    let roster = |watching: Value| {
+        json!({"type": "voice_roster", "payload": {
+            "channel_id": 10, "states": [], "keys": [], "watching": watching,
         }})
-        .to_string(),
-    );
-    assert_eq!(sets(&mut h).await, ["3:[7]"]);
+        .to_string()
+    };
+    h.server
+        .inject(&roster(json!([{"user_id": 3, "user_ids": [ME]}])));
+    assert_eq!(sets(&mut h).await, [""; 0]);
+    h.server.inject(&roster(json!([])));
+    assert_eq!(sets(&mut h).await, [""]);
     h.finish().await;
 }
 

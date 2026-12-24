@@ -65,7 +65,7 @@ pub use actions::{
 };
 pub(crate) use actions::{PendingActions, PendingPosts, Waits};
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, MAX_UNTRACKED, REPLAY_WINDOW_MS, ReplayGate};
-pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, VoiceRooms};
+pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, SelfState, VoiceRooms};
 pub use command::SessionCommand;
 pub use connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES,

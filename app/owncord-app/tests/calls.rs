@@ -21,8 +21,8 @@ use gpui::{
 use owncord_app::call_keys;
 use owncord_app::shell::AppShell;
 use owncord_client::types::{
-    AnsweredCall, CallsView, ChannelId, ConnectionState, OutgoingCall, PeerTrust, RingPhase,
-    SessionId, UserId,
+    AnsweredCall, CallStatus, CallsView, ChannelId, ConnectionState, DeltaGroup, DeltaKind,
+    OutgoingCall, PeerTrust, Rev, RingPhase, SessionId, UserId,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
@@ -423,6 +423,55 @@ fn a_call_that_never_went_out_can_ring_again(cx: &mut TestAppContext) {
     assert!(r.shown("call-caption"));
     r.click("call-ring-again");
     assert_eq!(*r.chat.rings.borrow(), [(DM, false)]);
+}
+
+/// Edge cases: the group is not the one on screen, its call ends before or
+/// after the group goes, and the user leaves the group themselves.
+#[gpui::test]
+fn a_call_that_ends_with_its_group_says_so(cx: &mut TestAppContext) {
+    const GROUP: i64 = DM + 1;
+    let mut r = open(cx);
+    let group = ChannelId::new(GROUP).unwrap();
+    let mut taken_out = |ended_first: bool, by_user: bool, open: i64| {
+        r.with(|m, cx| {
+            let dms = vec![
+                fixtures::dm(DM, "ann", 2, "hello"),
+                fixtures::group(GROUP, "Crew", Some(2), &[2, 3], "hi"),
+            ];
+            fixtures::set_dms(m, sid(1), dms, cx);
+        });
+        r.show(open);
+        r.in_call(GROUP, &[2]);
+        if by_user {
+            r.nav(|n| n.begin_closing(sid(1), group));
+        }
+        let end = |r: &mut Rig| {
+            r.with(|m, cx| {
+                let now = std::time::Instant::now();
+                m.update(cx, |m, cx| m.set_call_status(CallStatus::Idle, now, cx));
+            });
+        };
+        if ended_first {
+            end(&mut r);
+        }
+        r.with(|m, cx| {
+            let gone = vec![DeltaKind::ChannelRemoved { channel: group }];
+            let gone = DeltaGroup::new(sid(1), Rev(200), gone);
+            m.update(cx, |m, cx| m.apply_group(gone, cx));
+        });
+        end(&mut r);
+        r.vcx.update(|_, cx| {
+            let said = owncord_ui::toast::shown(cx).into_iter();
+            let said: Vec<_> = said.map(|t| (t.message, t.count)).collect();
+            owncord_ui::toast::clear(cx);
+            said
+        })
+    };
+    let text = [("You're no longer in this group conversation".to_owned(), 1)];
+    assert_eq!(taken_out(true, false, DM), text);
+    assert_eq!(taken_out(false, false, DM), text);
+    assert_eq!(taken_out(false, false, GROUP), text, "on screen: once");
+    assert!(taken_out(true, true, DM).is_empty(), "they left it");
 }
 
 #[gpui::test]

@@ -38,6 +38,11 @@ pub(in crate::session) enum Outbound {
     Close,
 }
 
+/// The whole milliseconds from `base` to `at`, as `last_rx` counts them.
+pub(super) fn since(base: Instant, at: Instant) -> u64 {
+    u64::try_from(at.saturating_duration_since(base).as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The reader: always reads, so pings are answered and the server never
 /// sees a stalled consumer (G-037). Never waits on the reducer: a full
 /// queue ends the attempt deliberately.
@@ -58,9 +63,7 @@ pub(in crate::session) async fn reader_task(
             () = cancel.cancelled() => return,
             ev = reader.next() => ev,
         };
-        let ms = u64::try_from(Instant::now().saturating_duration_since(base).as_millis())
-            .unwrap_or(u64::MAX);
-        last_rx.store(ms, Ordering::Release);
+        last_rx.store(since(base, Instant::now()), Ordering::Release);
         let (msg, last) = match ev {
             Ok(WsEvent::Text(t)) => {
                 let size = u32::try_from(t.len()).unwrap_or(u32::MAX);

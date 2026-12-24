@@ -12,7 +12,7 @@ our change:
 | `gpui-base` | 1.0.0 | Apache-2.0 | Draws the caret where the input method put it inside the marked text (G-244) |
 | `gpui-component` | 1.0.0 | Apache-2.0 | A context menu on an element with an id stays open when that element moves away from the place that was pressed, such as a message that a new one pushes up (G-575) |
 | `gpui_renderer_d3d11` | 0.3.0 | Apache-2.0 | `prefer_adapter`: the graphics card the windows are drawn with, and `preferred_adapter_failed` (D-284). Erases what lies over a native view, and presents to the window's topmost composition target (D-455) |
-| `gpui_platform_windows` | 0.3.0 | Apache-2.0 | Native views, which upstream has on macOS only: a WebView2 composition controller shows beneath the window's content and gets the mouse where nothing covers it (D-455) |
+| `gpui_platform_windows` | 0.3.0 | Apache-2.0 | Native views, which upstream has on macOS only: a WebView2 composition controller shows beneath the window's content and gets the mouse where nothing covers it (D-455). Explorer opens links and files, so what starts is no child of ours (G-866) |
 | `livekit` | 0.13.0 | Apache-2.0 | Stereo sound for shared music and screens (D-291): `TrackPublishOptions::stereo` asks the server for it, the answer for received tracks says `stereo=1` with two peer connections too, and `LocalParticipant::renegotiate_publisher` asks for another negotiation. `LocalVideoTrack::change_sending` changes a published video's rates in place (D-293) |
 | `gpui_renderer_wgpu` | 0.3.0 | Apache-2.0 | OpenGL is loaded only when Vulkan has no graphics card that can show the first window (D-582) |
 | `cosmic-text` | 0.19.0 | MIT or Apache-2.0 | Fonts are read when they are needed: the weight range only of the family that is asked for, and for a character no fallback list covers only a font that has it (D-581) |
@@ -39,7 +39,8 @@ upstream code.
   crates.io, checks its SHA-256 against `patches.toml`, applies the `.patch`
   and compares the result with the vendored directory.
 - CI runs the unit tests we added (`cargo test -p gpui_platform_linux --lib`,
-  `cargo test -p cosmic-text --lib`).
+  `cargo test -p cosmic-text --lib`, and on Windows those of
+  `gpui_platform_windows` that its step names).
   The published `gpui-base` test suite does not build (its test helpers are
   not in the package), so its change is checked by the app's tests and the
   IME runs. The zoom change in `gpui` is covered by

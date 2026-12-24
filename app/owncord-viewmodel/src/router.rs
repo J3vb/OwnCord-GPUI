@@ -807,10 +807,14 @@ impl ViewModels {
                             Some(_) => GonePlace::Dm,
                             None => GonePlace::Channel,
                         };
+                        // The server gives no reason for the end of a call
+                        // in a group that the user is taken out of.
+                        let in_call = gone == GonePlace::Group
+                            && (self.voice.read(cx)).was_in(session, *channel, Instant::now());
                         // Leave the channel before observers of the tree
                         // look for it (the shell then opens the first one).
                         self.navigator.update(cx, |n, cx| {
-                            if n.channel_removed(session, *channel, gone) {
+                            if n.channel_removed(session, *channel, gone, in_call) {
                                 cx.notify();
                             }
                         });

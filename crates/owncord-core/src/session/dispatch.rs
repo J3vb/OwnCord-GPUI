@@ -617,10 +617,11 @@ impl Task {
                 let group = self.domain.dm(c.channel_id).is_some_and(|d| d.is_group);
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
+                // Before its room is empty: its ring was not missed.
+                self.call_dm_closed(c.channel_id);
                 if group && self.domain.forget_call(c.channel_id) {
                     self.roster_changed();
                 }
-                self.call_dm_closed(c.channel_id);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
@@ -713,6 +714,7 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
+                self.call_taken(d.channel_id);
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
                     end: d.end(),
@@ -896,8 +898,10 @@ impl Task {
                     request: req,
                     code,
                     sent: true,
+                    retry_after,
                 });
             }
+            self.self_state_refused(req, code, retry_after);
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
                 self.voice(VoiceSignal::VideoRefused {
@@ -928,6 +932,7 @@ impl Task {
                 request: req,
                 code: Some(c),
                 sent: true,
+                retry_after: e.retry_after_ms.map(Duration::from_millis),
             });
         } else if code == Some(WsErrorCode::Forbidden) {
             self.voice(VoiceSignal::Forbidden);
