@@ -23,6 +23,8 @@ use owncord_transport::{Transport, TransportError};
 use secrecy::SecretString;
 use serde_json::json;
 
+use crate::device_codes::add_phone::{AddPhone, AddPhoneApi};
+
 pub use owncord_proto::payloads::{ApiToken, RecoveryKitStatus, SignedInDevice};
 
 /// A boxed `Send` future.
@@ -212,6 +214,10 @@ pub trait AccountApi: Send + Sync + 'static {
     fn change_username(&self, name: String) -> BoxFuture<'_, AccountResult<()>>;
     /// Deletes the account and everything it wrote, now.
     fn delete(&self, password: SecretString) -> BoxFuture<'_, AccountResult<()>>;
+    /// The calls that sign a phone in to this account.
+    fn phones(&self) -> Option<Arc<dyn AddPhoneApi>> {
+        None
+    }
 }
 
 /// What the app does right after a change went through. Each default does
@@ -337,6 +343,11 @@ fn changed(body: &[u8]) -> Changed {
 }
 
 impl AccountApi for Account {
+    fn phones(&self) -> Option<Arc<dyn AddPhoneApi>> {
+        let (transport, token) = (Arc::clone(&self.transport), self.token.clone());
+        Some(Arc::new(AddPhone::new(transport, token)))
+    }
+
     fn totp_enabled(&self) -> BoxFuture<'_, AccountResult<bool>> {
         Box::pin(async move {
             let me: RestUser = decode("account", &self.read(ME).await?)?;
