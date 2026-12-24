@@ -1151,8 +1151,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   animation frame, > 1,000 frames, > 256 MiB decoded, > 16 MiB input; decoder
   limits set too, for PNG when it is built (32 MiB until the pixels). A GIF's
   frames are each held to the limits by the size they state, which may pass the
-  canvas. A WebP whose bitstream has another size than its container declares
-  is refused.
+  canvas. A WebP whose bitstream has another size than its container declares,
+  or whose metadata goes on after the end of the file, is refused.
 - **IMG-4** Decode on a bounded pool with a time budget and `catch_unwind`;
   failure is a placeholder.
 - **IMG-5** A helper-process decode sandbox is required before any C decoder.
