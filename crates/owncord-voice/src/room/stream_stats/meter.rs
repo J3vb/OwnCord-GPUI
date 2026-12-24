@@ -160,7 +160,7 @@ impl StreamMeter {
 }
 
 /// Why a video that sends `bps` falls short of what it may be. libwebrtc's own
-/// answer is not enough: it has none for a shared screen (G-880).
+/// answer is not enough: it has none for a shared screen (G-864).
 fn held_back(sending: &Sending, allowed: Allowed, bps: u64, busy: bool) -> Option<StreamLimit> {
     use QualityLimitationReason::{Bandwidth, Cpu};
     let slow = sending.fps * 10 < allowed.fps * 9;
