@@ -1,6 +1,6 @@
 //! Dispatch of the server-wide frames reduced by [`crate::server_state`]
 //! and `nsfw_ack` (section 5.5, "Sidebar", "Emoji and stickers",
-//! "Policies"), kept out of the main dispatch so lanes do not collide in it.
+//! "Policies"), kept out of the main dispatch.
 
 use owncord_proto::payloads::{
     ChannelCategories, EmojiUpdate, GameActivityPolicy, JoinAlarm, ModQueue, NotificationDefault,
