@@ -2,6 +2,9 @@
 //! in the workspace that names `gpui_kit`; features use these wrappers, so a
 //! breaking gpui-kit release changes one crate.
 
+mod menu_head;
+mod menu_mark;
+
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,6 +27,9 @@ use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 use crate::server_marks::{AwaySign, Ground, ServerFace};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
+
+pub use menu_head::MenuTile;
+pub use menu_mark::MenuMark;
 
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
@@ -225,7 +231,7 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.popover = c.bg_secondary;
     k.popover_foreground = c.text_normal;
     k.accent = c.modifier_hover;
-    k.accent_foreground = c.text_normal;
+    k.accent_foreground = menu_head::highlight_ink(c.text_normal);
     k.primary = c.accent;
     k.primary_hover = c.accent_hover;
     k.primary_active = c.accent_active;
@@ -1258,6 +1264,10 @@ enum EntryKind {
     /// What the menu is about, above the entries: its kind ("CHANNEL"), with
     /// the name in the label.
     Header(SharedString),
+    /// Whose thing the menu is for: a note after the name in the label.
+    About(SharedString),
+    /// A row of buttons.
+    Tiles(Rc<[MenuTile]>),
     Separator,
 }
 
@@ -1281,6 +1291,17 @@ impl MenuItem {
     pub fn header(kind: Text, name: UserText) -> Self {
         let kind = kind.resolve().to_uppercase().into();
         Self::labelled(name.0, EntryKind::Header(kind))
+    }
+
+    /// The line at the top that says whose thing the menu is for, with a
+    /// `note` after the `name` (when they wrote it).
+    pub fn about(name: UserText, note: SharedString) -> Self {
+        Self::labelled(name.0, EntryKind::About(note))
+    }
+
+    /// A row of buttons, with a line under it.
+    pub fn tiles(tiles: Vec<MenuTile>) -> Self {
+        Self::labelled(SharedString::default(), EntryKind::Tiles(tiles.into()))
     }
 
     fn labelled(label: SharedString, kind: EntryKind) -> Self {
@@ -1691,6 +1712,11 @@ fn fill_menu(
                 });
                 menu.item(row.disabled(true)).separator()
             }
+            EntryKind::About(note) => menu.item(menu_head::about(label, note.clone(), icons)),
+            EntryKind::Tiles(tiles) => {
+                let row = menu_head::row(tiles, icons, window, cx);
+                menu.item(row).separator()
+            }
             EntryKind::Submenu(items) => {
                 let items = items.clone();
                 menu.submenu_with_icon(icon, label, window, cx, move |menu, window, cx| {
@@ -1824,18 +1850,24 @@ impl Button {
         self,
         items: impl Fn(&App) -> Vec<MenuItem> + 'static,
     ) -> impl IntoElement {
-        self.with_menu_from_tracked(items, |_| {})
+        self.with_menu_from_tracked(items, None, |_| {})
     }
 
     /// [`Self::with_menu_from`]; `on_open` hears `true` when the menu opens
-    /// and `false` when it closes.
+    /// and `false` when it closes, and `mark` has it for that long.
     pub(crate) fn with_menu_from_tracked(
         self,
         items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+        mark: Option<Entity<MenuMark>>,
         on_open: impl Fn(bool) + 'static,
     ) -> impl IntoElement {
         self.inner
-            .dropdown_menu(move |menu, window, cx| fill_menu(menu, &items(cx), window, cx))
+            .dropdown_menu(move |menu, window, cx| {
+                if let Some(mark) = &mark {
+                    menu_mark::note(mark, cx);
+                }
+                fill_menu(menu, &items(cx), window, cx)
+            })
             .on_open_change(move |open, _, _| on_open(*open))
     }
 }
@@ -1896,6 +1928,23 @@ pub fn context_menu_in(
     use gpui_kit::component::menu::ContextMenuExt as _;
     el.context_menu(move |menu, window, cx| {
         let items = items(window, cx);
+        fill_menu(menu, &items, window, cx)
+    })
+}
+
+/// A [`context_menu_in`] that `mark` has while it is open.
+pub fn context_menu_marked(
+    el: gpui::Stateful<gpui::Div>,
+    mark: Entity<MenuMark>,
+    items: impl Fn(&mut Window, &mut App) -> Vec<MenuItem> + 'static,
+) -> impl IntoElement {
+    use gpui_kit::component::menu::ContextMenuExt as _;
+    el.context_menu(move |menu, window, cx| {
+        let items = items(window, cx);
+        // An empty one never shows.
+        if !items.is_empty() {
+            menu_mark::note(&mark, cx);
+        }
         fill_menu(menu, &items, window, cx)
     })
 }

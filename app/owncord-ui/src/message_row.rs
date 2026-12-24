@@ -88,6 +88,7 @@ pub struct MessageRowView {
     footer: Option<AnyElement>,
     toolbar: Option<HoverSlot>,
     picked: bool,
+    lit: bool,
     look: RowLook,
 }
 
@@ -119,6 +120,7 @@ impl MessageRowView {
             footer: None,
             toolbar: None,
             picked: false,
+            lit: false,
             look: RowLook::Cosy,
         }
     }
@@ -189,6 +191,13 @@ impl MessageRowView {
     /// The label beside the author's name.
     pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// Its menu is open: the row stays lit, with a line around it.
+    #[must_use]
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
         self
     }
 
@@ -408,6 +417,16 @@ impl RowLook {
     }
 }
 
+/// The line around what a menu is open on, over a `relative` parent.
+pub fn lit_line(cx: &App) -> gpui::Div {
+    div()
+        .debug_selector(|| "menu-lit".into())
+        .absolute()
+        .inset_0()
+        .border(px(1.5))
+        .border_color(Theme::of(cx).colors.accent)
+}
+
 impl RenderOnce for MessageRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
@@ -460,10 +479,10 @@ impl RenderOnce for MessageRowView {
             .map(|row| {
                 if !self.highlight {
                     return row
-                        .when(self.picked, |d| d.bg(c.modifier_hover))
+                        .when(self.picked || self.lit, |d| d.bg(c.modifier_hover))
                         .hover(move |s| s.bg(c.modifier_hover));
                 }
-                row.bg(c.yellow.opacity(0.08))
+                row.bg(c.yellow.opacity(if self.lit { 0.12 } else { 0.08 }))
                     .hover(move |s| s.bg(c.yellow.opacity(0.12)))
                     .child(
                         div()
@@ -476,6 +495,7 @@ impl RenderOnce for MessageRowView {
                             .bg(c.yellow),
                     )
             })
+            .children(self.lit.then(|| lit_line(cx)))
             .children(self.toolbar.map(|bar| bar.shown(self.picked)));
         let row = if self.starts_group {
             let picture = self.picture;

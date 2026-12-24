@@ -26,12 +26,9 @@ use owncord_viewmodel::autocomplete::{
 use owncord_viewmodel::now_unix_ms;
 
 use super::message_box::MessageBox;
+use super::message_menu::Quick;
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
-
-/// How many quick reactions the hover bar shows (the newest picks, padded
-/// with the current client's fixed ones).
-pub(crate) const QUICK_REACTIONS: usize = 3;
 
 /// Where a conversation is shown: its message box and its list.
 pub(super) struct Shown {
@@ -1151,13 +1148,15 @@ pub(crate) fn server_row_menu(
 }
 
 /// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)
-/// or Reply (others'), Pin, Delete and More. `None` when the row offers nothing.
+/// or Reply (others'), Pin, Delete and More with `menu`. `None` when the row
+/// offers nothing.
 pub(crate) fn hover_bar(
     row: &Arc<MessageRow>,
     ix: usize,
     gates: &Gates,
     shell: &WeakEntity<ServerShell>,
-    quick: &[(Arc<str>, Option<owncord_ui::EmojiPicture>)],
+    quick: Vec<Quick>,
+    menu: MenuSource,
 ) -> Option<HoverBar> {
     let message = row.server_id()?;
     let channel = row.channel;
@@ -1167,26 +1166,15 @@ pub(crate) fn hover_bar(
     let (offline, gates) = (gates.offline.clone(), gates.can);
     let mut buttons = Vec::new();
     if gates.react {
-        let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
-        for (n, (emoji, picture)) in quick.iter().enumerate() {
-            let on = row.reactions.iter().find(|r| r.emoji == *emoji);
-            // A new emoji on a message at the cap is left out.
-            if full && on.is_none() {
-                continue;
-            }
-            let mine = on.is_some_and(|r| r.me);
-            let (shell, emoji) = (shell.clone(), Arc::clone(emoji));
+        for q in quick {
+            let give = q.give(channel, message, shell);
             buttons.push(
                 HoverButton::emoji(
-                    id(&format!("quick-{n}")),
-                    SharedString::from(Arc::clone(&emoji)),
-                    picture.clone(),
-                    Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
-                    move |_, cx| {
-                        drop(shell.update(cx, |s, cx| {
-                            s.toggle_reaction(channel, message, emoji.to_string(), mine, cx);
-                        }));
-                    },
+                    id(&format!("quick-{}", q.place)),
+                    q.emoji.clone().into(),
+                    q.picture,
+                    Text::new(Key::ActionReactWith).arg("name", q.emoji.to_string()),
+                    move |_, cx| give(cx),
                 )
                 .locked(react_off.clone()),
             );
@@ -1257,7 +1245,6 @@ pub(crate) fn hover_bar(
             .locked(offline),
         );
     }
-    let menu = menu_source(row, shell);
     if buttons.is_empty() && menu_items(row, String::new(), &all, shell).is_empty() {
         return None;
     }

@@ -98,7 +98,8 @@ fn the_menu_copies_the_selected_part(cx: &mut TestAppContext) {
             &mut r.vcx,
             ["message-row-0", "message-row-1", "message-row-2"][on],
         );
-        for _ in 0..=downs {
+        // The row of quick reactions is the first stop.
+        for _ in 0..=downs + 1 {
             r.vcx.simulate_keystrokes("down");
         }
         r.vcx.simulate_keystrokes("enter");

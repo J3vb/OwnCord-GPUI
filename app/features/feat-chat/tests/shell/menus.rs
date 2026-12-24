@@ -77,7 +77,7 @@ fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppConte
         gpui::MouseButton::Right,
         gpui::Modifiers::none(),
     );
-    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_keystrokes("down down enter");
     vcx.run_until_parked();
     assert_eq!(
         copied(&mut vcx).as_deref(),
@@ -89,14 +89,14 @@ fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppConte
         gpui::MouseButton::Right,
         gpui::Modifiers::none(),
     );
-    vcx.simulate_keystrokes("down down enter");
+    vcx.simulate_keystrokes("down down down enter");
     vcx.run_until_parked();
     assert_eq!(
         vcx.opened_url().as_deref(),
         Some("https://example.com/a/long/address")
     );
 
-    // Beside the link the menu starts with Add Reaction as always.
+    // Beside the link the first entry is Add Reaction as always.
     let beside = gpui::point(row.right() - px(300.), link.y);
     press(
         &mut vcx,
@@ -104,7 +104,7 @@ fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppConte
         gpui::MouseButton::Right,
         gpui::Modifiers::none(),
     );
-    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_keystrokes("down down enter");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("emoji-picker").is_some());
     vcx.simulate_keystrokes("escape");

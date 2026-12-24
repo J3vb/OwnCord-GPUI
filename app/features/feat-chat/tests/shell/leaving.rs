@@ -82,7 +82,7 @@ fn a_named_link_asks_until_its_site_is_trusted(cx: &mut TestAppContext) {
     vcx.simulate_mouse_down(link, gpui::MouseButton::Right, gpui::Modifiers::none());
     vcx.simulate_mouse_up(link, gpui::MouseButton::Right, gpui::Modifiers::none());
     vcx.run_until_parked();
-    vcx.simulate_keystrokes("down down enter");
+    vcx.simulate_keystrokes("down down down enter");
     vcx.run_until_parked();
     bounds(&mut vcx, "leaving-dialog");
 }

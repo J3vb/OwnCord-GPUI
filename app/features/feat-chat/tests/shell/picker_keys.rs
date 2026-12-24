@@ -74,7 +74,8 @@ fn a_key_opens_the_picker_at_the_message(cx: &mut TestAppContext) {
     let far = bounds(&mut vcx, "main-pane").top_right() + gpui::point(px(-20.), px(20.));
     vcx.simulate_mouse_move(far, None, gpui::Modifiers::none());
     shell.update_in(&mut vcx, |s, w, cx| s.composer().focus(w, cx));
-    press(&mut vcx, "shift-tab up enter down enter");
+    // Add Reaction comes after the row of quick reactions.
+    press(&mut vcx, "shift-tab up enter down down enter");
     let row = bounds(&mut vcx, "message-row-10");
     let there = bounds(&mut vcx, "emoji-picker");
     assert!(there.left() >= row.left() && there.left() < row.left() + px(120.));

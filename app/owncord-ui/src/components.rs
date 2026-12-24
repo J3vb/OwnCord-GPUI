@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
+    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, Entity, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, canvas, div,
@@ -1450,6 +1450,7 @@ impl HoverButton {
 pub struct HoverBar {
     buttons: Vec<HoverButton>,
     more: Option<(ElementId, MenuSource)>,
+    mark: Option<Entity<crate::MenuMark>>,
     menu_open: Rc<Cell<bool>>,
 }
 
@@ -1462,6 +1463,7 @@ impl HoverBar {
         Self {
             buttons,
             more: None,
+            mark: None,
             menu_open: Rc::default(),
         }
     }
@@ -1470,6 +1472,13 @@ impl HoverBar {
     #[must_use]
     pub fn more(mut self, id: impl Into<ElementId>, items: MenuSource) -> Self {
         self.more = Some((id.into(), items));
+        self
+    }
+
+    /// Has More's menu in `mark` while it is open.
+    #[must_use]
+    pub fn mark(mut self, mark: Entity<crate::MenuMark>) -> Self {
+        self.mark = Some(mark);
         self
     }
 }
@@ -1485,7 +1494,7 @@ impl HoverBar {
     fn bar(self, cx: &mut App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let c = t.colors;
-        let menu_open = self.menu_open;
+        let (menu_open, mark) = (self.menu_open, self.mark);
         div()
             .debug_selector(|| "hover-bar".into())
             // A press on the bar is not a click on the row.
@@ -1562,6 +1571,7 @@ impl HoverBar {
                         .small()
                         .with_menu_from_tracked(
                             move |cx| items(cx),
+                            mark,
                             move |open| menu_open.set(open),
                         ),
                     ),

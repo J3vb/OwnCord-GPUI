@@ -1407,6 +1407,8 @@ mod mentions;
 mod menus;
 #[path = "shell/message_actions.rs"]
 mod message_actions;
+#[path = "shell/message_menu.rs"]
+mod message_menu;
 #[path = "shell/message_parts.rs"]
 mod message_parts;
 #[path = "shell/message_pick.rs"]

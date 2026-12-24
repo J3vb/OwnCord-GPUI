@@ -589,8 +589,13 @@ fn message(
         }
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
         let holder = div().id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64));
-        let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx).child(el);
-        return owncord_ui::kit::context_menu(holder, move |_: &App| {
+        let mark = super::message_menu::mark(r.row.key, window, cx);
+        let lit = (mark.read(cx).is_open()).then(|| owncord_ui::message_row::lit_line(cx));
+        let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx)
+            .relative()
+            .child(el)
+            .children(lit);
+        return owncord_ui::kit::context_menu_marked(holder, mark, move |_, _| {
             super::message_actions::server_row_menu(&row, &gates, &shell)
         })
         .into_any_element();
@@ -670,25 +675,18 @@ fn message(
         .upgrade()
         .map(|s| s.read(cx).gates_for(&r.row, cx))
         .unwrap_or_default();
+    let head = super::message_menu::Head::new(r, ctx, window);
+    let mark = super::message_menu::mark(key, window, cx);
+    let lit = mark.read(cx).is_open();
     let toolbar = {
-        let (row, ctx, gates) = (Arc::clone(&r.row), Rc::clone(ctx), gates.clone());
-        let scale = window.scale_factor();
+        let (head, mark) = (head.clone(), mark.clone());
+        let (gates, shell) = (gates.clone(), ctx.shell.clone());
+        let items = super::message_actions::menu_source(&r.row, &shell);
         move |cx: &mut App| {
-            let names = Rc::clone(&ctx.names.borrow());
-            let recent = &ctx.models.read(cx).recent_emoji;
-            let quick = recent
-                .read(cx)
-                .quick(super::message_actions::QUICK_REACTIONS, |e| {
-                    names.has_emoji(e)
-                });
-            let quick: Vec<_> = quick
-                .into_iter()
-                .map(|e| {
-                    let picture = names.picture_of(&e, EMOJI_DECODE, scale, cx);
-                    (e, picture)
-                })
-                .collect();
-            super::message_actions::hover_bar(&row, ix, &gates, &ctx.shell, &quick)
+            let (row, quick) = (Arc::clone(&head.row), head.quick(cx));
+            let menu = Rc::new(move |cx: &App| head.over(items(cx), cx));
+            super::message_actions::hover_bar(&row, ix, &gates, &shell, quick, menu)
+                .map(|bar| bar.mark(mark))
         }
     };
     let menu = {
@@ -702,7 +700,7 @@ fn message(
             });
             let selected = owncord_ui::selected_in(place_in_text(key, ix), window, cx);
             all.extend(super::message_actions::with_selection(items(cx), selected));
-            all
+            head.over(all, cx)
         }
     };
     let opener = || {
@@ -896,6 +894,7 @@ fn message(
                 .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
                 .picture(picture)
                 .picked(picked.is_some())
+                .lit(lit)
                 .look(look)
                 .day(day)
                 .new_line(new_line)
@@ -940,7 +939,7 @@ fn message(
                     )
                 }),
         );
-    owncord_ui::kit::context_menu_in(el, menu).into_any_element()
+    owncord_ui::kit::context_menu_marked(el, mark, menu).into_any_element()
 }
 
 /// The author's name and username. A member's name is the one they have
@@ -958,7 +957,7 @@ pub(super) fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Opti
 /// The element of a row. By message and not by place: what its elements
 /// keep between frames (a text's selection) stays with the message when
 /// rows come and go around it.
-fn row_element(key: MessageKey) -> ElementId {
+pub(super) fn row_element(key: MessageKey) -> ElementId {
     match key {
         MessageKey::Server(id) => {
             ElementId::NamedInteger("message-row".into(), id.get().unsigned_abs())

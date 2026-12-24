@@ -64,9 +64,9 @@ fn only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it(cx: &mut TestAppConte
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-more");
     hover(&mut vcx, "composer");
-    // The pointer is off the row, and the menu still works: its second
-    // entry is Reply.
-    vcx.simulate_keystrokes("down down enter");
+    // The pointer is off the row, and the menu still works: Reply comes
+    // after the reactions and Add Reaction.
+    vcx.simulate_keystrokes("down down down enter");
     vcx.run_until_parked();
     let replying = vcx.read_entity(&shell, |s, cx| s.replying(cx).map(|r| r.message));
     assert_eq!(replying, Some(row_id(9)));

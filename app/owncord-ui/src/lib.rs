@@ -62,7 +62,7 @@ pub use destinations::DestinationRegistry;
 pub use edge::edge;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuHandler, MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,
+    MenuHandler, MenuItem, MenuKey, MenuMark, MenuSide, MenuTile, SliderField, TextField, Toggle,
 };
 pub use link_stops::{PressLink, link_stops};
 pub use logo::{KlipyMark, OcLogo};
