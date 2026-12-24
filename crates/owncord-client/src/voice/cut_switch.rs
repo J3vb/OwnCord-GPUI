@@ -13,6 +13,9 @@ use super::{Outstanding, REPLAY_WINDOW, SessionVoice, State, VoiceOrchestrator};
 /// what the server says: it keeps the call of a dropped connection for 15
 /// seconds. The user can be in that channel on another device after that.
 pub(super) const CUT_WITHIN: Duration = Duration::from_secs(30);
+/// The same for a PC that slept, whose monotonic clock can stand still: told
+/// by how long the server was not heard, which is up to a minute more.
+const CUT_AWAY: Duration = Duration::from_secs(90);
 
 /// A switch whose connection dropped before the answer came, or a join of the
 /// lost call that got no answer: the server may have made it.
@@ -43,6 +46,12 @@ impl State {
 }
 
 impl SessionVoice {
+    /// The connection is back after `away`: too long for what the server says
+    /// to be about a switch that the drop cut off?
+    pub(super) fn forget_old_cut(&mut self, away: Duration) {
+        self.cut.take_if(|_| away > CUT_AWAY);
+    }
+
     /// The connection is back: what the server did with a switch it cut off
     /// follows now, or never.
     pub(super) fn cut_is_told(&mut self, now: Instant) {
