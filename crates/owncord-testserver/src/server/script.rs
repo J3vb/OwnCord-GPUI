@@ -65,6 +65,8 @@ pub struct Script {
     pub cut_at_join: bool,
     /// Swallow `voice_join` entirely (no seat, no answer).
     pub swallow_joins: bool,
+    /// `ready` waits for `FakeServer::release_ready`.
+    pub hold_ready: bool,
     /// End a call without the `voice_leave` broadcast, as if it is late.
     pub silent_leaves: bool,
     /// Refuse a `call_ring` in these DMs with this error code.

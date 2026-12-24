@@ -216,6 +216,9 @@ impl Task {
                     user_initiated,
                     password,
                 };
+                // One the user did not ask for depends on where the server
+                // has them, which `ready` tells first.
+                let live = live.filter(|_| user_initiated || !self.marks_held);
                 if live.is_some_and(|l| write(l, Some(request), &join)) {
                     self.outstanding_join = Some((request, channel));
                     self.last_join = Some(request);
