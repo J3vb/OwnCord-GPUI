@@ -198,6 +198,8 @@ keys! {
     RoomInfoUsersOf = "{count} / {max}";
     /// Why a voice channel cannot be joined: no connection.
     VoiceNotConnected = "Not connected";
+    /// The channel's name in the voice panel, on hover.
+    VoiceGoToCall = "Go to the call";
     /// The row of the microphone's sound.
     RoomInfoAudio = "Audio";
     /// The server's name for the least data.

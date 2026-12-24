@@ -210,6 +210,25 @@ fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext)
     assert_eq!(o.pressed.music.get(), 1);
 }
 
+/// The name in the voice panel leads back to the call, a direct one's to its
+/// conversation.
+#[gpui::test]
+fn the_name_in_the_voice_panel_opens_the_call(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    click(&mut o.vcx, "voice-name");
+    assert_eq!(o.main(), Some(ch(fixtures::LOUNGE)));
+    assert!(o.shown("the-call"));
+    assert!(o.sent.voice.borrow().is_empty(), "no other join");
+    o.vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(70, "ann", 2, "hello")];
+        fixtures::set_dms(&o.models, session(), dms, cx);
+        fixtures::call_in(&o.models, session(), 70, std::time::Duration::ZERO, cx);
+    });
+    o.vcx.run_until_parked();
+    click(&mut o.vcx, "voice-name");
+    assert_eq!(o.main(), Some(ch(70)));
+}
+
 #[gpui::test]
 fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     let mut o = in_call(cx, size(px(1440.), px(800.)));
