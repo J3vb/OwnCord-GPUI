@@ -21,10 +21,12 @@ use tokio::time::Instant;
 
 mod ring;
 mod rooms;
+mod self_state;
 mod signals_out;
 
 pub use ring::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms};
 pub use rooms::VoiceRooms;
+pub use self_state::SelfState;
 
 /// A ring held back until the server takes the next one.
 #[derive(Debug)]
@@ -44,6 +46,7 @@ pub(super) struct CallDesk {
     shown: CallsView,
     last_ring: Option<Instant>,
     queued: Option<QueuedRing>,
+    self_frames: self_state::SelfFrames,
 }
 
 struct Roster<'a>(&'a DomainState);

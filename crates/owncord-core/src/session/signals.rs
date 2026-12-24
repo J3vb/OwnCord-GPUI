@@ -2,6 +2,7 @@
 //! frames, counters and the exit.
 
 use crate::error::TerminalReason;
+use crate::session::SelfState;
 use owncord_proto::payloads::{
     CallEnd, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
@@ -189,6 +190,16 @@ pub enum VoiceSignal {
         /// The refusal code, when this build knows it.
         code: Option<WsErrorCode>,
     },
+    /// The server refused the last [`VoiceFrame::Mute`] or
+    /// [`VoiceFrame::Deafen`].
+    SelfStateRefused {
+        /// Which one.
+        state: SelfState,
+        /// The refusal code, when this build knows it.
+        code: Option<WsErrorCode>,
+        /// How long the server wants no other one.
+        retry_after: Option<Duration>,
+    },
     /// The most this server lets a person send in video, in bit/s (`0`: no
     /// limit). Sent once it is known and when it changes.
     VideoCap(u64),
@@ -326,6 +337,16 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("video", video)
                 .field("request", request)
                 .field("code", code)
+                .finish(),
+            Self::SelfStateRefused {
+                state,
+                code,
+                retry_after,
+            } => f
+                .debug_struct("SelfStateRefused")
+                .field("state", state)
+                .field("code", code)
+                .field("retry_after", retry_after)
                 .finish(),
             Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
             Self::SessionOver => f.write_str("SessionOver"),

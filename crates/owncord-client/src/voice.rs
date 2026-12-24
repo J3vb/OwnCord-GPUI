@@ -92,6 +92,7 @@ mod connection_back;
 mod cut_switch;
 mod join_refused;
 mod lost_call;
+mod self_state;
 mod sounds;
 mod stays;
 mod videos;
@@ -485,6 +486,8 @@ impl OwnRow {
 struct Told {
     muted: Option<bool>,
     deafened: Option<bool>,
+    /// How often in a row the server failed to take either.
+    failures: u8,
     watching: Option<(Vec<UserId>, Option<UserId>)>,
 }
 
@@ -1746,6 +1749,7 @@ impl VoiceOrchestrator {
         let before = st.own_row.unwrap_or_default();
         let now = OwnRow::of(row);
         st.own_row = Some(now);
+        st.told.failures = 0;
         let lifted = (before.server_muted && !now.server_muted)
             || (before.server_deafened && !now.server_deafened);
         self.push_audio(st, owner);
@@ -2548,6 +2552,15 @@ impl VoiceOrchestrator {
             } => {
                 if let Some(owner) = held_here {
                     self.video_refused(st, owner, video, request, code);
+                }
+            }
+            VoiceSignal::SelfStateRefused {
+                state,
+                code,
+                retry_after,
+            } => {
+                if held_here.is_some() {
+                    Self::self_state_refused(st, state, code, retry_after);
                 }
             }
             VoiceSignal::SessionOver => {

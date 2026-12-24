@@ -19,6 +19,8 @@
 mod cancelled_join;
 #[path = "voice_drops/lost_call.rs"]
 mod lost_call;
+#[path = "voice_drops/refused_mute.rs"]
+mod refused_mute;
 
 use std::sync::Arc;
 use std::time::Duration;
