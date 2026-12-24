@@ -1,6 +1,6 @@
 //! Message search reply (OwnCord `docs/api.md` "GET /api/v1/search").
 
-use super::chat::lenient;
+use super::message::lenient;
 use super::{ImportedAuthor, Timestamp, WebhookAuthor};
 use crate::ids::{ChannelId, MessageId, UserId};
 use serde::Deserialize;

@@ -5,7 +5,7 @@ use owncord_proto::{ChannelId, MessageId, UserId};
 use serde_json::json;
 use tokio::time::Instant;
 
-use super::{MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker, UNREAD_CAP};
+use super::{MARK_ANSWER, MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker, UNREAD_CAP};
 use crate::delta::DeltaKind;
 use crate::rows::UnreadRow;
 
@@ -116,7 +116,7 @@ fn reading_follows_what_the_window_shows_and_marks_are_paced() {
         if unread.unread == 0 && unread.mentions == 0 && unread.last_read == mid(13)));
     let t0 = Instant::now();
     assert_eq!(t.take_marks(t0), vec![(c(1), MessageId::new(13).unwrap())]);
-    assert_eq!(t.next_mark_at(), None);
+    assert_eq!(t.next_mark_at(), Some(t0 + MARK_ANSWER));
     // A message while reading counts nothing; the next sync reads it.
     t.message(&message(14, 1, 2, json!({})), Some(me()), false);
     assert_eq!(row(&t, 1).unread, 0);
@@ -157,6 +157,37 @@ fn seen_reads_part_of_a_channel_and_never_goes_back() {
     assert!(t.seen(c(9), mid(3).unwrap()).is_none(), "no counters");
 }
 
+/// Scrolling on after Mark Unread does not read what was marked.
+#[test]
+fn nothing_seen_in_a_held_channel_is_read() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 20, 0, 10, 30)]);
+    t.set_panes(panes(Some(1), false));
+    t.hold(c(1));
+    assert!(t.seen(c(1), mid(15).unwrap()).is_none());
+    assert_eq!(t.next_mark_at(), None);
+    assert_eq!(row(&t, 1).last_read, mid(10));
+}
+
+/// Mark as Read ends the hold of Mark Unread, and so does going to another
+/// server.
+#[test]
+fn marking_as_read_or_leaving_the_server_ends_a_hold() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 2, 0, 10, 12)]);
+    t.set_panes(panes(Some(1), true));
+    t.hold(c(1));
+    assert!(t.mark(c(1)).is_some());
+    t.message(&message(13, 1, 2, json!({})), Some(me()), false);
+    sync(&mut t, mid(13));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (0, mid(13)));
+
+    t.hold(c(1));
+    assert!(!t.is_reading(c(1)));
+    t.release_all();
+    assert!(t.is_reading(c(1)));
+}
+
 #[test]
 fn marks_go_out_in_batches_and_a_failed_one_is_queued_again() {
     let mut t = ReadTracker::new();
@@ -193,6 +224,30 @@ fn a_written_mark_goes_out_again_until_the_server_confirms_it() {
     t.connection_lost();
     t.connection_lost();
     assert_eq!(t.take_last_marks(), [(c(2), mid(30).unwrap())]);
+}
+
+/// The server drops marks over its rate without a word: one that got no
+/// answer goes out once more, and not for ever.
+#[test]
+fn an_unanswered_mark_goes_out_once_more() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 2, 0, 10, 20), channel(2, 2, 0, 10, 30)]);
+    t.mark(c(1));
+    t.mark(c(2));
+    let t0 = Instant::now();
+    assert_eq!(t.take_marks(t0).len(), 2);
+    t.read_state(&ReadState {
+        channel_id: c(1),
+        last_read_message_id: 20,
+        unread_count: 0,
+        mention_count: 0,
+    });
+    assert_eq!(t.next_mark_at(), Some(t0 + MARK_ANSWER));
+    assert!(t.take_marks(t0 + MARK_INTERVAL).is_empty());
+    let late = t0 + MARK_ANSWER;
+    assert_eq!(t.take_marks(late), [(c(2), mid(30).unwrap())]);
+    assert_eq!(t.next_mark_at(), None);
+    assert!(t.take_marks(late + MARK_ANSWER).is_empty());
 }
 
 #[test]

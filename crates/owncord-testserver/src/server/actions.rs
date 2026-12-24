@@ -65,6 +65,21 @@ impl State {
         );
     }
 
+    /// Every mark that is taken is answered, also one that moves nothing.
+    pub(super) fn mark_read(&mut self, conn: u64, p: &Value) {
+        let me = self.author(conn);
+        let channel = p["channel_id"].as_i64().unwrap_or(0);
+        let mid = p["message_id"].as_i64().unwrap_or(0);
+        let after = self.messages.get(&channel).into_iter();
+        let unread = after
+            .flat_map(|m| m.range(mid.saturating_add(1)..))
+            .filter(|(_, m)| m["user"]["id"].as_i64() != me)
+            .count();
+        let state = json!({"channel_id": channel, "last_read_message_id": mid,
+            "unread_count": unread, "mention_count": 0});
+        self.push(conn, frame("read_state", state, None, None, None));
+    }
+
     pub(super) fn mark_unread(&mut self, conn: u64, p: &Value, id: Option<&str>) {
         let channel = p["channel_id"].as_i64().unwrap_or(0);
         let mid = p["message_id"].as_i64().unwrap_or(0);

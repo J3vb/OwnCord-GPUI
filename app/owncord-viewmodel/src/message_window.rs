@@ -77,7 +77,7 @@ pub struct WindowRow {
     pub(crate) blocked: bool,
     /// The row is the first of its run of folded rows.
     pub(crate) starts_run: bool,
-    ms: Option<i64>,
+    pub(crate) ms: Option<i64>,
 }
 
 /// One open conversation.
