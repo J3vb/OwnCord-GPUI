@@ -19,6 +19,9 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, UserText};
 
 use crate::controls::{SetSwitch, on_off};
+use rename_form::rename_form;
+
+mod rename_form;
 use crate::pages::{Setting, section, section_with};
 use crate::search::marked;
 use crate::window::SettingsWindow;
@@ -409,24 +412,7 @@ impl YourGames {
         }) = &self.open
             && *game == row.game
         {
-            let problem = problem.map(|key| {
-                let line = div().text_size(t.text.xs).text_color(c.text_danger);
-                named("game-problem", line.child(Text::new(key).resolve()))
-            });
-            return div()
-                .py(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(named("game-rename", field.render("game-rename".into())))
-                .children(problem)
-                .child(
-                    div()
-                        .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(Text::new(Key::GameNameHint).resolve()),
-                )
-                .into_any_element();
+            return rename_form(field, *problem, cx);
         }
         let id = |what: &str| SharedString::from(format!("game-{what}-{}", row.game));
         let about = if row.shown != row.game {

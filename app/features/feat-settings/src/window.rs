@@ -23,8 +23,7 @@ use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::device_key;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserStatus};
-use owncord_services::{Spot, ThemeDesk, member_picture};
-use owncord_ui::Avatar;
+use owncord_services::ThemeDesk;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
@@ -32,7 +31,7 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, RowFocus,
-    SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, UserText, retention_text,
+    SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -41,7 +40,7 @@ use crate::about::AboutPage;
 use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
-use crate::controls::{level_at, level_place, slider_place};
+use crate::controls::slider_place;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keep_focus::Lost;
 use crate::keybinds;
@@ -61,6 +60,12 @@ use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
 use crate::your_games::YourGames;
 use crate::{accessibility, appearance, text_images};
+use sliders::page_sliders;
+use theme_swatch::theme_swatch;
+
+mod nav;
+mod sliders;
+mod theme_swatch;
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -304,37 +309,7 @@ impl SettingsWindow {
                 }
             }),
         );
-        let mut sliders = HashMap::new();
-        for key in pages::SLIDERS {
-            let kind = registry::find(key).map(|d| &d.kind);
-            if let Some(SettingKind::Level(levels)) = kind {
-                let at = level_place(levels, actions.store().int(key));
-                let last = i64::try_from(levels.len()).unwrap_or(1) - 1;
-                let slider = SliderField::new(0, last, 1, at, cx);
-                // Applied when the thumb is let go: a level that moves the
-                // page under the mouse would drag the thumb along.
-                subs.push(slider.subscribe_released(
-                    window,
-                    cx,
-                    move |this: &mut Self, at, _, cx| {
-                        this.set_int(key, level_at(levels, at), cx);
-                    },
-                ));
-                sliders.insert(*key, slider);
-                continue;
-            }
-            let Some(SettingKind::Int { min, max }) = kind else {
-                continue;
-            };
-            let slider = SliderField::new(*min, *max, 1, actions.store().int(key), cx);
-            subs.push(
-                slider.subscribe(window, cx, move |this: &mut Self, value, _, cx| {
-                    this.actions.store().set(key, SettingValue::Int(value)).ok();
-                    cx.notify();
-                }),
-            );
-            sliders.insert(*key, slider);
-        }
+        let sliders = page_sliders(&actions, &mut subs, window, cx);
         let zoom_shown = actions.store().int(registry::ZOOM);
         let focus = cx.focus_handle();
         let notifications = {
@@ -1055,210 +1030,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The user signed in, with the way to their profile.
-    pub(crate) fn who(&self, cx: &mut Context<Self>) -> Div {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let m = self.models.read(cx);
-        let name = m
-            .servers
-            .read(cx)
-            .active()
-            .and_then(|e| m.own_name(e, cx))
-            .map(|n| SharedString::from(n.to_string()))
-            .unwrap_or_default();
-        let picture = m
-            .servers
-            .read(cx)
-            .active()
-            .and_then(|e| e.session.zip(e.user))
-            .and_then(|(s, user)| member_picture(m, s, user, Spot("settings-user", 0), cx));
-        let signed_in = self.active_session_id(cx).is_some();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .px(px(8.))
-            .pt(px(6.))
-            .pb(px(10.))
-            .child(Avatar::new(name.clone(), px(32.)).picture(picture))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(UserText::new(name).0),
-                    )
-                    .when(signed_in, |d| {
-                        d.child(
-                            owncord_ui::pressable(div().id("settings-edit-profile"), cx)
-                                .debug_selector(|| "settings-edit-profile".into())
-                                .cursor_pointer()
-                                .text_size(t.text.xs)
-                                .text_color(c.accent_text)
-                                .hover(|s| s.underline())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.pick(SettingsTab::Account, window, cx);
-                                }))
-                                .child(Text::new(Key::EditProfile).resolve()),
-                        )
-                    }),
-            )
-    }
-
-    /// The heading of `group` and a row for each of its pages in `tabs`; none
-    /// of it without one. Drawn between the `begin` and `end` of `tab_rows`.
-    pub(crate) fn group_rows(
-        &self,
-        group: SettingsGroup,
-        tabs: &[SettingsTab],
-        active: SettingsTab,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let heading = match group {
-            SettingsGroup::User => Key::SettingsUserHeading,
-            SettingsGroup::App => Key::SettingsAppHeading,
-        };
-        let height = px(if narrow(cx) { 32. } else { 28. });
-        let mut items: Vec<AnyElement> = Vec::new();
-        for tab in tabs.iter().copied().filter(|x| x.group() == group) {
-            if items.is_empty() {
-                items.push(
-                    div()
-                        .px(px(8.))
-                        .pt(px(10.))
-                        .pb(px(5.))
-                        .text_size(t.text.xxs)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(c.text_muted)
-                        .child(Text::new(heading).resolve().to_uppercase())
-                        .into_any_element(),
-                );
-            }
-            let on = tab == active;
-            let id = tab_row(tab);
-            let row = self.tab_rows.row(id.clone(), cx);
-            items.push(
-                row.on(div().id(id), cx)
-                    .debug_selector(move || format!("settings-tab-{}", tab.id()))
-                    .min_h(height)
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .rounded(t.radius.sm)
-                    .cursor_pointer()
-                    .text_size(t.text.sm)
-                    .text_color(if on { c.header_primary } else { c.text_normal })
-                    .when(on, |d| {
-                        d.bg(c.bg_active)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .border_l(px(3.))
-                            .border_color(c.accent_text)
-                    })
-                    .hover(move |s| s.bg(c.bg_hover))
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick(tab, window, cx)))
-                    .child(Text::new(tab_label(tab)).resolve())
-                    .into_any_element(),
-            );
-        }
-        items
-    }
-
-    /// What the nav says when the search leaves no page.
-    pub(crate) fn no_match(cx: &App) -> AnyElement {
-        let t = *Theme::of(cx);
-        div()
-            .debug_selector(|| "settings-no-match".into())
-            .p(px(8.))
-            .text_size(t.text.sm)
-            .text_color(t.colors.text_muted)
-            .child(Text::new(Key::SettingsNoMatch).resolve())
-            .into_any_element()
-    }
-
-    /// What stands under the pages: Log out and the version.
-    pub(crate) fn menu_foot(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let line = div().my(px(8.)).h(px(1.)).bg(c.border).into_any_element();
-        let log_out = self.active_session_id(cx).map(|_| {
-            owncord_ui::pressable(div().id("settings-log-out"), cx)
-                .debug_selector(|| "settings-log-out".into())
-                .min_h(px(28.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .text_size(t.text.sm)
-                .text_color(c.text_danger)
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.fold_menu(window, cx);
-                    this.confirm_log_out(window, cx);
-                }))
-                .child(icon(owncord_ui::kit::IconName::LogOut).size(px(16.)))
-                .child(Text::new(Key::LogOut).resolve())
-                .into_any_element()
-        });
-        let version = div()
-            .px(px(8.))
-            .pt(px(6.))
-            .text_size(t.text.xs)
-            .text_color(c.text_muted)
-            .child(
-                Text::new(Key::SettingsVersion)
-                    .arg("version", self.actions.version())
-                    .resolve(),
-            )
-            .into_any_element();
-        std::iter::once(line)
-            .chain(log_out)
-            .chain([version])
-            .collect()
-    }
-
-    fn nav(&self, active: SettingsTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = Theme::of(cx).colors;
-        let tabs = self.visible_tabs(cx);
-        self.tab_rows.begin();
-        let mut items = self.group_rows(SettingsGroup::User, &tabs, active, cx);
-        items.extend(self.group_rows(SettingsGroup::App, &tabs, active, cx));
-        self.tab_rows.end(Some(&tab_row(active)));
-        if tabs.is_empty() {
-            items.push(Self::no_match(cx));
-        }
-        div()
-            .w(px(224.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .px(px(8.))
-            .py(px(10.))
-            .border_r_1()
-            .border_color(c.border)
-            .child(self.who(cx).mb(px(8.)).border_b_1().border_color(c.border))
-            .child(
-                div()
-                    .id("settings-nav-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .on_key_down(cx.listener(Self::nav_key))
-                    .children(items)
-                    .with_bar_of(self.tab_rows.scroll(), Bar::List),
-            )
-            .children(self.menu_foot(cx))
-    }
-
     /// The statuses to pick from, as in the user bar's menu.
     const STATUSES: [UserStatus; 4] = [
         UserStatus::Online,
@@ -1380,44 +1151,6 @@ impl SettingsWindow {
         let c = t.colors;
         let own = t.name == OWN_THEME;
         let chosen = self.theme_choice();
-        let picture = |p: ThemeTokens| {
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .bg(p.colors.bg_tertiary)
-                .child(div().w(px(14.)).h_full().bg(p.colors.bg_secondary))
-                .child(
-                    div()
-                        .flex_1()
-                        .p(px(5.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .bg(p.colors.bg_primary)
-                        .child(
-                            div()
-                                .h(px(4.))
-                                .w(px(28.))
-                                .rounded_full()
-                                .bg(p.colors.text_normal),
-                        )
-                        .child(
-                            div()
-                                .h(px(4.))
-                                .w(px(20.))
-                                .rounded_full()
-                                .bg(p.colors.text_muted),
-                        )
-                        .child(
-                            div()
-                                .h(px(6.))
-                                .w(px(16.))
-                                .rounded_full()
-                                .bg(p.colors.accent),
-                        ),
-                )
-        };
         let tiles = pages::THEME_TILES
             .iter()
             .enumerate()
@@ -1430,13 +1163,13 @@ impl SettingsWindow {
                     div()
                         .size_full()
                         .flex()
-                        .child(picture(ThemeTokens::for_setting("dark", true)))
-                        .child(picture(ThemeTokens::for_setting("light", false)))
+                        .child(theme_swatch(ThemeTokens::for_setting("dark", true)))
+                        .child(theme_swatch(ThemeTokens::for_setting("light", false)))
                 } else {
                     div()
                         .size_full()
                         .flex()
-                        .child(picture(ThemeTokens::for_setting(value, true)))
+                        .child(theme_swatch(ThemeTokens::for_setting(value, true)))
                 };
                 div()
                     .id(id)

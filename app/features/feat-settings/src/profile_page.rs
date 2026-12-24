@@ -27,6 +27,8 @@ use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 use crate::search::marked;
 use crate::window::window_size;
 
+mod picture_rows;
+
 /// The page's own state.
 pub(crate) struct ProfilePage {
     models: Entity<ViewModels>,
@@ -429,53 +431,7 @@ impl ProfilePage {
         .on_click(move |_, cx| {
             me.update(cx, |s, cx| s.save_profile(cx)).ok();
         });
-        let (has_picture, has_banner) = self.own_row(cx).map_or((false, false), |(_, _, row)| {
-            (row.avatar.is_some(), row.banner.is_some())
-        });
-        let pictures = [
-            (
-                Key::UploadsAvatar,
-                self.picture_buttons(
-                    "settings-avatar",
-                    PicturePlace::Avatar,
-                    (Key::PictureChange, has_picture),
-                    cx,
-                ),
-            ),
-            (
-                Key::PictureBanner,
-                self.picture_buttons(
-                    "settings-banner-picture",
-                    PicturePlace::Banner,
-                    (Key::PictureChangeBanner, has_banner),
-                    cx,
-                ),
-            ),
-        ];
-        // Beside each other where the fields have the whole page.
-        let pictures = div()
-            .flex()
-            .map(|d| {
-                if narrow(cx) {
-                    d.flex_wrap().gap_x(px(26.)).gap_y(px(14.))
-                } else {
-                    d.flex_col().gap(px(14.))
-                }
-            })
-            .children(pictures.map(|(label, buttons)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(marked(Text::new(label).resolve(), cx)),
-                    )
-                    .child(buttons)
-            }));
+        let pictures = self.picture_rows(cx);
         let fields = div()
             .flex_1()
             .min_w_0()

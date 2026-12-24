@@ -12,14 +12,13 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
-use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon, tooltip};
+use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon};
 use owncord_ui::{Key, Text, Theme, focus_ring};
 use owncord_viewmodel::ViewModels;
 
@@ -28,6 +27,8 @@ use crate::narrow::tight;
 use crate::notify_lists::Lists;
 use crate::pages::{self, ON_OFF, SetSegment, Setting, row, section};
 use crate::search::marked;
+
+mod play_button;
 
 /// The silence between two sounds of one preview.
 pub const PREVIEW_GAP: Duration = Duration::from_millis(300);
@@ -498,60 +499,14 @@ impl NotificationsPage {
         let t = *Theme::of(cx);
         let c = t.colors;
         let on = self.is_on(switch.key());
-        let playing = self.previewing() == Some(switch);
         let (picture, label) = tile_look(switch);
         let name = short(switch.key());
         let id = SharedString::from(format!("settings-{name}"));
-        let play_id = SharedString::from(format!("settings-{name}-play"));
-        let (sel, play_sel) = (id.to_string(), play_id.to_string());
+        let sel = id.to_string();
         let flip = move |this: &mut Self, cx: &mut Context<Self>| {
             let on = this.is_on(switch.key());
             this.set(switch.key(), SettingValue::Bool(!on), cx);
         };
-        let focus = arrow.clone();
-        let play = div()
-            .id(play_id)
-            .debug_selector(move || play_sel.clone())
-            .size(px(24.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if arrow.is_focused(window) {
-                c.focus_ring
-            } else {
-                gpui::transparent_black()
-            })
-            .text_color(c.text_muted)
-            .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
-            .track_focus(arrow)
-            .tooltip(tooltip(
-                Text::new(if playing {
-                    Key::SettingsSoundStop
-                } else {
-                    Key::SettingsSoundPlay
-                })
-                .resolve(),
-            ))
-            // The tile under it must not take the press.
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.focus(&focus, cx);
-                cx.stop_propagation();
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_preview(switch, cx);
-            }))
-            .child(
-                icon(if playing {
-                    IconName::Square
-                } else {
-                    IconName::Play
-                })
-                .size(px(14.)),
-            );
         div()
             .id(id)
             .debug_selector(move || sel.clone())
@@ -592,7 +547,7 @@ impl NotificationsPage {
                     .text_color(if on { c.text_normal } else { c.text_muted })
                     .child(marked(Text::new(label).resolve(), cx)),
             )
-            .child(play)
+            .child(self.play_button(switch, arrow, window, cx))
             .child(div().size(px(16.)).flex_none().when(on, |d| {
                 d.text_color(c.accent_text)
                     .child(icon(IconName::Check).size(px(16.)))
