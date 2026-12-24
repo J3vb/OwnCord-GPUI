@@ -67,6 +67,7 @@ enum Asked {
     Leave(SessionId),
     Dm(UserId),
     Control(VoiceControl),
+    MainWindow,
     KeepAbove(bool),
     Move,
 }
@@ -157,6 +158,9 @@ impl CallActions for Fake {
     }
     fn open_dm(&self, _: SessionId, user: UserId, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Dm(user));
+    }
+    fn show_main_window(&self, _: &mut App) {
+        self.asked.borrow_mut().push(Asked::MainWindow);
     }
     fn can_keep_above(&self, _: &Window) -> bool {
         true

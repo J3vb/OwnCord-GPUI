@@ -214,11 +214,13 @@ fn the_whole_call_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext)
     click(&mut out, "camera-confirm");
     assert_eq!(c.asked(), [Asked::Camera(true)]);
 
+    // The main window may be closed to the tray.
     click(&mut out, "call-bring-back");
+    assert_eq!(c.asked(), [Asked::MainWindow]);
     assert!(c.out().is_none());
     assert!(c.vcx.update(|_, cx| c.models.read(cx).call_open(cx)));
 
-    // Closing it brings the call back as well.
+    // Closing it brings the call back as well, and leaves that window alone.
     c.vcx.update(|_, cx| {
         c.host.update(cx, |h, cx| {
             h.away = false;
@@ -227,7 +229,9 @@ fn the_whole_call_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext)
     });
     c.click("call-pop-out");
     let mut out = c.out().expect("the call's window");
+    c.asked();
     click(&mut out, "call-window-close");
+    assert_eq!(c.asked(), []);
     assert!(c.out().is_none());
     assert!(!c.grid(CallGrid::out));
 }

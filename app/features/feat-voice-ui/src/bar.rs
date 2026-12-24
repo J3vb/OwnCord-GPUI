@@ -253,9 +253,12 @@ impl CallView {
         toggle(id, glyph, label, label, true, compact, cx)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let models = this.models.clone();
+                let (models, actions) = (this.models.clone(), Rc::clone(&this.actions));
                 // This view's window may close with it.
                 cx.defer(move |cx| {
+                    if windowed {
+                        actions.show_main_window(cx);
+                    }
                     models.update(cx, |m, cx| m.pop_out_call(!windowed, cx));
                 });
             }))
