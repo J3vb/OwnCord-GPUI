@@ -17,7 +17,7 @@ use std::time::Duration;
 use owncord_persist::AppPaths;
 use owncord_proto::payloads::ServerInfo;
 use owncord_proto::{SessionId, UserId};
-use owncord_transport::{PendingCert, PinStore, TransportError};
+use owncord_transport::{PendingCert, PinStore, TransportError, Unreached};
 use secrecy::SecretString;
 use tokio::sync::{OnceCell, RwLock};
 
@@ -1265,8 +1265,21 @@ impl SignIns {
         if let Some(prompt) = self.cert_step(e) {
             return Ok(prompt);
         }
-        self.with(std::mem::take);
-        Err(failure(e))
+        let target = self.with(std::mem::take).target;
+        let mut failed = failure(e);
+        // A web page instead of a server that worked before is a filter's; at
+        // an address that never worked it is most likely the wrong address.
+        if failed.kind == FailureKind::Unreachable(Unreached::Filtered)
+            && !target.is_some_and(|t| self.has_worked(t.key().as_str()))
+        {
+            failed.kind = FailureKind::NotOwnCord;
+        }
+        Err(failed)
+    }
+
+    /// Whether a sign-in to the server `key` has worked before.
+    fn has_worked(&self, key: &str) -> bool {
+        (self.profiles.list().iter()).any(|s| s.key == key && s.last_connected.is_some())
     }
 
     /// The kept session of an account, which asks for no code; the password

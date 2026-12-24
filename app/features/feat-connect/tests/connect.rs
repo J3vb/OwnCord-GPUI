@@ -2491,3 +2491,5 @@ mod certificate;
 mod code_step;
 #[path = "connect/form.rs"]
 mod form;
+#[path = "connect/refusals.rs"]
+mod refusals;

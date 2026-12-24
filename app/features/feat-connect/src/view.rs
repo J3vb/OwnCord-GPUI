@@ -27,7 +27,7 @@ use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
-    OverlayHost, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText, streamer,
+    OverlayHost, Reveal, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText, streamer,
 };
 use owncord_viewmodel::{
     ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeZone, ViewModels, local_time,
@@ -99,6 +99,8 @@ pub struct ConnectView {
     /// The wait before the next try at a busy server.
     step: Option<Task<()>>,
     question: CertificateQuestion,
+    /// Shows the form's error in a window too low for the form.
+    reveal: Reveal,
     /// The server the launch opened while the user signed in there: shown
     /// once its tab is there.
     opening: Option<SharedString>,
@@ -211,6 +213,7 @@ impl ConnectView {
             notices,
             step: None,
             question: CertificateQuestion::default(),
+            reveal: Reveal::default(),
             opening: None,
             job: 0,
             health: std::collections::HashMap::new(),
@@ -449,6 +452,11 @@ impl ConnectView {
     /// The state machine (tests).
     pub fn flow(&self) -> &ConnectFlow {
         &self.flow
+    }
+
+    /// Whether the server `key` is still in the list.
+    pub(crate) fn is_saved(&self, key: &str) -> bool {
+        self.backend.saved_servers().iter().any(|s| s.key == key)
     }
 
     /// The saved servers shown (tests).
@@ -1146,6 +1154,7 @@ impl ConnectView {
         let checked: &str = if use_saved { "saved" } else { &password };
         if !self.flow.submit(&host, &username, checked) {
             self.focus_wrong_field(window, cx);
+            self.reveal.ask();
             cx.notify();
             return;
         }
@@ -1503,15 +1512,21 @@ impl ConnectView {
     }
 
     fn error_banner(&self, cx: &App) -> Option<AnyElement> {
-        let lines = self.flow.error_lines();
+        let mut lines = self.flow.error_lines();
         // An open dialog shows its own.
-        if lines.is_empty() || self.dialog.is_some() {
+        if self.dialog.is_some() {
+            lines.clear();
+        }
+        self.reveal.follow(&lines);
+        if lines.is_empty() {
             return None;
         }
         let t = Theme::of(cx);
         Some(
-            div()
+            self.reveal
+                .mark(div())
                 .id("connect-error")
+                .debug_selector(|| "connect-error".into())
                 .mb(t.space.s4)
                 .px(px(14.))
                 .py(px(12.))
@@ -2424,6 +2439,7 @@ impl Render for ConnectView {
                                     .id("connect-panel")
                                     .size_full()
                                     .overflow_y_scroll()
+                                    .track_scroll(self.reveal.scroll())
                                     // As high as the panel or as its content:
                                     // the top stays in reach either way.
                                     .child(

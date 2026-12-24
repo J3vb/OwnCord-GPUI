@@ -14,7 +14,7 @@ use gpui::{
     relative,
 };
 use owncord_client::updater::{Offer, UpdateError};
-use owncord_services::updates::{Progress, Updates};
+use owncord_services::updates::{Answer, Progress, Updates};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
@@ -44,8 +44,8 @@ pub fn progress_text(received: u64, total: u64) -> SharedString {
 
 /// Opens the page of the offered version.
 pub(crate) fn open_page(offer: &Offer, cx: &App) {
-    if offer.notes_url.starts_with("https://") {
-        cx.open_url(&offer.notes_url);
+    if let Some(page) = offer.page() {
+        cx.open_url(page);
     }
 }
 
@@ -179,7 +179,10 @@ impl UpdateButton {
                                     .child(shown.title),
                             )
                             .children(link.map(|link| div().flex().child(link)))
-                            .children(shown.detail),
+                            .children(shown.detail.map(|text| {
+                                let name = format!("update-detail {text}");
+                                div().debug_selector(move || name).child(text)
+                            })),
                     ),
             )
             .children(part.map(|part| {
@@ -307,7 +310,15 @@ impl UpdateButton {
             Progress::Failed(why) => Shown {
                 title: Text::new(Key::UpdateFailed).resolve(),
                 link: false,
-                detail: Some(Text::new(failure_text(*why)).resolve()),
+                // "Check for updates" is asked for here as well.
+                detail: Some(
+                    Text::new(match self.updates.read(cx).answer() {
+                        Answer::Checking => Key::UpdatesChecking,
+                        Answer::Failed(_) => Key::UpdatesFailed,
+                        _ => failure_text(*why),
+                    })
+                    .resolve(),
+                ),
                 failed: true,
                 buttons: vec![
                     later(Key::UpdateDismiss),

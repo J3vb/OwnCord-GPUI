@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
-    div, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::platform::deep_link::{InviteInput, invite_input};
 use owncord_client::types::{RegistrationMode, SecretString};
@@ -18,7 +18,9 @@ use owncord_client::username_input::{
     MAX_USERNAME_CHARS, MAX_USERNAME_MARKS, MIN_USERNAME_CHARS, UsernameError, check_new_username,
 };
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, retention_text};
+use owncord_ui::{
+    Button, ButtonKind, FieldEvent, Key, Reveal, Text, TextField, Theme, retention_text,
+};
 
 use crate::backend::{RegisterForm, Registrations};
 use crate::flow::{Job, Stage};
@@ -120,6 +122,8 @@ pub struct RegisterDialog {
     asking: String,
     question: Option<Task<()>>,
     error: Option<FormError>,
+    /// Shows the reason of a refusal in a window too low for the form.
+    reveal: Reveal,
     /// The fields as `error` found them. The kit reports a change after each
     /// Enter, also when the text stayed as it was; that one keeps the error.
     refused: [SharedString; 4],
@@ -167,6 +171,7 @@ impl RegisterDialog {
             asking: String::new(),
             question: None,
             error: None,
+            reveal: Reveal::default(),
             refused: Default::default(),
             received: false,
             _subscriptions: subscriptions,
@@ -358,6 +363,7 @@ impl RegisterDialog {
                 self.error = Some(e);
                 self.refused = self.values(cx);
                 self.field_of(e).focus(window, cx);
+                self.reveal.ask();
                 cx.notify();
                 return;
             }
@@ -431,7 +437,7 @@ impl RegisterDialog {
             .into_any_element()
     }
 
-    fn hint(text: SharedString, bad: bool, cx: &App) -> AnyElement {
+    fn hint(text: SharedString, bad: bool, cx: &App) -> gpui::Div {
         let t = Theme::of(cx);
         let color = if bad {
             t.colors.text_danger
@@ -439,16 +445,19 @@ impl RegisterDialog {
             t.colors.text_muted
         };
         div()
+            .when(bad, |d| d.debug_selector(|| "register-hint-bad".into()))
             .mt(px(6.))
             .text_size(t.text.xs)
             .text_color(color)
             .child(text)
-            .into_any_element()
     }
 
     fn username_hint(&self, cx: &App) -> AnyElement {
         match self.error {
-            Some(FormError::Username(e)) => Self::hint(username_error_text(e).resolve(), true, cx),
+            Some(FormError::Username(e)) => {
+                let why = username_error_text(e).resolve();
+                self.reveal.mark(Self::hint(why, true, cx))
+            }
             _ => Self::hint(
                 Text::new(Key::UsernameHint)
                     .arg("min", MIN_USERNAME_CHARS.to_string())
@@ -458,6 +467,7 @@ impl RegisterDialog {
                 cx,
             ),
         }
+        .into_any_element()
     }
 
     fn password_hint(&self, cx: &App) -> AnyElement {
@@ -466,7 +476,8 @@ impl RegisterDialog {
             _ => (Key::PasswordHint, false),
         };
         let text = Text::new(key).arg("min", MIN_PASSWORD_CHARS.to_string());
-        Self::hint(text.resolve(), bad, cx)
+        let hint = Self::hint(text.resolve(), bad, cx);
+        if bad { self.reveal.mark(hint) } else { hint }.into_any_element()
     }
 
     fn received_card(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -491,6 +502,7 @@ impl RegisterDialog {
                     me.update(cx, |d, cx| d.sign_in_instead(window, cx)).ok();
                 }),
             ),
+            &self.reveal,
             window,
             cx,
         )
@@ -515,6 +527,9 @@ impl Render for RegisterDialog {
                 _ => Vec::new(),
             }
         };
+        if self.error.is_none() {
+            self.reveal.follow(&lines);
+        }
         let label_key = match flow.stage() {
             Stage::SigningOut => Key::SigningOut,
             _ if busy => Key::Registering,
@@ -565,9 +580,9 @@ impl Render for RegisterDialog {
                 ));
             }
             if let Some(days) = found.and_then(|r| r.retention_days) {
-                body.push(Self::hint(retention_text(days).resolve(), false, cx));
+                body.push(Self::hint(retention_text(days).resolve(), false, cx).into_any_element());
             }
-            body.extend(error_text(lines, cx));
+            body.extend(error_text(lines, &self.reveal, cx));
         }
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let submit = if closed {
@@ -595,6 +610,6 @@ impl Render for RegisterDialog {
                         me2.update(cx, |d, cx| d.submit(window, cx)).ok();
                     }),
             );
-        frame(Key::RegisterTitle, body, buttons, window, cx)
+        frame(Key::RegisterTitle, body, buttons, &self.reveal, window, cx)
     }
 }

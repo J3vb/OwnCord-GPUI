@@ -217,6 +217,10 @@ keys! {
     ServersAddHostLabel = "Host Address";
     /// The typed address does not parse.
     ServersAddInvalidHost = "Invalid server address (expected host or host:port)";
+    /// The typed name of a server does not fit in the list.
+    ServersAddLongName = "This name is too long. Use a shorter one.";
+    /// The server being edited was removed in the meantime.
+    ServersEditGone = "This server is no longer in your list.";
     /// The server is saved already.
     ServersAddDuplicate = "This server is already in your list.";
     /// The list holds the most servers it can.

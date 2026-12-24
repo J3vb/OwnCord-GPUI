@@ -174,6 +174,32 @@ fn the_card_downloads_and_says_what_went_wrong(cx: &mut TestAppContext) {
     assert!(!shows(&mut vcx, "update-card"));
 }
 
+/// An offer that got too old is asked for again, and a check that fails says
+/// so in the card.
+#[gpui::test]
+fn the_card_says_that_a_check_failed(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    host.fails.set(Some(UpdateError::Expired));
+    vcx.update(|_, cx| all.update(cx, Updates::update_now));
+    vcx.run_until_parked();
+    click(&mut vcx, "update-button");
+    let said = "update-detail Couldn't check for updates. Try again later.";
+    assert!(!shows(&mut vcx, said));
+    host.checks
+        .borrow_mut()
+        .push_back(Err(UpdateError::Network));
+    click(&mut vcx, "update-now");
+    assert!(shows(&mut vcx, said));
+    click(&mut vcx, "update-now");
+    assert!(shows(
+        &mut vcx,
+        "update-detail Checking for updates\u{2026}"
+    ));
+}
+
 #[gpui::test]
 fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);

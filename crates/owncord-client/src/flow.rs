@@ -29,9 +29,10 @@ use std::time::{Duration, Instant};
 use owncord_core::Warm;
 use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
-use owncord_proto::decode_json;
 use owncord_proto::payloads::{HealthReply, RestUser, ServerInfo};
-use owncord_proto::{ChannelId, PROTOCOL_EPOCH, RestErrorCode, SessionId, UserId};
+use owncord_proto::{
+    ChannelId, DecodeErrorKind, PROTOCOL_EPOCH, RestErrorCode, SessionId, UserId, decode_json,
+};
 use owncord_text::username_input::{UsernameError, check_new_username};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
@@ -192,6 +193,12 @@ pub enum FailureKind {
     Unreachable(Unreached),
     /// The server failed the request.
     Server,
+    /// The server is there but cannot do this now (500 to 599).
+    Unavailable,
+    /// Something that is no OwnCord server answers at the address.
+    NotOwnCord,
+    /// The answer is not one this version knows.
+    Unreadable,
     /// A sign-out of the same profile still runs; try again.
     SignOutPending,
     /// The session could not start.
@@ -221,6 +228,12 @@ impl FlowError {
         match self {
             Self::Address(_) => FailureKind::Address,
             Self::Certificate(_) | Self::Pin(_) => FailureKind::Certificate,
+            // Every refusal of an OwnCord server says why, so one without a
+            // word is somebody else's.
+            Self::Transport(TransportError::Http {
+                status: 300..=407 | 409..=428 | 430..=499,
+                api_code: None,
+            }) => FailureKind::NotOwnCord,
             Self::Transport(error) | Self::Refused { error, .. } => transport_kind(error),
             Self::Unconfirmed(_) => FailureKind::Unconfirmed,
             Self::Username(_) => FailureKind::InvalidInput,
@@ -251,11 +264,18 @@ impl FlowError {
 }
 
 fn transport_kind(e: &TransportError) -> FailureKind {
+    if let Some(why) = e.unreached() {
+        return FailureKind::Unreachable(why);
+    }
     match e {
         TransportError::Http { status, api_code } => http_kind(*status, *api_code),
         TransportError::Address(_) => FailureKind::Address,
         TransportError::PinRejected(_) => FailureKind::Certificate,
-        e => (e.unreached()).map_or(FailureKind::Server, FailureKind::Unreachable),
+        TransportError::Redirect => FailureKind::NotOwnCord,
+        // An OwnCord server answers in JSON, whatever its version.
+        TransportError::Decode(e) if e.kind() == DecodeErrorKind::Syntax => FailureKind::NotOwnCord,
+        TransportError::Decode(_) | TransportError::BodyTooLarge { .. } => FailureKind::Unreadable,
+        _ => FailureKind::Server,
     }
 }
 
@@ -271,6 +291,7 @@ fn http_kind(status: u16, code: Option<RestErrorCode>) -> FailureKind {
         (403, _) => FailureKind::Refused,
         (429, Some(RestErrorCode::AuthBusy)) => FailureKind::Busy,
         (429, _) => FailureKind::RateLimited,
+        (500..=599, _) => FailureKind::Unavailable,
         _ => FailureKind::Server,
     }
 }
@@ -1247,6 +1268,7 @@ fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
 )]
 mod tests {
     use owncord_platform::KeyringBackend;
+    use owncord_proto::DecodeError;
 
     use super::*;
     use crate::test_support::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
@@ -1531,9 +1553,23 @@ mod tests {
             })
         };
         // A bare 401 is not the server's word about the password.
-        assert_eq!(http(401).kind(), FailureKind::Server);
+        assert_eq!(http(401).kind(), FailureKind::NotOwnCord);
+        assert_eq!(http(404).kind(), FailureKind::NotOwnCord);
         assert_eq!(http(429).kind(), FailureKind::RateLimited);
-        assert_eq!(http(500).kind(), FailureKind::Server);
+        assert_eq!(http(500).kind(), FailureKind::Unavailable);
+        // A proxy whose server is not there.
+        assert_eq!(http(502).kind(), FailureKind::Unreachable(Unreached::Down));
+        let read = |kind| {
+            FlowError::from(TransportError::Decode(DecodeError::new("reply", kind, ""))).kind()
+        };
+        assert_eq!(read(DecodeErrorKind::Syntax), FailureKind::NotOwnCord);
+        assert_eq!(read(DecodeErrorKind::Shape), FailureKind::Unreadable);
+        assert_eq!(
+            FlowError::from(TransportError::Redirect).kind(),
+            FailureKind::NotOwnCord
+        );
+        // A refusal with words is a server's, also with a code of a newer one.
+        assert_eq!(refused(409, "no", None).kind(), FailureKind::Server);
         let coded = |status, code| http_kind(status, Some(code));
         use RestErrorCode as C;
         for (status, code, kind) in [
@@ -1553,7 +1589,7 @@ mod tests {
                 C::RecoveredSignInRequired,
                 FailureKind::RecoveredSignInRequired,
             ),
-            (500, C::InternalError, FailureKind::Server),
+            (500, C::InternalError, FailureKind::Unavailable),
         ] {
             assert_eq!(coded(status, code), kind, "{status} {code:?}");
         }

@@ -148,9 +148,10 @@ fn known_words(words: &str) -> Option<Key> {
 /// Whether only the server's own words say what went wrong.
 fn needs_words(kind: FailureKind, job: Job) -> bool {
     match kind {
-        FailureKind::Refused | FailureKind::InvalidInput | FailureKind::RegistrationRejected => {
-            true
-        }
+        FailureKind::Refused
+        | FailureKind::InvalidInput
+        | FailureKind::RegistrationRejected
+        | FailureKind::Server => true,
         FailureKind::InvalidCredentials => job == Job::Recover,
         _ => false,
     }
@@ -192,6 +193,9 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
             Unreached::Slow => Key::ErrorNoAnswer,
             Unreached::Filtered => Key::FilterBlocks,
         },
+        FailureKind::Unavailable => Key::ErrorUnavailable,
+        FailureKind::NotOwnCord => Key::ErrorNotOwnCord,
+        FailureKind::Unreadable => Key::ErrorUnreadable,
         FailureKind::Session | FailureKind::SignOutPending => Key::ErrorSessionFailed,
         FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
         FailureKind::SignInAgain => Key::ErrorSignInAgain,
@@ -734,6 +738,20 @@ mod tests {
         assert_eq!(
             lines(said(FailureKind::InvalidCredentials, "wrong", None)),
             [Text::new(Key::ErrorInvalidCredentials).resolve()]
+        );
+        // A refusal of a kind this version does not know says why itself; a
+        // server that is only busy or down is not asked to.
+        assert_eq!(
+            lines(said(FailureKind::Server, "come back on monday", None)),
+            [SharedString::from("Come back on monday")]
+        );
+        assert_eq!(
+            lines(said(FailureKind::Unavailable, "internal error", None)),
+            [Text::new(Key::ErrorUnavailable).resolve()]
+        );
+        assert_eq!(
+            lines(FailureKind::NotOwnCord.into()),
+            [Text::new(Key::ErrorNotOwnCord).resolve()]
         );
     }
 

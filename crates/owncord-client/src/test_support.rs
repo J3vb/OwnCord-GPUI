@@ -30,6 +30,11 @@ pub fn refused_password() -> crate::FlowError {
     })
 }
 
+/// The failure of a step a web page answered instead of the server.
+pub fn web_page() -> crate::FlowError {
+    crate::FlowError::Transport(owncord_transport::TransportError::WebPage { status: 200 })
+}
+
 /// The failure of a password step a busy server put off (HTTP 429,
 /// `AUTH_BUSY`), asking to wait `seconds`.
 pub fn busy_server(seconds: u64) -> crate::FlowError {

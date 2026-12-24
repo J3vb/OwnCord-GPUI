@@ -77,6 +77,14 @@ keys! {
         "The server's security filter is blocking the app. It wants a check that the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter.";
     /// "Server error".
     ErrorServer = "Server error";
+    /// The server answers that it cannot do this now.
+    ErrorUnavailable = "The server is temporarily unavailable. Try again in a moment.";
+    /// Something else than an OwnCord server answers.
+    ErrorNotOwnCord =
+        "Something answers at this address, but it isn't an OwnCord server. Check the address and the port. If they are right, ask the server owner.";
+    /// The server's answer is not one this version knows.
+    ErrorUnreadable =
+        "OwnCord can't read this server's answer. Check for updates, or ask the server owner to update the server.";
     /// "Could not start your session. Try signing in again.".
     ErrorSessionFailed = "Could not start your session. Try signing in again.";
     /// The remembered password is gone or was refused.

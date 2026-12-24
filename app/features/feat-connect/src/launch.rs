@@ -273,6 +273,9 @@ fn try_again(result: &Result<BackendStep, StepFailure>) -> Option<Duration> {
         // The keychain opens with the user's desktop.
         FailureKind::Unreachable(_)
         | FailureKind::Server
+        | FailureKind::Unavailable
+        | FailureKind::NotOwnCord
+        | FailureKind::Unreadable
         | FailureKind::Busy
         | FailureKind::SignOutPending
         | FailureKind::Session
