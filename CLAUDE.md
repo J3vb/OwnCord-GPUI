@@ -10,9 +10,8 @@ out. No screen reader or AccessKit support.
 - Design: `docs/architecture.md`. It is large: `grep -n '^##'` it and read the
   sections your change touches. What a crate owns is at the top of its
   `src/lib.rs`; which crate may use which is `xtask/layers.toml`.
-- Decisions (`D-nnn`) are files in `docs/decisions/`, the older ones rows in
-  section 15. Screens (`UI-nn`) are in `docs/design.md` and `docs/design/`.
-- Problems solved before (`G-nnn`): `grep -rhE '^#+ G-' docs/gotchas*` lists
+- Decisions (`D-nnn`) are files in `docs/decisions/`. Screens (`UI-nn`) are in `docs/design.md` and `docs/design/`.
+- Problems solved before (`G-nnn`): `grep -rh '^# G-' docs/gotchas` lists
   the titles. Look there before you work around something.
 
 ## Public repo rules
@@ -49,7 +48,7 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - Before code beyond a one-line fix, write the pre-flight of the PR template.
 - Every decision, problem and screen of a PR is a file of its own
   (`docs/decisions/README.md`), in the same PR; search the gotchas first.
-  Entries already in shared files are edited in place. Leave `docs/parity.md`
+  Screens already in `docs/design.md` are edited there. Leave `docs/parity.md`
   alone: its new row texts go under `## Parity` in the PR.
 - Measurements go in `docs/measurements.md` with the PC, OS and build used.
 - While editing, run the tests of what you changed. Before you push, run the

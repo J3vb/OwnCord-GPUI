@@ -35,7 +35,7 @@ Prebuilt: GitHub Actions, workflow "Probes", artifact `ime-probe-ubuntu-24.04`
 `chmod +x` the file. Needs a GPU driver with Vulkan.
 
 From source (current stable Rust; older toolchains fail, see G-043 in
-`docs/gotchas.md`):
+`docs/gotchas/`):
 
 ```
 cd probes/ime
@@ -154,7 +154,7 @@ throwaway user (Mozc refuses root, G-081). The "Probes" workflow runs it as job
 `ime-headless` and uploads the folder as artifact `ime-headless-linux`. What it
 cannot check: Wayland with IBus (needs GNOME Shell, G-087) and the candidate
 popup on Wayland (G-088). Problems met while building it: G-080 to G-090 in
-`docs/gotchas.md`.
+`docs/gotchas/`.
 
 ## Report back
 

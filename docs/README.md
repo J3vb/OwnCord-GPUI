@@ -11,8 +11,8 @@ The rules for changing this repository are in [CLAUDE.md](../CLAUDE.md). `archit
 | add a crate or a dependency | [architecture.md](architecture.md) section 2, `xtask/layers.toml` |
 | add or change a message type | [architecture.md](architecture.md) section 5, `scripts/update-protocol.sh` |
 | cut a release | [releasing.md](releasing.md) |
-| know why something is so | [decisions/](decisions/README.md) and [architecture.md](architecture.md) section 15 |
-| understand a strange failure | [gotchas.md](gotchas.md) and [gotchas/](gotchas/) |
+| know why something is so | [decisions/](decisions/README.md) |
+| understand a strange failure | [gotchas/](gotchas/README.md) |
 | see what is missing compared with the current client | [parity.md](parity.md) |
 
 ## Guides
@@ -32,7 +32,7 @@ The rules for changing this repository are in [CLAUDE.md](../CLAUDE.md). `archit
 ## Records
 
 - [decisions/](decisions/README.md): one file per decision.
-- [gotchas/](gotchas/): one file per problem, with its cause and fix.
+- [gotchas/](gotchas/README.md): one file per problem, with its cause and fix.
 - [design/](design/): one file per screen, with its pictures.
 
 ## History

@@ -2,10 +2,9 @@
 
 Several PRs are always open at once. Entries added at the end of one shared file
 conflict every time another PR merges, so new entries are files of their own.
-Ids come from the range a lane was given.
+Ids come from the range a thread was given.
 
-A decision, `docs/decisions/D-NNN.md` (the older ones are rows in
-`docs/architecture.md` section 15.1):
+A decision, `docs/decisions/D-NNN.md`:
 
 ```
 # D-NNN Short title
