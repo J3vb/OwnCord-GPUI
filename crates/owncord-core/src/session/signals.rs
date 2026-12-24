@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
-    VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
-    VoiceWatching,
+    CallEnd, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
+    VoiceWatch, VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::{PendingCert, Unreached};
@@ -138,9 +138,13 @@ pub enum VoiceSignal {
     Disconnected {
         /// The channel of the ended call.
         channel: Option<ChannelId>,
-        /// "Call moved to another device".
-        moved_to_other_device: bool,
+        /// Why.
+        end: CallEnd,
     },
+    /// An `error` FORBIDDEN about no request of this client, while no join
+    /// waits for its answer: the server sends it with the `voice_leave` of a
+    /// user who may no longer be in the channel of their call.
+    Forbidden,
     /// The outstanding `voice_join` failed: refused (`code`) or not sent or
     /// unanswered because the socket was down (`code: None`).
     JoinFailed {
@@ -259,14 +263,12 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("by", by)
                 .field("afk", afk)
                 .finish(),
-            Self::Disconnected {
-                channel,
-                moved_to_other_device,
-            } => f
+            Self::Disconnected { channel, end } => f
                 .debug_struct("Disconnected")
                 .field("channel", channel)
-                .field("moved_to_other_device", moved_to_other_device)
+                .field("end", end)
                 .finish(),
+            Self::Forbidden => f.write_str("Forbidden"),
             Self::JoinFailed { request, code } => f
                 .debug_struct("JoinFailed")
                 .field("request", request)

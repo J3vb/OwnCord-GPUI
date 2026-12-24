@@ -759,7 +759,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -968,6 +968,8 @@ impl Task {
                 request: req,
                 code: Some(c),
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }

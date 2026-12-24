@@ -9,8 +9,8 @@ use feat_voice_ui::share::problem_text as share_problem;
 use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
-    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound, UserId, VoiceError,
-    VoiceNotice, WsErrorCode,
+    CallEnd, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound, UserId,
+    VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
@@ -90,6 +90,12 @@ fn message(
                     &[
                         (WsErrorCode::ChannelFull, Key::VoiceChannelFull),
                         (WsErrorCode::Forbidden, Key::VoiceJoinForbidden),
+                        (WsErrorCode::TimedOut, Key::VoiceTimedOut),
+                        (WsErrorCode::NewMemberWait, Key::VoiceNewMember),
+                        (WsErrorCode::VoiceError, Key::VoiceUnavailable),
+                        (WsErrorCode::NotFound, Key::VoiceChannelGone),
+                        // An archived one.
+                        (WsErrorCode::BadRequest, Key::VoiceChannelGone),
                     ],
                     Key::VoiceJoinRefused,
                 ),
@@ -97,14 +103,14 @@ fn message(
             (Error, Text::new(key))
         }
         VoiceNotice::Disconnected {
-            moved_to_other_device: true,
+            end: CallEnd::OtherDevice,
             ..
         }
         | VoiceNotice::Failed {
             error: VoiceError::HeldElsewhere,
             ..
         } => (Info, Text::new(Key::VoiceElsewhere)),
-        VoiceNotice::Disconnected { .. } => (Error, Text::new(Key::VoiceKicked)),
+        VoiceNotice::Disconnected { end, .. } => (Error, Text::new(call_ended(*end))),
         VoiceNotice::EndedWhileAway { .. } => (Info, Text::new(Key::VoiceEndedAway)),
         VoiceNotice::Failed {
             error,
@@ -130,11 +136,14 @@ fn message(
         VoiceNotice::MicrophoneNotSent => (Warning, Text::new(Key::VoiceMicNotSent)),
         VoiceNotice::Camera(problem) => (Error, problem_text(*problem)),
         VoiceNotice::CameraRefused { code, .. } => {
-            let key = match code {
-                Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
-                Some(WsErrorCode::Forbidden) => Key::CameraNotAllowed,
-                _ => Key::CameraRefused,
-            };
+            let own = [
+                (WsErrorCode::VideoLimit, Key::CameraLimit),
+                (WsErrorCode::Forbidden, Key::CameraNotAllowed),
+                (WsErrorCode::TimedOut, Key::CameraTimedOut),
+                (WsErrorCode::NewMemberWait, Key::CameraNewMember),
+                (WsErrorCode::VoiceError, Key::VoiceUnavailable),
+            ];
+            let key = refusal(*code, &own, Key::CameraRefused);
             (Error, Text::new(key))
         }
         VoiceNotice::ScreenShare(problem) => (Error, share_problem(*problem)),
@@ -143,15 +152,37 @@ fn message(
         }
         VoiceNotice::SoundShare(SharedSound::Music, problem) => (Error, music_problem(*problem)),
         VoiceNotice::ScreenShareRefused { code, .. } => {
-            let key = match code {
-                Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
-                Some(WsErrorCode::Forbidden) => Key::ShareNotAllowed,
-                _ => Key::ShareRefused,
-            };
+            let own = [
+                (WsErrorCode::VideoLimit, Key::CameraLimit),
+                (WsErrorCode::Forbidden, Key::ShareNotAllowed),
+                (WsErrorCode::TimedOut, Key::ShareTimedOut),
+                (WsErrorCode::NewMemberWait, Key::ShareNewMember),
+                (WsErrorCode::VoiceError, Key::VoiceUnavailable),
+            ];
+            let key = refusal(*code, &own, Key::ShareRefused);
             (Error, Text::new(key))
         }
         _ => return None,
     })
+}
+
+/// Why the server's side ended a call, or did not take it back.
+fn call_ended(end: CallEnd) -> Key {
+    let code = match end {
+        CallEnd::OtherDevice => return Key::VoiceElsewhere,
+        CallEnd::Moderator => return Key::VoiceKickedByModerator,
+        CallEnd::ChannelGone => return Key::VoiceChannelGone,
+        CallEnd::Unsaid => return Key::VoiceKicked,
+        CallEnd::Refused(code) => code,
+    };
+    match code {
+        WsErrorCode::Forbidden => Key::VoiceNoLongerAllowed,
+        WsErrorCode::ChannelFull => Key::VoiceLostFull,
+        WsErrorCode::PasswordRequired => Key::VoiceLostPassword,
+        WsErrorCode::VoiceError => Key::VoiceUnavailable,
+        WsErrorCode::NotFound | WsErrorCode::BadRequest => Key::VoiceChannelGone,
+        _ => Key::VoiceKicked,
+    }
 }
 
 fn moved(

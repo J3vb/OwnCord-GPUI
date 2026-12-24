@@ -21,6 +21,10 @@ keys! {
     CameraOpening = "Opening the camera\u{2026}";
     /// The channel shows as many videos as it takes.
     CameraLimit = "This channel has reached its video limit";
+    /// The server did not take the camera: a timeout runs.
+    CameraTimedOut = "You're timed out and can't turn on your camera right now";
+    /// The server did not take the camera: the new-member wait runs.
+    CameraNewMember = "New members can't turn on their camera yet";
     /// The server did not take the camera.
     CameraRefused = "The server did not turn your camera on";
     /// Camera section of Voice & video.

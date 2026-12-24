@@ -40,6 +40,30 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
     );
 }
 
+/// During a timeout the server takes no join: the click says until when and
+/// asks nothing.
+#[gpui::test]
+fn a_voice_channel_click_during_a_timeout_says_until_when(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let click = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            owncord_ui::toast::clear(cx);
+            shell.update(cx, |s, cx| {
+                s.click_voice_channel(ch(fixtures::LOUNGE), cx);
+            });
+            owncord_ui::toast::shown(cx).pop().map(|t| t.message)
+        })
+    };
+    let year_2100 = 4_102_444_800_000;
+    posting(&models, &mut vcx, 50, (false, false), Some(year_2100));
+    let said = click(&mut vcx).unwrap();
+    assert!(said.starts_with("You can't join voice until "), "{said}");
+    assert!(sent.voice.borrow().is_empty());
+    posting(&models, &mut vcx, 51, (true, true), None);
+    assert_eq!(click(&mut vcx), None);
+    assert_eq!(sent.voice.borrow().len(), 1);
+}
+
 /// UI-74: a camera icon on a person whose camera is on, and a red LIVE on
 /// one who shares their screen; both go when they stop.
 #[gpui::test]

@@ -99,8 +99,9 @@ use owncord_core::{
 };
 use owncord_crypto::IdentityKey;
 use owncord_proto::payloads::{
-    Auth, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut, VoiceMute,
-    VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch, VoiceWatching,
+    Auth, CallEnd, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut,
+    VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
+    VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
@@ -260,8 +261,8 @@ pub enum VoiceNotice {
         session: SessionId,
         /// The call's channel.
         channel: ChannelId,
-        /// The account's call goes on, on another device.
-        moved_to_other_device: bool,
+        /// Why.
+        end: CallEnd,
     },
     /// The call ended because the server was not heard for longer than
     /// [`REJOIN_WITHIN`]: this client does not join it again by itself.
@@ -361,6 +362,10 @@ const LEAVE_ECHO_WAIT: Duration = Duration::from_secs(10);
 /// again: what else happened to it (moved to another device, a kick) follows
 /// its `voice_leave` on the same socket.
 pub const LOST_SETTLE: Duration = Duration::from_secs(1);
+/// The `voice_leave` of a user who may no longer be in the channel and the
+/// `error` that says so go out together, in either order: further apart they
+/// are about different things.
+const SAME_EVICTION: Duration = Duration::from_secs(2);
 /// The longest absence after which a call lost with the connection is joined
 /// again. Longer than the engine's own tries (D-256), and the user may have
 /// left the PC: a microphone must not open again without them (D-515).
@@ -587,8 +592,12 @@ struct SessionVoice {
     /// `voice_leave`.
     leave_on_teardown: bool,
     /// The server ended the held call in this channel with a `voice_leave`
-    /// broadcast; a `voice_moved` that follows rejoins. Cleared by any join.
-    server_left: Option<ChannelId>,
+    /// broadcast at this time; a `voice_moved` that follows rejoins. Cleared
+    /// by any join.
+    server_left: Option<(ChannelId, Instant)>,
+    /// When the server last said that the user may not be somewhere, without
+    /// naming a request.
+    forbidden_at: Option<Instant>,
     /// A `voice_leave` found the command queue full and is still to be
     /// queued.
     leave_unsent: bool,
@@ -1506,7 +1515,7 @@ impl VoiceOrchestrator {
             JoinWhy::Lost => VoiceNotice::Disconnected {
                 session,
                 channel: out.channel,
-                moved_to_other_device: false,
+                end: code.map_or(CallEnd::Unsaid, CallEnd::Refused),
             },
             JoinWhy::User | JoinWhy::Moved => VoiceNotice::JoinRefused {
                 session,
@@ -1556,6 +1565,7 @@ impl VoiceOrchestrator {
                 ownership: CallOwnership::None,
                 leave_on_teardown: false,
                 server_left: None,
+                forbidden_at: None,
                 leave_unsent: false,
                 security: None,
                 own_safety: None,
@@ -2020,7 +2030,7 @@ impl VoiceOrchestrator {
             self.notify_user(VoiceNotice::Disconnected {
                 session,
                 channel,
-                moved_to_other_device: false,
+                end: CallEnd::Unsaid,
             });
         }
     }
@@ -2071,7 +2081,7 @@ impl VoiceOrchestrator {
         self.rejoin(st, session, Some(owner), channel, JoinWhy::Lost);
         // A kick or a move told only now is about this call.
         if let Some(s) = st.sessions.get_mut(&session) {
-            s.server_left = Some(channel);
+            s.server_left = Some((channel, Instant::now()));
         }
     }
 
@@ -2546,7 +2556,7 @@ impl VoiceOrchestrator {
                         self.notify_user(VoiceNotice::Disconnected {
                             session,
                             channel: owner.channel,
-                            moved_to_other_device: true,
+                            end: CallEnd::OtherDevice,
                         });
                         self.end_by_server(
                             st,
@@ -2769,16 +2779,14 @@ impl VoiceOrchestrator {
                     }
                 }
             }
-            VoiceSignal::Disconnected {
-                channel,
-                moved_to_other_device,
-            } => {
+            VoiceSignal::Disconnected { channel, end } => {
                 // The `voice_leave` broadcast may have ended the call just
                 // before; a join sent since cleared that.
                 let left = st
                     .sessions
                     .get_mut(&session)
-                    .and_then(|s| s.server_left.take());
+                    .and_then(|s| s.server_left.take())
+                    .map(|(channel, _)| channel);
                 let Some(of) = held_here.map(|o| o.channel).or(left) else {
                     return;
                 };
@@ -2797,11 +2805,11 @@ impl VoiceOrchestrator {
                 self.notify_user(VoiceNotice::Disconnected {
                     session,
                     channel: of,
-                    moved_to_other_device,
+                    end,
                 });
                 // Ignored for the call unless this session holds it.
                 let Some(owner) = held_here else { return };
-                let (reason, ownership) = if moved_to_other_device {
+                let (reason, ownership) = if end == CallEnd::OtherDevice {
                     (
                         DisconnectReason::MovedToOtherDevice,
                         CallOwnership::ElsewhereOnAccount {
@@ -2812,6 +2820,22 @@ impl VoiceOrchestrator {
                     (DisconnectReason::RemovedByServer, CallOwnership::None)
                 };
                 self.end_by_server(st, session, owner, reason, ownership);
+            }
+            VoiceSignal::Forbidden => {
+                let now = Instant::now();
+                let Some(s) = st.sessions.get_mut(&session) else {
+                    return;
+                };
+                s.forbidden_at = Some(now);
+                let left = (s.server_left)
+                    .take_if(|(_, at)| now.saturating_duration_since(*at) < SAME_EVICTION);
+                if let Some((channel, _)) = left {
+                    self.notify_user(VoiceNotice::Disconnected {
+                        session,
+                        channel,
+                        end: CallEnd::Refused(WsErrorCode::Forbidden),
+                    });
+                }
             }
             VoiceSignal::JoinFailed { request, code } => {
                 let attempt = st.attempt;
@@ -2884,7 +2908,7 @@ impl VoiceOrchestrator {
                 self.notify_user(VoiceNotice::Disconnected {
                     session,
                     channel: owner.channel,
-                    moved_to_other_device: false,
+                    end: CallEnd::Unsaid,
                 });
             }
             self.end_by_server(
@@ -2954,8 +2978,20 @@ impl VoiceOrchestrator {
                     DisconnectReason::RemovedByServer
                 };
                 self.end_by_server(st, session, owner, reason, CallOwnership::None);
-                if let Some(s) = st.sessions.get_mut(&session) {
-                    s.server_left = Some(channel);
+                let Some(s) = st.sessions.get_mut(&session) else {
+                    return;
+                };
+                s.server_left = Some((channel, now));
+                // Its reason may have overtaken the broadcast.
+                let forbidden = (s.forbidden_at.take())
+                    .is_some_and(|at| now.saturating_duration_since(at) < SAME_EVICTION);
+                if forbidden && !switching {
+                    s.server_left = None;
+                    self.notify_user(VoiceNotice::Disconnected {
+                        session,
+                        channel,
+                        end: CallEnd::Refused(WsErrorCode::Forbidden),
+                    });
                 }
                 return;
             }
@@ -2998,7 +3034,7 @@ impl VoiceOrchestrator {
         self.notify_user(VoiceNotice::Disconnected {
             session,
             channel: owner.channel,
-            moved_to_other_device: true,
+            end: CallEnd::OtherDevice,
         });
         let ownership = CallOwnership::ElsewhereOnAccount {
             channel: row.channel_id,
@@ -3057,7 +3093,7 @@ impl VoiceOrchestrator {
                 self.notify_user(VoiceNotice::Disconnected {
                     session,
                     channel: owner.channel,
-                    moved_to_other_device: false,
+                    end: CallEnd::Unsaid,
                 });
                 let reason = DisconnectReason::RemovedByServer;
                 self.end_by_server(st, session, owner, reason, CallOwnership::None);

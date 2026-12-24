@@ -41,7 +41,7 @@ pub use owncord_core::{
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
+    Attachment, CallEnd, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
     LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
     MAX_POLL_QUESTION_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
     MIN_POLL_ANSWERS, MessageForward, MessageKind, MessagePoll, MessageSticker, NotificationLevel,

@@ -1,6 +1,7 @@
 //! What becomes of a call when the connection to its server goes: how long an
 //! absence is joined again, a join whose answer went with it, and a session
-//! that is over for good. The session reaches the fake server in memory
+//! that is over for good. And what the user is told when the server ends a
+//! call. The session reaches the fake server in memory
 //! under paused tokio time (G-120).
 
 #![allow(
@@ -19,6 +20,7 @@ use std::time::Duration;
 
 use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
 use owncord_core::{ConnectionState, SessionConfig, VoiceSignal};
+use owncord_proto::payloads::CallEnd;
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{
@@ -337,5 +339,94 @@ async fn a_call_ends_with_its_session() {
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(s.held_in(), Some(ch(10)));
+    s.h.shutdown().await;
+}
+
+fn ended(session: SessionId, end: CallEnd) -> VoiceNotice {
+    VoiceNotice::Disconnected {
+        session,
+        channel: ch(10),
+        end,
+    }
+}
+
+/// The user loses the right to be in the channel: the server ends the call
+/// with its broadcast and says why in an error of its own, in either order.
+/// Such an error alone, or long after, is about something else.
+#[tokio::test(start_paused = true)]
+async fn a_call_ended_for_a_lost_right_is_told() {
+    let why = json!({"type": "error", "payload": {
+        "code": "FORBIDDEN", "message": "missing permission to join this voice channel",
+    }});
+    for (reason_first, apart, told) in [
+        (false, Duration::from_millis(50), true),
+        (true, Duration::from_millis(50), true),
+        (false, Duration::from_secs(3), false),
+        (true, Duration::from_secs(3), false),
+    ] {
+        let s = Setup::held().await;
+        let say = || s.server.inject_to(A, &why.to_string());
+        let leave = || {
+            s.server
+                .broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        };
+        if reason_first {
+            say()
+        } else {
+            leave()
+        }
+        tokio::time::sleep(apart).await;
+        assert_eq!(
+            s.held_in().is_some(),
+            reason_first,
+            "only the leave ends it"
+        );
+        if reason_first {
+            leave()
+        } else {
+            say()
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(s.idle());
+        let refused = ended(s.sid, CallEnd::Refused(WsErrorCode::Forbidden));
+        assert_eq!(s.notices(), Vec::from_iter(told.then_some(refused)));
+        s.h.shutdown().await;
+    }
+}
+
+/// The reason in `voice_disconnected`, and the refusal of a call that was
+/// lost with the connection, reach the user.
+#[tokio::test(start_paused = true)]
+async fn the_reason_a_call_ended_is_told() {
+    for (reason, end) in [
+        (
+            "You were disconnected from voice by a moderator",
+            CallEnd::Moderator,
+        ),
+        (
+            "This voice channel was deleted or archived",
+            CallEnd::ChannelGone,
+        ),
+    ] {
+        let s = Setup::held().await;
+        let frame = json!({
+            "type": "voice_disconnected", "payload": {"channel_id": 10, "reason": reason},
+        });
+        s.server.inject_to(A, &frame.to_string());
+        until("ended", || s.idle()).await;
+        assert_eq!(s.notices(), [ended(s.sid, end)]);
+        s.h.shutdown().await;
+    }
+
+    let s = Setup::held().await;
+    s.server.script(|x| {
+        x.force_full = true;
+        x.refuse_joins = vec![(10, "CHANNEL_FULL")];
+    });
+    s.clock.jump(60 * 1000);
+    s.server.freeze_all();
+    until("refused", || s.sent("voice_join") == 2 && s.idle()).await;
+    let full = CallEnd::Refused(WsErrorCode::ChannelFull);
+    assert_eq!(s.notices(), [ended(s.sid, full)]);
     s.h.shutdown().await;
 }

@@ -35,8 +35,8 @@ use owncord_platform::{
     AccountKind, Keychain, KeychainAccount, KeyringBackend, PlatformError, SecretBackend,
 };
 use owncord_proto::payloads::{
-    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RestUser,
-    VerifyTotpRequest, VoiceQuality, VoiceStateRow,
+    CallEnd, LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest,
+    RestUser, VerifyTotpRequest, VoiceQuality, VoiceStateRow,
 };
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
@@ -472,7 +472,8 @@ async fn a_call_lost_while_the_socket_was_away_is_joined_again() {
     })
     .await;
     assert!(server.client_frames_of(A, "voice_leave").is_empty());
-    assert_eq!(notices(&h), [disconnected(sid, 10, false)]);
+    let why = CallEnd::Refused(WsErrorCode::Forbidden);
+    assert_eq!(notices(&h), [disconnected(sid, 10, why)]);
     h.shutdown().await;
 }
 
@@ -522,7 +523,7 @@ async fn a_kick_met_after_a_drop_ends_the_rejoin() {
     until("idle", || *h.call_status().borrow() == CallStatus::Idle).await;
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert_eq!(connects(&engine), 1);
-    assert_eq!(notices(&h), [disconnected(sid, 10, false)]);
+    assert_eq!(notices(&h), [disconnected(sid, 10, CallEnd::Unsaid)]);
     h.shutdown().await;
 }
 
@@ -559,7 +560,7 @@ async fn a_call_moved_to_another_device_during_a_drop_is_not_taken_back() {
         assert_eq!(server.client_frames_of(A, "voice_join").len(), 1);
         assert!(server.client_frames_of(A, "voice_leave").is_empty());
         assert_eq!(connects(&engine), 1);
-        assert_eq!(notices(&h), [disconnected(sid, 10, true)]);
+        assert_eq!(notices(&h), [disconnected(sid, 10, CallEnd::OtherDevice)]);
         h.shutdown().await;
     }
 }
@@ -3324,11 +3325,11 @@ fn refused(session: SessionId, channel: i64, code: Option<WsErrorCode>) -> Voice
     }
 }
 
-fn disconnected(session: SessionId, channel: i64, moved: bool) -> VoiceNotice {
+fn disconnected(session: SessionId, channel: i64, end: CallEnd) -> VoiceNotice {
     VoiceNotice::Disconnected {
         session,
         channel: ch(channel),
-        moved_to_other_device: moved,
+        end,
     }
 }
 
@@ -3374,7 +3375,7 @@ async fn a_kick_is_told_once_and_a_late_one_keeps_the_new_call() {
     let voice = h.voice();
     let kick = |channel| VoiceSignal::Disconnected {
         channel: Some(ch(channel)),
-        moved_to_other_device: false,
+        end: CallEnd::Moderator,
     };
     voice.on_signal(sid, kick(12));
     assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
@@ -3388,7 +3389,7 @@ async fn a_kick_is_told_once_and_a_late_one_keeps_the_new_call() {
     voice.on_signal(sid, kick(10));
     voice.on_signal(sid, kick(10));
     assert_eq!(h.ownership(sid), CallOwnership::None);
-    assert_eq!(notices(&h), [disconnected(sid, 10, false)]);
+    assert_eq!(notices(&h), [disconnected(sid, 10, CallEnd::Moderator)]);
     h.shutdown().await;
 }
 

@@ -38,6 +38,22 @@ impl ViewModels {
         })
     }
 
+    /// Why the server takes no `voice_join` from the viewer in `session` at
+    /// `now_ms` (Unix ms), whatever the channel: a timeout or the new-member
+    /// wait.
+    pub fn joining_lock(&self, session: SessionId, now_ms: i64, cx: &App) -> Option<PostingLock> {
+        let tree = self.tree_of(session, cx)?;
+        posting_lock(PostingFacts {
+            channel: None,
+            posts_elsewhere: tree.may_post_somewhere(),
+            blocked_by_me: false,
+            dm_refused: false,
+            timeout_until_ms: self.timed_out_until(session, now_ms, cx),
+            policies: &self.policies(session),
+            now_ms,
+        })
+    }
+
     /// The other person of the 1:1 DM `channel`.
     fn dm_peer<'a>(
         &self,

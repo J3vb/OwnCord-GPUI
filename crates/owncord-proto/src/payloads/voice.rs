@@ -9,7 +9,7 @@
 
 use super::{ClientPayload, ServerPayload, expose_secret_opt, is_false};
 use crate::ids::{ChannelId, UserId};
-use crate::{ClientMsgType, ServerMsgType};
+use crate::{ClientMsgType, ServerMsgType, WsErrorCode};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -173,15 +173,32 @@ pub struct VoiceDisconnected {
     pub reason: String,
 }
 
-impl VoiceDisconnected {
-    /// The reason text the server sends when another device of the account
-    /// took the call (protocol.md "Connection model").
-    pub const MOVED_TO_OTHER_DEVICE: &'static str = "Call moved to another device";
+/// Why a call ended on the server's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallEnd {
+    /// Another device of the account took the call (protocol.md "Connection
+    /// model"): the client then shows "in a call on another device" and
+    /// never rejoins.
+    OtherDevice,
+    /// A moderator disconnected the user.
+    Moderator,
+    /// The channel was deleted or archived.
+    ChannelGone,
+    /// The user may not be in the channel, or not come back to it.
+    Refused(WsErrorCode),
+    /// The server did not say, or in words this build does not know.
+    Unsaid,
+}
 
-    /// Whether the call moved to another device of this account: the client
-    /// then shows "in a call on another device" and never rejoins.
-    pub fn is_moved_to_other_device(&self) -> bool {
-        self.reason == Self::MOVED_TO_OTHER_DEVICE
+impl VoiceDisconnected {
+    /// Why, from the texts the server sends as `reason`.
+    pub fn end(&self) -> CallEnd {
+        match self.reason.as_str() {
+            "Call moved to another device" => CallEnd::OtherDevice,
+            "You were disconnected from voice by a moderator" => CallEnd::Moderator,
+            "This voice channel was deleted or archived" => CallEnd::ChannelGone,
+            _ => CallEnd::Unsaid,
+        }
     }
 }
 
@@ -466,11 +483,24 @@ mod tests {
     }
 
     #[test]
-    fn moved_to_other_device_is_recognised() {
-        let d: VoiceDisconnected =
-            serde_json::from_str(r#"{"channel_id":3,"reason":"Call moved to another device"}"#)
-                .unwrap();
-        assert!(d.is_moved_to_other_device());
+    fn the_reasons_the_server_ends_a_call_with_are_recognised() {
+        for (reason, end) in [
+            ("Call moved to another device", CallEnd::OtherDevice),
+            (
+                "You were disconnected from voice by a moderator",
+                CallEnd::Moderator,
+            ),
+            (
+                "This voice channel was deleted or archived",
+                CallEnd::ChannelGone,
+            ),
+            ("Something new", CallEnd::Unsaid),
+        ] {
+            let d: VoiceDisconnected =
+                serde_json::from_value(serde_json::json!({"channel_id": 3, "reason": reason}))
+                    .unwrap();
+            assert_eq!(d.end(), end);
+        }
     }
 
     #[test]
