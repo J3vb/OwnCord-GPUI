@@ -272,12 +272,17 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// a second.
 const HANGS_AFTER: Duration = Duration::from_secs(4);
 
+/// A window that gave no picture for so long gives none before the user opens
+/// it: it is minimised.
+const SHOWS_WITHIN: Duration = Duration::from_secs(3);
+
 /// A running capture of one source.
 pub(crate) struct ScreenCapture {
     request: Option<Request>,
     state: Arc<Mutex<CaptureState>>,
     outlets: Arc<Outlets>,
     running: Option<Box<dyn RunningScreen>>,
+    started: Instant,
     /// When its thread is looked at next.
     look: Instant,
     /// It was silent at the last look. One silent look can be the computer
@@ -355,6 +360,7 @@ impl ScreenCapture {
             state,
             outlets,
             running,
+            started: Instant::now(),
             look: Instant::now() + LOOK_EVERY,
             silent: false,
         }
@@ -407,10 +413,13 @@ impl ScreenCapture {
         }
     }
 
-    /// The desktop asks the user what to share, and has no answer yet.
-    pub(crate) fn asks(&self) -> bool {
-        let desktop = |r: &Request| matches!(r.source, SourceId::Portal { .. });
-        self.request.as_ref().is_some_and(desktop) && self.state() == CaptureState::Starting
+    /// When it counts as a window that shows nothing, unless a picture comes
+    /// before. The desktop's own dialog may be open for longer.
+    pub(crate) fn dark_at(&self) -> Option<Instant> {
+        let window = |r: &Request| matches!(r.source, SourceId::Window { .. });
+        let waits =
+            self.request.as_ref().is_some_and(window) && self.state() == CaptureState::Starting;
+        waits.then(|| self.started + SHOWS_WITHIN)
     }
 
     pub(crate) fn state(&self) -> CaptureState {

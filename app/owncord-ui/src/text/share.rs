@@ -68,6 +68,8 @@ keys! {
     ShareWhatOthersSee = "What others see";
     /// On it until the first picture.
     ShareStarting = "Starting\u{2026}";
+    /// On it while the shared window shows nothing: it is minimised.
+    ShareOpenWindow = "Open the window to start";
     /// Hides that picture.
     ShareHidePreview = "Hide preview";
     /// Brings it back.

@@ -114,10 +114,15 @@ impl LocalScreen {
         Some(capture.state())
     }
 
-    /// The user was not asked yet what to share, or thinks about it: its
-    /// sound waits too.
-    pub(super) fn asks(&self) -> bool {
-        self.capture.as_ref().is_some_and(ScreenCapture::asks)
+    /// The source gave a picture: before that its sound waits too.
+    pub(super) fn shows(&self) -> bool {
+        let shows = |c: &ScreenCapture| matches!(c.state(), CaptureState::Running(_));
+        self.capture.as_ref().is_some_and(shows)
+    }
+
+    /// When the source counts as one that shows nothing.
+    fn dark_at(&self) -> Option<Instant> {
+        self.capture.as_ref().and_then(ScreenCapture::dark_at)
     }
 
     /// Captures nothing any more.
@@ -231,9 +236,11 @@ impl EngineTask {
     /// When the capture is to be looked at, or covered, or rests.
     pub(super) fn screen_look(&self) -> Option<Instant> {
         let look = self.screen.capture.as_ref().map(ScreenCapture::deadline)?;
+        let now = Instant::now();
         let rests = self.call.as_ref().and_then(|c| c.screen.rests_at());
-        let rests = rests.filter(|at| *at > Instant::now());
-        [Some(look), self.screen.black, rests]
+        let rests = rests.filter(|at| *at > now);
+        let dark = self.screen.dark_at().filter(|at| *at > now);
+        [Some(look), self.screen.black, rests, dark]
             .into_iter()
             .flatten()
             .min()
@@ -288,9 +295,11 @@ impl EngineTask {
         self.publish_screen(capture, now);
         self.show_screen(now);
 
+        let dark = self.screen.dark_at().is_some_and(|at| at <= now);
         if let Some(call) = self.call.as_mut() {
             let state = match (&call.screen.share, call.own_video(Own::Screen)) {
                 (None, _) => ScreenShareState::Off,
+                _ if dark => ScreenShareState::NoPicture,
                 (Some(_), Some(_)) => ScreenShareState::On,
                 (Some(_), None) => ScreenShareState::Starting,
             };

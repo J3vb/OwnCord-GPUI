@@ -189,6 +189,7 @@ out as 3840x1080.
 | The backup copy is switched on | General lane, because it needs two layers |
 | The window closes, the screen is unplugged | The share ends, with a message |
 | The window is minimised | The last picture stays |
+| The window is minimised when it is picked | There is no picture to send. After 3 s the user's own tile says so; picture and sound begin when the window is opened |
 | Windows takes the screen away from Desktop Duplication | The last picture stays: for as long as a lock screen or a question for more rights is up, else for 5 s |
 | The window is hidden for 3 s: its app was closed to the tray | The share ends, as when the window closes |
 | The call reconnects | The share stays wanted and is published again, as the camera is |

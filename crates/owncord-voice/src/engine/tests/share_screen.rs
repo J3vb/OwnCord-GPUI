@@ -71,12 +71,12 @@ impl Screens for FakeScreens {
 
 impl FakeScreens {
     /// The capture started last tells this, as its thread would.
-    fn tell(&self, event: Event<'_>) {
+    pub(super) fn tell(&self, event: Event<'_>) {
         (self.captures.lock().unwrap().last_mut().unwrap().tell)(event);
     }
 
     /// It gives a grey picture of this size.
-    fn picture(&self, width: u32, height: u32) {
+    pub(super) fn picture(&self, width: u32, height: u32) {
         let row = width as usize;
         let grey = vec![128; row * height as usize];
         self.tell(Event::Picture(Picture {
@@ -111,7 +111,7 @@ impl FakeScreens {
     }
 }
 
-const SHARE: ScreenShare = ScreenShare {
+pub(super) const SHARE: ScreenShare = ScreenShare {
     source: ScreenSource::Screen { monitor: 1 },
     quality: ShareQuality::High,
     mode: ShareMode::Detail,
@@ -135,7 +135,7 @@ const SPEC: VideoSpec = VideoSpec {
     copies: false,
 };
 
-fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
+pub(super) fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
     h.submit(VoiceDirective::ShareScreen { owner, share });
 }
 
@@ -170,7 +170,7 @@ fn off(why: &str) -> [String; 2] {
     ]
 }
 
-async fn told(h: &mut Harness, owner: VoiceOwner) -> Vec<String> {
+pub(super) async fn told(h: &mut Harness, owner: VoiceOwner) -> Vec<String> {
     let mut out = h.outputs(owner).await;
     out.retain(|o| o.contains("ScreenShare"));
     out
@@ -597,7 +597,7 @@ async fn a_screen_that_nobody_watches_rests() {
 }
 
 /// What the desktop asks about.
-fn desktop(ask: u32) -> ScreenShare {
+pub(super) fn desktop(ask: u32) -> ScreenShare {
     ScreenShare {
         source: ScreenSource::Desktop { ask },
         ..SHARE
@@ -608,7 +608,7 @@ const fn portal(ask: u32) -> SourceId {
     SourceId::Portal { ask }
 }
 
-fn sound(h: &Harness, owner: VoiceOwner) {
+pub(super) fn sound(h: &Harness, owner: VoiceOwner) {
     h.submit(VoiceDirective::ShareSound {
         owner,
         sound: SharedSound::Stream,

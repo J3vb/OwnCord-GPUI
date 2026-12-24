@@ -14,7 +14,9 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
-use super::{ScreenShares, ShareChoice, modes, qualities, rate_text, segments, size_text, words};
+use super::{
+    ScreenShares, ShareChoice, modes, qualities, rate_text, segments, size_text, waits_for, words,
+};
 use crate::CallActions;
 use crate::focus::Back;
 use crate::surface::{Surface, open};
@@ -128,7 +130,8 @@ impl ShareCard {
         let Some((surface, _)) = &self.picture else {
             return div().flex().child(button).into_any_element();
         };
-        let waiting = !surface.read(cx).has_picture();
+        let state = self.models.read(cx).voice.read(cx).screen();
+        let waits = waits_for(state, surface.read(cx).has_picture());
         div()
             .debug_selector(|| "share-preview".into())
             .relative()
@@ -149,11 +152,7 @@ impl ShareCard {
                     .bg(gpui::black().opacity(0.7))
                     .text_size(t.text.sm)
                     .text_color(gpui::white())
-                    .child(words(if waiting {
-                        Key::ShareStarting
-                    } else {
-                        Key::ShareWhatOthersSee
-                    })),
+                    .child(words(waits.unwrap_or(Key::ShareWhatOthersSee))),
             )
             .child(div().absolute().bottom(px(6.)).right(px(6.)).child(button))
             .into_any_element()

@@ -430,6 +430,9 @@ pub enum ScreenShareState {
     /// Asked for; nobody gets it yet (the capture starts, or the call has no
     /// media connection).
     Starting,
+    /// The window shows nothing, as a minimised one does, so the others see
+    /// nothing of it: it waits for the user to open it.
+    NoPicture,
     /// It is sent.
     On,
 }

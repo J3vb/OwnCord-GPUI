@@ -158,6 +158,15 @@ pub fn problem_text(problem: ScreenShareProblem) -> Text {
     })
 }
 
+/// What to say on the user's own picture; `None` while that has a `picture`
+/// for the others to see.
+pub(crate) fn waits_for(state: ScreenShareState, picture: bool) -> Option<Key> {
+    match state {
+        ScreenShareState::NoPicture => Some(Key::ShareOpenWindow),
+        _ => (!picture).then_some(Key::ShareStarting),
+    }
+}
+
 /// The user's own shared screen: its picker and its card.
 pub struct ScreenShares {
     models: Entity<ViewModels>,
@@ -542,6 +551,17 @@ mod tests {
         };
         assert_eq!(ShareChoice::of(&store), now);
         assert_eq!(now.with_mode(ShareMode::Detail), first);
+    }
+
+    #[test]
+    fn a_window_that_shows_nothing_is_to_be_opened() {
+        use ScreenShareState::{NoPicture, On, Starting};
+        assert_eq!(waits_for(Starting, false), Some(Key::ShareStarting));
+        assert_eq!(waits_for(On, true), None);
+        // Black goes out in place of the window before it.
+        for picture in [true, false] {
+            assert_eq!(waits_for(NoPicture, picture), Some(Key::ShareOpenWindow));
+        }
     }
 
     #[test]
