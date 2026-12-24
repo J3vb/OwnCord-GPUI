@@ -123,16 +123,18 @@ mod tests {
     const HZ: f32 = 440.0;
 
     /// Plays a tone for `seconds` that comes in at `rate` samples for each
-    /// second of the device: the largest step between two samples, and how
-    /// much waited in its ring at the end, in milliseconds.
-    fn play(rate: usize, seconds: usize) -> (f32, usize) {
+    /// second of the device, which asks for these `periods` in turn: the
+    /// largest step between two samples, and how much waited in its ring at
+    /// the end, in milliseconds.
+    fn play(rate: usize, seconds: usize, periods: &[usize]) -> (f32, usize) {
         let (m, mut ctl, _) = mixer();
         let mut feed = ctl.add(None, Sound::Voice);
-        let period = PERIOD_FRAMES as usize;
         let (mut sent, mut pushed) = (0, 0);
-        let mut out = vec![0.0; period];
+        let mut out = vec![0.0; MIX_FRAMES];
         let (mut last, mut started, mut step) = (0.0_f32, false, 0.0_f32);
-        for played in (0..seconds * SAMPLE_RATE as usize).step_by(period) {
+        let (mut played, mut turns) = (0, periods.iter().cycle());
+        while played < seconds * SAMPLE_RATE as usize {
+            let out = &mut out[..*turns.next().unwrap()];
             // Edge case: each 10 ms comes up to 8 ms late.
             while {
                 let late = pushed * 7 % 9 * SAMPLE_RATE as usize / 1000;
@@ -149,8 +151,9 @@ mod tests {
                 sent += FRAME;
                 pushed += 1;
             }
-            m.render(&mut out, 1);
-            for s in &out {
+            m.render(out, 1);
+            played += out.len();
+            for s in &*out {
                 if started {
                     step = step.max((s - last).abs());
                 }
@@ -169,9 +172,22 @@ mod tests {
     #[test]
     fn a_device_with_another_clock_plays_without_a_hole_or_a_jump() {
         for rate in [48_015, 47_985] {
-            let (step, waiting) = play(rate, 150);
+            let (step, waiting) = play(rate, 150, &[PERIOD_FRAMES as usize]);
             assert!(step < SMOOTH, "{rate} Hz: a step of {step}");
             assert!((1..=45).contains(&waiting), "{rate} Hz: {waiting} ms");
+        }
+    }
+
+    /// PipeWire asks for as little as 32 frames, and a device whose period is
+    /// no whole number of frames at 48 kHz for one more now and then.
+    #[test]
+    fn a_device_with_short_or_uneven_periods_does_too() {
+        for periods in [&[32][..], &[441, 442, 441, 1_024, 64]] {
+            for rate in [48_015, 47_985] {
+                let (step, waiting) = play(rate, 120, periods);
+                assert!(step < SMOOTH, "{periods:?} {rate} Hz: a step of {step}");
+                assert!((1..=45).contains(&waiting), "{periods:?}: {waiting} ms");
+            }
         }
     }
 }
