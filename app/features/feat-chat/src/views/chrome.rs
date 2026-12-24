@@ -21,8 +21,7 @@ use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{
-    Button, ButtonKind, Ground, Key, MenuItem, ServerFace, Text, Theme, ThemeTokens, UserText,
-    name_tooltip, name_width, unread_mark,
+    Button, Ground, Key, ServerFace, Text, Theme, ThemeTokens, name_tooltip, name_width,
 };
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
@@ -30,7 +29,7 @@ use super::dm_bar::{probe, width_probe};
 use super::own_status::status_menu;
 use super::server_away;
 use super::server_folders::{
-    FolderLook, folder_extra, folder_name, folder_row, folder_tab, movable, server_rows, tab_slots,
+    FolderLook, folder_extra, folder_name, folder_row, folder_tab, movable, tab_slots,
 };
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
@@ -46,6 +45,10 @@ fn badge_text(badge: ConnectionBadge) -> Key {
         ConnectionBadge::Offline => Key::Offline,
     }
 }
+
+use more_tabs::more_tabs;
+
+mod more_tabs;
 
 /// Sizes of the server tabs (UI-08).
 const TAB_ICON: f32 = 20.;
@@ -292,62 +295,7 @@ fn server_tabs(
                 .into_any_element(),
         );
     }
-    // Only servers with a session can be opened from the menu.
-    let hidden: Vec<(&TabSlot, Vec<MenuItem>)> = fitted
-        .overflow()
-        .into_iter()
-        .map(|at| {
-            let inside = slots[at].servers().iter().map(|i| &entries[*i]);
-            (&slots[at], server_rows(&shell.models, inside, cx))
-        })
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect();
-    let more = (!hidden.is_empty()).then(|| {
-        let count = hidden.len();
-        let sum: u32 = hidden.iter().map(|(slot, _)| mentions(slot)).sum();
-        let mut inside = hidden.iter().flat_map(|(slot, _)| slot.servers());
-        let unread = sum == 0 && inside.any(|i| entries.get(*i).is_some_and(|e| e.unread));
-        let items = hidden
-            .into_iter()
-            .flat_map(|(slot, rows)| match slot {
-                TabSlot::Server(_) => rows,
-                TabSlot::Folder(folder) => {
-                    vec![MenuItem::user_submenu(
-                        UserText::new(folder_name(folder)),
-                        rows,
-                    )]
-                }
-            })
-            .collect();
-        div()
-            .debug_selector(|| "server-tabs-more".into())
-            .top_bar_control()
-            .relative()
-            .flex_none()
-            .child(
-                (keys.row("server-tabs-more", cx).on_button(Button::new(
-                    "server-tabs-more",
-                    ButtonKind::Ghost,
-                    Text::new(Key::TabsMore).arg("count", count.to_string()),
-                )))
-                .with_menu(items),
-            )
-            .when(unread, |d| {
-                let mark = unread_mark(&Ground::new(c.bg_tertiary), cx)
-                    .top(px(1.))
-                    .right(px(1.));
-                d.child(mark.debug_selector(|| "server-tabs-more-unread".into()))
-            })
-            .when(sum > 0, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(-4.))
-                        .right(px(-4.))
-                        .child(mention_pill(sum, cx)),
-                )
-            })
-    });
+    let more = more_tabs(shell, &slots, entries, fitted.overflow(), cx);
     let shown = active_slot.map(|at| match &slots[at] {
         TabSlot::Server(i) => entries[*i].key.to_string().into(),
         TabSlot::Folder(folder) => folder_row(folder.id),

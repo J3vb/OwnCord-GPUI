@@ -117,7 +117,23 @@ impl ServerShell {
         if on_part && !matches!(k.key.as_str(), "tab" | "escape") {
             return false;
         }
-        let folded = self.pick_keys(&row, cx).folded;
+        self.act_on_pick(k, &row, on_part, window, cx)
+    }
+
+    /// A key that does not move the pick: what it does with `row`. `on_part`:
+    /// the keyboard is on a part of the message.
+    fn act_on_pick(
+        &mut self,
+        k: &Keystroke,
+        row: &Arc<MessageRow>,
+        on_part: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(p) = self.picked.as_ref() else {
+            return false;
+        };
+        let folded = self.pick_keys(row, cx).folded;
         match k.key.as_str() {
             "escape" if on_part => window.focus(&p.focus.clone(), cx),
             "tab" => {
@@ -140,15 +156,15 @@ impl ServerShell {
             "enter" => {
                 // Nothing opens for a line that offers nothing.
                 if !self
-                    .message_menu(&cx.entity().downgrade(), &row, cx)
+                    .message_menu(&cx.entity().downgrade(), row, cx)
                     .is_empty()
                 {
                     open_menu(window, cx);
                 }
             }
-            "e" if self.gates_for(&row, cx).can.edit => self.start_edit(&row, window, cx),
+            "e" if self.gates_for(row, cx).can.edit => self.start_edit(row, window, cx),
             _ => {
-                let items = self.message_menu(&cx.entity().downgrade(), &row, cx);
+                let items = self.message_menu(&cx.entity().downgrade(), row, cx);
                 let Some(item) = items.into_iter().find(|i| i.has_key(k)) else {
                     return false;
                 };

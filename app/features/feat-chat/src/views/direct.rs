@@ -20,7 +20,7 @@ use owncord_ui::{FieldEvent, Key, MessageList, OverlayHost, Text, TextField, The
 use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 
 use super::call_card::on_card;
-use super::call_panel::{CallPanel, CallPlace};
+use super::call_panel::CallPanel;
 use super::conversation::Conversation;
 use super::dm_bar::width_probe;
 use super::dm_data::{
@@ -31,11 +31,14 @@ use super::dm_resize::{Drag, Handle, PopupSize};
 use super::dm_waiting::WaitingNotice;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{Names, TypingLine, TypingPane};
+use super::messages::{Names, TypingLine};
 use super::rich::NameIndex;
 use super::shell::ServerShell;
-use super::upload_tray::{Pane, UploadTray};
+use super::upload_tray::UploadTray;
 use crate::ChatActions;
+use popup_parts::popup_parts;
+
+mod popup_parts;
 
 /// The DM tabs, the Direct button and what opens from them.
 pub struct DirectDock {
@@ -203,23 +206,8 @@ impl DirectDock {
                 }
             }),
         ];
-        let typing = {
-            let models = models.clone();
-            cx.new(|cx| TypingLine::new(models, TypingPane::Dm, cx))
-        };
-        let waiting_notice = {
-            let models = models.clone();
-            cx.new(|cx| WaitingNotice::new(models, CallPlace::Popup, cx))
-        };
-        let call = {
-            let (models, chat, shell) = (models.clone(), Rc::clone(&chat), shell.clone());
-            cx.new(|cx| CallPanel::new(models, chat, shell, CallPlace::Popup, cx))
-        };
-        let tray = {
-            let (models, message_box) = (models.clone(), message_box.clone());
-            let shell = shell.clone();
-            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Dm, window, cx))
-        };
+        let (typing, waiting_notice, call, tray) =
+            popup_parts(&models, &chat, &shell, &message_box, window, cx);
         let mut dock = Self {
             models,
             tray,

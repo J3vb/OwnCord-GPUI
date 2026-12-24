@@ -28,6 +28,9 @@ use owncord_viewmodel::{TimeZone, ViewModels, now_unix_ms, until_tomorrow};
 use super::channel_menu::until;
 use super::chat_bar::{Place, note_place};
 use super::shell::ServerShell;
+use times::status_times;
+
+mod times;
 use super::status_menu::{CUSTOM_STATUS_MAX, OwnPresence, one_line, status_name};
 
 const MINUTE: i64 = 60_000;
@@ -588,23 +591,7 @@ fn status_entry(
                 }),
             )
     });
-    let times = open.then(|| {
-        div().children(TIMES.map(|(id, key, ms)| {
-            owncord_ui::pressable(div().id(SharedString::from(format!("status-for-{id}"))), cx)
-                .debug_selector(move || format!("status-for-{id}"))
-                .pl(px(26.))
-                .pr(t.space.s2)
-                .py(px(4.))
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .text_color(c.text_normal)
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.pick_status(status, ms, cx);
-                }))
-                .child(Text::new(key).resolve())
-        }))
-    });
+    let times = open.then(|| status_times(status, cx));
     div()
         .child(div().flex().items_center().child(row).children(fold))
         .children(times)

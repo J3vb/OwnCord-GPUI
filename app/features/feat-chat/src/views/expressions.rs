@@ -101,16 +101,10 @@ impl Expressions {
             // is gone the next time.
             let off = GifDesk::get(cx).map(|d| cx.observe(&d.saved, |_, _, cx| cx.notify()));
             // Its box was locked meanwhile: nothing may be put in it.
-            let locked = field.message_box.upgrade().map(|b| {
-                cx.observe_in(&b, window, |this: &mut Self, _, window, cx| {
-                    if this.field.composer.is_locked() {
-                        let shell = this.shell.clone();
-                        window.defer(cx, move |window, cx| {
-                            drop(shell.update(cx, |s, cx| s.close_reaction_picker(window, cx)));
-                        });
-                    }
-                })
-            });
+            let locked = field
+                .message_box
+                .upgrade()
+                .map(|b| cx.observe_in(&b, window, Self::close_if_locked));
             let mut popup = Self {
                 shell,
                 models,
@@ -128,6 +122,21 @@ impl Expressions {
             popup.show(tab, window, cx);
             popup
         })
+    }
+
+    /// Closes the popup when its box was locked.
+    fn close_if_locked(
+        &mut self,
+        _: Entity<MessageBox>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.field.composer.is_locked() {
+            let shell = self.shell.clone();
+            window.defer(cx, move |window, cx| {
+                drop(shell.update(cx, |s, cx| s.close_reaction_picker(window, cx)));
+            });
+        }
     }
 
     /// The tab on show.

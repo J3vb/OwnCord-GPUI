@@ -46,6 +46,8 @@ use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
 use crate::actions::{SHELL_CONTEXT, ToggleMembers};
 
+mod ended_screen;
+
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
     pub(crate) session: SessionId,
@@ -1532,21 +1534,8 @@ impl Render for ServerShell {
                 .shadow_lg()
                 .rounded(t.radius.lg)
         };
-        let call = super::ended_call::bar(self, cx);
-        if let Some(page) = super::ended::page(self, call.is_some(), cx) {
-            return div()
-                .id("server-shell")
-                .track_focus(&self.focus)
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(t.colors.bg_tertiary)
-                .text_color(t.colors.text_normal)
-                .child(super::chrome::top_bar(self, window, cx))
-                .child(page)
-                .children(call)
-                .child(self.overlay.clone());
+        if let Some(ended) = self.ended_screen(window, cx) {
+            return ended;
         }
         div()
             .id("server-shell")

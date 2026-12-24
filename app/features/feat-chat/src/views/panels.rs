@@ -23,6 +23,9 @@ use super::server_buttons;
 use super::server_menu::server_items;
 use super::shell::ServerShell;
 use super::voice_rooms;
+use channel_row_menu::with_menu;
+
+mod channel_row_menu;
 
 pub(super) fn glyph(row: &ChannelRow) -> ChannelIcon {
     let glyph = match row.kind {
@@ -67,8 +70,6 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let mut rows = Vec::new();
     let keys = &shell.channel_rows;
     keys.begin();
-    let pins = m.sidebar_pins.read(cx);
-    let may_pin = session.is_some_and(|s| pins.supported(s));
     let manages = session.is_some_and(|s| m.rights(s, cx).has(Right::MANAGE_CHANNELS));
     let groups = session.map_or_else(Vec::new, |s| m.sidebar_groups(s, cx));
     for group in &groups {
@@ -127,21 +128,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .id(("channel-menu", id.get().unsigned_abs()))
                 .debug_selector(move || format!("channel-{id}"))
                 .child(row);
-            // A voice row without a chat may have nothing to offer.
-            let offers = |s| {
-                is_text
-                    || may_pin
-                    || manages
-                    || m.voice_chat_on(s, id, cx)
-                    || !shell.menu_source(s).channel(id, cx).is_empty()
-            };
-            let row = match session.filter(|s| offers(*s)) {
-                Some(s) => {
-                    let menu = shell.menu_source(s);
-                    context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
-                }
-                None => el.into_any_element(),
-            };
+            let row = with_menu(shell, session, id, is_text, el, cx);
             let row =
                 channel_moves::drag_channel(shell, session, &group.key, ch, row, &shell_weak, cx);
             let place = |all, cx: &App| {
