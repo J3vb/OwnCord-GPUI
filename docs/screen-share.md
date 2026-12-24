@@ -127,7 +127,9 @@ after three in a minute no new one is started (section 6).
   through GStreamer's `pipewiresrc`, which needs the package
   `gstreamer1.0-pipewire`. The desktop's own dialog takes the place of our
   picker, and only the desktop knows what was picked. It asks again for every new
-  share, also when a lost call is joined again.
+  share, also when a lost call is joined again. The desktop is told how many
+  pictures a second are sent, so it makes no more; another rate is a new stream
+  of what was picked, without a question.
 - X11: our own reader with our picker (D-294).
 - Encoder (step 6, after its own hand test): `vah264enc` or `nvh264enc` when installed. Sharing picture memory
   between PipeWire and the encoder differs per driver, so a pipeline that does

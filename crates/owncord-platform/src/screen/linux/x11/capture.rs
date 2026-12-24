@@ -392,8 +392,9 @@ impl Pictures for Capture {
         })
     }
 
-    fn set_fps(&mut self, fps: u32) {
+    fn set_fps(&mut self, fps: u32) -> Result<(), ScreenProblem> {
         self.fps = fps;
+        Ok(())
     }
 
     /// The server does not ring, so it is asked a few times for each picture.

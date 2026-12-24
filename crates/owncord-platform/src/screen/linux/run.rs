@@ -40,7 +40,7 @@ fn share(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(),
     loop {
         let fps = request.shape.fps;
         let pictures: Result<Box<dyn Pictures + '_>, _> = match &cast {
-            Some(cast) => cast.play(link).map(|p| Box::new(p) as _),
+            Some(cast) => cast.play(fps, link).map(|p| Box::new(p) as _),
             None => {
                 x11::Capture::start(request.source, request.cursor, fps).map(|p| Box::new(p) as _)
             }
@@ -86,7 +86,7 @@ fn session(
             sizes.set_max(shape.max);
             if shape.fps != old.fps {
                 pace.set_fps(shape.fps);
-                pictures.set_fps(shape.fps);
+                pictures.set_fps(shape.fps)?;
             }
         }
         pace.set_rest(wishes.rest);
