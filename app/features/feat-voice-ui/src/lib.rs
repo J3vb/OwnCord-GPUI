@@ -188,7 +188,7 @@ pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> A
 /// A button's handler.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Keeps a width in pixels.
-pub type KeepWidth = Rc<dyn Fn(u32, &mut App)>;
+pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
 
 /// Builds a small piece of a view, each time it is drawn.
 pub type Piece = Rc<dyn Fn() -> AnyElement>;
@@ -224,7 +224,9 @@ pub struct CallUi {
     /// draws nothing while they share no sound in the user's call.
     pub volumes: BuildVolumes,
     /// Keeps the width of the chat beside the call, in pixels.
-    pub keep_width: KeepWidth,
+    pub keep_width: KeepLength,
+    /// Keeps the height of the panel of a DM's call, in pixels; 0 is its own.
+    pub keep_dm_height: KeepLength,
 }
 
 /// Registers the bindings.
@@ -335,16 +337,18 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
         volumes: Rc::new(move |session, user, window, cx| {
             PersonVolumes::new(&shared.0, &shared.1, (session, user), window, cx).into()
         }),
-        keep_width: Rc::new(move |width, _| {
-            // The registry holds it to what it takes.
-            store
-                .set(
-                    registry::CALL_CHAT_WIDTH,
-                    SettingValue::Int(i64::from(width)),
-                )
-                .ok();
-        }),
+        keep_width: keep_length(&store, registry::CALL_CHAT_WIDTH),
+        keep_dm_height: keep_length(&store, registry::DM_CALL_HEIGHT),
     }
+}
+
+/// Keeps a length as the setting `key`.
+fn keep_length(store: &Arc<SettingsStore>, key: &'static str) -> KeepLength {
+    let store = Arc::clone(store);
+    Rc::new(move |length, _| {
+        // The registry holds it to what it takes.
+        store.set(key, SettingValue::Int(i64::from(length))).ok();
+    })
 }
 
 /// What the user sends into the call themselves: one of each for the app,
@@ -403,6 +407,7 @@ fn choices(values: &GroupValues) -> CallViewChoices {
         strip: values.bool(registry::CALL_STRIP),
         chat: values.bool(registry::CALL_CHAT),
         chat_width: u32::try_from(values.int(registry::CALL_CHAT_WIDTH)).unwrap_or(0),
+        dm_height: u32::try_from(values.int(registry::DM_CALL_HEIGHT)).unwrap_or(0),
         auto_play: values.bool(registry::AUTO_PLAY_CAMERAS),
         mirror: values.bool(registry::MIRROR_CAMERA),
     }

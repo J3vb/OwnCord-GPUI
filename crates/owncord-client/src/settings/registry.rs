@@ -308,6 +308,8 @@ pub const CALL_STRIP: &str = "voice.call_strip";
 pub const CALL_CHAT: &str = "voice.call_chat";
 /// `voice.call_chat_width` (pixels).
 pub const CALL_CHAT_WIDTH: &str = "voice.call_chat_width";
+/// `voice.dm_call_height`: of the panel of a DM's call (pixels); 0 is its own.
+pub const DM_CALL_HEIGHT: &str = "voice.dm_call_height";
 /// `text_images.link_previews`: cards of linked pages.
 pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 /// `text_images.embeds`: video cards.
@@ -758,6 +760,13 @@ pub fn all() -> &'static [SettingDef] {
                     max: 1200,
                 },
                 SettingValue::Int(320),
+                &["call", "messages"],
+            ),
+            def(
+                DM_CALL_HEIGHT,
+                Voice,
+                Int { min: 0, max: 2000 },
+                SettingValue::Int(0),
                 &["call", "messages"],
             ),
             def(

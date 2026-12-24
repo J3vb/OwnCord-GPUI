@@ -13,6 +13,8 @@ use super::*;
 
 #[path = "call/buttons.rs"]
 mod buttons;
+#[path = "call/dm_height.rs"]
+mod dm_height;
 
 struct Plain(&'static str);
 
@@ -68,11 +70,13 @@ struct Pressed {
     screen: Cell<u32>,
     music: Cell<u32>,
     width: Cell<Option<u32>>,
+    dm_height: Cell<Option<u32>>,
 }
 
 fn parts(pressed: &Rc<Pressed>) -> CallParts {
     let (camera, width) = (Rc::clone(pressed), Rc::clone(pressed));
     let (screen, music) = (Rc::clone(pressed), Rc::clone(pressed));
+    let height = Rc::clone(pressed);
     CallParts {
         view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
         preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| Preview))),
@@ -94,6 +98,7 @@ fn parts(pressed: &Rc<Pressed>) -> CallParts {
             AnyView::from(cx.new(|_| Plain(name)))
         }),
         keep_width: Rc::new(move |w, _| width.width.set(Some(w))),
+        keep_dm_height: Rc::new(move |h, _| height.dm_height.set(Some(h))),
     }
 }
 

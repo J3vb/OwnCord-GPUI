@@ -106,6 +106,20 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// Likewise the height of the panel of a DM's call; 0 is its own.
+    pub(in super::super) fn keep_dm_height(&mut self, dm_height: u32, cx: &mut App) {
+        let models = self.models.clone();
+        let choices = CallViewChoices {
+            dm_height,
+            ..models.read(cx).call_grid.read(cx).choices()
+        };
+        models.update(cx, |m, cx| m.set_call_choices(choices, cx));
+        if let Some(slots) = &self.call {
+            let keep = std::rc::Rc::clone(&slots.parts.keep_dm_height);
+            keep(dm_height, cx);
+        }
+    }
+
     fn edge_key(&mut self, ev: &KeyDownEvent, drawn: f32, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {

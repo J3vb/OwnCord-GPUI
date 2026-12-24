@@ -221,5 +221,6 @@ pub fn parts(
         mini: ui.mini,
         volumes: ui.volumes,
         keep_width: ui.keep_width,
+        keep_dm_height: ui.keep_dm_height,
     }
 }

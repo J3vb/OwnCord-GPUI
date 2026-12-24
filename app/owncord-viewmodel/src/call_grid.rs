@@ -86,6 +86,8 @@ pub struct CallViewChoices {
     pub chat: bool,
     /// The width of that chat, in pixels.
     pub chat_width: u32,
+    /// The height of the panel of a DM's call, in pixels; 0 is its own.
+    pub dm_height: u32,
     /// Cameras play by themselves; else each waits for a click.
     pub auto_play: bool,
     /// The user sees their own camera as in a mirror.
@@ -100,6 +102,7 @@ impl Default for CallViewChoices {
             strip: true,
             chat: true,
             chat_width: 320,
+            dm_height: 0,
             auto_play: true,
             mirror: false,
         }

@@ -744,6 +744,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_self_camera", flag("callShowSelfCamera")),
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
+        (
+            "voice.dm_call_height",
+            number("dmCallHeight", 0.0, 2000.0).map(int),
+        ),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.share_mode", share.mode.map(|m| text(&m))),
         ("voice.share_quality", share.quality.map(|q| text(&q))),
@@ -1631,6 +1635,15 @@ mod tests {
             assert!(found.contains(&(key, SettingValue::Bool(false))), "{key}");
         }
         assert_eq!(found.len(), names.len());
+    }
+
+    #[test]
+    fn the_height_of_a_dms_call_comes_along() {
+        for (theirs, ours) in [("311", 311), ("0", 0), ("90000", 2000)] {
+            let prefs = BTreeMap::from([(format!("{PREF}dmCallHeight"), theirs.to_owned())]);
+            let expected = (registry::DM_CALL_HEIGHT, SettingValue::Int(ours));
+            assert_eq!(map_settings(&prefs), [expected]);
+        }
     }
 
     /// The density comes along as the current client drew it, and the

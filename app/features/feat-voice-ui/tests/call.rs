@@ -845,12 +845,22 @@ fn the_view_choices_are_kept_in_the_settings(cx: &mut TestAppContext) {
             .wanted(session())
             .contains_key(&camera(2))
     );
-    let keep = Rc::clone(&c.ui.keep_width);
-    c.vcx.update(|_, cx| keep(400, cx));
+    let (keep, dm) = (&c.ui.keep_width, &c.ui.keep_dm_height);
+    c.vcx.update(|_, cx| {
+        keep(400, cx);
+        dm(311, cx);
+    });
     assert_eq!(
         kept(&c, registry::CALL_CHAT_WIDTH),
         Some(SettingValue::Int(400))
     );
+    assert_eq!(
+        kept(&c, registry::DM_CALL_HEIGHT),
+        Some(SettingValue::Int(311))
+    );
+    c.vcx.run_until_parked();
+    let choices = (c.models).read_with(&c.vcx, |m, cx| m.call_grid.read(cx).choices());
+    assert_eq!((choices.chat_width, choices.dm_height), (400, 311));
 }
 
 #[gpui::test]
