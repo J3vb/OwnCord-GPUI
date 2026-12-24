@@ -52,6 +52,7 @@ use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
 use crate::search::{self, marked};
 use crate::standing::Standing;
+use crate::trusted_servers::TrustedServersList;
 use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
 use crate::your_games::YourGames;
@@ -113,6 +114,8 @@ pub struct SettingsWindow {
     pub(crate) consent_reset: bool,
     /// Text & images: the trusted sites.
     pub(crate) trusted_sites: Entity<TrustedSitesList>,
+    /// Privacy & safety: the servers whose certificate is trusted.
+    pub(crate) trusted_servers: Entity<TrustedServersList>,
     /// The slider of each number a page sets with one.
     pub(crate) sliders: HashMap<&'static str, SliderField>,
     /// The zoom level the slider was last moved to.
@@ -192,6 +195,7 @@ impl SettingsWindow {
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
         let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
+        let trusted_servers = cx.new(|cx| TrustedServersList::new(overlay.clone(), cx));
         let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
             cx.observe(&your_games, |_, _, cx| cx.notify()),
@@ -336,6 +340,7 @@ impl SettingsWindow {
             your_games,
             consent_reset: false,
             trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
+            trusted_servers,
             sliders,
             notifications,
             theme_focus: pages::THEME_TILES
@@ -714,9 +719,11 @@ impl SettingsWindow {
     }
 
     /// The pages about an account need one: before a sign-in only the app's
-    /// own settings are there.
+    /// own settings are there, and the certificates trusted so far.
     fn offers(&self, tab: SettingsTab, cx: &App) -> bool {
-        tab.group() == SettingsGroup::App || self.active_session_id(cx).is_some()
+        tab.group() == SettingsGroup::App
+            || self.active_session_id(cx).is_some()
+            || (tab == SettingsTab::PrivacySafety && crate::trusted_servers::any(cx))
     }
 
     /// The built tabs the search keeps, in nav order.
@@ -1416,7 +1423,10 @@ impl SettingsWindow {
         match tab {
             SettingsTab::PrivacySafety => {
                 let mut page = self.standing.update(cx, |s, cx| s.sections(cx));
-                page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                if self.active_session_id(cx).is_some() {
+                    page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                }
+                page.push(self.trusted_servers.clone().into_any_element());
                 page
             }
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],

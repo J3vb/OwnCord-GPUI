@@ -145,6 +145,17 @@ keys! {
     TrustedSitesEmpty = "No trusted sites yet. You can add one when a link asks before it opens.";
     /// Text & images settings: beside a trusted site.
     TrustedSitesRemove = "Remove";
+    /// Privacy & safety settings: the servers whose certificate the user
+    /// trusts.
+    TrustedServers = "Trusted servers";
+    /// Beside a server the user removed.
+    TrustedServerGone = "No longer in your list";
+    /// The button beside each.
+    TrustedServerForget = "Forget";
+    /// Asks before that.
+    TrustedServerTitle = "Forget this certificate?";
+    /// Under it.
+    TrustedServerBody = "Next time you connect to {address} the app asks you again whether you trust its certificate. Do this only when you are not sure you accepted the right one.";
     /// Accessibility settings.
     AccessReduceMotion = "Reduce motion";
     /// Accessibility settings.

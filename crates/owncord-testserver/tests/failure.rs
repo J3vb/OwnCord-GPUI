@@ -22,6 +22,7 @@ use owncord_core::{
 use owncord_proto::SessionId;
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use secrecy::SecretString;
+use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -81,7 +82,8 @@ async fn a_session_task_that_fails_does_not_stay_connected() {
         .unwrap();
 
     sink.now.store(true, Ordering::Release);
-    server.post(1, 2, "hello");
+    let user = json!({"id": 2, "username": "two", "role_ids": []});
+    server.broadcast("member_join", json!({"user": user, "status": "online"}));
     let ended = state.wait_for(|s| matches!(s, ConnectionState::Terminal(TerminalReason::Failed)));
     tokio::time::timeout(wait, ended).await.unwrap().unwrap();
 }
