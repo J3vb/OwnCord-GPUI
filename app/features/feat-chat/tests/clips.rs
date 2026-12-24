@@ -354,7 +354,7 @@ fn a_clip_still_for_minutes_leaves_the_memory_and_goes_on_from_its_place(cx: &mu
     let (files, out) = start(cx);
     for (id, file, round) in [("a", clip("a"), 1), ("v", voice("v"), 2)] {
         let play = |cx: &mut TestAppContext| {
-            cx.update(|cx| Clips::toggle(session(), &file, cx));
+            cx.update(|cx| Clips::toggle(session(), &file, None, cx));
             let ClipView::Active { head, length } = settled(cx, id) else {
                 panic!("{id} is there");
             };
@@ -375,11 +375,11 @@ fn a_clip_still_for_minutes_leaves_the_memory_and_goes_on_from_its_place(cx: &mu
 
         // It fails to load again: the next try goes on from there too.
         files.broken.lock().unwrap().insert(id.into());
-        cx.update(|cx| Clips::toggle(session(), &file, cx));
+        cx.update(|cx| Clips::toggle(session(), &file, None, cx));
         assert!(matches!(settled(cx, id), ClipView::Failed));
         files.broken.lock().unwrap().clear();
         files.held.lock().unwrap().insert(id.into());
-        cx.update(|cx| Clips::toggle(session(), &file, cx));
+        cx.update(|cx| Clips::toggle(session(), &file, None, cx));
         let ClipView::Loading(Some(rest)) = state(cx, id) else {
             panic!("{id} loads and keeps its place");
         };

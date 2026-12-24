@@ -64,6 +64,8 @@ mod tests {
             camera: false,
             live: false,
             music: false,
+            heard: false,
+            doing: None,
             silence: None,
             shield: None,
         }

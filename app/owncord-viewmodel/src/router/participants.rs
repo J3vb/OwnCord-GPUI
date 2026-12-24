@@ -31,7 +31,7 @@ impl ViewModels {
                 let speaking = self.voice.read(cx).speaking(session);
                 let mut people = roster.participants(name, &speaking);
                 if known {
-                    voice_doing::fill(&mut people, members.members());
+                    voice_doing::fill(&mut people, members);
                 }
                 let identity = self.voice.read(cx).identity(session);
                 let me = self.me(session, cx);
