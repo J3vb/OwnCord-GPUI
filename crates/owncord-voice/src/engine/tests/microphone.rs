@@ -253,6 +253,53 @@ async fn a_reconnect_tries_a_failed_microphone_at_once() {
     h.engine.close().await;
 }
 
+/// While the connection is being restored nothing can be sent: nothing is
+/// tried, and nobody is told that the microphone failed.
+#[tokio::test(start_paused = true)]
+async fn a_failed_microphone_waits_for_a_connection_that_is_being_restored() {
+    let script = Arc::new(Script::default());
+    let audio = FakeAudio::new(script.clone());
+    let mut h = Harness::with_script(script, audio);
+    fail_publishes(&h, 1);
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    h.settle().await;
+    h.script.signal(1, RoomSignal::Reconnecting).await;
+    let told = h.outputs(a).await;
+    assert_eq!(told[3..], ["error:Microphone", "reconnecting"], "{told:?}");
+    mute(&h, a, true);
+    mute(&h, a, false);
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    assert!(h.outputs(a).await.is_empty());
+    assert_eq!(publishes(&h), 1);
+
+    h.script.signal(1, RoomSignal::Reconnected).await;
+    assert_eq!(h.outputs(a).await, ["connected:true"]);
+    assert_eq!(publishes(&h), 2);
+    h.engine.close().await;
+}
+
+/// Rooms that fail one after the other are one run of failures: it is told
+/// once.
+#[tokio::test(start_paused = true)]
+async fn a_failed_microphone_is_told_once_over_rooms() {
+    let script = Arc::new(Script::default());
+    let audio = FakeAudio::new(script.clone());
+    let mut h = Harness::with_script(script, audio);
+    fail_publishes(&h, 2);
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    let told = h.outputs(a).await;
+    assert_eq!(told.last().unwrap(), "error:Microphone");
+    h.script.signal(1, RoomSignal::Lost).await;
+    assert_eq!(h.next(a).await.0, "reconnecting");
+    assert_eq!(h.next(a).await.0, "connected:true");
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert!(h.outputs(a).await.is_empty());
+    assert_eq!(publishes(&h), 3);
+    h.engine.close().await;
+}
+
 /// In a new room the microphone still counts as not sent until it is, and
 /// the first failure there is nothing new.
 #[tokio::test(start_paused = true)]
