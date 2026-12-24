@@ -327,6 +327,10 @@ pub trait MediaFetch: Send + Sync + 'static {
     /// Drops everything the broker holds for the live sessions, and what a
     /// fetch still running brings back: the user took the consent back.
     fn forget_external(&self) {}
+
+    /// Lets go of files from other sites until at most `max_bytes` of them
+    /// are in memory: no window shows them for now.
+    fn trim_site_files(&self, _max_bytes: usize) {}
 }
 
 /// The store's failure for a broker refusal: a network failure is retried
