@@ -1343,6 +1343,8 @@ mod composer;
 mod content;
 #[path = "shell/create_channel.rs"]
 mod create_channel;
+#[path = "shell/draws.rs"]
+mod draws;
 #[path = "shell/edit_channel.rs"]
 mod edit_channel;
 #[path = "shell/edit_room.rs"]
@@ -1369,6 +1371,8 @@ mod jumps;
 mod layout;
 #[path = "shell/leaving.rs"]
 mod leaving;
+#[path = "shell/long_lists.rs"]
+mod long_lists;
 #[path = "shell/media.rs"]
 mod media;
 #[path = "shell/members.rs"]

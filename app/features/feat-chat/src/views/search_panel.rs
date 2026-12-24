@@ -60,16 +60,18 @@ pub(crate) enum SearchMode {
 /// The open results panel and the search it shows.
 pub(crate) struct SearchPanel {
     pub(crate) session: SessionId,
-    results: SearchResults,
+    pub(super) results: SearchResults,
     /// The channel the search is limited to; `None` is the whole server.
-    scope: Option<ChannelId>,
-    sort: SearchSort,
-    /// The selected hit (an index into the hits).
-    pick: usize,
+    pub(super) scope: Option<ChannelId>,
+    pub(super) sort: SearchSort,
+    /// The selected hit (an index into the hits), and how often a key moved
+    /// the list to it.
+    pub(super) pick: usize,
+    pub(super) steps: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// Each hit's preview, by its text and the words searched for.
-    previews: Memo<(String, Vec<String>), Rc<owncord_viewmodel::Preview>>,
+    /// The preview of each hit of a search, and of one that is blocked.
+    previews: Memo<(u64, MessageId, bool), Rc<owncord_viewmodel::Preview>>,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -209,6 +211,7 @@ impl ServerShell {
             scope: None,
             sort: SearchSort::Recent,
             pick: 0,
+            steps: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             previews: Memo::default(),
@@ -365,11 +368,9 @@ impl ServerShell {
         if count == 0 {
             return;
         }
-        let next = p
-            .pick
-            .saturating_add_signed(step)
-            .min(count.saturating_sub(1));
+        let next = p.pick.saturating_add_signed(step).min(count - 1);
         p.pick = next;
+        p.steps += 1;
         let lead = usize::from(p.results.too_broad());
         p.scroll
             .scroll_to_item(child_index(&p.results.groups(), next, lead));
@@ -1045,15 +1046,12 @@ fn hit_list(
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let key = (content.to_owned(), terms.to_vec());
-            let preview = panel.previews.get(
-                &key,
-                |_| true,
-                || {
-                    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-                    Rc::new(hit_preview(content, terms, &spoiler))
-                },
-            );
+            let key = (panel.results.generation(), hit.message_id, hidden);
+            let make = || {
+                let spoiler = Text::new(Key::NoticeSpoiler).resolve();
+                Rc::new(hit_preview(content, terms, &spoiler))
+            };
+            let preview = panel.previews.get(&key, |_| true, make);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()

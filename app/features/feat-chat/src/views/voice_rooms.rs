@@ -8,7 +8,6 @@
 //! `Client/src/features/voice/dragMove.ts`.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -31,6 +30,9 @@ use super::shell::ServerShell;
 use super::status_menu::custom_status_text;
 use super::voice_person;
 
+pub(super) mod each_second;
+pub(super) mod status_key;
+
 /// The green time on a voice channel's row, its own view: it draws itself
 /// again each second, all of them on the same one.
 pub(crate) struct RoomTimer {
@@ -48,14 +50,9 @@ impl RoomTimer {
 }
 
 impl Render for RoomTimer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_unix_ms();
-        // Scheduled from here, so a row that is not drawn wakes nobody.
-        let wait = Duration::from_millis(1000 - now.rem_euclid(1000).unsigned_abs());
-        self.tick = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        }));
+        self.tick = Some(each_second::next(now, cx));
         let t = Theme::of(cx);
         let green = t.colors.green;
         div()
@@ -68,14 +65,17 @@ impl Render for RoomTimer {
             .text_size(t.text.xs)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(t.colors.text_positive)
-            .child(session_timer(self.started_at_ms, now))
+            .child(session_timer(
+                self.started_at_ms,
+                now - now.rem_euclid(1000),
+            ))
     }
 }
 
 /// The status line being written.
 pub(crate) struct EditingStatus {
-    session: SessionId,
-    channel: ChannelId,
+    pub(super) session: SessionId,
+    pub(super) channel: ChannelId,
     field: TextField,
     _subscriptions: [Subscription; 2],
 }
@@ -83,10 +83,10 @@ pub(crate) struct EditingStatus {
 /// The voice rows' state in the shell.
 #[derive(Default)]
 pub(crate) struct Rooms {
-    timers: HashMap<ChannelId, Entity<RoomTimer>>,
-    editing: Option<EditingStatus>,
+    pub(super) timers: HashMap<ChannelId, Entity<RoomTimer>>,
+    pub(super) editing: Option<EditingStatus>,
     /// The call's place as last drawn.
-    call: Option<(SessionId, ChannelId)>,
+    pub(super) call: Option<(SessionId, ChannelId)>,
 }
 
 impl Rooms {
@@ -354,9 +354,11 @@ fn room_mark(makes_rooms: bool, view: ChannelRowView, cx: &App) -> ChannelRowVie
         .trailing(mark.into_any_element())
 }
 
-/// The status line under voice channel `row`, or what offers to write one.
+/// The status line in row `ix`, under voice channel `row`, or what offers to
+/// write one.
 pub(super) fn status_line(
     shell: &ServerShell,
+    ix: usize,
     session: Option<SessionId>,
     row: &ChannelRow,
     me: &WeakEntity<ServerShell>,
@@ -420,7 +422,7 @@ pub(super) fn status_line(
         (text, tip)
     };
     let line = quote(if empty { c.border_strong } else { c.accent })
-        .id(("voice-room-status", channel.get().unsigned_abs()))
+        .id(status_key::id(channel))
         .debug_selector(move || format!("voice-room-status-{}", channel.get()))
         .py(px(3.))
         .text_color(if empty { c.text_muted } else { c.text_normal })
@@ -428,8 +430,8 @@ pub(super) fn status_line(
         .tooltip(owncord_ui::kit::tooltip(tip))
         .when(info.can_set_status, |d| {
             let me = me.clone();
-            let key = ("voice-room-status", channel.get().unsigned_abs());
-            (shell.channel_rows.row(key, cx).on(d, cx))
+            let keys = &shell.channel_rows.keys;
+            (keys.drawn_row(ix, status_key::id(channel), cx).on(d, cx))
                 .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(move |_, window, cx| {
@@ -445,10 +447,9 @@ pub(super) fn status_line(
 
 fn name_of(shell: &ServerShell, session: SessionId, user: UserId, cx: &App) -> Option<String> {
     let members = shell.models.read(cx).shown_members().read(cx);
-    (members.members().iter())
-        .filter(|_| members.session() == Some(session))
-        .find(|m| m.user == user && !m.name.is_empty())
-        .map(|m| m.name.to_string())
+    let member = members.member(user)?;
+    let known = members.session() == Some(session) && !member.name.is_empty();
+    known.then(|| member.name.to_string())
 }
 
 /// `row` of somebody in voice channel `from`, to drag when they may be.

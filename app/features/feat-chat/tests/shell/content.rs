@@ -3,7 +3,9 @@
 
 use feat_chat::ContentParts;
 use gpui::{AnyView, Render};
-use owncord_client::types::{ChannelKind, DeltaGroup, DeltaKind, Rev};
+use owncord_client::types::{
+    ChannelKind, ChannelRow, DeltaGroup, DeltaKind, MemberTimeout, MessageRow, Rev, UserId,
+};
 use owncord_viewmodel::{ForumChoices, ForumLayout, MainContent};
 
 use super::*;
@@ -128,10 +130,16 @@ fn a_channel_that_turns_out_to_be_a_forum_becomes_one(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("the-posts").is_some());
 }
 
-/// A post opens beside its forum, and its messages take the same actions as
-/// in any thread although no chat is open.
-#[gpui::test]
-fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
+/// A post open beside its forum, with the messages `rows`.
+fn post_beside_its_forum(
+    cx: &mut TestAppContext,
+    rows: Arc<[Arc<MessageRow>]>,
+) -> (
+    Entity<ServerShell>,
+    Rc<Sent>,
+    VisualTestContext,
+    Entity<ViewModels>,
+) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     apply(&models, &mut vcx, 2, with_forum());
     draw_posts(&shell, &mut vcx);
@@ -149,20 +157,23 @@ fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
     assert!(vcx.debug_bounds("the-posts").is_some());
+    let snapshot = DeltaKind::WindowSnapshot {
+        window: WindowKey(ch(50)),
+        rev: Rev(4),
+        rows,
+        stale: false,
+    };
+    apply(&models, &mut vcx, 4, snapshot);
+    (shell, sent, vcx, models)
+}
 
+/// A post opens beside its forum, and its messages take the same actions as
+/// in any thread although no chat is open.
+#[gpui::test]
+fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
     let rows = fixtures::messages(50, 2);
     let own = Arc::clone(&rows[0]);
-    apply(
-        &models,
-        &mut vcx,
-        4,
-        DeltaKind::WindowSnapshot {
-            window: WindowKey(ch(50)),
-            rev: Rev(4),
-            rows,
-            stale: false,
-        },
-    );
+    let (shell, sent, mut vcx, _) = post_beside_its_forum(cx, rows);
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &own, cx));
     assert!(has(&menu, "Reply"));
@@ -173,6 +184,49 @@ fn a_post_beside_its_forum_works_as_a_thread(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(sent.actions.borrow().len(), 1);
+}
+
+/// The viewer's timeout ends while no chat is open that waits for it: the
+/// post's messages take reactions again.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a timeout ends on the real clock"
+)]
+#[gpui::test]
+fn a_post_beside_its_forum_sees_a_timeout_end(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = post_beside_its_forum(cx, fixtures::messages(50, 2));
+    let DeltaKind::ChannelTreeChanged { channels } = with_forum() else {
+        panic!("no channels");
+    };
+    let locked = |c: &Arc<ChannelRow>| {
+        let mut c = (**c).clone();
+        c.can_send = Some(false);
+        Arc::new(c)
+    };
+    let channels = channels.iter().map(locked).collect();
+    apply(
+        &models,
+        &mut vcx,
+        5,
+        DeltaKind::ChannelTreeChanged { channels },
+    );
+    let lasts = std::time::Duration::from_millis(1_500);
+    let until = owncord_viewmodel::now_unix_ms() + 1_500;
+    let timeouts = Arc::from([MemberTimeout::new(UserId::new(1).unwrap(), until)]);
+    apply(
+        &models,
+        &mut vcx,
+        6,
+        DeltaKind::TimeoutsChanged { timeouts },
+    );
+    let list = vcx.read_entity(&shell, |s, cx| {
+        s.thread_panel().read(cx).list().unwrap().clone()
+    });
+    let before = vcx.read_entity(&list, |l, _| l.draws());
+    std::thread::sleep(lasts);
+    vcx.executor().advance_clock(lasts);
+    vcx.run_until_parked();
+    assert!(vcx.read_entity(&list, |l, _| l.draws()) > before);
 }
 
 /// The question before an age-restricted channel comes before a forum's

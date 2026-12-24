@@ -133,3 +133,18 @@ fn a_reader_further_up_picks_what_shows(cx: &mut TestAppContext) {
     let at = picked(&shell, &mut vcx).unwrap();
     assert!((2..40).contains(&at), "{at}");
 }
+
+/// The arrows go from message to message, over the ones folded away.
+#[gpui::test]
+fn the_arrows_step_over_folded_messages(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, UserId};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    // The sample's messages 9 and 10 are user 5's.
+    let users = [UserId::new(5).unwrap()].into();
+    apply(&models, &mut vcx, 2, DeltaKind::BlocksChanged { users });
+    press(&mut vcx, "shift-tab up");
+    for (key, message) in [("up", 8), ("up", 7), ("down down", 11), ("end", ROWS)] {
+        press(&mut vcx, key);
+        assert_eq!(picked(&shell, &mut vcx), Some(message), "{key}");
+    }
+}
