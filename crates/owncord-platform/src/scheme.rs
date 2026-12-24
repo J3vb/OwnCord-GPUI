@@ -307,7 +307,7 @@ mod tests {
 
     /// A stand-in for `xdg-mime` that notes what it is asked in `asked` and
     /// names `default` as the program that opens the links.
-    fn mime_tool(dir: &Path, default: &str, works: bool) -> std::path::PathBuf {
+    fn mime_tool(dir: &Path, default: &str, works: bool) -> std::io::Result<std::path::PathBuf> {
         use std::os::unix::fs::PermissionsExt as _;
 
         let tool = dir.join("xdg-mime");
@@ -316,9 +316,9 @@ mod tests {
              [ \"$1\" = query ] && echo {default}\nexit {}\n",
             i32::from(!works),
         );
-        std::fs::write(&tool, text).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        tool
+        std::fs::write(&tool, text)?;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+        Ok(tool)
     }
 
     /// An entry from an earlier start is made the default once that works,
@@ -329,7 +329,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let start = |default: &str, works| {
-            let tool = mime_tool(&dir, default, works);
+            let tool = mime_tool(&dir, default, works).unwrap();
             let done = register_in(&dir, SPEC, Path::new("/opt/oc"), &tool);
             let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
             std::fs::remove_file(dir.join("asked")).unwrap();
