@@ -4,6 +4,12 @@
 //! pure core that the unit tests exercise and a thin driver that reads the
 //! workspace.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a command line tool"
+)]
+
 mod clippy_config;
 mod deps;
 mod egress;

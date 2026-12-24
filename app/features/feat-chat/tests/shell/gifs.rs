@@ -35,7 +35,8 @@ impl GifsApi for Provider {
     fn page(&self, query: String, pos: Option<String>) -> BoxFuture<'_, Result<GifPage, GifError>> {
         let from: usize = pos.as_deref().map_or(0, |p| p.parse().unwrap());
         self.asked.lock().unwrap().push(format!("{query}@{from}"));
-        let answer = match *self.fails.lock().unwrap() {
+        let fails = *self.fails.lock().unwrap();
+        let answer = match fails {
             Some(e) => Err(e),
             None => Ok(GifPage {
                 gifs: (from..from + 20).map(|n| gif(&query, n)).collect(),

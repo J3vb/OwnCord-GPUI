@@ -26,7 +26,7 @@ pub fn open_window<V: Render>(
         Root::new(view, window, cx)
     });
     let vcx = VisualTestContext::from_window(handle.into(), cx);
-    #[allow(
+    #[expect(
         clippy::expect_used,
         reason = "the window ran its builder synchronously"
     )]
