@@ -117,7 +117,7 @@ impl Call {
     }
 
     /// What the engine says of the shared screen.
-    fn sharing(&mut self, screen: ScreenShareState, sound: SoundShareState) {
+    pub(super) fn sharing(&mut self, screen: ScreenShareState, sound: SoundShareState) {
         self.vcx.update(|_, cx| {
             let status = self.models.read(cx).voice.read(cx).status().clone();
             let CallStatus::Held {

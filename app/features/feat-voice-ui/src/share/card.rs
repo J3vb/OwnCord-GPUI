@@ -1,11 +1,12 @@
 //! What the share button shows while a screen is shared (UI-157): what the
 //! others see, how it is sent, another source, and Stop.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ScreenSource, SoundShareState, VideoKind, VideoSource};
@@ -26,6 +27,8 @@ pub struct ShareCard {
     shares: WeakEntity<ScreenShares>,
     /// What the others see, unless it is hidden.
     picture: Option<(Entity<Surface>, Subscription)>,
+    /// Where it ends in the window: it has the room above that.
+    bottom: Rc<Cell<Option<Pixels>>>,
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<Back>,
@@ -56,6 +59,7 @@ impl ShareCard {
             actions,
             shares,
             picture: None,
+            bottom: Rc::default(),
             back: Some(Back::take(&focus, window, cx)),
             focus,
             _subscriptions: subs,
@@ -132,6 +136,8 @@ impl ShareCard {
             .relative()
             .w_full()
             .h(px(172.))
+            // In a low window it gives way before the rest has to scroll.
+            .min_h(px(96.))
             .rounded(t.radius.md)
             .overflow_hidden()
             .bg(c.bg_tertiary)
@@ -190,6 +196,17 @@ impl Render for ShareCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
+        let measured = move |bounds: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
+            let now = bounds.first().map(Bounds::bottom);
+            if bottom.replace(now) != now {
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    me.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        };
+        let slot = div().on_children_prepainted(measured);
         let body = div().id("share-card").track_focus(&self.focus).occlude();
         let shared = self
             .shares
@@ -197,7 +214,7 @@ impl Render for ShareCard {
             .ok()
             .flatten();
         let Some(shared) = shared else {
-            return body;
+            return slot.child(body);
         };
         let choice = shared.choice;
         let (sound, sound_on) = {
@@ -233,44 +250,20 @@ impl Render for ShareCard {
             },
             cx,
         );
-        body.debug_selector(|| "share-card".into())
-            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.with(cx, ScreenShares::close_card);
-                    cx.stop_propagation();
-                }
-            }))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.with(cx, ScreenShares::clicked_outside);
-            }))
-            .w(px(330.))
-            .p(t.space.s3)
+        // In a low window this scrolls between the title and the buttons.
+        let rest = div()
+            .id("share-card-rest")
+            .debug_selector(|| "share-card-rest".into())
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(t.space.s2)
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border_strong)
-            .shadow_lg()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    .child(live_badge(cx))
-                    .child(
-                        div()
-                            .text_size(t.text.md)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(words(what)),
-                    ),
-            )
             .when(!shared.name.is_empty(), |d| {
                 d.child(
                     div()
                         .debug_selector(|| "share-card-name".into())
+                        .flex_none()
                         .truncate()
                         .text_size(t.text.sm)
                         .text_color(c.text_muted)
@@ -311,11 +304,52 @@ impl Render for ShareCard {
                 )
             })
             .child(heading(Key::ShareModeHeading, cx))
-            .child(mode)
+            .child(mode.flex_none())
             .child(heading(Key::ShareQualityHeading, cx))
-            .child(quality)
+            .child(quality.flex_none());
+        let body = body
+            .debug_selector(|| "share-card".into())
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.with(cx, ScreenShares::close_card);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.with(cx, ScreenShares::clicked_outside);
+            }))
+            .w(px(330.))
+            .when_some(self.bottom.get(), |d, bottom| d.max_h(bottom - t.space.s2))
+            .overflow_y_scroll()
+            .p(t.space.s3)
+            .flex()
+            .flex_col()
+            .gap(t.space.s2)
+            .rounded(t.radius.lg)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border_strong)
+            .shadow_lg()
             .child(
                 div()
+                    .debug_selector(|| "share-card-title".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s2)
+                    .child(live_badge(cx))
+                    .child(
+                        div()
+                            .text_size(t.text.md)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(words(what)),
+                    ),
+            )
+            .child(rest)
+            .child(
+                div()
+                    .flex_none()
                     .mt(t.space.s1)
                     .flex()
                     .gap(t.space.s2)
@@ -356,6 +390,7 @@ impl Render for ShareCard {
                             }),
                         ),
                     ),
-            )
+            );
+        slot.child(body)
     }
 }
