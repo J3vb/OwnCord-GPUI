@@ -281,6 +281,9 @@ fn streamer_mode_masks_a_server_without_a_name(cx: &mut TestAppContext) {
         servers.update(cx, |s, cx| {
             s.signed_in(ADDRESS, ADDRESS, SessionId::new(102).unwrap());
             s.activate(session());
+            // The header has no cover of its own then.
+            let open = s.active().unwrap().key.to_string();
+            s.rename(&open, "Friends");
             cx.notify();
         });
     });
