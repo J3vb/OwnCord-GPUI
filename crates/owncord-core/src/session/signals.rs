@@ -189,6 +189,9 @@ pub enum VoiceSignal {
     /// What the others in this user's voice channel watch and hear, all of
     /// it each time; those who do neither are not in it.
     Watching(Arc<[VoiceWatching]>),
+    /// The session ended for good ([`ConnectionState::Terminal`]): a call held
+    /// here is over.
+    SessionOver,
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
@@ -304,6 +307,7 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("code", code)
                 .finish(),
             Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
+            Self::SessionOver => f.write_str("SessionOver"),
             Self::Resync {
                 roster,
                 announces,

@@ -38,6 +38,8 @@
 //!   resumed socket or met while the room is lost) is joined again with one
 //!   ordinary `voice_join`, which the server refuses after a kick or move.
 //!   After an absence of more than [`REJOIN_WITHIN`] the call is over;
+//! - a session that ends for good (signed out, banned) ends its call here at
+//!   once;
 //! - an engine that gives a call up (the room, or its encryption) ends it
 //!   here too, with a `voice_leave`;
 //! - after a `server_restart` drop, or a `voice_moved`, a call held here
@@ -2707,6 +2709,14 @@ impl VoiceOrchestrator {
             } => {
                 if let Some(owner) = held_here {
                     self.video_refused(st, owner, video, request, code);
+                }
+            }
+            VoiceSignal::SessionOver => {
+                // Signed out, banned or replaced: the server has let the
+                // call go itself.
+                if let Some(owner) = held_here {
+                    let reason = DisconnectReason::SessionEnded;
+                    self.end_by_server(st, session, owner, reason, CallOwnership::None);
                 }
             }
             VoiceSignal::Moved { to, by, afk } => {

@@ -1,5 +1,6 @@
 //! What becomes of a call when the connection to its server goes: how long an
-//! absence is joined again, and a join whose answer went with it. The session reaches the fake server in memory
+//! absence is joined again, a join whose answer went with it, and a session
+//! that is over for good. The session reaches the fake server in memory
 //! under paused tokio time (G-120).
 
 #![allow(
@@ -21,7 +22,7 @@ use owncord_core::{ConnectionState, SessionConfig, VoiceSignal};
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{
-    CallOwnership, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
+    CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
 };
 use secrecy::SecretString;
 use serde_json::json;
@@ -53,7 +54,7 @@ impl Setup {
         let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
         let h = client.handle();
         let clock = ManualClock::new(1_800_000_000_000);
-        let sid = sign_in(&h, &server, &clock).await;
+        let sid = sign_in(&h, "one", &server, &clock).await;
         Self {
             server,
             _client: client,
@@ -107,9 +108,14 @@ impl Setup {
     }
 }
 
-async fn sign_in(h: &ClientHandle, server: &FakeServer, clock: &ManualClock) -> SessionId {
+async fn sign_in(
+    h: &ClientHandle,
+    profile: &str,
+    server: &FakeServer,
+    clock: &ManualClock,
+) -> SessionId {
     let params = ConnectParams {
-        profile: format!("fake/{A}"),
+        profile: profile.to_owned(),
         token: SecretString::from(A),
         connector: Arc::new(MemConnector::new(server.clone())),
         history: server.history(),
@@ -287,5 +293,49 @@ async fn a_join_the_server_already_has_is_left() {
     s.h.voice().on_signal(s.sid, refused);
     until("left", || s.sent("voice_leave") == 1).await;
     assert!(s.idle());
+    s.h.shutdown().await;
+}
+
+/// Signed out everywhere, or banned: the call ends with the session, not
+/// only once the user closes the page that says so. A call on another server
+/// goes on.
+#[tokio::test(start_paused = true)]
+async fn a_call_ends_with_its_session() {
+    let banned = json!({"type": "error", "payload": {"code": "BANNED", "message": "banned"}});
+    for signed_out in [false, true] {
+        let s = Setup::held().await;
+        if signed_out {
+            s.server.script(|x| x.reject_auth = true);
+            s.server.cut_token(A);
+        } else {
+            s.server.inject_to(A, &banned.to_string());
+        }
+        until("ended", || s.idle()).await;
+        let state = s.h.connection_state(s.sid).unwrap();
+        assert!(matches!(*state.borrow(), ConnectionState::Terminal(_)));
+        assert!(s.engine.directives().iter().any(|d| matches!(
+            d,
+            VoiceDirective::Disconnect {
+                reason: DisconnectReason::SessionEnded,
+                ..
+            }
+        )));
+        assert_eq!(s.h.ownership(s.sid), CallOwnership::None);
+        assert_eq!(s.notices(), []);
+        s.h.shutdown().await;
+    }
+
+    let s = Setup::held().await;
+    let other = FakeServer::new();
+    other.add_account(A, 7, "me");
+    let second = sign_in(&s.h, "two", &other, &s.clock).await;
+    other.inject_to(A, &banned.to_string());
+    let state = s.h.connection_state(second).unwrap();
+    until("over", || {
+        matches!(*state.borrow(), ConnectionState::Terminal(_))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(s.held_in(), Some(ch(10)));
     s.h.shutdown().await;
 }
