@@ -3146,17 +3146,25 @@ fn recovery_decision(
     settled
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-507).
+/// The relays among the server's ICE servers. The others (`stun:`) are left out: they only tell a
+/// client its own address, which the media server reads from the client's packets anyway.
+fn relays(servers: Vec<proto::IceServer>) -> Vec<IceServer> {
+    let relay = |url: &String| url.starts_with("turn:") || url.starts_with("turns:");
+    let kept = servers.into_iter().map(|server| IceServer {
+        urls: server.urls.into_iter().filter(relay).collect(),
+        username: server.username,
+        password: server.credential,
+    });
+    kept.filter(|server| !server.urls.is_empty()).collect()
+}
+
 macro_rules! make_rtc_config {
     ($fncname:ident, $proto:ty) => {
         fn $fncname(value: $proto, mut config: RtcConfiguration) -> RtcConfiguration {
             if config.ice_servers.is_empty() {
-                for ice_server in value.ice_servers.clone() {
-                    config.ice_servers.push(IceServer {
-                        urls: ice_server.urls,
-                        username: ice_server.username,
-                        password: ice_server.credential,
-                    })
-                }
+                // OWNCORD-PATCH: upstream takes every address (patches/README.md, D-507).
+                config.ice_servers = relays(value.ice_servers.clone());
             }
 
             if let Some(client_configuration) = value.client_configuration {
@@ -3211,9 +3219,45 @@ mod tests {
     };
 
     use super::{
-        cancel_on_close, is_retained_auxiliary_codec, parse_sdp_max_message_size,
-        recovery_decision, uses_negotiated_data_channels, DEFAULT_MAX_MESSAGE_SIZE,
+        cancel_on_close, is_retained_auxiliary_codec, make_rtc_config_join,
+        make_rtc_config_reconnect, parse_sdp_max_message_size, proto, recovery_decision,
+        uses_negotiated_data_channels, RtcConfiguration, DEFAULT_MAX_MESSAGE_SIZE,
     };
+
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-507).
+    /// Of what the server names, only a relay reaches WebRTC, with its password.
+    #[test]
+    fn only_relays_are_taken_from_the_server() {
+        let server = |urls: &[&str]| proto::IceServer {
+            urls: urls.iter().map(|url| url.to_string()).collect(),
+            username: "u".into(),
+            credential: "c".into(),
+        };
+        let ice_servers = vec![
+            server(&["stun:one.example:19302", "stuns:two.example"]),
+            server(&["stun:three.example", "turn:chat.example:3478?transport=udp"]),
+            server(&["turns:chat.example:443?transport=tcp"]),
+            server(&[]),
+        ];
+        let join = proto::JoinResponse { ice_servers: ice_servers.clone(), ..Default::default() };
+        let again = proto::ReconnectResponse { ice_servers, ..Default::default() };
+        for config in [
+            make_rtc_config_join(join, RtcConfiguration::default()),
+            make_rtc_config_reconnect(again, RtcConfiguration::default()),
+        ] {
+            let kept = config.ice_servers.iter();
+            let kept: Vec<_> = kept
+                .map(|s| (s.urls.as_slice(), s.username.as_str(), s.password.as_str()))
+                .collect();
+            assert_eq!(
+                kept,
+                [
+                    (&["turn:chat.example:3478?transport=udp".to_string()][..], "u", "c"),
+                    (&["turns:chat.example:443?transport=tcp".to_string()][..], "u", "c"),
+                ]
+            );
+        }
+    }
 
     #[test]
     fn simulcast_senders_do_not_offer_flexfec() {

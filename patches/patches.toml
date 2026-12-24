@@ -51,7 +51,7 @@ name = "livekit"
 version = "0.13.0"
 sha256 = "f165c34523d3ce90c548da82a3cea4f8380524c6758bf9d84b4b4fa3b7e02398"
 licence = "Apache-2.0"
-reason = "Stereo sound: TrackPublishOptions::stereo, stereo reception with two peer connections, and LocalParticipant::renegotiate_publisher. Video: LocalVideoTrack::change_sending. No data packets are taken. E2eeManager encrypts every local track and keeps the send key slot. Received tracks get their cryptor before their first packet, and nothing takes its place. Server input is checked"
+reason = "Stereo sound: TrackPublishOptions::stereo, stereo reception with two peer connections, and LocalParticipant::renegotiate_publisher. Video: LocalVideoTrack::change_sending. No data packets are taken. E2eeManager encrypts every local track and keeps the send key slot. Received tracks get their cryptor before their first packet, and nothing takes its place. Only relays are taken from the server's list of ICE servers. Server input is checked"
 
 [[crate]]
 name = "image-webp"

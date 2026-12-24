@@ -1150,6 +1150,7 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 
 - **EXT-1** Nothing fetched from third parties until the user opted in per
   server profile; consent is checked in the client data layer, not per view.
+  Of the servers a media server names to help a call, only relays are used (D-507).
 - **EXT-2** HTTPS on 443 only; resolve, vet every address against the shared
   block list, dial only vetted addresses, manual redirects (max 3, re-checked).
 - **EXT-3** Streaming byte caps, sniffed content types, concurrency and total
@@ -1694,8 +1695,9 @@ first-run import.
 
 Directories come from `directories` (`%APPDATA%\OwnCordNative`,
 `%LOCALAPPDATA%\OwnCordNative`, XDG dirs with `owncord-native`). None are
-shared with the current client. Nothing is keyed by server
-alone except pins and call volumes.
+shared with the current client. Only pins, notification choices, the layout
+and call volumes are keyed by server alone; all but the pins go when the user
+removes the server.
 
 ### 11.2 Writes and migrations
 
