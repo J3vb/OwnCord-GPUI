@@ -568,6 +568,7 @@ fn message(
             (day, new_line, look),
             super::kind_row::Opens { message, pins },
             button,
+            window,
             cx,
         );
         let gates = ctx

@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity,
-    Window, div, img, list, prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
+    WeakEntity, Window, div, img, list, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
 use owncord_client::images::ImageState;
@@ -26,13 +26,14 @@ use owncord_services::Pictures;
 use owncord_ui::dialog::{close_later, present};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField, Theme, UserText,
-    VirtualRows, file_icon,
+    Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, RowFocus, Text, TextField, Theme,
+    UserText, VirtualRows, file_icon, pressable,
 };
 use owncord_viewmodel::media_layout::{self, Tile};
 use owncord_viewmodel::media_pages::{MediaFoot, MediaPages, MediaRow, month_label};
 use owncord_viewmodel::{SettingsTab, ViewModels, files, server_date};
 
+use super::media_keys::FileKeys;
 use super::pictures::decode_box;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -61,12 +62,14 @@ pub(crate) struct MediaWindow {
     window: AnyWindowHandle,
     session: SessionId,
     channel: ChannelId,
-    pages: MediaPages,
+    pub(super) pages: MediaPages,
     columns: usize,
     /// The size of a picture, px.
     tile: (f32, f32),
-    rows: Rc<[MediaRow]>,
-    drawn: VirtualRows<MediaRow>,
+    pub(super) rows: Rc<[MediaRow]>,
+    pub(super) drawn: VirtualRows<MediaRow>,
+    pub(super) keys: FileKeys,
+    month_keys: RowFocus,
     /// The spoilers uncovered, by file.
     uncovered: HashSet<String>,
     search: TextField,
@@ -131,6 +134,8 @@ impl MediaWindow {
             tile: (TILE_LEAST, TILE_LEAST),
             rows: Rc::default(),
             drawn: VirtualRows::new(),
+            keys: FileKeys::new(cx),
+            month_keys: RowFocus::default(),
             uncovered: HashSet::new(),
             search,
             typing: None,
@@ -178,6 +183,7 @@ impl MediaWindow {
 
     /// The list starts over.
     fn restarted(&mut self, cx: &mut Context<Self>) {
+        self.keys.go_to(0);
         self.redraw(cx);
         self.read(cx);
     }
@@ -255,9 +261,14 @@ impl MediaWindow {
 
     /// A press on a file: a covered spoiler is uncovered first, as in the
     /// chat; otherwise the message is shown.
-    fn press(&mut self, file: &str, message: MessageId, cx: &mut Context<Self>) {
-        let item = self.pages.items().iter().find(|i| i.attachment.id == file);
-        if item.is_some_and(|i| self.covered(i)) {
+    pub(super) fn press(&mut self, file: &str, message: MessageId, cx: &mut Context<Self>) {
+        let mut items = self.pages.items().iter().enumerate();
+        let item = items.find(|(_, i)| i.attachment.id == file);
+        let covered = item.is_some_and(|(_, i)| self.covered(i));
+        if let Some((n, _)) = item {
+            self.keys.go_to(n);
+        }
+        if covered {
             self.uncovered.insert(file.to_owned());
             cx.notify();
             return;
@@ -376,8 +387,7 @@ impl MediaWindow {
         let c = t.colors;
         let tab = |kind: MediaKind, id: &'static str, label: Key| {
             let on = self.pages.query().kind == kind;
-            div()
-                .id(id)
+            pressable(div().id(id), cx)
                 .debug_selector(move || id.into())
                 .px(t.space.s3)
                 .py(t.space.s2)
@@ -476,6 +486,12 @@ impl MediaWindow {
         };
         div()
             .id("media-side")
+            .track_scroll(self.month_keys.scroll())
+            .on_key_down(cx.listener(|this, ev, window, cx| {
+                if this.month_keys.on_key(ev, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .flex_none()
             .w(px(SIDE_WIDTH))
             .h_full()
@@ -555,6 +571,7 @@ impl MediaWindow {
         let picked = self.pages.query().month.clone();
         let mut out = Vec::new();
         let mut year = "";
+        self.month_keys.begin();
         for (ix, m) in months.iter().enumerate() {
             let of = m.month.split('-').next().unwrap_or_default();
             if of != year {
@@ -570,9 +587,10 @@ impl MediaWindow {
             }
             let on = picked.as_ref() == Some(&m.month);
             let month = m.month.clone();
+            let key = SharedString::from(m.month.clone());
+            let row = self.month_keys.row(key, cx);
             out.push(
-                div()
-                    .id(("media-month", ix))
+                (row.on(div().id(("media-month", ix)), cx))
                     .debug_selector(move || format!("media-month-{ix}"))
                     .flex()
                     .justify_between()
@@ -590,6 +608,7 @@ impl MediaWindow {
                     .into_any_element(),
             );
         }
+        self.month_keys.end(None);
         out
     }
 
@@ -620,7 +639,10 @@ impl MediaWindow {
                 let items = self.pages.items().get(from..to).unwrap_or_default();
                 if self.pages.query().kind == MediaKind::Files {
                     let names = self.names_of(items, cx);
-                    let files = items.iter().map(|i| self.file(i, &names, cx));
+                    let files = (from..).zip(items).map(|(n, i)| {
+                        let row = self.ringed(self.file(i, &names, cx), n, window, cx);
+                        row.into_any_element()
+                    });
                     return row.children(files).into_any_element();
                 }
                 let missing = self.columns.saturating_sub(items.len());
@@ -628,7 +650,10 @@ impl MediaWindow {
                 row.flex()
                     .gap(px(GAP))
                     .pb(px(GAP))
-                    .children(items.iter().map(|i| self.tile(i, scale, cx)))
+                    .children((from..).zip(items).map(|(n, i)| {
+                        let tile = self.ringed(self.tile(i, scale, cx), n, window, cx);
+                        tile.into_any_element()
+                    }))
                     .children((0..missing).map(|_| div().flex_1()))
                     .into_any_element()
             }
@@ -645,7 +670,7 @@ impl MediaWindow {
     }
 
     /// A picture, or a box with the name of a video.
-    fn tile(&self, item: &ChannelMediaItem, scale: f32, cx: &Context<Self>) -> AnyElement {
+    fn tile(&self, item: &ChannelMediaItem, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &item.attachment;
@@ -675,8 +700,7 @@ impl MediaWindow {
                 .bg(c.bg_active)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.header_primary)
-                .child(word)
-                .into_any_element();
+                .child(word);
         }
         let named = |glyph: IconName| {
             let name = UserText::new(&*a.filename).0;
@@ -696,7 +720,7 @@ impl MediaWindow {
             } else {
                 file_icon(files::kind(a))
             };
-            return tile.children(named(glyph)).into_any_element();
+            return tile.children(named(glyph));
         }
         let place = Tile {
             x: 0.,
@@ -708,13 +732,11 @@ impl MediaWindow {
         let previews = self.models.read(cx).picture_previews(self.session);
         let preview = media_layout::takes_preview(a, previews, size);
         match Pictures::attachment(self.session, &a.id, preview, size, cx) {
-            ImageState::Ready(picture) => tile
-                .child(img(picture).size_full().object_fit(ObjectFit::Cover))
-                .into_any_element(),
-            ImageState::Loading => tile
-                .child(icon(IconName::Image).size(px(24.)))
-                .into_any_element(),
-            ImageState::Failed(_) => tile.children(named(IconName::ImageOff)).into_any_element(),
+            ImageState::Ready(picture) => {
+                tile.child(img(picture).size_full().object_fit(ObjectFit::Cover))
+            }
+            ImageState::Loading => tile.child(icon(IconName::Image).size(px(24.))),
+            ImageState::Failed(_) => tile.children(named(IconName::ImageOff)),
         }
     }
 
@@ -724,7 +746,7 @@ impl MediaWindow {
         item: &ChannelMediaItem,
         names: &HashMap<UserId, SharedString>,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &item.attachment;
@@ -775,7 +797,6 @@ impl MediaWindow {
                             .child(meta),
                     ),
             )
-            .into_any_element()
     }
 
     /// The line under the files, with Retry after a page that did not come.
@@ -851,11 +872,15 @@ impl Render for MediaWindow {
         }
         let me = cx.entity();
         let rows = (!self.rows.is_empty()).then(|| {
-            list(self.drawn.list(), move |ix, window, cx| {
+            let rows = list(self.drawn.list(), move |ix, window, cx| {
                 me.update(cx, |this, cx| this.row(ix, window, cx))
-            })
-            .flex_1()
-            .min_h_0()
+            });
+            div()
+                .track_focus(&self.keys.focus)
+                .on_key_down(cx.listener(Self::file_key))
+                .flex_1()
+                .min_h_0()
+                .child(rows.size_full())
         });
         div()
             .debug_selector(|| "media-panel".into())

@@ -34,6 +34,8 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
+use crate::link_stops::{PressLink, link_stops};
+use crate::row_focus::{focus_ring, pressable_if, stops};
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
@@ -596,6 +598,8 @@ pub struct RichTextView {
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+    /// Whether Tab stops at the links.
+    stops: bool,
 }
 
 impl RichTextView {
@@ -621,6 +625,7 @@ impl RichTextView {
             on_action: None,
             on_press: None,
             jumbo: false,
+            stops: stops(),
         }
     }
 
@@ -689,6 +694,7 @@ impl RenderOnce for RichTextView {
             on_action: self.on_action,
             on_press: self.on_press,
             jumbo: self.jumbo,
+            stops: self.stops,
         };
         let blocks = self.blocks;
         div()
@@ -706,6 +712,8 @@ struct Ctx {
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+    /// Whether Tab stops at the links.
+    stops: bool,
 }
 
 /// The block orders one body can use: one for each block it may have.
@@ -900,6 +908,7 @@ fn code_block(
             format!("{name}-{ix}").into(),
         )
     };
+    let ring = focus_ring(cx);
     // The click whose "Copied!" still shows.
     let copied = window.use_keyed_state(child_id("code-copied"), cx, |_, _| None::<Task<()>>);
     let label = if copied.read(cx).is_some() {
@@ -951,11 +960,7 @@ fn code_block(
             )
         })
         .child(
-            div()
-                .id(ElementId::NamedChild(
-                    std::sync::Arc::new(ctx.id.clone()),
-                    format!("code-copy-{ix}").into(),
-                ))
+            pressable_if(ctx.stops, div().id(child_id("code-copy")), cx)
                 .absolute()
                 .top(px(4.))
                 .right(px(4.))
@@ -967,8 +972,10 @@ fn code_block(
                 .border_color(c.border)
                 .rounded(t.radius.sm)
                 .text_color(c.text_muted)
-                .invisible()
-                .group_hover(group, |s| s.visible())
+                // Not invisible, which Tab would pass by.
+                .opacity(0.)
+                .group_hover(group, |s| s.opacity(1.))
+                .focus_visible(move |s| s.opacity(1.).shadow(ring))
                 .hover(|s| s.bg(c.bg_hover).text_color(c.text_normal))
                 .cursor_pointer()
                 .debug_selector(move || {
@@ -1087,19 +1094,28 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         .filter_map(|s| Some((s.range.clone(), s.title.clone()?)))
         .collect();
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+        let text = with_layers(text, emoji.into_iter().collect());
+        return ctx.finish(ix, b, layout, text, titles, cx);
     };
     let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
+    let id = ElementId::NamedChild(
+        std::sync::Arc::new(ctx.id.clone()),
+        format!("text-{ix}").into(),
+    );
+    let mut layers: Vec<AnyElement> = emoji.into_iter().collect();
+    if ctx.stops {
+        let (ranges, actions): (Vec<_>, Vec<_>) = whole_links(&clickable).into_iter().unzip();
+        let on_action = Rc::clone(&on_action);
+        let press: PressLink = Rc::new(move |n, window, cx| {
+            if let Some(a) = actions.get(n) {
+                on_action(a.clone(), window, cx);
+            }
+        });
+        layers.extend(link_stops(&id, &ranges, &layout, &press, window, cx));
+    }
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
     let selectable = ctx.order.is_some();
-    let text = InteractiveText::new(
-        ElementId::NamedChild(
-            std::sync::Arc::new(ctx.id.clone()),
-            format!("text-{ix}").into(),
-        ),
-        text,
-    )
-    .on_click(ranges, move |i, window, cx| {
+    let text = InteractiveText::new(id, text).on_click(ranges, move |i, window, cx| {
         if selectable && ends_a_selection(window, cx) {
             return;
         }
@@ -1108,7 +1124,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         }
     });
     let Some((on_press, targets)) = press else {
-        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+        return ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx);
     };
     let pressed = layout.clone();
     let text = div()
@@ -1121,15 +1137,28 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             }
         })
         .child(text);
-    ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx)
+    ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx)
 }
 
-/// `text` with the emoji pictures over it.
-fn with_layer(text: impl IntoElement, layer: Option<AnyElement>) -> AnyElement {
-    match layer {
-        None => text.into_any_element(),
-        Some(layer) => div().relative().child(text).child(layer).into_any_element(),
+/// What can be clicked, one entry for each thing: a link with bold words in
+/// it is several spans.
+fn whole_links(clickable: &[(Range<usize>, RichAction)]) -> Vec<(Range<usize>, RichAction)> {
+    let mut out: Vec<(Range<usize>, RichAction)> = Vec::new();
+    for (range, action) in clickable {
+        match out.last_mut() {
+            Some((last, a)) if last.end == range.start && a == action => last.end = range.end,
+            _ => out.push((range.clone(), action.clone())),
+        }
     }
+    out
+}
+
+/// `text` with what is drawn over it: the emoji pictures, the rings of links.
+fn with_layers(text: impl IntoElement, layers: Vec<AnyElement>) -> AnyElement {
+    if layers.is_empty() {
+        return text.into_any_element();
+    }
+    (div().relative().child(text).children(layers)).into_any_element()
 }
 
 /// The server emoji of `b`, painted where the laid-out text keeps their

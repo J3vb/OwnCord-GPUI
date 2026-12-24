@@ -123,3 +123,24 @@ fn a_message_that_was_not_sent_is_sent_again_with_the_keyboard(cx: &mut TestAppC
     let presses = sent.failed_presses.borrow().clone();
     assert_eq!(presses, [("retry", id), ("delete", id)]);
 }
+
+/// The words of a message that can be clicked are parts too: a spoiler opens,
+/// and what it hid takes the next press.
+#[gpui::test]
+fn a_spoiler_and_its_link_open_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    vcx.update(|_, cx| owncord_services::init_trusted_sites(Arc::default(), cx));
+    let said = &fixtures::messages_with(fixtures::GENERAL, &["see ||https://example.org/end||"])[0];
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    row.content = Arc::clone(&said.content);
+    row.rich = Arc::clone(&said.rich);
+    show(&models, &mut vcx, 10, Arc::new(row));
+    press(&mut vcx, "shift-tab tab enter");
+    assert_eq!(vcx.opened_url(), None, "the first press uncovers it");
+    press(&mut vcx, "enter");
+    let opened = vcx.opened_url();
+    assert_eq!(opened.as_deref(), Some("https://example.org/end"));
+    assert_eq!(picked(&shell, &mut vcx), Some(12));
+    press(&mut vcx, "tab");
+    assert!(in_composer(&shell, &mut vcx), "one stop, not one per span");
+}

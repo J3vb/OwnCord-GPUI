@@ -25,6 +25,7 @@ pub mod fonts;
 pub mod forum_tag;
 pub mod import_card;
 pub mod kit;
+mod link_stops;
 pub mod logo;
 pub mod message_list;
 pub mod message_row;
@@ -57,6 +58,7 @@ pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
     MenuHandler, MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,
 };
+pub use link_stops::{PressLink, link_stops};
 pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
     Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,

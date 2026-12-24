@@ -23,7 +23,7 @@ use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::message_row::{RowLook, under_dividers};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, PressLink, Text, Theme, link_stops};
 use owncord_viewmodel::call_minutes;
 
 use super::rich::NameIndex;
@@ -295,7 +295,13 @@ pub(crate) struct Opens {
 }
 
 /// A kind row's sentence with its links.
-fn sentence(ix: usize, line: KindLine, opens: Opens, cx: &App) -> AnyElement {
+fn sentence(
+    ix: usize,
+    line: KindLine,
+    opens: Opens,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     // In text order, as the highlights need them.
     let mut links: Vec<(Range<usize>, Open)> = line
         .message_link
@@ -320,19 +326,24 @@ fn sentence(ix: usize, line: KindLine, opens: Opens, cx: &App) -> AnyElement {
     let (ranges, opens): (Vec<_>, Vec<_>) = links.into_iter().unzip();
     let text =
         StyledText::new(line.text).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
+    let press: PressLink = Rc::new(move |at, window, cx| {
+        if let Some(open) = opens.get(at) {
+            open(window, cx);
+        }
+    });
+    let id = ElementId::NamedInteger("kind-text".into(), ix as u64);
+    let stops = link_stops(&id, &ranges, text.layout(), &press, window, cx);
     // Sized to its text, so a link sits where its words are.
     div()
+        .relative()
         .flex()
         .min_w_0()
         .debug_selector(move || format!("kind-row-pins-{ix}"))
         .child(
-            InteractiveText::new(ElementId::NamedInteger("kind-text".into(), ix as u64), text)
-                .on_click(ranges, move |at, window, cx| {
-                    if let Some(open) = opens.get(at) {
-                        open(window, cx);
-                    }
-                }),
+            InteractiveText::new(id, text)
+                .on_click(ranges, move |at, window, cx| press(at, window, cx)),
         )
+        .children(stops)
         .into_any_element()
 }
 
@@ -392,9 +403,10 @@ pub(crate) fn kind_row(
     (day, new_line, look): (Option<SharedString>, bool, RowLook),
     opens: Opens,
     button: Option<AnyElement>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
-    let t = Theme::of(cx);
+    let t = *Theme::of(cx);
     let c = t.colors;
     let (lead, text) = match &line.look {
         Look::Quiet => (c.text_muted, c.text_muted),
@@ -435,12 +447,12 @@ pub(crate) fn kind_row(
                 .flex()
                 .text_size(t.text.md)
                 .text_color(text)
-                .child(sentence(ix, line, opens, cx)),
+                .child(sentence(ix, line, opens, window, cx)),
         )
         .children(button)
         .child(div().flex_1())
         .child(div().flex_none().text_size(t.text.xs).child(time));
-    under_dividers(row, day, new_line, look, t)
+    under_dividers(row, day, new_line, look, &t)
 }
 
 #[cfg(test)]
