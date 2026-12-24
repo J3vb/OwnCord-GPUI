@@ -15,9 +15,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use common::{Fake, FakeModeration, appeal, report, user};
-use feat_moderation::appeals::{AppealWrite, Appeals};
-use feat_moderation::queue::{Load, Queue, QueueEvent, Said, Source};
-use feat_moderation::reports::{ReportWrite, Reports};
+use feat_moderation::center::appeals::{AppealWrite, Appeals};
+use feat_moderation::center::queue::{Load, Queue, QueueEvent, Said, Source};
+use feat_moderation::center::reports::{ReportWrite, Reports};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_client::moderation::{
     Act, Decision, ModerationError, Outcome, QueueState, ReportFilter, VoiceHalf,
