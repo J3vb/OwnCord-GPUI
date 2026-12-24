@@ -20,7 +20,7 @@ use owncord_client::types::{
 use owncord_services::{Spot, file_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
-use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
+use owncord_ui::kit::{Button, ButtonKind, IconName, icon, spinner_of};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
@@ -818,11 +818,8 @@ pub(crate) fn search_panel(
                 .flex()
                 .justify_center()
                 .pb(t.space.s1)
-                .child(
-                    icon(IconName::Loader)
-                        .size(px(24.))
-                        .text_color(c.text_muted),
-                )
+                .text_color(c.text_muted)
+                .child(spinner_of(px(24.)))
                 .into_any_element();
             std::iter::once(spinner)
                 .chain((0..3).map(|i| {

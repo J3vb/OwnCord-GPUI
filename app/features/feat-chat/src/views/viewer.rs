@@ -4,8 +4,8 @@
 //! close; arrows and a thumbnail strip step through the message's pictures
 //! (its picture attachments, then the image links the user let load).
 //! Wheel or +/- zoom, a click zooms to 300% there and back, a drag pans, the
-//! arrow keys step, Escape closes and the focus goes back where it was. A
-//! right click has the picture's menu. A picture marked as a spoiler is not
+//! arrow keys step. Escape and a click beside the picture close it and the
+//! focus goes back where it was. A right click has the picture's menu. A picture marked as a spoiler is not
 //! among the others: once revealed it opens on its own.
 //!
 //! The picture is the message-size decode at first, then a decode for the
@@ -32,7 +32,7 @@ use owncord_client::uploads::is_spoiler_name;
 use owncord_services::{Spot, avatar_picture, file_picture, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::AvatarPicture;
-use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
+use owncord_ui::kit::{IconName, MenuItem, context_menu, icon, menu_focused};
 use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind, UserText};
 use owncord_viewmodel::embeds::{Embed, embeds as plan};
 use owncord_viewmodel::files::size_text;
@@ -40,6 +40,7 @@ use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
 use super::gif;
+use super::messages::author_names;
 use super::picture_menu;
 use super::pictures;
 use super::shell::ServerShell;
@@ -143,7 +144,7 @@ impl Opener {
             return;
         };
         let author = (
-            SharedString::from(row.author_name.to_string()),
+            author_name(&shell, &row, cx),
             author_picture(&self.models, self.session, &row, cx),
         );
         let viewer = cx.new(|cx| ImageViewer::new(self, &host, author, list, at, window, cx));
@@ -193,6 +194,11 @@ fn find_row(
         .iter()
         .find(|r| r.row.key == key)
         .map(|r| Arc::clone(&r.row))
+}
+
+/// The name of `row`'s author.
+fn author_name(shell: &Entity<ServerShell>, row: &MessageRow, cx: &App) -> SharedString {
+    author_names(row, &shell.read(cx).names.borrow()).0.into()
 }
 
 /// The picture of `row`'s author.
@@ -443,6 +449,7 @@ struct Held {
 /// The image viewer over the shell's overlay layer.
 pub(crate) struct ImageViewer {
     host: WeakEntity<OverlayHost>,
+    shell: WeakEntity<ServerShell>,
     models: Entity<ViewModels>,
     source: Entity<MessageWindow>,
     session: SessionId,
@@ -468,6 +475,8 @@ pub(crate) struct ImageViewer {
     held_for: ((u32, u32), u64),
     /// The step the neighbours were last loaded for.
     asked: Option<usize>,
+    /// A menu was open when the button of the mouse went down.
+    over_menu: bool,
     /// The stage's bounds at the last frame, for the wheel's pointer.
     stage: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
@@ -497,6 +506,7 @@ impl ImageViewer {
         }
         Self {
             host: host.downgrade(),
+            shell: opener.shell.clone(),
             models: opener.models.clone(),
             source: opener.source.clone(),
             session: opener.session,
@@ -513,6 +523,7 @@ impl ImageViewer {
             held: Vec::new(),
             held_for: ((1, 1), 0),
             asked: None,
+            over_menu: false,
             stage: Rc::default(),
             focus: cx.focus_handle(),
             _subscriptions: subs,
@@ -541,7 +552,9 @@ impl ImageViewer {
             self.drag = None;
         }
         if let Some(r) = row {
-            self.author = SharedString::from(r.author_name.to_string());
+            if let Some(shell) = self.shell.upgrade() {
+                self.author = author_name(&shell, &r, cx);
+            }
             self.picture = author_picture(&self.models, self.session, &r, cx);
         }
         self.items = list;
@@ -684,7 +697,8 @@ impl ImageViewer {
 
     fn on_press(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        self.press = Some(ev.position);
+        // The click that closes a menu does nothing else.
+        self.press = (!self.over_menu).then_some(ev.position);
         if self.view.can_pan() {
             self.drag = Some(ev.position);
         }
@@ -709,10 +723,17 @@ impl ImageViewer {
         self.zoom(|v| v.pan_by(f32::from(d.x), f32::from(d.y)), cx);
     }
 
-    fn on_release(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// The end of a click: on the picture it zooms, beside it it closes the
+    /// viewer.
+    fn on_release(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.drag = None;
+        if self.press.take().is_none() {
+            return;
+        }
         let at = self.off_centre(ev.position);
-        if self.press.take().is_some() && self.shown(cx).is_some() && self.view.covers(at) {
+        if !self.view.covers(at) {
+            self.close(window, cx);
+        } else if self.shown(cx).is_some() {
             self.zoom(|v| v.click(at), cx);
         }
     }
@@ -758,32 +779,41 @@ impl ImageViewer {
                 .child(icon(IconName::ImageOff).size(px(28.)))
                 .child(Text::new(why).resolve())
                 .child(
-                    div().debug_selector(|| "image-viewer-save".into()).child(
-                        Button::new(
-                            "image-viewer-save",
-                            ButtonKind::Secondary,
-                            Text::new(Key::PictureSave),
-                        )
-                        .on_click(move |_, cx| item.save(session, cx)),
-                    ),
+                    not_beside(div())
+                        .debug_selector(|| "image-viewer-save".into())
+                        .child(
+                            Button::new(
+                                "image-viewer-save",
+                                ButtonKind::Secondary,
+                                Text::new(Key::PictureSave),
+                            )
+                            .on_click(move |_, cx| item.save(session, cx)),
+                        ),
                 );
         }
         place
             .child(icon(IconName::ImageOff).size(px(28.)))
             .child(Text::new(Key::ImageUnavailable).resolve())
             .child(
-                div().debug_selector(|| "image-viewer-retry".into()).child(
-                    Button::new(
-                        "image-viewer-retry",
-                        ButtonKind::Secondary,
-                        Text::new(Key::RetryImage),
-                    )
-                    .on_click(move |_, cx| {
-                        item.retry(session, large, cx);
-                    }),
-                ),
+                not_beside(div())
+                    .debug_selector(|| "image-viewer-retry".into())
+                    .child(
+                        Button::new(
+                            "image-viewer-retry",
+                            ButtonKind::Secondary,
+                            Text::new(Key::RetryImage),
+                        )
+                        .on_click(move |_, cx| {
+                            item.retry(session, large, cx);
+                        }),
+                    ),
             )
     }
+}
+
+/// Keeps a press on `el` from being one beside the picture.
+fn not_beside(el: Div) -> Div {
+    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// An icon button of the top bar or the arrows, `id` also its selector.
@@ -818,6 +848,10 @@ impl Render for ImageViewer {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(Self::on_move))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.over_menu = menu_focused(window, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_release))
             .relative()
             .w(vp.width)
@@ -908,7 +942,6 @@ impl Render for ImageViewer {
             .w(px(stage.0))
             .h(px(stage.1))
             .on_scroll(cx.listener(Self::on_wheel))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
             .child(
                 canvas(move |b, _, _| painted.set(b), |_, (), _, _| {})
                     .absolute()
@@ -1098,7 +1131,7 @@ impl Render for ImageViewer {
             .children(copy)
             .child(save)
             .children(open);
-        let top = div()
+        let top = not_beside(div())
             .absolute()
             .top_0()
             .left_0()
@@ -1127,16 +1160,21 @@ impl Render for ImageViewer {
                     .bottom(px(bottom))
                     .flex()
                     .items_center()
-                    .child(div().rounded_full().bg(c.bg_tertiary).child(tool(
-                        id,
-                        name,
-                        Text::new(label),
-                        true,
-                        &me,
-                        move |v, _, cx| {
-                            v.step(by, cx);
-                        },
-                    )))
+                    .child(
+                        not_beside(div())
+                            .rounded_full()
+                            .bg(c.bg_tertiary)
+                            .child(tool(
+                                id,
+                                name,
+                                Text::new(label),
+                                true,
+                                &me,
+                                move |v, _, cx| {
+                                    v.step(by, cx);
+                                },
+                            )),
+                    )
             };
             [
                 arrow(
@@ -1206,7 +1244,7 @@ impl ImageViewer {
             };
             thumbs = thumbs.child(thumb);
         }
-        div()
+        not_beside(div())
             .absolute()
             .left_0()
             .right_0()

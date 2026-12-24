@@ -29,6 +29,8 @@ keys! {
     SendFailNewMember = "New members wait a few minutes before they can post";
     /// Not sent: too many mentions.
     SendFailMentions = "Too many mentions: wait a moment";
+    /// Not sent: the sticker was removed from the server.
+    SendFailSticker = "That sticker no longer exists";
     /// Not sent: refused for another reason.
     SendFailRejected = "The server rejected this message";
     /// Not sent, as far as known: the server never answered.

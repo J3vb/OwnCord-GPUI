@@ -261,7 +261,7 @@ fn reply_quote(
                 let p = &p.row;
                 let picture = names.author_picture(p, spot);
                 live_quote(
-                    &p.author_name,
+                    &author_names(p, names).0,
                     &p.byline,
                     picture,
                     &p.content,
@@ -386,6 +386,7 @@ fn reactions(
 pub(crate) fn kind_line(
     row: &MessageRow,
     models: &Entity<ViewModels>,
+    names: &NameIndex,
     session: SessionId,
     cx: &App,
 ) -> Option<super::kind_row::KindLine> {
@@ -412,9 +413,10 @@ pub(crate) fn kind_line(
             .flatten()
             .map(|x| SharedString::from(x.name.to_string()))
     };
+    let (author, _) = author_names(row, names);
     let who = super::kind_row::Who {
         me,
-        author: &row.author_name,
+        author: &author,
         name_of: &name_of,
     };
     use super::kind_row::{call_line, fallback_line, group_line, pin_line, welcome_line};
@@ -531,7 +533,7 @@ fn message(
     cx: &mut App,
 ) -> AnyElement {
     let look = ctx.look.get();
-    if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
+    if let Some(line) = kind_line(&r.row, &ctx.models, &ctx.names.borrow(), ctx.session, cx) {
         // The pins pop-out is the main channel's, and an open thread has its
         // own list; a DM popup's row has no link.
         let nav = ctx.models.read(cx).navigator.read(cx);
@@ -561,10 +563,14 @@ fn message(
                     .ok();
             }) as super::kind_row::Open
         });
+        let full = r.local_time.map(|local| {
+            let times = ctx.models.read(cx).times.read(cx);
+            SharedString::from(times.full_date_time(local))
+        });
         let el = super::kind_row::kind_row(
             (ix, &ctx.names.borrow()),
             line,
-            time,
+            (time, full),
             (day, new_line, look),
             super::kind_row::Opens { message, pins },
             button,
@@ -577,10 +583,9 @@ fn message(
             .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
         let picked = ctx.picked(&r.row, cx);
-        if !gates.can.delete && picked.is_none() {
+        if !gates.can.delete && !gates.can.copy_id && picked.is_none() {
             return el;
         }
-        // A server row's menu holds Delete only (the current client's).
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
         let holder = div().id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64));
         let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx).child(el);
@@ -939,7 +944,7 @@ fn message(
 
 /// The author's name and username. A member's name is the one they have
 /// now; who is no member any more keeps the one the message came with.
-fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
+pub(super) fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
     let member = (row.byline == Byline::Member).then_some(row.author);
     (
         member
@@ -1257,11 +1262,12 @@ pub(crate) fn start_view(
     }
 }
 
-/// "#" or the icon of its kind, a channel's name and its topic.
+/// "#" or the icon of its kind, a channel's name, the lock of a voice channel
+/// that asks for a password (`locked`) and its topic.
 fn channel_heading(
     name: SharedString,
     topic: Option<SharedString>,
-    kind: ChannelKind,
+    (kind, locked): (ChannelKind, bool),
     cx: &App,
 ) -> Vec<AnyElement> {
     let t = *Theme::of(cx);
@@ -1292,6 +1298,20 @@ fn channel_heading(
             .child(name)
             .into_any_element(),
     ];
+    if locked {
+        parts.push(
+            div()
+                .id("main-locked")
+                .debug_selector(|| "main-locked".into())
+                .flex_none()
+                .text_color(c.text_muted)
+                .tooltip(owncord_ui::kit::tooltip(
+                    Text::new(Key::VoicePasswordProtected).resolve(),
+                ))
+                .child(owncord_ui::kit::icon(owncord_ui::kit::IconName::Lock).size(px(14.)))
+                .into_any_element(),
+        );
+    }
     if let Some(topic) = topic {
         parts.push(
             div()
@@ -1342,6 +1362,7 @@ pub fn main_pane(
         .dm_heading(cx)
         .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
     let kind = channel.as_ref().map_or(ChannelKind::Text, |c| c.kind);
+    let locked = channel.as_ref().is_some_and(|c| c.voice.locked);
     let (name, topic): (SharedString, Option<SharedString>) =
         channel.map_or_else(Default::default, |ch| {
             (
@@ -1404,7 +1425,7 @@ pub fn main_pane(
                 .border_color(c.border)
                 .map(|d| match dm {
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
-                    None => d.children(channel_heading(name, topic, kind, cx)),
+                    None => d.children(channel_heading(name, topic, (kind, locked), cx)),
                 })
                 .children(call_button)
         }))

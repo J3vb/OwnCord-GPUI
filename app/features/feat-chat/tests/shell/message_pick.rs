@@ -52,6 +52,7 @@ fn the_keys_act_on_the_picked_message(cx: &mut TestAppContext) {
     let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     press(&mut vcx, "shift-tab enter");
     assert!(vcx.debug_bounds("menu-key-R").is_some(), "the menu is open");
+    assert!(vcx.debug_bounds("menu-key-E").is_some());
     assert!(picked(&shell, &mut vcx).is_some());
     press(&mut vcx, "escape");
     assert!(vcx.debug_bounds("menu-key-R").is_none());

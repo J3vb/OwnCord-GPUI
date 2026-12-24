@@ -354,7 +354,8 @@ time, so the current client is also the reference for any state not drawn.
 - Top bar: author, file name, size and dimensions; zoom out, zoom level, zoom
   in, fit; copy, save, open original in the browser, close.
 - Previous and next arrows, a thumbnail strip with "3 of 5". Wheel or +/-
-  zooms, drag pans, arrow keys step, Esc closes.
+  zooms, drag pans, arrow keys step. Esc and a click beside the picture close
+  it.
 
 ## UI-23 Uploads
 

@@ -118,6 +118,8 @@ keys! {
     VoicePasswordTitle = "Password required";
     /// Its explanation: `{channel}`.
     VoicePasswordHelp = "{channel} is protected by a password. Enter it to join.";
+    /// The lock beside the name of a voice channel.
+    VoicePasswordProtected = "Password protected";
     /// The field's label.
     VoicePasswordField = "Password";
     /// Its main button.

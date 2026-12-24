@@ -839,6 +839,7 @@ fn starter_view(
         })
         .when_some(starter, |d, row| {
             let index = Rc::clone(&names.borrow());
+            let author = super::messages::author_names(&row, &index).0;
             let resolve = ChatResolve {
                 index: &index,
                 tz: m.tz(),
@@ -894,7 +895,7 @@ fn starter_view(
                     .flex()
                     .gap(t.space.s3)
                     .child(
-                        Avatar::new(row.author_name.to_string(), px(40.)).picture(
+                        Avatar::new(author.clone(), px(40.)).picture(
                             names
                                 .borrow()
                                 .author_picture(&row, Spot("thread-starter", 0)),
@@ -917,7 +918,7 @@ fn starter_view(
                                             .truncate()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(color)
-                                            .child(UserText::new(row.author_name.to_string()).0),
+                                            .child(UserText::new(author).0),
                                     )
                                     .children(AuthorTag::of(&row.byline, "thread-starter-tag"))
                                     .children(time),

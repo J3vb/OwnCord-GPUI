@@ -465,9 +465,9 @@ fn a_row_drawn_before_developer_mode_offers_the_message_id(cx: &mut TestAppConte
     assert!(ids.contains(&copied), "{copied:?}");
 }
 
-/// A "pinned a message" row's menu holds Delete only, which asks first
-/// and deletes it; a row the server writes for other things (a group
-/// rename) offers no menu at all.
+/// A "pinned a message" row's menu holds Delete, which asks first and
+/// deletes it; a row the server writes for other things (a group rename)
+/// has only the message's id, in developer mode.
 #[gpui::test]
 fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     use owncord_client::types::{ChatMessageKind, GroupEvent, MessageId};
@@ -508,4 +508,23 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     );
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &rename, cx));
     assert!(menu.is_empty(), "no menu on other server rows");
+
+    append(&models, &mut vcx, 3, rename);
+    let labels = |vcx: &mut VisualTestContext, row| {
+        let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, row, cx));
+        menu.iter()
+            .map(|i| i.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+    DEVELOPER_MODE.set(true);
+    assert_eq!(
+        labels(&mut vcx, &pin),
+        ["Delete Message", "", "Copy Message ID"]
+    );
+    shell.update(&mut vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    right_click(&mut vcx, "kind-row-13");
+    super::row_keys::press(&mut vcx, "down enter");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("501"));
 }

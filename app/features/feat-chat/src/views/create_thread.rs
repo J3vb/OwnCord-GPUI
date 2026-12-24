@@ -101,7 +101,8 @@ impl CreateThreadDialog {
         });
         field.set_value(name, window, cx);
         let handle = window.window_handle();
-        let (channel, author) = (row.channel, SharedString::from(row.author_name.to_string()));
+        let author = super::messages::author_names(row, &names.borrow()).0;
+        let (channel, author) = (row.channel, SharedString::from(author));
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit(window, cx),

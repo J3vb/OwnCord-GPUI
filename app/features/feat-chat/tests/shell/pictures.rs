@@ -22,6 +22,38 @@ fn a_click_in_the_viewer_zooms_and_a_drag_does_not(cx: &mut TestAppContext) {
     assert_eq!(zoom(&mut vcx), Some(100));
 }
 
+/// A click beside the picture closes the viewer, also between the arrows and
+/// the edge. The end of a drag does not, nor the click that closes a menu,
+/// nor one on the bar.
+#[gpui::test]
+fn a_click_beside_the_picture_closes_the_viewer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let (_shell, mut vcx, _, _, _) = with_pictures(cx, "trip", &["p0", "p1"], 0);
+    click(&mut vcx, "picture-12-0");
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    let picture = bounds(&mut vcx, "image-viewer-picture");
+    let stage = vcx.update(|w, _| w.viewport_size());
+    let beside = gpui::point(px(10.), stage.height / 2. - px(80.));
+    assert!(!picture.contains(&beside));
+
+    vcx.simulate_mouse_down(picture.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(beside, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::none());
+    bounds(&mut vcx, "image-viewer-picture");
+
+    right_click(&mut vcx, "image-viewer-picture");
+    vcx.simulate_click(beside, Modifiers::none());
+    vcx.run_until_parked();
+    bounds(&mut vcx, "image-viewer-picture");
+    click(&mut vcx, "image-viewer-meta");
+    click(&mut vcx, "image-viewer-next");
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+
+    vcx.simulate_click(beside, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("image-viewer").is_none());
+}
+
 /// Edge case (a): a picture marked as a spoiler is covered and not loaded
 /// until its cover is clicked. The viewer leaves it out among the others,
 /// and shows it alone when opened on it.

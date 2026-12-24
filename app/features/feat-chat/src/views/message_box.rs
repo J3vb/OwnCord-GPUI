@@ -359,7 +359,9 @@ impl MessageBox {
         let mentionable = self.mentionable(session, row, cx);
         self.replying = Some(Replying {
             message,
-            name: row.author_name.to_string().into(),
+            name: super::messages::author_names(row, &self.names.borrow())
+                .0
+                .into(),
             ping: mentionable,
             mentionable,
         });

@@ -21,7 +21,7 @@ use gpui::{
 use owncord_client::images::{ExternalFailure, ImageFailure, ImageState, PreviewState};
 use owncord_client::types::{ImageHash, LinkPreview, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::RichText;
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, spinner_of};
 use owncord_ui::{
     Button, ButtonKind, Key, Text, Theme, UserText, over_picture, over_picture_button, pressable,
 };
@@ -600,7 +600,7 @@ fn video_still(
     let button = if opening {
         over_picture(round, cx)
             .debug_selector(move || format!("video-link-opening-{row}-{ix}"))
-            .child(icon(IconName::Loader).size(px(24.)))
+            .child(spinner_of(px(24.)))
             .into_any_element()
     } else {
         let tip = if YouTube::plays_here(cx) {

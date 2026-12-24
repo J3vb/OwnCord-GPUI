@@ -1405,6 +1405,8 @@ mod message_parts;
 mod message_pick;
 #[path = "shell/navigation.rs"]
 mod navigation;
+#[path = "shell/new_names.rs"]
+mod new_names;
 #[path = "shell/own_status.rs"]
 mod own_status;
 #[path = "shell/panels.rs"]

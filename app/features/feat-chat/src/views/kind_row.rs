@@ -398,7 +398,7 @@ pub(crate) fn offer_button(
 pub(crate) fn kind_row(
     (ix, names): (usize, &NameIndex),
     line: KindLine,
-    time: SharedString,
+    (time, full): (SharedString, Option<SharedString>),
     (day, new_line, look): (Option<SharedString>, bool, RowLook),
     opens: Opens,
     button: Option<AnyElement>,
@@ -451,7 +451,15 @@ pub(crate) fn kind_row(
         )
         .children(button)
         .child(div().flex_1())
-        .child(div().flex_none().text_size(t.text.xs).child(time));
+        .child(
+            div()
+                .id(ElementId::NamedInteger("kind-time".into(), ix as u64))
+                .debug_selector(move || format!("kind-time-{ix}"))
+                .flex_none()
+                .text_size(t.text.xs)
+                .when_some(full, |d, full| d.tooltip(owncord_ui::kit::tooltip(full)))
+                .child(time),
+        );
     under_dividers(row, day, new_line, look, &t)
 }
 

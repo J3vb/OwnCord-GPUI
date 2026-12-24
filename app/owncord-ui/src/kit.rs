@@ -1945,6 +1945,11 @@ pub fn spinner() -> impl IntoElement {
     gpui_kit::component::spinner::Spinner::new()
 }
 
+/// A [`spinner`] of `size`.
+pub fn spinner_of(size: gpui::Pixels) -> impl IntoElement {
+    gpui_kit::component::spinner::Spinner::new().with_size(size)
+}
+
 /// An icon element.
 pub fn icon(name: IconName) -> KitIcon {
     KitIcon::new(name)

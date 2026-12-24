@@ -483,3 +483,24 @@ fn the_volume_menu_has_the_volumes_of_what_a_person_shares(cx: &mut TestAppConte
         .simulate_mouse_up(row, gpui::MouseButton::Right, gpui::Modifiers::default());
     assert!(o.shown("volume-menu") && o.shown("volumes-of-2"));
 }
+
+/// The lock after the name of a voice channel that asks for a password.
+#[gpui::test]
+fn a_voice_channel_with_a_password_has_a_lock(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.click_voice(fixtures::LOUNGE);
+    assert!(!o.shown("main-locked"));
+    let channels = (fixtures::channels().iter())
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.voice.locked = c.id == ch(fixtures::LOUNGE);
+            std::sync::Arc::new(c)
+        })
+        .collect();
+    let kinds = vec![DeltaKind::ChannelTreeChanged { channels }];
+    let group = DeltaGroup::new(session(), Rev(61), kinds);
+    let models = o.models.clone();
+    o.vcx
+        .update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    assert!(o.shown("main-locked"));
+}

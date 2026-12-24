@@ -392,6 +392,7 @@ fn card(
         .unwrap_or_default();
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
+    let author = super::messages::author_names(row, &index).0;
     let resolve = ChatResolve {
         index: &index,
         tz: &tz,
@@ -480,7 +481,7 @@ fn card(
                 .items_center()
                 .gap(t.space.s2)
                 .min_w_0()
-                .child(Avatar::new(row.author_name.to_string(), px(24.)).picture(
+                .child(Avatar::new(author.clone(), px(24.)).picture(
                     index.author_picture(row, Spot("pin", i64::try_from(ix).unwrap_or(0))),
                 ))
                 .child(
@@ -499,7 +500,7 @@ fn card(
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c.header_primary)
-                                        .child(UserText::new(row.author_name.to_string()).0),
+                                        .child(UserText::new(author).0),
                                 )
                                 .children(AuthorTag::of(&row.byline, ("pin-author-tag", ix))),
                         )

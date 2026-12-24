@@ -232,7 +232,9 @@ impl ServerShell {
         cx: &App,
     ) -> Option<String> {
         let open = self.open.as_ref()?;
-        super::messages::kind_line(row, &self.models, open.session, cx).map(|l| l.text.to_string())
+        let names = self.names.borrow();
+        super::messages::kind_line(row, &self.models, &names, open.session, cx)
+            .map(|l| l.text.to_string())
     }
 
     /// The Rename dialog's field text and refusal while it is open (tests).

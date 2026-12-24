@@ -866,7 +866,10 @@ impl ServerShell {
         let preview = (!row.is_server_row()).then(|| {
             let text = super::messages::plain_text(&row.content, &self.names.borrow());
             Text::new(Key::DeletePreview)
-                .arg("author", row.author_name.to_string())
+                .arg(
+                    "author",
+                    super::messages::author_names(row, &self.names.borrow()).0,
+                )
                 .arg("text", super::delete_preview::says(row, text))
         });
         let body = std::iter::once(Text::new(Key::DeleteBody))
@@ -996,7 +999,8 @@ fn menu_items(
             MenuItem::new(Text::new(Key::MenuEdit), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
             })
-            .icon(IconName::Pencil),
+            .icon(IconName::Pencil)
+            .key(MenuKey::Letter('E')),
         );
     }
     if gates.create_thread {
@@ -1065,11 +1069,9 @@ fn menu_items(
         }
         items.push(report_item(row, shell));
     }
-    if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
+    if let Some(copy) = copy_id_item(row, &gates) {
         divide(&mut items);
-        items.push(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
-            toast::copy(message.to_string(), Key::ToastMessageIdCopied, cx);
-        }));
+        items.push(copy);
     }
     if items.last().is_some_and(MenuItem::is_separator) {
         items.pop();
@@ -1089,6 +1091,14 @@ fn delete_item(
     .icon(IconName::Trash)
     .danger();
     usable(delete, off, Some(MenuKey::Delete))
+}
+
+/// Copy Message ID, for developer mode.
+fn copy_id_item(row: &MessageRow, can: &Affordances) -> Option<MenuItem> {
+    let message = row.server_id().filter(|_| can.copy_id)?;
+    Some(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
+        toast::copy(message.to_string(), Key::ToastMessageIdCopied, cx);
+    }))
 }
 
 fn report_item(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>) -> MenuItem {
@@ -1119,17 +1129,22 @@ pub(crate) fn menu_source(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>
     })
 }
 
-/// The menu of a server-written row (a pin line, a welcome): Delete only,
-/// where the viewer may delete it.
+/// The menu of a server-written row (a pin line, a welcome): Delete where
+/// the viewer may delete it, and Copy Message ID.
 pub(crate) fn server_row_menu(
     row: &Arc<MessageRow>,
     gates: &Gates,
     shell: &WeakEntity<ServerShell>,
 ) -> Vec<MenuItem> {
-    if !gates.can.delete {
-        return Vec::new();
+    let mut items = Vec::new();
+    if gates.can.delete {
+        items.push(delete_item(row, gates.offline.as_ref(), shell));
     }
-    vec![delete_item(row, gates.offline.as_ref(), shell)]
+    if let Some(copy) = copy_id_item(row, &gates.can) {
+        divide(&mut items);
+        items.push(copy);
+    }
+    items
 }
 
 /// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)

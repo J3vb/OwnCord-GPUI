@@ -18,13 +18,14 @@ use gpui::{
     WeakEntity, Window, div, img, list, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
+use owncord_client::clips::voice_clip;
 use owncord_client::images::ImageState;
 use owncord_client::my_uploads::StorageUsage;
-use owncord_client::types::{ChannelId, MessageId, SessionId, UserId, WindowKey};
+use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId, UserId, WindowKey};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
 use owncord_ui::dialog::{close_later, present};
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, RowFocus, Text, TextField, Theme,
     UserText, VirtualRows, file_icon, pressable,
@@ -702,15 +703,16 @@ impl MediaWindow {
                 .text_color(c.header_primary)
                 .child(word);
         }
+        let name = UserText::new(&*a.filename).0;
+        let tile = tile.tooltip(tooltip(name.clone()));
         let named = |glyph: IconName| {
-            let name = UserText::new(&*a.filename).0;
             [
                 icon(glyph).size(px(24.)).into_any_element(),
                 div()
                     .max_w_full()
                     .px(t.space.s2)
                     .truncate()
-                    .child(name)
+                    .child(name.clone())
                     .into_any_element(),
             ]
         };
@@ -753,11 +755,8 @@ impl MediaWindow {
         let m = self.models.read(cx);
         let who = names.get(&item.user.id).cloned();
         let who = UserText::new(who.unwrap_or_else(|| item.user.username.clone().into())).0;
-        let mut meta = format!("{} \u{b7} {who}", files::size_text(a.size));
-        if let Some(date) = server_date(&item.timestamp, m.times.read(cx), m.tz()) {
-            meta.push_str(" \u{b7} ");
-            meta.push_str(&date);
-        }
+        let date = server_date(&item.timestamp, m.times.read(cx), m.tz());
+        let meta = facts(a, &who, date.as_deref());
         let (file, message) = (a.id.clone(), item.message_id);
         let selector = format!("media-item-{file}");
         div()
@@ -856,6 +855,16 @@ fn grid_in(width: f32) -> (usize, f32, f32) {
     let columns = (((room + GAP) / (TILE_LEAST + GAP)) as usize).clamp(1, 5);
     let tile = (room + GAP) / columns as f32 - GAP;
     (columns, tile, tile * 0.765)
+}
+
+/// The line under a file's name: a voice message's length, the size, who
+/// posted it and when.
+fn facts(a: &Attachment, who: &str, date: Option<&str>) -> String {
+    let length = voice_clip(a).map(|clip| files::clip_time(clip.length));
+    let size = files::size_text(a.size);
+    let parts = [length.as_deref(), Some(&*size), Some(who), date];
+    let parts: Vec<&str> = parts.into_iter().flatten().collect();
+    parts.join(" \u{b7} ")
 }
 
 impl Render for MediaWindow {
@@ -973,6 +982,26 @@ impl ServerShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_message_says_how_long_it_is() {
+        let mut a = Attachment {
+            id: "a".into(),
+            filename: "voice-message.webm".into(),
+            size: 2048,
+            mime_type: Some("video/webm".into()),
+            url: None,
+            width: None,
+            height: None,
+            duration_ms: Some(65_000),
+            waveform: Some("_wA".into()),
+        };
+        let size = files::size_text(2048);
+        let line = facts(&a, "ada", Some("3 May"));
+        assert_eq!(line, format!("1:05 \u{b7} {size} \u{b7} ada \u{b7} 3 May"));
+        a.waveform = None;
+        assert_eq!(facts(&a, "ada", None), format!("{size} \u{b7} ada"));
+    }
 
     #[test]
     fn the_grid_has_five_columns_and_fewer_in_a_small_window() {
