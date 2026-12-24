@@ -617,10 +617,11 @@ impl Task {
                 let group = self.domain.dm(c.channel_id).is_some_and(|d| d.is_group);
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
+                // Before its room is empty: its ring was not missed.
+                self.call_dm_closed(c.channel_id);
                 if group && self.domain.forget_call(c.channel_id) {
                     self.roster_changed();
                 }
-                self.call_dm_closed(c.channel_id);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);

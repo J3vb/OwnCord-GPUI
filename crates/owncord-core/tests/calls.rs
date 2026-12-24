@@ -649,3 +649,22 @@ async fn a_ring_ends_when_another_device_takes_the_call() {
     drop(ring);
     h.finish().await;
 }
+
+/// The user is taken out of a group while its call rings: the ring ends, and
+/// the call was not missed.
+#[tokio::test(start_paused = true)]
+async fn a_group_that_is_gone_was_not_missed() {
+    let server = FakeServer::new();
+    let alice = device(&server, "alice", ALICE, "alice");
+    let group = server.add_group(ALICE, &[ALICE, ME, BOB], "trio");
+    let mut h = Harness::connected(&server).await;
+    alice.send("voice_join", json!({"channel_id": group}));
+    alice.send("call_ring", json!({"channel_id": group}));
+    h.until("ringing", |h| h.calls().incoming.is_some()).await;
+    let gone = json!({"type": "dm_channel_close", "payload": {"channel_id": group}});
+    server.inject_to(TOKEN, &gone.to_string());
+    h.until("quiet", |h| h.calls().incoming.is_none()).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(h.alerts.calls(), [(true, group)]);
+    h.finish().await;
+}
