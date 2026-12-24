@@ -108,6 +108,15 @@ pub fn instance_options() -> InstanceOptions {
     }
 }
 
+/// Removes what an earlier run that ended badly left half written. Before
+/// anything is opened, and only with the lock: what another process writes
+/// looks the same.
+pub fn clean_up(_: &InstanceLock) {
+    if let Ok(paths) = AppPaths::discover() {
+        owncord_persist::clean_up(&paths);
+    }
+}
+
 /// This launch's request: the command line (DL-3) and the activation token
 /// the desktop gave it, if any (G-261).
 pub fn launch_request() -> InstanceRequest {

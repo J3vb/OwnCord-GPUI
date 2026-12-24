@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
+use crate::files::clean_up::{PART_PREFIX, PART_SUFFIX, PartNote};
 use crate::error::PersistError;
 
 /// What errors call the file. Its own name is the user's, or somebody
@@ -22,6 +23,8 @@ fn io_err(source: io::Error) -> PersistError {
 #[derive(Debug)]
 pub struct PartFile {
     temp: NamedTempFile,
+    /// After `temp`: it goes once that has.
+    _note: Option<PartNote>,
     target: PathBuf,
     written: u64,
 }
@@ -33,6 +36,19 @@ impl PartFile {
     ///
     /// [`PersistError::Io`] when the folder cannot take a new file.
     pub fn create(target: &Path) -> Result<Self, PersistError> {
+        Self::start(target, PartNote::new)
+    }
+
+    /// As [`Self::create`], with the note in `notes`.
+    #[cfg(test)]
+    pub(crate) fn create_noted(target: &Path, notes: &Path) -> Result<Self, PersistError> {
+        Self::start(target, |part| PartNote::new_in(notes, part))
+    }
+
+    fn start(
+        target: &Path,
+        note: impl FnOnce(&Path) -> Option<PartNote>,
+    ) -> Result<Self, PersistError> {
         let dir = match target.parent() {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => Path::new("."),
@@ -40,11 +56,12 @@ impl PartFile {
         let temp = tempfile::Builder::new()
             // Short and fixed, so any name the folder takes fits once the
             // random part and the suffix are added.
-            .prefix(".owncord-")
-            .suffix(".part")
+            .prefix(PART_PREFIX)
+            .suffix(PART_SUFFIX)
             .tempfile_in(dir)
             .map_err(io_err)?;
         Ok(Self {
+            _note: note(temp.path()),
             temp,
             target: target.to_path_buf(),
             written: 0,

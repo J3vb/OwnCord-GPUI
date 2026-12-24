@@ -78,6 +78,7 @@ fn main() -> ExitCode {
         failure::show(&Text::new(Key::StartNoDisplay).resolve(), None);
         return ExitCode::FAILURE;
     }
+    os::clean_up(&lock);
     os::set_process_app_id();
     let dir = logs.dir.clone().filter(|_| logs.written);
     let run = dir
