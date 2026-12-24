@@ -739,8 +739,14 @@ fn every_action_has_a_scenario() {
         include_str!("forums.rs"),
         include_str!("forward.rs"),
         include_str!("polls.rs"),
-        include_str!("../realserver.rs"),
+        include_str!("sign_in.rs"),
+        include_str!("connection.rs"),
+        include_str!("account.rs"),
+        include_str!("media.rs"),
+        include_str!("shapes.rs"),
         include_str!("../harness/mod.rs"),
+        include_str!("../harness/device.rs"),
+        include_str!("../harness/livekit.rs"),
     );
 
     let mut missing = BTreeSet::new();

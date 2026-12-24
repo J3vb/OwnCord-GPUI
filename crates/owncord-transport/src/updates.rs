@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use url::Url;
 
-use crate::broker::{web_pki_config, web_pki_roots};
+use crate::web_pki::{web_pki_config, web_pki_roots};
 
 /// Hosts an update may come from: the release page and where GitHub keeps
 /// its files.

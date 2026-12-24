@@ -17,7 +17,8 @@ use reqwest::header::{
 use secrecy::SecretString;
 
 use crate::error::{Phase, TransportError};
-use crate::rest::{Transport, bearer_value, is_filter_page, is_web_page, read_capped};
+use crate::transport::Transport;
+use crate::transport::rest::{bearer_value, is_filter_page, is_web_page, read_capped};
 
 /// What an automatic media load fetches; it picks the label extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

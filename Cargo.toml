@@ -15,7 +15,6 @@ members = [
     "crates/owncord-core",
     "crates/owncord-voice",
     "crates/owncord-client",
-    "crates/owncord-testutil",
     "crates/owncord-testserver",
     "crates/owncord-bench",
     "crates/owncord-realserver-tests",

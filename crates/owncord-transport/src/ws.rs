@@ -15,7 +15,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::error::{Phase, TransportError};
-use crate::rest::Transport;
+use crate::transport::Transport;
 
 /// Deadline for sending one frame (section 4.5).
 pub const WS_SEND_TIMEOUT: Duration = Duration::from_secs(10);
