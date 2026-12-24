@@ -246,7 +246,7 @@ impl ViewModels {
         let session = members.session()?;
         let servers = self.servers.read(cx).entries();
         let me = servers.iter().find(|e| e.session == Some(session))?.user?;
-        members.members().iter().find(|m| m.user == me)
+        members.member(me)
     }
 
     /// Channel `channel` of `session`, on screen or not.
@@ -1117,7 +1117,7 @@ impl ViewModels {
                 let known = members.session() == Some(session);
                 let name = |u: UserId| {
                     known
-                        .then(|| members.members().iter().find(|m| m.user == u))
+                        .then(|| members.member(u))
                         .flatten()
                         .map(|m| Arc::clone(&m.name))
                 };
@@ -1268,17 +1268,17 @@ impl ViewModels {
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
-            let members = self.members_of(session, cx).map(MemberList::members);
-            let name = |u: UserId| members?.iter().find(|m| m.user == u);
+            let members = self.members_of(session, cx);
             let roster = self.rosters.get(&session);
             let rows = roster.map(|r| r.rows_in(channel)).unwrap_or_default();
             rows.into_iter()
                 .map(|r| {
                     let own = me == Some(r.user_id);
+                    let member = members.and_then(|l| l.member(r.user_id));
                     CallPerson {
                         user: r.user_id,
-                        name: name(r.user_id).map_or_else(|| Arc::from(""), |m| m.name.clone()),
-                        avatar: name(r.user_id).and_then(|m| m.row.avatar.clone()),
+                        name: member.map_or_else(|| Arc::from(""), |m| m.name.clone()),
+                        avatar: member.and_then(|m| m.row.avatar.clone()),
                         me: own,
                         speaking: speaking.contains(&r.user_id),
                         muted: if own {
@@ -1486,7 +1486,7 @@ impl ViewModels {
     pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
         let member = self
             .members_of(session, cx)
-            .and_then(|l| l.members().iter().find(|m| m.user == user))
+            .and_then(|l| l.member(user))
             .map(|m| Arc::clone(&m.row.username));
         member.or_else(|| {
             self.direct

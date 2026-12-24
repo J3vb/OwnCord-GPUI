@@ -28,7 +28,7 @@ use super::dm_waiting::WaitingNotice;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine, TypingPane};
-use super::rich::NameIndex;
+use super::rich::SeenNames;
 use super::shell::ServerShell;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
@@ -60,8 +60,8 @@ pub struct DirectDock {
     /// The shell's `today` and names, shared with the popup's rows.
     pub(super) today: Rc<Cell<Date>>,
     pub(super) names: Names,
-    /// The names fingerprint the popup's rows were measured with.
-    pub(super) names_fp: u64,
+    /// The names the popup's rows were measured with.
+    pub(super) names_seen: SeenNames,
     /// The dock's width at the last frame.
     width: Rc<Cell<f32>>,
     /// Where the Direct and "+N" buttons were drawn, so a click on one
@@ -140,7 +140,7 @@ impl DirectDock {
         let levels = m.notify_levels.clone();
         let blocks = m.blocks.clone();
         let calls = m.calls.clone();
-        let names_fp = NameIndex::fingerprint(m, cx);
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 owncord_ui::ComposerEvent::Submit => this.send(window, cx),
@@ -230,7 +230,7 @@ impl DirectDock {
             popup_focus: cx.focus_handle(),
             today,
             names,
-            names_fp,
+            names_seen,
             width: Rc::new(Cell::new(f32::INFINITY)),
             direct_bounds: Rc::default(),
             more_bounds: Rc::default(),

@@ -20,7 +20,6 @@ use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
 use super::message_box::MessageBox;
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
-use super::rich::NameIndex;
 
 /// The open conversation of the popup.
 pub(crate) struct PopupWindow {
@@ -114,7 +113,6 @@ impl DirectDock {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
-        self.names_fp = NameIndex::fingerprint(self.models.read(cx), cx);
         let line = NewLine::default();
         let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
@@ -240,9 +238,7 @@ impl DirectDock {
 
     /// Measures the popup's rows again when a name they may show changed.
     pub(super) fn names_moved(&mut self, cx: &mut Context<Self>) {
-        let fp = NameIndex::fingerprint(self.models.read(cx), cx);
-        if fp != self.names_fp {
-            self.names_fp = fp;
+        if self.names_seen.moved(self.models.read(cx), cx) {
             self.remeasure(cx);
         }
         cx.notify();

@@ -115,7 +115,7 @@ pub struct ServerShell {
     /// The filter list under the field in message-search mode.
     pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
-    /// its fingerprint moves.
+    /// one of them changed.
     pub(crate) names: Names,
     /// The member list open over the chat (folded layouts).
     pub(crate) members_overlay: bool,
@@ -703,12 +703,9 @@ impl ServerShell {
     /// changed (members, roles, channels): mentions resolve to names, so a
     /// rename can rewrap a row. Presence and voice updates leave it alone.
     fn remeasure_on_new_names(&mut self, cx: &mut Context<Self>) {
-        let m = self.models.read(cx);
-        if NameIndex::fingerprint(m, cx) == self.names.borrow().fingerprint {
-            return;
-        }
-        *self.names.borrow_mut() = Rc::new(NameIndex::build(m, cx));
-        if let Some(open) = &self.open {
+        if NameIndex::renew(&self.names, self.models.read(cx), cx)
+            && let Some(open) = &self.open
+        {
             open.list.update(cx, MessageList::remeasure_all);
         }
     }
@@ -890,7 +887,7 @@ impl ServerShell {
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
-        *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        NameIndex::renew(&self.names, self.models.read(cx), cx);
         let line = super::conversation::NewLine::default();
         let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = super::messages::row_renderer(super::messages::RowContext {

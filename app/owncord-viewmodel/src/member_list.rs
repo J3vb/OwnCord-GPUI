@@ -1,6 +1,7 @@
 //! `MemberList`: the members of the live session for the right panel, in
 //! name order, with their groups (design UI-13, [`crate::member_groups`]).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::member_groups::{GroupKind, MemberGroup, group};
@@ -37,6 +38,9 @@ impl Member {
 pub struct MemberList {
     session: Option<SessionId>,
     members: Vec<Member>,
+    /// Where each member stands in `members`; `None` after a change of the
+    /// order, until the groups are made again.
+    places: Option<HashMap<UserId, usize>>,
     roles: Arc<[Arc<RoleRow>]>,
     timeouts: Arc<[MemberTimeout]>,
     groups: Arc<[MemberGroup]>,
@@ -91,7 +95,14 @@ impl MemberList {
 
     /// The member `user`.
     pub fn member(&self, user: UserId) -> Option<&Member> {
-        self.members.iter().find(|m| m.user == user)
+        self.place(user).and_then(|at| self.members.get(at))
+    }
+
+    fn place(&self, user: UserId) -> Option<usize> {
+        match &self.places {
+            Some(places) => places.get(&user).copied(),
+            None => self.members.iter().position(|m| m.user == user),
+        }
     }
 
     /// The groups to show, in order; entries index [`Self::members`].
@@ -158,6 +169,12 @@ impl MemberList {
     pub fn regroup(&mut self) {
         if std::mem::take(&mut self.regroup_due) {
             self.groups = group(&self.members, &self.roles).into();
+            let members = &self.members;
+            (self.places).get_or_insert_with(|| {
+                (members.iter().zip(0..))
+                    .map(|(m, at)| (m.user, at))
+                    .collect()
+            });
         }
     }
 
@@ -167,7 +184,7 @@ impl MemberList {
             DeltaKind::MembersSnapshot { members } => {
                 self.adopt(session);
                 // Ids first (the last entry wins), then name order.
-                let by_id: std::collections::HashMap<UserId, &(Arc<MemberRow>, Arc<PresenceRow>)> =
+                let by_id: HashMap<UserId, &(Arc<MemberRow>, Arc<PresenceRow>)> =
                     members.iter().map(|e| (e.0.id, e)).collect();
                 let mut next: Vec<Member> = by_id
                     .into_values()
@@ -179,12 +196,13 @@ impl MemberList {
                 {
                     return false;
                 }
+                self.places = None;
                 self.members = next;
                 true
             }
             DeltaKind::MemberChanged { row } => {
                 self.adopt(session);
-                let presence = match self.members.iter().position(|m| m.user == row.id) {
+                let presence = match self.place(row.id) {
                     Some(i) => {
                         if self.members.get(i).is_some_and(|m| *m.row == **row) {
                             return false;
@@ -193,6 +211,7 @@ impl MemberList {
                     }
                     None => offline(),
                 };
+                self.places = None;
                 let m = Member::new(row, presence);
                 let at = self
                     .members
@@ -202,12 +221,16 @@ impl MemberList {
                 true
             }
             DeltaKind::MemberRemoved { user } if self.session == Some(session) => {
-                let before = self.members.len();
-                self.members.retain(|m| m.user != *user);
-                before != self.members.len()
+                let Some(at) = self.place(*user) else {
+                    return false;
+                };
+                self.places = None;
+                self.members.remove(at);
+                true
             }
             DeltaKind::PresenceChanged { user, presence } if self.session == Some(session) => {
-                match self.members.iter_mut().find(|m| m.user == *user) {
+                let at = self.place(*user);
+                match at.and_then(|at| self.members.get_mut(at)) {
                     Some(m) if *m.presence != **presence => {
                         m.presence = Arc::clone(presence);
                         true
@@ -324,6 +347,44 @@ mod tests {
         // A member that arrives on its own starts offline.
         assert!(l.apply(&d(1, member(3, "cat"))));
         assert_eq!(l.members()[2].status(), UserStatus::Offline);
+    }
+
+    /// `member` finds everybody at their place after every kind of change,
+    /// before and after the groups are made.
+    #[test]
+    fn a_member_is_found_after_every_change() {
+        let mut l = MemberList::new();
+        let user = |n| UserId::new(n).unwrap();
+        let all_found = |l: &MemberList| {
+            let found = |m: &Member| l.member(m.user).is_some_and(|f| std::ptr::eq(f, m));
+            l.members().iter().all(found) && l.member(user(99)).is_none()
+        };
+        let online = DeltaKind::PresenceChanged {
+            user: user(3),
+            presence: Arc::new(PresenceRow::new(UserStatus::Online)),
+        };
+        let changes = [
+            member(1, "a"),
+            member(2, "b"),
+            member(3, "c"),
+            member(1, "z"),
+            online,
+            DeltaKind::MemberRemoved { user: user(2) },
+            DeltaKind::MembersSnapshot {
+                members: (4..9)
+                    .map(|n| (Arc::new(MemberRow::new(user(n), "m")), offline()))
+                    .collect(),
+            },
+            member(5, "a"),
+        ];
+        for change in changes {
+            assert!(l.apply_later(&d(1, change.clone())), "{change:?}");
+            assert!(all_found(&l), "{change:?}");
+            l.regroup();
+            assert!(all_found(&l), "{change:?}, grouped");
+        }
+        assert!(l.apply(&d(1, DeltaKind::SessionEnded)));
+        assert!(l.member(user(5)).is_none());
     }
 
     #[test]

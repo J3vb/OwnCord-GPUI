@@ -74,7 +74,7 @@ impl ViewModels {
     /// its list (banned, or gone): that is `false`.
     pub fn stands_as_high(&self, session: SessionId, user: UserId, cx: &App) -> bool {
         let list = self.members_of(session, cx);
-        let row = list.and_then(|l| l.members().iter().find(|m| m.user == user));
+        let row = list.and_then(|l| l.member(user));
         row.is_some_and(|m| !self.outranks(session, &m.row.role_ids, cx))
     }
 }
