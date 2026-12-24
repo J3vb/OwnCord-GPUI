@@ -6,9 +6,15 @@
 //! with a ceiling of its own, and that list only shrinks: a ceiling never
 //! rises, and a new row has to be paid for by what the same change took off
 //! the list. `cargo xtask update-lists` rewrites it under that rule.
+//!
+//! A function is listed under its crate and name, not its file, and a row that
+//! became too high is only reported: work that moves or shortens code does not
+//! have to touch the list, so such changes do not conflict on it.
 
 mod list;
 mod measure;
+
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 
@@ -67,24 +73,35 @@ impl Kind {
     }
 }
 
-/// One measured file or function that is over its limit.
+/// The size of something over its limit, and the file that has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Over {
-    pub key: Key,
     pub size: usize,
+    pub file: String,
 }
 
-/// Everything over a limit in the workspace, sorted.
-fn measure_all(ws: &Workspace) -> Result<Vec<Over>> {
+/// The folder of the crate a file is in.
+fn crate_of(rel: &str) -> &str {
+    rel.split_once("/src/").map_or(rel, |(folder, _)| folder)
+}
+
+/// Everything over a limit in the workspace. Of two functions with the same
+/// name in one crate the larger counts.
+fn measure_all(ws: &Workspace) -> Result<BTreeMap<Key, Over>> {
     let files = source::all_sources(ws)?;
     let test_only = measure::test_only(&files);
-    let mut over = Vec::new();
+    let mut over: BTreeMap<Key, Over> = BTreeMap::new();
     for file in &files {
         let test = test_only.contains(&file.rel);
         let mut add = |kind: Kind, name: &str, size| {
-            if size > kind.limit() {
-                let key = Key::new(kind, &file.rel, name);
-                over.push(Over { key, size });
+            let place = match kind {
+                Kind::File | Kind::TestFile => &file.rel,
+                Kind::Lines | Kind::Branches | Kind::Depth => crate_of(&file.rel),
+            };
+            let key = Key::new(kind, place, name);
+            if size > kind.limit() && over.get(&key).is_none_or(|o| o.size < size) {
+                let file = file.rel.clone();
+                over.insert(key, Over { size, file });
             }
         };
         let lines = measure::file_lines(file, test);
@@ -98,7 +115,6 @@ fn measure_all(ws: &Workspace) -> Result<Vec<Over>> {
             add(Kind::Depth, &name, function.depth);
         }
     }
-    over.sort_by(|a, b| a.key.cmp(&b.key));
     Ok(over)
 }
 
@@ -108,7 +124,12 @@ fn read_list(ws: &Workspace) -> Result<List> {
 }
 
 pub fn run(ws: &Workspace) -> Result<Vec<String>> {
-    Ok(list::problems(&measure_all(ws)?, &read_list(ws)?))
+    let (over, list) = (measure_all(ws)?, read_list(ws)?);
+    let spare = list::spare(&over, &list);
+    if spare > 0 {
+        println!("{LIST}: {spare} row(s) can go or go down (`cargo xtask update-lists`)");
+    }
+    Ok(list::problems(&over, &list))
 }
 
 /// Writes the list again. It returns the rows it refuses to loosen, and then

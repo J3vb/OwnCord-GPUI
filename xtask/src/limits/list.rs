@@ -14,19 +14,19 @@ const HEADER: &str = "\
 # Written by `cargo xtask update-lists`, which never raises a number.
 ";
 
-/// A file, or one number of a function in it.
+/// A file, or one number of a function: its crate and name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key {
     kind: Kind,
-    file: String,
+    place: String,
     name: String,
 }
 
 impl Key {
-    pub fn new(kind: Kind, file: &str, name: &str) -> Self {
+    pub fn new(kind: Kind, place: &str, name: &str) -> Self {
         Self {
             kind,
-            file: file.to_owned(),
+            place: place.to_owned(),
             name: name.to_owned(),
         }
     }
@@ -35,10 +35,10 @@ impl Key {
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
-            Kind::File | Kind::TestFile => write!(f, "{} (lines)", self.file),
-            Kind::Lines => write!(f, "{} {} (lines)", self.file, self.name),
-            Kind::Branches => write!(f, "{} {} (branches)", self.file, self.name),
-            Kind::Depth => write!(f, "{} {} (levels deep)", self.file, self.name),
+            Kind::File | Kind::TestFile => write!(f, "{} (lines)", self.place),
+            Kind::Lines => write!(f, "{} {} (lines)", self.place, self.name),
+            Kind::Branches => write!(f, "{} {} (branches)", self.place, self.name),
+            Kind::Depth => write!(f, "{} {} (levels deep)", self.place, self.name),
         }
     }
 }
@@ -57,10 +57,10 @@ pub struct List(BTreeMap<Key, usize>);
 
 impl List {
     /// The list for what is over a limit now.
-    pub fn of(over: &[Over]) -> Self {
+    pub fn of(over: &BTreeMap<Key, Over>) -> Self {
         Self(
             over.iter()
-                .map(|o| (o.key.clone(), o.key.kind.ceiling(o.size)))
+                .map(|(key, o)| (key.clone(), key.kind.ceiling(o.size)))
                 .collect(),
         )
     }
@@ -80,12 +80,12 @@ impl List {
                 .as_table()
                 .ok_or_else(|| anyhow!("`{table}` is not a table"))?;
             for (row, ceiling) in rows {
-                let (file, name) = row.split_once(' ').unwrap_or((row, ""));
+                let (place, name) = row.split_once(' ').unwrap_or((row, ""));
                 let ceiling = ceiling
                     .as_integer()
                     .and_then(|n| usize::try_from(n).ok())
                     .ok_or_else(|| anyhow!("`{row}`: the ceiling is not a number"))?;
-                out.insert(Key::new(*kind, file, name), ceiling);
+                out.insert(Key::new(*kind, place, name), ceiling);
             }
         }
         Ok(Self(out))
@@ -98,7 +98,7 @@ impl List {
             let _ = write!(out, "\n[{table}]\n");
             for (key, ceiling) in self.0.iter().filter(|(k, _)| k.kind == *kind) {
                 let gap = if key.name.is_empty() { "" } else { " " };
-                let _ = writeln!(out, "\"{}{gap}{}\" = {ceiling}", key.file, key.name);
+                let _ = writeln!(out, "\"{}{gap}{}\" = {ceiling}", key.place, key.name);
             }
         }
         out
@@ -106,34 +106,24 @@ impl List {
 }
 
 /// What the tree breaks, given the list.
-pub fn problems(over: &[Over], list: &List) -> Vec<String> {
-    let mut out = Vec::new();
-    for o in over {
-        let ceiling = list.0.get(&o.key).copied();
-        let ceiling = ceiling.unwrap_or_else(|| o.key.kind.limit());
-        if o.size > ceiling {
-            out.push(format!(
-                "{}: {}, at most {ceiling}. Split it.",
-                o.key, o.size
-            ));
-        }
-    }
-    let sizes: BTreeMap<_, _> = over.iter().map(|o| (&o.key, o.size)).collect();
-    for (key, ceiling) in &list.0 {
-        // Two steps, so that work going on side by side does not have to
-        // touch the row for every few lines.
-        let slack = 2 * key.kind.step();
-        match sizes.get(key) {
-            None => out.push(format!(
-                "{key}: gone or within the limit now. Run `cargo xtask update-lists`."
-            )),
-            Some(size) if size + slack <= *ceiling => out.push(format!(
-                "{key}: {size}, listed at {ceiling}. Run `cargo xtask update-lists`."
-            )),
-            Some(_) => {}
-        }
-    }
-    out
+pub fn problems(over: &BTreeMap<Key, Over>, list: &List) -> Vec<String> {
+    over.iter()
+        .filter_map(|(key, Over { size, file })| {
+            let ceiling = list.0.get(key).copied();
+            let ceiling = ceiling.unwrap_or_else(|| key.kind.limit());
+            (*size > ceiling)
+                .then(|| format!("{file}: {key}: {size}, at most {ceiling}. Split it."))
+        })
+        .collect()
+}
+
+/// How many rows allow more than the tree needs.
+pub fn spare(over: &BTreeMap<Key, Over>, list: &List) -> usize {
+    let needed = List::of(over);
+    list.0
+        .iter()
+        .filter(|(key, ceiling)| needed.0.get(key).is_none_or(|now| now < ceiling))
+        .count()
 }
 
 /// The rows that make `new` looser than `old`. A row that is on both may not
@@ -174,11 +164,16 @@ pub fn looser(old: &List, new: &List) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn over(file: &str, size: usize) -> Over {
-        Over {
-            key: Key::new(Kind::File, file, ""),
-            size,
-        }
+    fn over(rows: &[(&str, usize)]) -> BTreeMap<Key, Over> {
+        rows.iter()
+            .map(|(file, size)| {
+                let over = Over {
+                    size: *size,
+                    file: (*file).to_owned(),
+                };
+                (Key::new(Kind::File, file, ""), over)
+            })
+            .collect()
     }
 
     fn list(rows: &[(&str, usize)]) -> List {
@@ -191,18 +186,21 @@ mod tests {
 
     #[test]
     fn the_file_reads_back_as_written() {
-        let mut all = vec![over("a.rs", 501), over("b/c.rs", 730)];
-        all.push(Over {
-            key: Key::new(Kind::Branches, "a.rs", "T::f"),
-            size: 21,
-        });
+        let mut all = over(&[("a.rs", 501), ("b/c.rs", 730)]);
+        all.insert(
+            Key::new(Kind::Branches, "crates/a", "T::f"),
+            Over {
+                size: 21,
+                file: "crates/a/src/lib.rs".to_owned(),
+            },
+        );
         let list = List::of(&all);
         let text = list.render();
         assert!(
             text.contains("\"a.rs\" = 550\n\"b/c.rs\" = 750\n"),
             "{text}"
         );
-        assert!(text.contains("\"a.rs T::f\" = 25\n"), "{text}");
+        assert!(text.contains("\"crates/a T::f\" = 25\n"), "{text}");
         assert_eq!(List::parse(&text).unwrap(), list);
         assert!(problems(&all, &list).is_empty());
     }
@@ -210,20 +208,25 @@ mod tests {
     #[test]
     fn an_unlisted_file_has_the_limit_and_a_listed_one_its_ceiling() {
         let listed = list(&[("a.rs", 800)]);
-        assert_eq!(problems(&[over("a.rs", 800)], &listed).len(), 0);
-        assert_eq!(problems(&[over("a.rs", 801)], &listed).len(), 1);
-        assert_eq!(
-            problems(&[over("a.rs", 800), over("b.rs", 501)], &listed).len(),
-            1
-        );
+        assert_eq!(problems(&over(&[("a.rs", 800)]), &listed).len(), 0);
+        assert_eq!(problems(&over(&[("a.rs", 801)]), &listed).len(), 1);
+        let two = over(&[("a.rs", 800), ("b.rs", 501)]);
+        assert_eq!(problems(&two, &listed).len(), 1);
     }
 
+    // Edge case: code that got shorter or went away never fails on its row,
+    // so two changes that both take code out do not meet in the list.
     #[test]
-    fn a_row_goes_down_with_its_file() {
-        let listed = list(&[("a.rs", 800)]);
-        assert_eq!(problems(&[over("a.rs", 701)], &listed).len(), 0);
-        assert_eq!(problems(&[over("a.rs", 700)], &listed).len(), 1);
-        assert_eq!(problems(&[], &listed).len(), 1);
+    fn a_row_that_is_too_high_is_only_counted() {
+        let listed = list(&[("a.rs", 800), ("b.rs", 900)]);
+        for (now, spare_rows) in [
+            (over(&[("a.rs", 751), ("b.rs", 900)]), 0),
+            (over(&[("a.rs", 750), ("b.rs", 900)]), 1),
+            (over(&[]), 2),
+        ] {
+            assert!(problems(&now, &listed).is_empty());
+            assert_eq!(spare(&now, &listed), spare_rows);
+        }
     }
 
     // Edge case: a split or a move makes new rows. They pass when the change

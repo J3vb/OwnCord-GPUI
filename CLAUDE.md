@@ -39,8 +39,9 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
   depend on GPUI.
 - A production file has at most 500 lines, a test file 1,500, a function 100
   lines and 20 branches (`cargo xtask check-limits`, D-550). Older code over a
-  limit is listed in `xtask/limits.toml`, which only shrinks: after a split run
-  `cargo xtask update-lists`.
+  limit is listed in `xtask/limits.toml`, which only shrinks. Leave the list
+  alone unless the check fails on a file you renamed; `cargo xtask
+  update-lists` then writes it.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
   must pass on Windows and Linux.
 
