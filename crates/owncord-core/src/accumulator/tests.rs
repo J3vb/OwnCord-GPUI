@@ -521,7 +521,7 @@ fn roles_and_timeouts_are_last_write_wins() {
 #[test]
 fn dm_requests_are_last_write_wins_and_the_session_end_clears_them() {
     fn item(id: i64) -> Arc<crate::rows::RequestRow> {
-        let mut s = crate::dm_requests::RequestState::new();
+        let mut s = crate::state::RequestState::new();
         let read = s.begin_read();
         let item: owncord_proto::payloads::DmRequestItem =
             serde_json::from_value(serde_json::json!({"id": id, "channel_id": id + 100,

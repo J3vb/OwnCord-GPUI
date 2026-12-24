@@ -2,10 +2,11 @@
 //! exposes them.
 
 use super::*;
+mod tracker;
 use crate::delta::{DeltaKind, HistoryEdge, WindowKey};
-use crate::read_state::ReadPanes;
 use owncord_proto::ChannelId;
 use tokio::time::Instant;
+pub use tracker::{MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker};
 
 /// The DM close and `dm_channel_open` counts at one moment
 /// ([`DomainState::dm_marks`]).
@@ -64,7 +65,7 @@ impl DomainState {
         self.read.requeue(channel, id);
     }
 
-    /// See [`crate::read_state::ReadTracker::take_last_marks`].
+    /// See [`crate::state::ReadTracker::take_last_marks`].
     pub fn take_last_marks(&mut self) -> Vec<(ChannelId, owncord_proto::MessageId)> {
         self.read.take_last_marks()
     }

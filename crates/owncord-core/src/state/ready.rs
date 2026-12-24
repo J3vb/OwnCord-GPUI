@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::delta::{DeltaKind, WindowKey};
-use crate::members::ReadyMembers;
 use crate::rows::{ChannelRow, UnreadRow};
+use crate::state::ReadyMembers;
 use owncord_proto::payloads::{Capabilities, DmSummary, ReadyChannel, VoiceStateRow};
 use owncord_proto::{ChannelId, UserId};
 use std::collections::BTreeMap;
@@ -160,7 +160,7 @@ impl DomainState {
             Some(list) => {
                 out.extend(self.replace_dms(list));
                 list.iter()
-                    .map(|s| (s.channel_id, crate::dms::unread_of(s)))
+                    .map(|s| (s.channel_id, crate::state::unread_of(s)))
                     .collect()
             }
             None => self

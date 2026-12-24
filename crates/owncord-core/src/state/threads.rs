@@ -1,16 +1,18 @@
-//! Threads in the domain state: the set (`crate::threads`) and the link
+//! Threads in the domain state: the set ([`Threads`]) and the link
 //! from a starter message's row to its thread.
 
 use owncord_proto::payloads::{
     ChannelKind, ChatMessage, ReadyThread, ThreadDeleted, ThreadFollowUpdate, ThreadInfo,
     ThreadPage,
 };
-use owncord_proto::{ChannelId, MessageId};
 
 use super::DomainState;
 use crate::delta::{DeltaKind, WindowKey};
 use crate::history::ThreadQuery;
-use crate::threads::Threads;
+use owncord_proto::{ChannelId, MessageId};
+
+mod known;
+pub use known::Threads;
 
 impl DomainState {
     /// The threads the session knows.

@@ -28,10 +28,10 @@ use crate::alerts::LiveAlert;
 use crate::connection::{SeqVerdict, gap_delay, jitter};
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
-use crate::members::ReadyMembers;
 use crate::outbox::Delivery;
 use crate::rows::clean_name;
 use crate::state::Me;
+use crate::state::ReadyMembers;
 
 /// Whether `env` is a voice change the server replayed out of order: after a
 /// resume it sends those of the user's own room last, under their old `seq`.

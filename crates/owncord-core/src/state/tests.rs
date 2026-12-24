@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
-use crate::members::ReadyMembers;
-use crate::read_state::ReadPanes;
 use crate::rows::{ChannelRow, Mentions, MessageKey, UnreadRow};
+use crate::state::ReadPanes;
+use crate::state::ReadyMembers;
 use owncord_proto::payloads::{
     Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessageLinkPreviews,
     MessagePage, ReadyChannel, VoiceStateRow,

@@ -5,16 +5,9 @@
 //! through the reducer functions here, which return the deltas the change
 //! produced. Nothing here does I/O or awaits.
 
-use crate::blocks::BlockState;
 use crate::delta::{HistoryEdge, WindowKey};
-use crate::dm_requests::RequestState;
-use crate::dms::DmState;
-use crate::members::Members;
 use crate::outbox::Outbox;
-use crate::read_state::ReadTracker;
 use crate::rows::{ChannelRow, MessageRow};
-use crate::server_state::ServerState;
-use crate::typing::TypingState;
 use owncord_proto::payloads::{Capabilities, VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -35,17 +28,25 @@ mod read_state;
 mod ready;
 mod revalidate;
 mod sends;
+mod server;
 mod threads;
 mod typing;
 mod voice;
 mod window;
 mod windows;
 
+pub use blocks::{BlockRead, BlockState};
+pub use dm_requests::{RequestRead, RequestState};
+pub use dms::{DmDiff, DmState, unread_of};
 pub use jump::{AroundOutcome, JumpStart};
+pub use members::{Members, ReadyMembers};
 pub use pages::{PageDir, PageOutcome, PageTicket};
 pub use reactions::RecheckTicket;
-pub use read_state::DmMarks;
+pub use read_state::{DmMarks, MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker};
 pub use revalidate::FetchTicket;
+pub use server::{ListRead, ServerState, emoji_by_shortcode};
+pub use threads::Threads;
+pub use typing::{TYPING_TTL, TypingState};
 use window::RecentChange;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -195,7 +196,7 @@ pub struct DomainState {
     members: Members,
     server: ServerState,
     moderation: crate::rows::ModerationChanges,
-    threads: crate::threads::Threads,
+    threads: crate::state::Threads,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,

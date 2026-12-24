@@ -13,7 +13,7 @@ use super::{
 };
 use crate::delta::WindowKey;
 use crate::history::{HistoryQuery, HistorySource, PAGE_LIMIT};
-use crate::read_state::ReadPanes;
+use crate::state::ReadPanes;
 use crate::state::{FetchTicket, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, VisiblePanes};
 

@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
 use crate::actions::{ActionOutcome, Waits};
 use crate::error::ApiError;
-use crate::server_state::ListRead;
+use crate::state::ListRead;
 
 /// The emoji and sticker lists one `ready` asked for.
 pub(super) struct ListsRead {

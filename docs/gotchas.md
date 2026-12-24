@@ -390,7 +390,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the reply is a snapshot taken when the server handled the request, and the frames after it are newer. The close count of G-407 does not see a frame that changes a group instead of closing it.
 - Fix: the DM state counts `dm_channel_open` frames the way it counts closes, and a reply is skipped when a frame for its group arrived since the request began: the frame is at least as new, and the caller's own change reaches it through that frame. A reply that finds no frame (a quiet route, a `204`) is applied. The test `a_group_route_reply_does_not_undo_a_newer_open_frame` covers it.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-core/src/dms.rs` (`note_frame`, `opened_since`).
+- Refs: `crates/owncord-core/src/state/dms.rs` (`note_frame`, `opened_since`).
 
 ### G-409 The 200 group routes may answer 204 No Content
 - Symptom: none seen; the server's documentation says a rename, add, owner change or icon removal answers `204` when the change committed but the summary could not be read back.
@@ -446,7 +446,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the list is a snapshot taken when the server handled the read; everything after it is newer, and a plain replace cannot tell.
 - Fix: every read takes a sequence number and the frame revision when it starts. Only the newest read lands, and a request a frame or a decision touched since keeps that word (the snapshot's copy of it is skipped, and a row only the frame knew stays). Marks the landed read has seen are dropped. The tests `a_read_begun_before_a_reconnect_does_not_undo_the_newer_list`, `a_read_begun_before_a_frame_does_not_undo_it` and `a_read_begun_before_a_decision_does_not_bring_the_request_back` each fail without their part (the sequence check, the frame mark, the decision mark).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-core/src/dm_requests.rs` (`begin_read`, `apply_list`, `apply_decided`).
+- Refs: `crates/owncord-core/src/state/dm_requests.rs` (`begin_read`, `apply_list`, `apply_decided`).
 
 ### G-417 A decision on a request that already left
 - Symptom: none seen in a shipped build; found while writing the decisions. Another device decided the request and this device's frame was missed (or arrived first, and a stale button was pressed): the server answers 409 (not pending) or 404, and a client that only shows an error keeps a row that can never be decided.
