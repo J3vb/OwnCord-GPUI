@@ -80,6 +80,18 @@ keys! {
     ShareSoundStarting = "Sound starting\u{2026}";
     /// It does not.
     ShareSoundOff = "Sound off";
+    /// On the card: what goes out.
+    ShareSending = "Sending {height}p, {fps} fps, {rate}";
+    /// The same before why it is not more.
+    ShareSendingLess = "Sending {height}p, {fps} fps, {rate}.";
+    /// Why it is not more.
+    ShareLimitUpload = "Your upload is the limit.";
+    /// Why it is not more.
+    ShareLimitComputer = "Your computer cannot keep up.";
+    /// Why it is not more.
+    ShareLimitServer = "The server allows no more than {rate}.";
+    /// In place of what goes out: it rests.
+    ShareUnwatched = "Nobody is watching";
     /// Switch on the card, where only the sound of everything can go along.
     ShareAllSound = "Share this computer's sound";
     /// Above the ways to share.

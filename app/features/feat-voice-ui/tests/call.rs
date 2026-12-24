@@ -22,6 +22,8 @@ mod music;
 mod people;
 #[path = "call/popout.rs"]
 mod popout;
+#[path = "call/sending.rs"]
+mod sending;
 #[path = "call/share.rs"]
 mod share;
 #[path = "call/small.rs"]

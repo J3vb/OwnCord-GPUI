@@ -7,6 +7,7 @@
 
 mod card;
 mod picker;
+mod sending;
 
 use std::rc::Rc;
 use std::sync::Arc;
