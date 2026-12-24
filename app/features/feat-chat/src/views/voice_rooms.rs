@@ -29,6 +29,7 @@ use owncord_viewmodel::{
 
 use super::shell::ServerShell;
 use super::status_menu::custom_status_text;
+use super::voice_person;
 
 /// The green time on a voice channel's row, its own view: it draws itself
 /// again each second, all of them on the same one.
@@ -306,6 +307,9 @@ pub(super) fn row_marks(
     }
     if let Some(timer) = shell.rooms.timers.get(&row.id) {
         view = view.trailing(timer.clone().into_any_element());
+    }
+    if row.voice.locked {
+        view = view.after_name(voice_person::lock(row.id, cx));
     }
     if row.voice.join_to_create || row.voice.temporary {
         view = room_mark(row.voice.join_to_create, view, cx);
