@@ -181,7 +181,8 @@ enum AttemptEnd {
     Dropped { healthy: Option<Duration> },
     /// `SERVER_BUSY` before `auth_ok`.
     Busy(Duration),
-    /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
+    /// A `cseq` gap, an unreadable frame or a certificate the user no longer
+    /// trusts: redial now with `last_seq`.
     GapResume,
     /// `auth_ok` or `ready` did not decode: the connection is of no use.
     Unreadable,
@@ -395,6 +396,8 @@ struct Task {
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,
     terminal: Option<TerminalReason>,
+    /// [`SessionCommand::CertForgotten`] came since the last dial began.
+    cert_forgotten: bool,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
@@ -570,6 +573,7 @@ impl Task {
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,
+            cert_forgotten: false,
             close_reply: None,
             history_tx,
             history_rx,

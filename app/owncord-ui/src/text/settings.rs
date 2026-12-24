@@ -155,7 +155,7 @@ keys! {
     /// Asks before that.
     TrustedServerTitle = "Forget this certificate?";
     /// Under it.
-    TrustedServerBody = "Next time you connect to {address} the app asks you again whether you trust its certificate. Do this only when you are not sure you accepted the right one.";
+    TrustedServerBody = "The app asks you again whether you trust the certificate of {address}: at once if you are connected, or else the next time. Do this only when you are not sure you accepted the right one.";
     /// Accessibility settings.
     AccessReduceMotion = "Reduce motion";
     /// Accessibility settings.

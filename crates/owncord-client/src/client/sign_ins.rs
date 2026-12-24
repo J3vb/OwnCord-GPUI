@@ -1,6 +1,7 @@
 //! Which account each live session signed in as.
 
 use super::*;
+use crate::flow::RESUME_RETRY;
 
 impl ClientHandle {
     /// Notes what `session` signed in as, until it is taken or torn down.
@@ -30,6 +31,28 @@ impl ClientHandle {
             reg.sign_ins.remove(session);
         }
         sessions
+    }
+
+    /// The user no longer trusts the certificate of the server `key`: a
+    /// connection made with it ends, and the next dial asks.
+    pub fn certificate_forgotten(&self, key: &str) {
+        let live: Vec<SessionId> = (lock(&self.inner.registry).sign_ins.iter())
+            .filter(|(_, l)| l.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for session in live {
+            let (client, stop) = (self.clone(), self.inner.root.clone());
+            self.inner.runtime.spawn(async move {
+                // A full queue is tried until it takes this: nothing else
+                // ends the connection.
+                while let Ok(handle) = client.session_handle(session)
+                    && handle.command(SessionCommand::CertForgotten).is_err()
+                    && !stop.is_cancelled()
+                {
+                    tokio::time::sleep(RESUME_RETRY).await;
+                }
+            });
+        }
     }
 
     /// Whether the saved server `key` has a live sign-in.

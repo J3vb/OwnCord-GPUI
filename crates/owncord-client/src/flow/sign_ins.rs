@@ -36,7 +36,7 @@ use crate::types::{FailureKind, RegistrationMode};
 
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
-const RESUME_RETRY: Duration = Duration::from_millis(100);
+pub(crate) const RESUME_RETRY: Duration = Duration::from_millis(100);
 
 /// How long a server may take at launch to say whether the kept session
 /// still runs, before its tab opens without the answer.

@@ -38,7 +38,8 @@ pub struct TrustedServer {
 pub trait TrustedServers {
     /// All of them: first the servers of the list, in its order.
     fn list(&self) -> Vec<TrustedServer>;
-    /// The next connection to the server `key` asks about its certificate.
+    /// The next connection to the server `key` asks about its certificate;
+    /// one that is open ends.
     fn forget(&self, key: &str);
 }
 

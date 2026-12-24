@@ -2024,6 +2024,34 @@ mod tests {
         assert_eq!(h.sign_in_of(open), Some(live()));
     }
 
+    /// Forgetting a certificate ends what is connected to its server, and
+    /// only that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_forgotten_certificate_ends_the_connections_to_its_server() {
+        let server = FakeServer::new();
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        for (token, key) in [("device-a", "a.example"), ("device-b", "b.example")] {
+            let session = connect_fake(&h, &server, token).await;
+            let key = key.to_owned();
+            h.note_sign_in(session, Live { key, user: None });
+        }
+        let sign_ins = |token| server.client_frames_of(token, "auth").len();
+        let wait_for = async |a: usize, b: usize| {
+            while (sign_ins("device-a"), sign_ins("device-b")) != (a, b) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let limit = Duration::from_secs(10);
+        tokio::time::timeout(limit, wait_for(1, 1)).await.unwrap();
+        h.certificate_forgotten("a.example");
+        tokio::time::timeout(limit, wait_for(2, 1)).await.unwrap();
+        h.shutdown().await;
+        assert_eq!(sign_ins("device-b"), 1);
+    }
+
     /// Shutdown that starts while a UI teardown has removed its session
     /// from the registry, but not yet run the rest of step 1, still waits
     /// for that teardown before it closes the voice engine.

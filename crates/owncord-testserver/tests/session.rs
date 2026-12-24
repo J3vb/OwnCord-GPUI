@@ -13,6 +13,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+#[path = "session/certificate.rs"]
+mod certificate;
+
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -2009,86 +2012,6 @@ async fn a_closed_panes_watch_does_not_stop_the_session() {
     .await;
     let m = h.server.post(1, 2, "still live");
     h.window(1, &[m]).await;
-    h.finish().await;
-}
-
-/// While the session waits for the user to confirm a changed
-/// certificate, a resync waiting for room in the voice queue is sent as
-/// soon as there is room, with no other command to wake the session.
-#[tokio::test]
-async fn a_waiting_resync_is_sent_while_paused_for_a_certificate() {
-    let fake = TlsFake::start(server()).await.unwrap();
-    let (transport, _pins) = fake
-        .transport(&owncord_transport::fingerprint_hex(
-            b"a different certificate",
-        ))
-        .unwrap();
-    let mut h = Harness::with_opts(
-        fake.server.clone(),
-        Arc::new(TransportConnector::new(transport)),
-        fake.server.history(),
-        |_| {},
-        1,
-    );
-    h.until("paused", Duration::from_secs(10), |h| {
-        matches!(h.state(), ConnectionState::Paused(_))
-    })
-    .await;
-    // The first fills the queue; the second waits for room.
-    h.handle.command(SessionCommand::VoiceResync).unwrap();
-    h.handle.command(SessionCommand::VoiceResync).unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    for n in 0..2 {
-        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
-            .await
-            .unwrap_or_else(|_| panic!("resync {n}"))
-            .unwrap();
-        assert!(matches!(sig, VoiceSignal::Resync { .. }), "{sig:?}");
-    }
-    h.finish().await;
-}
-
-/// The real transport: TLS with a pinned rcgen certificate, then a pin
-/// change pauses the session until the user confirms.
-#[tokio::test]
-async fn real_tls_connect_and_pin_change_pause() {
-    let fake = TlsFake::start(server()).await.unwrap();
-    let a = fake.server.post(1, 2, "over tls");
-    let (transport, _pins) = fake.transport(&fake.fingerprint()).unwrap();
-    let mut h = Harness::with(
-        fake.server.clone(),
-        Arc::new(TransportConnector::new(transport)),
-        fake.server.history(),
-    );
-    h.connected().await;
-    h.window(1, &[a]).await;
-    let b = fake.server.post(1, 2, "live");
-    h.window(1, &[a, b]).await;
-    h.finish().await;
-
-    // A different pin: the handshake is refused before any byte and the
-    // session pauses for the user's decision.
-    let (transport, pins) = fake
-        .transport(&owncord_transport::fingerprint_hex(
-            b"a different certificate",
-        ))
-        .unwrap();
-    let mut h = Harness::with(
-        fake.server.clone(),
-        Arc::new(TransportConnector::new(transport)),
-        fake.server.history(),
-    );
-    h.until("paused", Duration::from_secs(10), |h| {
-        matches!(h.state(), ConnectionState::Paused(_))
-    })
-    .await;
-    let ConnectionState::Paused(pending) = h.state() else {
-        unreachable!()
-    };
-    assert_eq!(pending.fingerprint(), fake.fingerprint());
-    pins.confirm(&pending).unwrap();
-    h.handle.command(SessionCommand::ResumeAfterCert).unwrap();
-    h.connected().await;
     h.finish().await;
 }
 
