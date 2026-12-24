@@ -7,7 +7,7 @@ use super::{FakeServer, MOVED, State, frame};
 
 impl FakeServer {
     /// Sends the `voice_token` replies held back by
-    /// [`Script::hold_voice_tokens`].
+    /// `Script::hold_voice_tokens`.
     pub fn release_voice_tokens(&self) {
         let mut st = self.lock();
         let held = std::mem::take(&mut st.held_tokens);
@@ -18,7 +18,7 @@ impl FakeServer {
         self.touched();
     }
 
-    /// Answers the joins held back by [`Script::hold_voice_joins`], in
+    /// Answers the joins held back by `Script::hold_voice_joins`, in
     /// order, and stops holding.
     pub fn release_voice_joins(&self) {
         let mut st = self.lock();

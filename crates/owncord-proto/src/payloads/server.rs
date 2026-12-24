@@ -263,6 +263,9 @@ pub struct ServerInfo {
     /// [`ServerInfo::icon_hash`].
     #[serde(default)]
     pub icon: String,
+    /// Whether a QR code can sign a device in; absent from an older server.
+    #[serde(default)]
+    pub qr_sign_in: bool,
 }
 
 /// The `retention` object of [`ServerInfo`].
@@ -281,6 +284,7 @@ impl std::fmt::Debug for ServerInfo {
             .field("registration_mode", &self.registration_mode)
             .field("retention", &self.retention)
             .field("icon", &self.icon_hash())
+            .field("qr_sign_in", &self.qr_sign_in)
             .finish()
     }
 }

@@ -9,7 +9,6 @@ repository.workspace = true
 [dependencies]
 owncord-text.workspace = true
 owncord-client.workspace = true
-owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
