@@ -30,7 +30,7 @@ name = "gpui-component"
 version = "1.0.0"
 sha256 = "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339"
 licence = "Apache-2.0"
-reason = "A context menu stays open when the row it was opened on moves"
+reason = "A context menu stays open when the row it was opened on moves. The system menu of text fields follows the colours in use"
 
 [[crate]]
 name = "gpui_renderer_d3d11"

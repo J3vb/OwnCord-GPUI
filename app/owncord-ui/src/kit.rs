@@ -2085,6 +2085,23 @@ mod tests {
         });
     }
 
+    /// Our copy of the kit takes the darkness of a field's system menu from
+    /// the background. The mode stays light: a dark one would change how the
+    /// kit fills fields and hovers (G-897).
+    #[gpui::test]
+    fn the_menu_of_a_field_is_as_dark_as_the_theme(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(cx);
+            for name in ["dark", "neon-glow", "midnight", "gunmetal", "light"] {
+                let t = ThemeTokens::by_name(name).unwrap();
+                Theme::install(t, cx);
+                let k = gpui_kit::component::Theme::global(cx);
+                assert_eq!(k.background.l < 0.5, name != "light", "{name}");
+                assert!(!k.mode.is_dark(), "{name}");
+            }
+        });
+    }
+
     /// A red entry is written in the colour for words, not in the one that
     /// fills a button; one that cannot be used is grey like the others.
     #[gpui::test]
