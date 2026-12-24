@@ -520,3 +520,30 @@ async fn the_time_away_counts_after_a_resume() {
     assert!(s.idle());
     s.h.shutdown().await;
 }
+
+/// Signed in again, and the server has not said yet where the user is: the
+/// lost call is not joined before that, or it would take the call off another
+/// device.
+#[tokio::test(start_paused = true)]
+async fn a_lost_call_waits_for_where_the_user_is() {
+    let s = Setup::lost("VOICE_ERROR").await;
+    s.offline().await;
+    let joins = s.sent("voice_join");
+    let _phone = s.phone_joins(11);
+    s.server.script(|x| {
+        x.refuse_joins.clear();
+        x.force_full = true;
+        x.hold_ready = true;
+    });
+    let auths = s.server.auth_count();
+    s.conn.fail_next_dials(0);
+    until("signed in", || s.server.auth_count() == auths + 1).await;
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    assert_eq!((s.sent("voice_join"), s.joining()), (joins, true));
+    s.server.release_ready();
+    until("on the phone", || s.idle()).await;
+    s.stays_out().await;
+    assert_eq!(s.sent("voice_join"), joins);
+    assert_eq!(s.server.call_of_token(PHONE), Some(11));
+    s.h.shutdown().await;
+}

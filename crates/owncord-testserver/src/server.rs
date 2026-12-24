@@ -103,6 +103,7 @@ struct State {
     log: Vec<(Option<String>, Value)>,
     held_tokens: Vec<(u64, String)>,
     held_joins: Vec<(u64, Value, Option<String>)>,
+    held_ready: Vec<u64>,
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
@@ -252,6 +253,7 @@ impl FakeServer {
                     log: Vec::new(),
                     held_tokens: Vec::new(),
                     held_joins: Vec::new(),
+                    held_ready: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
                     statuses: HashMap::new(),
