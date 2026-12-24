@@ -205,8 +205,6 @@ struct Wait {
 struct Confirm {
     due: Instant,
     serial: u64,
-    /// Somebody who has the key left: without a new one, sending stops.
-    left: bool,
     /// This wait follows an announce that asked for the key again.
     asked: bool,
 }
@@ -225,6 +223,9 @@ struct Join {
     made: VecDeque<String>,
     room: Option<Room>,
     serial: u64,
+    /// Somebody who has the key in `room` left: a holder makes a new one, a
+    /// member stops sending when none comes.
+    left: bool,
     epoch: Epoch,
     slots: Slots,
     queue: VecDeque<Queued>,
@@ -412,6 +413,7 @@ impl<K: KeySource> E2eeMachine<K> {
             made: VecDeque::new(),
             room: None,
             serial: 0,
+            left: false,
             epoch: Epoch::ZERO,
             slots: Slots::new(),
             queue: VecDeque::new(),
@@ -464,15 +466,13 @@ impl<K: KeySource> E2eeMachine<K> {
                     enqueue(j, target, false);
                 }
             }
-        } else if let Some(room) = &j.room {
-            let serial = room.serial;
-            let left = j.confirm.is_some_and(|c| c.left && c.serial == serial);
-            j.confirm = Some(Confirm {
-                due: now + RESUME_CONFIRM_WAIT,
-                serial,
-                left,
-                asked: left,
-            });
+        } else {
+            // After a leave the time runs from that, however often this
+            // client resumes.
+            if !j.left {
+                j.confirm = None;
+            }
+            await_offer(j, now);
         }
     }
 
@@ -533,30 +533,17 @@ impl<K: KeySource> E2eeMachine<K> {
     fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
+        j.left |= keyed_peer_left;
         match j.role {
             KeyRole::Member if j.snapshot_seen && lowest_id(j, me) == me => {
                 j.role = KeyRole::Holder;
                 self.rotate(now, out);
             }
             KeyRole::Holder if j.peers.keys().next().is_some_and(|user| *user < me) => {
-                stand_down(j);
+                stand_down(j, now);
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
-            KeyRole::Member if keyed_peer_left => {
-                if let Some(room) = &j.room {
-                    // A check already waiting for this key keeps its time.
-                    let waiting = j.confirm.filter(|c| c.serial == room.serial);
-                    j.confirm = Some(Confirm {
-                        left: true,
-                        ..waiting.unwrap_or(Confirm {
-                            due: now + RESUME_CONFIRM_WAIT,
-                            serial: room.serial,
-                            left: true,
-                            asked: false,
-                        })
-                    });
-                }
-            }
+            KeyRole::Member if keyed_peer_left => await_offer(j, now),
             KeyRole::Member | KeyRole::Holder => {}
         }
     }
@@ -712,7 +699,7 @@ impl<K: KeySource> E2eeMachine<K> {
             opened.placement
         };
         if j.role == KeyRole::Holder {
-            stand_down(j);
+            stand_down(j, now);
         }
         self.install(now, opened.room_key, placement, out);
     }
@@ -752,6 +739,7 @@ impl<K: KeySource> E2eeMachine<K> {
             placement,
             serial: j.serial,
         });
+        j.left = false;
         j.wait = None;
         j.stale_at = Some(now + KEY_STALE_AFTER);
         if !j.secured {
@@ -837,7 +825,7 @@ impl<K: KeySource> E2eeMachine<K> {
                     .as_ref()
                     .is_some_and(|room| room.serial == wait.serial);
             if unconfirmed {
-                if wait.left {
+                if j.left {
                     self.key_missed(now, wait, out);
                 }
                 self.send_announce(out);
@@ -965,11 +953,30 @@ fn lowest_id(j: &Join, me: UserId) -> UserId {
         .unwrap_or(me)
 }
 
-fn stand_down(j: &mut Join) {
+fn stand_down(j: &mut Join, now: Instant) {
     j.role = KeyRole::Member;
     j.rotation_due = None;
     j.rotated_at = None;
     j.queue.clear();
+    if j.left {
+        // The key this holder still had to make comes from the next one.
+        await_offer(j, now);
+    }
+}
+
+/// Has a member wait for an offer after the key it has. A wait for one that
+/// runs already keeps its time.
+fn await_offer(j: &mut Join, now: Instant) {
+    let Some(serial) = j.room.as_ref().map(|room| room.serial) else {
+        return;
+    };
+    if j.confirm.is_none_or(|c| c.serial != serial) {
+        j.confirm = Some(Confirm {
+            due: now + RESUME_CONFIRM_WAIT,
+            serial,
+            asked: false,
+        });
+    }
 }
 
 /// What is kept of a key to know it again.

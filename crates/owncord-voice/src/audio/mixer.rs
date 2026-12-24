@@ -31,7 +31,7 @@ pub type PeerKey = u64;
 
 /// What a remote track carries. Each kind of one person has a volume of its
 /// own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Sound {
     /// A microphone, mono.
     Voice,

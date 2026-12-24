@@ -7,7 +7,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt};
+use futures_util::FutureExt;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType, manager::E2eeManager};
 use livekit::options::audio::MUSIC_HIGH_QUALITY_STEREO;
@@ -20,7 +20,6 @@ use livekit::prelude::{
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
-use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
@@ -32,16 +31,15 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
-    ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
-    microphone::{self, Microphones},
+    ROOM_EVENT_CAPACITY, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal, VideoSignal,
+    VideoSpec, WantedSounds, WantedVideo, identity_user,
     publish::LiveKitVideo,
     sound::{self, SoundReceiver},
     stats, stereo,
     video::{self, VideoReceiver},
 };
 use crate::app_sound::{Block, SoundSink};
-use crate::audio::{FRAME, FrameSink, SAMPLE_RATE, Sound};
+use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 use crate::video::Encoders;
 
 /// The longest a join may take, signalling retries included.
@@ -151,7 +149,6 @@ fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
 /// What a room receives.
 #[derive(Default)]
 struct Receivers {
-    microphones: Microphones,
     video: VideoReceiver,
     sounds: SoundReceiver,
 }
@@ -335,26 +332,13 @@ fn subscribe(
     publication: &RemoteTrackPublication,
     receivers: &Receivers,
 ) -> Option<RoomSignal> {
-    let Receivers {
-        microphones,
-        video,
-        sounds,
-    } = receivers;
+    let Receivers { video, sounds } = receivers;
     if let Some(source) = sound::source(participant, publication) {
-        return Some(RoomSignal::SharedSounds(sounds.meet(source, publication)));
+        return sounds.meet(source, participant, publication);
     }
-    if let Some(source) = video::source(participant, publication) {
-        return video.meet(source, publication).map(RoomSignal::Video);
-    }
-    let user = microphone::source(participant, publication)?;
-    if !microphones.meet(user, participant, publication) {
-        return None;
-    }
-    if publication.encryption_type() != EncryptionType::Gcm {
-        return Some(RoomSignal::RemoteAudioRefused { user: Some(user) });
-    }
-    publication.set_subscribed(true);
-    None
+    let source = video::source(participant, publication)?;
+    let signal = video.meet(source, participant, publication);
+    signal.map(RoomSignal::Video)
 }
 
 /// Ends a publication for its owner; nothing captured reaches it any more.
@@ -419,11 +403,7 @@ async fn forward(
     checked: Checked,
     receivers: Arc<Receivers>,
 ) {
-    let Receivers {
-        microphones,
-        video,
-        sounds,
-    } = &*receivers;
+    let Receivers { video, sounds } = &*receivers;
     let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
         let signal = match event {
@@ -463,19 +443,15 @@ async fn forward(
                 publication,
                 participant,
             } => {
-                if let Some(user) = microphone::source(&participant, &publication) {
-                    microphones.gone(user, &publication);
-                    continue;
-                }
                 if let Some(source) = sound::source(&participant, &publication) {
                     match sounds.gone(source, &publication) {
-                        Some(left) => RoomSignal::SharedSounds(left),
+                        Some(signal) => signal,
                         None => continue,
                     }
                 } else {
                     let source = video::source(&participant, &publication);
                     match source.and_then(|s| video.gone(s, &publication)) {
-                        Some(gone) => RoomSignal::Video(gone),
+                        Some(signal) => RoomSignal::Video(signal),
                         None => continue,
                     }
                 }
@@ -517,20 +493,14 @@ async fn forward(
                 permission: Some(p),
             } => RoomSignal::Rights(rights(p.can_publish, &p.can_publish_sources)),
             RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Audio(track),
+                track: RemoteTrack::Audio(_),
                 publication,
                 participant,
             } => {
-                let shared = sound::source(&participant, &publication);
-                let voice = microphone::source(&participant, &publication);
-                let (user, sound) = match (shared, voice) {
-                    (Some(source), _) => (source.user, Sound::Shared(source.sound)),
-                    (None, Some(user)) => (user, Sound::Voice),
+                let Some(source) = sound::source(&participant, &publication) else {
                     // Nothing here plays it, or nobody is known to send it.
-                    (None, None) => {
-                        publication.set_subscribed(false);
-                        continue;
-                    }
+                    publication.set_subscribed(false);
+                    continue;
                 };
                 let cryptor = room
                     .e2ee_manager()
@@ -540,31 +510,23 @@ async fn forward(
                     == Subscription::Refuse
                 {
                     // Never play media the publisher did not encrypt.
-                    publication.set_subscribed(false);
-                    RoomSignal::RemoteAudioRefused { user: Some(user) }
-                } else {
-                    let newest = match shared {
-                        Some(source) => sounds.arrived(source, &publication),
-                        None => microphones.arrived(user, &publication),
-                    };
-                    if !newest {
-                        continue;
+                    if let Some(instead) = sounds.refused(source, &publication)
+                        && tx.send(instead).await.is_err()
+                    {
+                        return;
                     }
-                    let channels = if sound.channels() == 2 { 2 } else { 1 };
-                    let stream =
-                        NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, channels)
-                            // An owned frame: no copy.
-                            .map(|frame| frame.data.into_owned());
-                    RoomSignal::RemoteAudio(RemoteAudio {
-                        sid: Arc::from(publication.sid().to_string()),
-                        user,
-                        sound,
-                        pcm: Box::pin(stream),
-                    })
+                    RoomSignal::RemoteAudioRefused {
+                        user: Some(source.0),
+                    }
+                } else {
+                    match sounds.arrived(source, &publication) {
+                        Some(signal) => signal,
+                        None => continue,
+                    }
                 }
             }
             RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Video(track),
+                track: RemoteTrack::Video(_),
                 publication,
                 participant,
             } => {
@@ -576,7 +538,7 @@ async fn forward(
                     .e2ee_manager()
                     .frame_cryptors()
                     .contains_key(&(participant.identity(), publication.sid()));
-                match video.arrived(source, &publication, &track, cryptor) {
+                match video.arrived(source, &publication, cryptor) {
                     Some(signal) => RoomSignal::Video(signal),
                     None => continue,
                 }
@@ -695,10 +657,6 @@ fn e2ee_state(state: EncryptionState) -> (bool, &'static str) {
         EncryptionState::InternalError => (false, "internal_error"),
     }
 }
-
-/// The sample rate as libwebrtc's stream takes it.
-#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
-const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
 
 /// The bit rate a microphone is sent with, inside what Opus takes.
 fn mic_encoding(bitrate: u32) -> AudioEncoding {

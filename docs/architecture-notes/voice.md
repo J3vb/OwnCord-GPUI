@@ -166,7 +166,9 @@ the engine's, as it needs state.
   announces once more if no offer confirms its key within 5 s.
 - After somebody with the key left, a member asks the same way after 5 s.
   Another 5 s without an offer end its sending (`Unsecured`); it goes on
-  asking every 10 s, and the next key is used at once (`Secured`).
+  asking every 10 s, and the next key is used at once (`Secured`). The time
+  runs from the first leave: a resume does not move it. A holder that stands
+  down with a key still to make for a leave waits the same way.
 - Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
   60 offer timestamps.
 
@@ -265,8 +267,11 @@ the engine's, as it needs state.
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
   only while a view wants them (see "Video"). Music is not received.
-  A user has one microphone, as they have one camera (`room/microphone.rs`):
-  the newest, of the participant that joined last. An older one is given up.
+  Of each microphone, shared sound, camera and screen of a user one
+  publication is received (`room/newest.rs`): of the participant that joined
+  last the one published last, and one that is not encrypted only when there
+  is no other, to be refused. An older one that arrived is paused, not
+  unsubscribed (G-643), and takes over when the newer one ends.
   A participant whose identity names no user is not received.
 - libwebrtc starts with the first call, which asks it for its video formats
   before it joins; building the engine and `devices` never touch it.
@@ -284,7 +289,8 @@ the engine's, as it needs state.
 - `MediaRoom::receive_video` takes the whole wish. In the LiveKit room the
   engine's call and the event forwarder (new publications, tracks that
   arrive) apply it under one lock, so the last one applied is the latest.
-  A source has one publication: the newest of a sender that has more.
+  A source has one publication: the newest of a sender that has more (see
+  "Engine").
   Subscribing is the first step; the size and the pause go out once the
   track arrives, both in one message (`update_video_dimensions` after
   switching the track on or off). `set_enabled` is not used: it sends its own
