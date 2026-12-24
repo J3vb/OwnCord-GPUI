@@ -147,6 +147,8 @@ fn a_recovery_secret_holds_the_window(cx: &mut TestAppContext) {
     p.vcx.simulate_keystrokes("escape");
     p.click("settings-tab-about");
     assert_eq!(p.tab(), Some(SettingsTab::Account));
+    let said = p.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1, "why it stays, once: {said:?}");
 
     p.fake.account.release();
     p.vcx.run_until_parked();
@@ -583,6 +585,32 @@ fn the_backup_codes_stay_while_two_factor_is_turned_on(cx: &mut TestAppContext) 
     p.fake.account.release();
     p.vcx.run_until_parked();
     assert_eq!(p.hold(), Hold::Free);
+}
+
+/// Edge case: the QR code may be scanned already, so a click beside the window
+/// asks first. Its own Cancel does not, and other rows wait.
+#[gpui::test]
+fn a_started_two_factor_setup_is_not_dropped_unasked(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    let start = |p: &mut Page| {
+        p.click("account-two-factor");
+        p.type_in("account-field-password", "hunter22");
+        p.click("account-send");
+        assert!(p.drawn("account-qr"));
+    };
+    start(&mut p);
+    p.click("account-password");
+    p.vcx.simulate_keystrokes("escape");
+    p.vcx.run_until_parked();
+    p.click("settings-secret-cancel");
+    assert!(p.drawn("account-qr"), "still the same setup");
+    p.click("account-two-factor");
+    assert!(!p.drawn("account-qr") && !p.drawn("settings-secret-cancel"));
+    assert_eq!(p.hold(), Hold::Free);
+    start(&mut p);
+    p.click("settings-tab-about");
+    p.click("settings-secret-confirm");
+    assert_eq!(p.tab(), Some(SettingsTab::About));
 }
 
 /// The box takes the keyboard while it is up, and Tab stays on its buttons.

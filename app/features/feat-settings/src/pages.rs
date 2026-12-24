@@ -256,17 +256,30 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
 /// Whether `tab` matches the search `query`: its name, a text on its page,
 /// or a search word of a setting there. An empty query matches all.
 pub fn matches(tab: SettingsTab, query: &str) -> bool {
+    matches_but(tab, query, |_| false)
+}
+
+/// [`matches`] without the texts `left_out` names: this PC's page has not
+/// got them.
+pub(crate) fn matches_but(tab: SettingsTab, query: &str, left_out: impl Fn(Key) -> bool) -> bool {
     let q = normalized(query);
     if q.is_empty() {
         return true;
     }
     let hit = |key: Key| found_in(&Text::new(key).resolve(), &q);
+    let rows = || page_settings(tab).iter().filter(|s| !left_out(s.label));
+    let missing: Vec<Key> = (page_settings(tab).iter())
+        .filter(|s| left_out(s.label))
+        .filter_map(|s| s.note)
+        .collect();
     hit(tab_label(tab))
-        || page_settings(tab).iter().any(|s| {
+        || rows().any(|s| {
             hit(s.label)
                 || registry::find(s.key).is_some_and(|d| d.keywords.iter().any(|w| found_in(w, &q)))
         })
-        || page_texts(tab).into_iter().any(hit)
+        || (page_texts(tab).into_iter())
+            .filter(|key| !left_out(*key) && !missing.contains(key))
+            .any(hit)
 }
 
 /// The theme tiles in the current client's order: each palette, then
@@ -543,6 +556,10 @@ mod tests {
 
     /// What the app keeps that has no row of its own: set where it is used.
     const NO_ROW: &[&str] = &[
+        // Kept with the device picked in the row.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
         // The call view's own toggles and the width of its chat.
         registry::CALL_PEOPLE,
         registry::CALL_SELF_CAMERA,

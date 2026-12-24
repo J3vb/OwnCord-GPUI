@@ -11,7 +11,7 @@ use gpui::{
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::DeviceKind;
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
 
 use crate::SettingsActions;
 use crate::pages;
@@ -110,7 +110,16 @@ impl SettingsWindow {
                     ButtonKind::Secondary,
                     UserText::new(self.device_label(kind, cx)),
                 )
-                .with_menu(items),
+                .with_menu_at(
+                    MenuSide::Below,
+                    move |_| items.clone(),
+                    move |open, _, cx| {
+                        // One plugged in meanwhile is there the next time.
+                        if open {
+                            me.update(cx, |s, cx| s.reload_devices(cx)).ok();
+                        }
+                    },
+                ),
             )
     }
 

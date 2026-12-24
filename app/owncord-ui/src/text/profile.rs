@@ -194,6 +194,13 @@ keys! {
     AccountSecretClose = "Close anyway";
     /// "Go back".
     AccountSecretStay = "Go back";
+    /// Leaving while the server makes codes.
+    AccountSecretWait = "Wait for the server to answer, or your new codes are lost.";
+    /// Leaving a two-factor setup before it is on.
+    AccountSetupTitle = "Stop turning on two-factor?";
+    /// What that means for the authenticator app.
+    AccountSetupBody =
+        "Two-factor is not on yet. If you stop now, the code you added to your authenticator app will not work: remove it there, and start again for a new one.";
     /// "Two-factor authentication".
     AccountTwoFactorTitle = "Two-factor authentication";
     /// "Enabled".

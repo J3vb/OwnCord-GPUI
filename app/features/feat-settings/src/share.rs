@@ -1,12 +1,17 @@
 //! The screen share part of Voice & video (UI-161): what the share picker
 //! starts with, and what goes along with the pictures.
 
-use gpui::{AnyElement, Context, Window};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{AnyElement, Context, IntoElement as _, Window};
+use owncord_client::SettingValue;
 use owncord_client::settings::registry;
+use owncord_client::types::{ShareMode, ShareQuality};
 use owncord_ui::Key;
 
 use crate::SettingsWindow;
-use crate::pages::{Setting, section};
+use crate::pages::{SetSegment, Setting, section, segments};
 
 pub(crate) const MODE: Setting = Setting::noted(
     registry::SHARE_MODE,
@@ -48,7 +53,7 @@ const RATES: &[(&str, Key)] = &[
 impl SettingsWindow {
     /// The Screen share section.
     pub(crate) fn share_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let mode = self.choice(registry::SHARE_MODE, MODES, window, cx);
+        let mode = self.mode_choice(window, cx);
         let quality = self.choice(registry::SHARE_QUALITY, QUALITIES, window, cx);
         let rate = self.choice(registry::SHARE_FPS, RATES, window, cx);
         let cursor = self.switch(registry::SHARE_CURSOR, window, cx);
@@ -61,5 +66,41 @@ impl SettingsWindow {
             COPY.row(copy, cx),
         ];
         section(Key::ShareHeading, rows, cx)
+    }
+
+    /// The mode brings its size and rate along, as in the share picker.
+    fn mode_choice(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        let set: SetSegment = Rc::new(move |i, _, cx| {
+            let (mode, word) = match i {
+                0 => (ShareMode::Detail, MODES[0].0),
+                _ => (ShareMode::Motion, MODES[1].0),
+            };
+            let (quality, fps) = mode.preset();
+            let quality = match quality {
+                ShareQuality::Low => "low",
+                ShareQuality::Medium => "medium",
+                ShareQuality::High => "high",
+                ShareQuality::Source => "source",
+            };
+            let text = |word: &str| SettingValue::Text(Arc::from(word));
+            me.update(cx, |this, cx| {
+                let store = this.actions.store();
+                store
+                    .set_many(&[
+                        (registry::SHARE_MODE, text(word)),
+                        (registry::SHARE_QUALITY, text(quality)),
+                        (registry::SHARE_FPS, text(&fps.to_string())),
+                    ])
+                    .ok();
+                cx.notify();
+            })
+            .ok();
+        });
+        let chosen = usize::from(self.text_setting(registry::SHARE_MODE) == MODES[1].0);
+        let Some(focus) = self.choice_focus.get(registry::SHARE_MODE) else {
+            return gpui::Empty.into_any_element();
+        };
+        segments("share_mode", MODES, focus, chosen, true, set, window, cx)
     }
 }

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use owncord_client::types::{ChannelId, Delta, DeltaKind, DmRow, SessionId};
+use owncord_client::types::{ChannelId, Delta, DeltaKind, DmPeer, DmRow, SessionId, UserId};
 
 /// One DM as the Direct panel and the tabs show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +93,15 @@ impl DirectMessages {
     /// Whether `channel` is an open DM of `session`.
     pub fn is_dm(&self, session: SessionId, channel: ChannelId) -> bool {
         self.entry(session, channel).is_some()
+    }
+
+    /// `user` as the open DMs of `session` know them, who may have left the
+    /// server.
+    pub fn person(&self, session: SessionId, user: UserId) -> Option<&DmPeer> {
+        self.entries(session)
+            .iter()
+            .flat_map(|e| e.row.peers.iter())
+            .find(|p| p.id == user && !p.username.is_empty())
     }
 
     /// Applies `delta`; returns whether anything changed.

@@ -190,6 +190,23 @@ fn a_game_is_renamed_and_hidden(cx: &mut TestAppContext) {
         .unwrap();
 }
 
+/// Edge case: a name that is too long is not taken, and the one before stays.
+#[gpui::test]
+fn a_name_that_is_too_long_says_so(cx: &mut TestAppContext) {
+    let (page, mut vcx) = Page::open(true, cx);
+    page.play(Some("Hades"), &mut vcx);
+    assert!(page.games.rename("Hades", "Homework"));
+    click(&mut vcx, "game-rename-Hades");
+    vcx.simulate_input(&"x".repeat(129));
+    press(&mut vcx, "enter");
+    assert!(shows(&mut vcx, "game-problem") && shows(&mut vcx, "game-rename"));
+    assert_eq!(page.games.shown("Hades"), "Homework");
+    press(&mut vcx, "backspace");
+    assert!(!shows(&mut vcx, "game-problem"));
+    press(&mut vcx, "enter");
+    assert_eq!(page.games.shown("Hades"), "x".repeat(128));
+}
+
 #[gpui::test]
 fn a_running_program_is_added_under_a_name(cx: &mut TestAppContext) {
     let (page, mut vcx) = Page::open(true, cx);

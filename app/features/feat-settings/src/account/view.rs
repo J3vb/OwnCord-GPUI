@@ -374,7 +374,7 @@ impl AccountPage {
                 Button::new(id, kind, Text::new(label))
                     .small()
                     .track_focus(self.row_handle(row))
-                    .disabled(self.locked() || loading)
+                    .disabled(self.row_waits(row) || loading)
                     .on_click(move |window, cx| {
                         me.update(cx, |this, cx| this.press(row, window, cx)).ok();
                     }),
@@ -443,7 +443,12 @@ impl AccountPage {
                     .items_center()
                     .justify_between()
                     .gap(px(10.))
-                    .child(note(Key::AccountDeleteAbout, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(note(Key::AccountDeleteAbout, cx)),
+                    )
                     .child(button),
             )
             .children(self.under(Row::Delete, px(0.), cx));

@@ -145,6 +145,9 @@ pub enum Hold {
     Waiting,
     /// A secret is on screen that cannot be shown again: ask first.
     Secret,
+    /// The code of a two-factor setup is on screen, and may be in the
+    /// user's app already: ask first.
+    Setup,
 }
 
 /// What the page asks for when it opens.
@@ -319,6 +322,7 @@ impl AccountPage {
             // two-factor on.
             Some(Form::TotpSetup(_)) if self.busy => Hold::Waiting,
             Some(Form::TotpSetup(setup)) if setup.unconfirmed => Hold::Secret,
+            Some(Form::TotpSetup(_)) => Hold::Setup,
             Some(Form::Codes(_) | Form::KitSecret(_)) => Hold::Secret,
             _ => Hold::Free,
         }
@@ -373,7 +377,7 @@ impl AccountPage {
 
     /// The user leaves a secret behind.
     pub fn drop_secret(&mut self, cx: &mut Context<Self>) {
-        if self.hold() == Hold::Secret {
+        if matches!(self.hold(), Hold::Secret | Hold::Setup) {
             self.form = None;
             cx.notify();
         }
@@ -410,6 +414,12 @@ impl AccountPage {
     /// A request is out or a secret shows: only that form takes input.
     pub(crate) fn locked(&self) -> bool {
         self.busy || self.hold() != Hold::Free
+    }
+
+    /// Whether `row`'s button waits for the open form. A started two-factor
+    /// setup can still be cancelled by its own.
+    pub(crate) fn row_waits(&self, row: Row) -> bool {
+        self.locked() && !(self.hold() == Hold::Setup && self.open_row() == Some(row))
     }
 
     fn open_row(&self) -> Option<Row> {
@@ -593,7 +603,7 @@ impl AccountPage {
 
     /// The button of `row`: opens its form, or closes it.
     pub fn press(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.row_waits(row) {
             return;
         }
         if self.open_row() == Some(row) {

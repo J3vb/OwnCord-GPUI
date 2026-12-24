@@ -3,8 +3,10 @@
 //! registry and hands saved values to a sink (`settings.json` through
 //! `Persistence::attach_settings`).
 
+mod devices;
 pub mod registry;
 mod store;
 
+pub use devices::device_key;
 pub use registry::{SettingDef, SettingGroup, SettingKind, SettingValue};
 pub use store::{GroupValues, NetworkSettings, SettingError, SettingsSink, SettingsStore};

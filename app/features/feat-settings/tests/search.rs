@@ -100,6 +100,33 @@ fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
     }
 }
 
+/// Edge case: this PC cannot share a screen and has no choice of graphics
+/// card, and the system does not say whether the app starts by itself. Their
+/// rows are not drawn, so the search finds no page by them.
+#[gpui::test]
+fn settings_this_pc_has_not_are_not_found(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let found = |words: &str, tab, vcx: &mut VisualTestContext| {
+        search(vcx, words);
+        vcx.update(|_, cx| view.read(cx).visible_tabs(cx).contains(&tab))
+    };
+    let (voice, advanced) = (SettingsTab::VoiceVideo, SettingsTab::Advanced);
+    open_tab(&mut vcx, &models, voice);
+    assert!(found("frame rate", voice, &mut vcx) && found("launch on", advanced, &mut vcx));
+    assert!(!found("gpu", voice, &mut vcx));
+
+    fake.shares_screens.set(false);
+    fake.login.set(None);
+    vcx.simulate_keystrokes("escape escape");
+    vcx.run_until_parked();
+    open_tab(&mut vcx, &models, voice);
+    for words in ["frame rate", "screen share"] {
+        assert!(!found(words, voice, &mut vcx), "{words}");
+    }
+    assert!(!found("launch on", advanced, &mut vcx));
+    assert!(found("headphones", voice, &mut vcx), "the rest is found");
+}
+
 struct NoGames;
 
 impl Playground for NoGames {

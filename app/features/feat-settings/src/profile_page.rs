@@ -533,6 +533,8 @@ impl ProfilePage {
                     .children(status.map(|(k, color)| {
                         div()
                             .debug_selector(|| "settings-profile-status".into())
+                            .flex_1()
+                            .min_w_0()
                             .text_size(t.text.sm)
                             .text_color(color)
                             .child(Text::new(k).resolve())

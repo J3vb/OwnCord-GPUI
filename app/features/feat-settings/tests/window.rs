@@ -679,6 +679,11 @@ fn volume_and_style_save_at_once_and_the_slider_opens_where_it_was(cx: &mut Test
     click(&mut vcx, "settings-sound-style-classic");
     let style = |fake: &Fake| fake.store.get(registry::SOUND_STYLE);
     assert_eq!(style(&fake), Some(SettingValue::Text("classic".into())));
+    assert_eq!(
+        *fake.played.borrow(),
+        vec![AppSound::Message; 2],
+        "a style is heard as it is picked"
+    );
     vcx.simulate_keystrokes("right");
     vcx.run_until_parked();
     assert_eq!(style(&fake), Some(SettingValue::Text("modern".into())));

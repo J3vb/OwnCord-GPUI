@@ -390,6 +390,18 @@ pub enum ShareMode {
     Motion,
 }
 
+impl ShareMode {
+    /// The size and the pictures a second that go with it (the current
+    /// client's presets).
+    #[must_use]
+    pub const fn preset(self) -> (ShareQuality, u32) {
+        match self {
+            Self::Detail => (ShareQuality::High, 30),
+            Self::Motion => (ShareQuality::Medium, 60),
+        }
+    }
+}
+
 /// How large a shared screen is sent. It is never made larger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShareQuality {

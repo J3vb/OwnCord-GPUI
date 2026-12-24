@@ -45,6 +45,7 @@ enum Open {
     Rename {
         game: String,
         field: TextField,
+        problem: Option<Key>,
         _events: Subscription,
     },
     /// The running programs; `None` until they are read.
@@ -110,24 +111,35 @@ impl YourGames {
         );
         field.set_value(row.shown.clone(), window, cx);
         field.focus_all(window, cx);
-        let events = field.subscribe(window, cx, |this, ev, _, cx| {
-            if ev == FieldEvent::Submit {
-                this.save_name(cx);
-            }
+        let events = field.subscribe(window, cx, |this, ev, _, cx| match ev {
+            FieldEvent::Submit => this.save_name(cx),
+            FieldEvent::Changed => this.name_problem(None, cx),
         });
         self.open = Some(Open::Rename {
             game: row.game.clone(),
             field,
+            problem: None,
             _events: events,
         });
         cx.notify();
     }
 
     fn save_name(&mut self, cx: &mut Context<Self>) {
-        if let (Some(Open::Rename { game, field, .. }), Some(desk)) = (&self.open, &self.desk) {
-            desk.read(cx).store().rename(game, &field.value(cx));
+        if let (Some(Open::Rename { game, field, .. }), Some(desk)) = (&self.open, &self.desk)
+            && !desk.read(cx).store().rename(game, &field.value(cx))
+        {
+            self.name_problem(Some(Key::GameBadName), cx);
+            return;
         }
         self.close(cx);
+    }
+
+    /// Why the name in the open field was not taken; nothing once it changes.
+    fn name_problem(&mut self, why: Option<Key>, cx: &mut Context<Self>) {
+        if let Some(Open::Name { problem, .. } | Open::Rename { problem, .. }) = &mut self.open {
+            *problem = why;
+            cx.notify();
+        }
     }
 
     fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -164,12 +176,7 @@ impl YourGames {
         field.focus_all(window, cx);
         let events = field.subscribe(window, cx, |this, ev, _, cx| match ev {
             FieldEvent::Submit => this.add(cx),
-            FieldEvent::Changed => {
-                if let Some(Open::Name { problem, .. }) = &mut this.open {
-                    *problem = None;
-                    cx.notify();
-                }
-            }
+            FieldEvent::Changed => this.name_problem(None, cx),
         });
         self.open = Some(Open::Name {
             program,
@@ -195,10 +202,7 @@ impl YourGames {
         } else {
             Key::GameBadName
         };
-        if let Some(Open::Name { problem, .. }) = &mut self.open {
-            *problem = Some(why);
-            cx.notify();
-        }
+        self.name_problem(Some(why), cx);
     }
 
     /// What was found, under the share switch.
@@ -395,15 +399,25 @@ impl YourGames {
     fn row(&mut self, row: GameRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        if let Some(Open::Rename { game, field, .. }) = &self.open
+        if let Some(Open::Rename {
+            game,
+            field,
+            problem,
+            ..
+        }) = &self.open
             && *game == row.game
         {
+            let problem = problem.map(|key| {
+                let line = div().text_size(t.text.xs).text_color(c.text_danger);
+                named("game-problem", line.child(Text::new(key).resolve()))
+            });
             return div()
                 .py(px(8.))
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .child(named("game-rename", field.render("game-rename".into())))
+                .children(problem)
                 .child(
                     div()
                         .text_size(t.text.xs)

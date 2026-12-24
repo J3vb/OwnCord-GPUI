@@ -651,6 +651,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         };
         Some(text(layout))
     });
+    // Smooth motion brings its own size and rate until one is saved.
+    let smooth = pref("screenShareMode").is_some_and(|v| v == "motion");
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.accent", accent),
@@ -736,13 +738,17 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_chat", flag("callChatOpen")),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.share_mode", word("screenShareMode")),
-        ("voice.share_quality", word("screenShareQuality")),
+        (
+            "voice.share_quality",
+            word("screenShareQuality").or_else(|| smooth.then(|| text("medium"))),
+        ),
         (
             "voice.share_fps",
             // It hides 120, and shares with 60 then.
             pref("screenShareFps")
                 .and_then(|v| v.as_u64())
-                .map(|fps| text(&fps.min(60).to_string())),
+                .map(|fps| text(&fps.min(60).to_string()))
+                .or_else(|| smooth.then(|| text("60"))),
         ),
         ("voice.share_cursor", flag("screenShareCursor")),
         ("voice.share_copy", flag("screenShareBackupLayer")),
@@ -1591,6 +1597,10 @@ mod tests {
                     SettingValue::Text(Arc::from("high"))
                 ),
                 ("voice.share_mode", SettingValue::Text(Arc::from("motion"))),
+                (
+                    "voice.share_quality",
+                    SettingValue::Text(Arc::from("medium"))
+                ),
                 ("voice.share_fps", SettingValue::Text(Arc::from("60"))),
                 ("app.developer_mode", SettingValue::Bool(true)),
                 ("app.streamer_on_obs", SettingValue::Bool(false)),
@@ -1602,6 +1612,30 @@ mod tests {
             map_settings(&zoom),
             vec![("appearance.zoom", SettingValue::Int(125))]
         );
+    }
+
+    /// Edge case: smooth motion without a saved rate shares at 60 there.
+    #[test]
+    fn smooth_motion_comes_with_its_own_size_and_rate() {
+        let of = |prefs: &[(&str, &str)]| {
+            let prefs = prefs.iter();
+            let prefs = prefs.map(|(k, v)| (format!("{PREF}{k}"), (*v).to_owned()));
+            let found = map_settings(&prefs.collect());
+            let word = |key| {
+                let value = found.iter().find(|(k, _)| *k == key)?.1.as_text()?;
+                Some(value.to_owned())
+            };
+            (word("voice.share_quality"), word("voice.share_fps"))
+        };
+        let motion = ("screenShareMode", "\"motion\"");
+        assert_eq!(of(&[motion]), (Some("medium".into()), Some("60".into())));
+        let saved = [
+            motion,
+            ("screenShareQuality", "\"source\""),
+            ("screenShareFps", "30"),
+        ];
+        assert_eq!(of(&saved), (Some("source".into()), Some("30".into())));
+        assert_eq!(of(&[("screenShareMode", "\"detail\"")]), (None, None));
     }
 
     #[test]

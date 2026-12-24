@@ -12,7 +12,7 @@ use gpui::{
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::types::{
-    CameraProblem, ChannelId, DeviceInfo, SessionId, VideoState, VideoViews,
+    CameraProblem, ChannelId, DeviceInfo, DeviceKind, SessionId, VideoState, VideoViews,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
@@ -215,12 +215,11 @@ impl CameraPreview {
         let store = self.actions.store();
         let now = picked(&self.actions);
         let entry = |label: Option<&str>, id: &str| {
-            let (store, id) = (store.clone(), std::sync::Arc::<str>::from(id));
+            let (store, id) = (store.clone(), id.to_owned());
+            let name = label.map(str::to_owned);
             let on = *id == *now;
             let pick = move |_: &mut Window, _: &mut App| {
-                // An id the OS gave is short and plain, so it is taken.
-                let value = SettingValue::Text(id.clone());
-                store.set(registry::CAMERA_DEVICE, value).ok();
+                store.pick_device(DeviceKind::Camera, &id, name.as_deref());
             };
             match label {
                 Some(name) => MenuItem::user(UserText::new(name.to_owned()), pick),

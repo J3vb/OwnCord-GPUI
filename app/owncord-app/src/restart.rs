@@ -8,8 +8,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::{App, Task};
 use owncord_client::settings::{SettingsStore, registry};
 
-/// The settings a reset keeps, as the current client does.
-const KEPT_SETTINGS: &[&str] = &[registry::THEME, registry::NOTIFICATION_LEVEL];
+/// The settings a reset keeps, as the current client does. Without the input
+/// mode and its key, somebody who uses push to talk would be heard all the
+/// time in the next call.
+const KEPT_SETTINGS: &[&str] = &[
+    registry::THEME,
+    registry::NOTIFICATION_LEVEL,
+    registry::INPUT_MODE,
+    registry::PUSH_TO_TALK_KEY,
+    registry::PUSH_TO_TALK_RELEASE_MS,
+];
 
 static WANTED: AtomicBool = AtomicBool::new(false);
 

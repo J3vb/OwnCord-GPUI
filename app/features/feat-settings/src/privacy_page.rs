@@ -298,22 +298,26 @@ impl PrivacyPage {
         Some(section(Key::PrivacyDmHeading, rows, cx))
     }
 
-    /// The name of `user` and, when a nickname hides it, "@username".
+    /// The name of `user` and, when a nickname hides it, "@username". Who
+    /// left the server may still be in a direct message.
     fn blocked_name(&self, user: UserId, cx: &App) -> (SharedString, Option<SharedString>) {
         let m = self.models.read(cx);
         let members = m.shown_members().read(cx);
-        members
-            .members()
-            .iter()
-            .find(|x| x.user == user && members.session() == self.state.session)
-            .map_or_else(
-                || (Text::new(Key::PrivacyUnknownUser).resolve(), None),
-                |x| {
-                    let handle = (x.row.username != x.row.name)
-                        .then(|| SharedString::from(format!("@{}", x.row.username)));
-                    (SharedString::from(x.row.name.to_string()), handle)
-                },
-            )
+        let called = |name: &str, username: &str| {
+            let handle = (username != name).then(|| SharedString::from(format!("@{username}")));
+            (SharedString::from(name.to_owned()), handle)
+        };
+        let member = (members.members().iter())
+            .find(|x| x.user == user && members.session() == self.state.session);
+        if let Some(x) = member {
+            return called(&x.row.name, &x.row.username);
+        }
+        let direct = m.direct.read(cx);
+        match self.state.session.and_then(|s| direct.person(s, user)) {
+            Some(p) if p.display_name.trim().is_empty() => called(&p.username, &p.username),
+            Some(p) => called(&p.display_name, &p.username),
+            None => (Text::new(Key::PrivacyUnknownUser).resolve(), None),
+        }
     }
 
     /// The blocked users as listed: name and "@username" (tests).

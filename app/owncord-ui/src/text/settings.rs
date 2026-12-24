@@ -182,7 +182,7 @@ keys! {
     /// Accessibility settings.
     AccessRoleColoursDesc = "Shows names in the colour of their role";
     /// Accessibility settings.
-    SettingPercent = "{value} %";
+    SettingPercent = "{value}%";
     /// "Settings".
     Settings = "Settings";
     /// "User" (settings breadcrumb).
@@ -350,7 +350,7 @@ keys! {
     /// Unread badge switch.
     SettingsUnreadBadge = "Unread badge";
     /// Its description.
-    SettingsUnreadBadgeDesc = "The unread count on the taskbar button";
+    SettingsUnreadBadgeDesc = "The unread count on the taskbar button and the tray icon";
     /// Flash taskbar switch.
     SettingsFlashTaskbar = "Flash taskbar";
     /// Its description.
@@ -364,8 +364,6 @@ keys! {
     SettingsSoundsHeading = "Sounds";
     /// The app sounds' volume.
     SettingsSoundVolume = "App sounds volume";
-    /// "{percent}%".
-    SettingsPercent = "{percent}%";
     /// Which set of sounds plays.
     SettingsSoundStyle = "Sound style";
     /// The musical set.
@@ -459,7 +457,7 @@ keys! {
     ClearAll = "Clear all cache & restart";
     /// What Clear all cache & restart does.
     ClearAllDesc =
-        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
+        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, push to talk, notification levels, muted channels and volumes per person are kept.";
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.

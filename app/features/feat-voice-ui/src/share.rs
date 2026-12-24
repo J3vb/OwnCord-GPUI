@@ -95,14 +95,10 @@ impl ShareChoice {
         }
     }
 
-    /// Another mode, with the size and rate that go with it (the current
-    /// client's presets).
+    /// Another mode, with the size and rate that go with it.
     #[must_use]
     pub fn with_mode(self, mode: ShareMode) -> Self {
-        let (quality, fps) = match mode {
-            ShareMode::Detail => (ShareQuality::High, 30),
-            ShareMode::Motion => (ShareQuality::Medium, 60),
-        };
+        let (quality, fps) = mode.preset();
         Self {
             mode,
             quality,

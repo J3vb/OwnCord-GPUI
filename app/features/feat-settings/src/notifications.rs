@@ -419,8 +419,8 @@ impl NotificationsPage {
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_muted)
                     .child(
-                        Text::new(Key::SettingsPercent)
-                            .arg("percent", percent)
+                        Text::new(Key::SettingPercent)
+                            .arg("value", percent)
                             .resolve(),
                     ),
             );
@@ -435,6 +435,9 @@ impl NotificationsPage {
             me.update(cx, |this, cx| {
                 let value = SettingValue::Text(Arc::from(*value));
                 this.set(registry::SOUND_STYLE, value, cx);
+                // The styles only differ by how they sound.
+                this.stop_preview(cx);
+                this.play_from(SoundSwitch::Message, 0, cx);
             })
             .ok();
         });

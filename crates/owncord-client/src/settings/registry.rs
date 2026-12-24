@@ -245,6 +245,13 @@ pub const INPUT_DEVICE: &str = "voice.input_device";
 pub const OUTPUT_DEVICE: &str = "voice.output_device";
 /// `voice.camera_device`.
 pub const CAMERA_DEVICE: &str = "voice.camera_device";
+/// `voice.input_device_name`: what the picked one is called
+/// ([`SettingsStore::device_name`](super::SettingsStore::device_name)).
+pub const INPUT_DEVICE_NAME: &str = "voice.input_device_name";
+/// `voice.output_device_name`, as [`INPUT_DEVICE_NAME`].
+pub const OUTPUT_DEVICE_NAME: &str = "voice.output_device_name";
+/// `voice.camera_device_name`, as [`INPUT_DEVICE_NAME`].
+pub const CAMERA_DEVICE_NAME: &str = "voice.camera_device_name";
 /// `voice.input_volume` (percent).
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
@@ -572,6 +579,9 @@ pub fn all() -> &'static [SettingDef] {
                 &["speakers", "headphones", "headset"],
             ),
             def(CAMERA_DEVICE, Voice, Device, text(""), &["webcam", "video"]),
+            def(INPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
+            def(OUTPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
+            def(CAMERA_DEVICE_NAME, Voice, Device, text(""), &[]),
             def(
                 INPUT_VOLUME,
                 Voice,
