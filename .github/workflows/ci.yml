@@ -150,7 +150,7 @@ jobs:
       # unit tests we added to them. gpui-base's published tests do not build.
       - name: Patched crate tests
         if: matrix.part == 'all'
-        run: cargo test --locked -p gpui_platform_linux --lib
+        run: cargo test --locked -p gpui_platform_linux -p cosmic-text --lib
       - name: Patched crate tests (Windows)
         if: matrix.part == 'tests'
         run: cargo test --locked -p gpui_platform_windows --lib native_view

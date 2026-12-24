@@ -23,8 +23,9 @@ strip_cargo_files() {
 
 status=0
 rows=0
-# patches.toml rows: name = "...", version = "...", sha256 = "..."
-while IFS=$'\t' read -r name version sha; do
+# patches.toml rows: name = "...", version = "...", sha256 = "...", and for some
+# omit = ["...", ...] on one line: what the vendored tree leaves out.
+while IFS=$'\t' read -r name version sha omit; do
   rows=$((rows + 1))
   if [ -z "$name" ] || [ -z "$version" ] || [ -z "$sha" ]; then
     echo "patches.toml: a [[crate]] lacks name, version or sha256" >&2
@@ -44,6 +45,13 @@ while IFS=$'\t' read -r name version sha; do
   mkdir -p "$WORK/a" "$WORK/b"
   tar -xzf "$crate" -C "$WORK/a"
   strip_cargo_files "$WORK/a/$dir"
+  for path in $omit; do
+    if [ ! -e "$WORK/a/$dir/$path" ]; then
+      echo "$dir: upstream has no $path to omit" >&2
+      status=1
+    fi
+    rm -rf "${WORK:?}/a/$dir/$path"
+  done
   if [ "$WRITE" = 1 ]; then
     cp -R "$PATCHES/$dir" "$WORK/b/$dir"
     # Paths a/<dir>/... and b/<dir>/..., no timestamps.
@@ -63,11 +71,12 @@ while IFS=$'\t' read -r name version sha; do
     echo "$dir: ok"
   fi
 done < <(awk '
-  /^\[\[crate\]\]/ { if (n) print n "\t" v "\t" s; n = v = s = "" }
+  /^\[\[crate\]\]/ { if (n) print n "\t" v "\t" s "\t" o; n = v = s = o = "" }
   /^name *=/ { sub(/^name *= */, ""); gsub(/"/, ""); n = $0 }
   /^version *=/ { sub(/^version *= */, ""); gsub(/"/, ""); v = $0 }
   /^sha256 *=/ { sub(/^sha256 *= */, ""); gsub(/"/, ""); s = $0 }
-  END { if (n) print n "\t" v "\t" s }
+  /^omit *=/ { sub(/^omit *= */, ""); gsub(/["\[\],]/, ""); o = $0 }
+  END { if (n) print n "\t" v "\t" s "\t" o }
 ' "$PATCHES/patches.toml")
 entries="$(grep -c '^\[\[crate\]\]' "$PATCHES/patches.toml" || true)"
 if [ "$rows" = 0 ] || [ "$rows" != "$entries" ]; then

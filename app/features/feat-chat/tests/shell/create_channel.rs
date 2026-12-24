@@ -57,6 +57,34 @@ fn the_plus_makes_a_channel_in_its_category(cx: &mut TestAppContext) {
     assert_eq!(got, [want(ChannelKind::Text), want(ChannelKind::Voice)]);
 }
 
+/// In the smallest window the dialog is as wide as the window, its buttons
+/// show, and its last field can be scrolled to.
+#[gpui::test]
+fn the_dialog_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    categories(&models, &mut vcx, 70, LIST);
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    let header = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+    click(&mut vcx, "create-channel-cat:1");
+    vcx.simulate_resize(size(px(640.), px(480.)));
+    vcx.run_until_parked();
+    let dialog = bounds(&mut vcx, "create-channel");
+    assert_eq!((dialog.left(), dialog.right()), (px(0.), px(640.)));
+    assert!(dialog.top() >= px(0.) && dialog.bottom() <= px(480.));
+    let buttons = bounds(&mut vcx, "create-channel-confirm");
+    assert!(buttons.bottom() <= dialog.bottom());
+    assert!(bounds(&mut vcx, "channel-category").top() > buttons.top());
+    let over = bounds(&mut vcx, "channel-type-text").center();
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert!(bounds(&mut vcx, "channel-category").bottom() <= buttons.top());
+}
+
 /// A category that is deleted while the dialog is open is not asked for.
 #[gpui::test]
 fn a_deleted_category_leaves_the_new_channel(cx: &mut TestAppContext) {

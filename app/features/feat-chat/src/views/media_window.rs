@@ -904,6 +904,7 @@ impl ServerShell {
         let media = cx.new(|cx| MediaWindow::new(parts, &host, place, window, cx));
         cx.observe_release(&media, |_, _, cx| cx.notify()).detach();
         present(&host, &media, window, cx);
+        media.read(cx).search.clone().focus(window, cx);
         self.media = Some(media.downgrade());
         cx.notify();
     }

@@ -13,9 +13,10 @@ use gpui::{
     px, transparent_black,
 };
 
+use crate::fonts::MONO_FONT;
 use crate::kit::{FieldEvent, SliderField, TextField, swatch_popover};
 use crate::text::{Key, Text};
-use crate::theme::{MONO_FONT, Theme, parse_hex};
+use crate::theme::{Theme, parse_hex};
 
 /// The colour in `text`: `#rrggbb` once six digits are in it (with or
 /// without the `#`), empty for an empty field, `None` while it is neither.

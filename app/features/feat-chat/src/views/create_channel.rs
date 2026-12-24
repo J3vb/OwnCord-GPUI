@@ -239,6 +239,7 @@ impl CreateChannel {
                 .debug_selector(move || selector)
                 .track_focus(focus)
                 .w(px(226.))
+                .flex_grow_1()
                 .min_h(px(64.))
                 .px(t.space.s3)
                 .py(t.space.s2)
@@ -533,9 +534,51 @@ impl Render for CreateChannel {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
+        let form = div()
+            .flex_1()
+            .min_w_0()
+            .p(t.space.s5)
+            .flex()
+            .flex_col()
+            .gap(t.space.s4)
+            .child(types)
+            .child(
+                div()
+                    .child(label(&t, Key::ChannelName, Some((name, MAX_NAME_CHARS))))
+                    .child(self.name.render("channel-name-input".into()))
+                    .when_some(self.error.clone(), |d, (e, _)| {
+                        d.child(error_line(&t, "create-channel-error", e))
+                    }),
+            )
+            .child(
+                div()
+                    .child(label(
+                        &t,
+                        Key::ChannelTopicOptional,
+                        Some((topic, MAX_TOPIC_CHARS)),
+                    ))
+                    .child(self.topic.render("channel-topic-input".into())),
+            )
+            .child(
+                div()
+                    .child(label(&t, Key::ChannelCategory, None))
+                    .child(category_button(
+                        "channel-category",
+                        tree,
+                        self.category(cx),
+                        move |category, cx| {
+                            (pick.update(cx, |d, cx| {
+                                d.category = category;
+                                cx.notify();
+                            }))
+                            .ok();
+                        },
+                    )),
+            );
         div()
             .debug_selector(|| "create-channel".into())
             .w(px(740.))
+            .max_w_full()
             .rounded(t.radius.lg)
             .bg(c.bg_primary)
             .border_1()
@@ -586,53 +629,14 @@ impl Render for CreateChannel {
                     .id("create-channel-body")
                     .max_h(window.viewport_size().height - px(170.))
                     .overflow_y_scroll()
-                    .flex()
+                    // The row is what scrolls: as the scroller itself it
+                    // would be cut to the window.
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .p(t.space.s5)
                             .flex()
-                            .flex_col()
-                            .gap(t.space.s4)
-                            .child(types)
-                            .child(
-                                div()
-                                    .child(label(
-                                        &t,
-                                        Key::ChannelName,
-                                        Some((name, MAX_NAME_CHARS)),
-                                    ))
-                                    .child(self.name.render("channel-name-input".into()))
-                                    .when_some(self.error.clone(), |d, (e, _)| {
-                                        d.child(error_line(&t, "create-channel-error", e))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .child(label(
-                                        &t,
-                                        Key::ChannelTopicOptional,
-                                        Some((topic, MAX_TOPIC_CHARS)),
-                                    ))
-                                    .child(self.topic.render("channel-topic-input".into())),
-                            )
-                            .child(div().child(label(&t, Key::ChannelCategory, None)).child(
-                                category_button(
-                                    "channel-category",
-                                    tree,
-                                    self.category(cx),
-                                    move |category, cx| {
-                                        (pick.update(cx, |d, cx| {
-                                            d.category = category;
-                                            cx.notify();
-                                        }))
-                                        .ok();
-                                    },
-                                ),
-                            )),
-                    )
-                    .child(self.preview(&groups, own, at, cx)),
+                            .child(form)
+                            .child(self.preview(&groups, own, at, cx)),
+                    ),
             )
             .child(
                 div()

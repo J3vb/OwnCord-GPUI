@@ -27,6 +27,12 @@ pre { white-space: pre-wrap; background: #8881; padding: 1rem }
 libraries below, each under its own licence.</p>
 HTML
     printf '%s\n' "$crates"
+    fonts="$here/../../app/owncord-ui/assets/fonts"
+    for font in Inter JetBrainsMono; do
+        printf '<section>\n<h2>The font %s</h2>\n<pre>\n' "$font"
+        sed 's/&/\&amp;/g; s/</\&lt;/g' "$fonts/$font-OFL.txt"
+        printf '</pre>\n</section>\n'
+    done
     # Its text is HTML already.
     printf '<section>\n<h2>WebRTC and its parts</h2>\n<p>On Windows on ARM also compiler-rt, under the licence of libc++.</p>\n<pre>\n'
     cat "$webrtc"
