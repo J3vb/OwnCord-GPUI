@@ -29,7 +29,7 @@ pub use owncord_core::{
     PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
     RequestSender, Rev, RingPhase, RoleRow, RosterCounts, RowState, SEARCH_PAGE, SearchFailure,
     SearchRequest, SearchSort, SharedAccumulator, StickerRow, TerminalReason, UnreadRow,
-    VisiblePanes, VoiceRoom, VoiceRules, WindowKey, rich_of,
+    VisiblePanes, VoiceRoom, VoiceRules, WindowKey, is_sticker_text, rich_of,
 };
 pub use owncord_core::{
     CategoryRow, ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace,

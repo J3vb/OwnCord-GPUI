@@ -15,7 +15,7 @@ use gpui::{
 };
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
-    SessionId, UserId,
+    SessionId, UserId, is_sticker_text,
 };
 use owncord_services::{Person, Spot, open_profile, opens_profile};
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
@@ -234,7 +234,10 @@ fn reply_quote(
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
             let p = &p.row;
             let picture = names.author_picture(p, spot);
-            live_quote(&p.author_name, &p.byline, picture, &p.rich, names, quotes)
+            // As in a snippet: the name of a sticker is no markup.
+            let name = is_sticker_text(&p.content).then(|| RichText::plain(&p.content));
+            let text = name.as_ref().unwrap_or(&p.rich);
+            live_quote(&p.author_name, &p.byline, picture, text, names, quotes)
         }),
     })
 }
@@ -1487,7 +1490,8 @@ mod tests {
         use owncord_ui::message_row::ReplyQuote;
         use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
-        let rows = fixtures::messages(fixtures::GENERAL, 3);
+        let mut rows = fixtures::messages(fixtures::GENERAL, 3).to_vec();
+        Arc::make_mut(&mut rows[1]).set_content("[Sticker: _wave_]");
         let key = WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
         let mut w = MessageWindow::new(key, TimeZone::UTC);
         w.apply(&Delta {
@@ -1513,6 +1517,15 @@ mod tests {
             snippet: None,
         }));
         assert_eq!(quote(&reply).as_deref(), Some(&*rows[0].author_name));
+        // A sticker's quote has the name the sticker has.
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: rows[1].server_id().unwrap(),
+            snippet: None,
+        }));
+        let Some(ReplyQuote::Live { text, .. }) = quoted(&reply) else {
+            panic!("the original is loaded")
+        };
+        assert_eq!(text.unwrap().0, "Sticker: _wave_");
         // An original that is not loaded reads as deleted.
         reply.reply = Some(Arc::new(ReplyRef {
             id: owncord_client::types::MessageId::new(999_999).unwrap(),
