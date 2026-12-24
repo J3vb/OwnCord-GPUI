@@ -1099,6 +1099,7 @@ impl ViewModels {
         }
         if out.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
+            self.refresh_call_grid(cx);
         }
         if (out.dms || out.activity) && !out.ended {
             self.observe_dms(session, cx);
@@ -1349,6 +1350,7 @@ impl ViewModels {
             let me = self.me(session, cx);
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
+            let blocks = self.blocks.read(cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
             let members = self.members_of(session, cx).map(MemberList::members);
             let name = |u: UserId| members?.iter().find(|m| m.user == u);
@@ -1376,6 +1378,7 @@ impl ViewModels {
                         camera: if own { own_camera } else { r.camera },
                         live: r.screenshare,
                         music: playing.contains(&r.user_id),
+                        blocked: blocks.is_blocked(session, r.user_id),
                     }
                 })
                 .collect()

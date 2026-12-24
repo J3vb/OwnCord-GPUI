@@ -76,6 +76,10 @@ impl Task {
         match kind {
             ServerMsgType::CallIncoming => {
                 let f: CallIncoming = decode(env)?;
+                // The server holds these back in a DM of two, not in a group.
+                if self.domain.is_blocked(f.from_user) {
+                    return Ok(());
+                }
                 let events = self
                     .desk
                     .calls
