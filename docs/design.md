@@ -192,7 +192,7 @@ voice channel a person is in, in green, with a "Join" button unless you are in
 it; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
 resized (380 x 470 by default, from its top edge, left edge or top-left
 corner, or with the arrow keys on a focused edge; Home or a double click resets; kept per server
-for the app run). No call button until DM calls exist. The Requests tab (D-136, a port of the
+across restarts). No call button until DM calls exist. The Requests tab (D-136, a port of the
 current client's message requests inbox) is the panel's third tab: the waiting
 requests with the sender, the held message as plain text and when, two lines on
 what a request is and what the choices do, a line while the list is read, could

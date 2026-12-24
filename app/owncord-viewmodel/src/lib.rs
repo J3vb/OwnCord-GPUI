@@ -88,7 +88,7 @@ pub use channel_tree::{
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
-pub use dm_view::{DirectTab, DmView};
+pub use dm_view::DirectTab;
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
 pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};

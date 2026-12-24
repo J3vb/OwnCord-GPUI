@@ -10,7 +10,7 @@ use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::types::{ChannelId, SessionId, UserId, VisiblePanes};
 
 use crate::dm_tabs::DmTabs;
-use crate::dm_view::{DirectTab, DmView};
+use crate::dm_view::DirectTab;
 
 /// What the main pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,8 +96,8 @@ pub struct Navigator {
     moderation: bool,
     /// Open DM tabs per session: switching servers keeps each one's tabs.
     dm_tabs: HashMap<SessionId, DmTabs>,
-    /// The popup's size per session and the Direct panel's tab.
-    dm_view: DmView,
+    /// The Direct panel's tab last chosen.
+    direct_tab: DirectTab,
     open_dm: Option<ChannelId>,
     direct_open: bool,
     window_focused: bool,
@@ -167,7 +167,7 @@ impl Default for Navigator {
             popout: None,
             moderation: false,
             dm_tabs: HashMap::new(),
-            dm_view: DmView::default(),
+            direct_tab: DirectTab::default(),
             open_dm: None,
             direct_open: false,
             window_focused: false,
@@ -557,7 +557,6 @@ impl Navigator {
 
     /// `session` ended: its DM tabs go.
     pub fn session_ended(&mut self, session: SessionId) -> bool {
-        self.dm_view.forget(session);
         if let Some(wish) = &mut self.wish {
             wish.after = wish.after.filter(|s| *s != session);
         }
@@ -788,27 +787,14 @@ impl Navigator {
         self.popout.take().is_some()
     }
 
-    /// The size the user gave the DM popup of the shown session, in whole
-    /// pixels; `None` while it has the default.
-    pub fn dm_popup_size(&self) -> Option<(u32, u32)> {
-        self.session().and_then(|s| self.dm_view.popup_size(s))
-    }
-
-    /// Remembers the DM popup's size on the shown session (`None` resets
-    /// it). Kept for the app run, not saved. Returns whether it changed.
-    pub fn set_dm_popup_size(&mut self, size: Option<(u32, u32)>) -> bool {
-        self.session()
-            .is_some_and(|s| self.dm_view.set_popup_size(s, size))
-    }
-
     /// The Direct panel's tab: the last one chosen.
     pub fn direct_tab(&self) -> DirectTab {
-        self.dm_view.direct_tab()
+        self.direct_tab
     }
 
     /// Chooses the Direct panel's tab. Returns whether it changed.
     pub fn set_direct_tab(&mut self, tab: DirectTab) -> bool {
-        self.dm_view.set_direct_tab(tab)
+        std::mem::replace(&mut self.direct_tab, tab) != tab
     }
 
     /// Opens or closes the Direct popup.
@@ -1195,21 +1181,13 @@ mod tests {
         assert!(n.take_publish().unwrap().main_at_bottom);
     }
 
-    /// The popup's size belongs to the shown server and goes with it.
     #[test]
-    fn the_popup_size_is_kept_per_server_for_the_run() {
+    fn the_direct_panels_tab_is_remembered() {
         let mut n = Navigator::new();
-        assert!(!n.set_dm_popup_size(Some((500, 600))), "no server shown");
-        n.open_server(s(1));
-        assert!(n.set_dm_popup_size(Some((500, 600))));
-        assert_eq!(n.dm_popup_size(), Some((500, 600)));
-        n.open_server(s(2));
-        assert_eq!(n.dm_popup_size(), None, "another server has its own");
-        n.open_server(s(1));
-        assert_eq!(n.dm_popup_size(), Some((500, 600)));
-        n.session_ended(s(1));
-        n.open_server(s(1));
-        assert_eq!(n.dm_popup_size(), None, "an ended session's size is gone");
+        assert_eq!(n.direct_tab(), DirectTab::Chats);
+        assert!(n.set_direct_tab(DirectTab::People));
+        assert!(!n.set_direct_tab(DirectTab::People));
+        assert_eq!(n.direct_tab(), DirectTab::People);
     }
 
     /// A call without a chat that ends while another server shows leaves
