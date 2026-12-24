@@ -10,6 +10,7 @@ mod play;
 mod speed;
 mod voice;
 mod vorbis;
+mod webm;
 
 pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use long::LongClip;
@@ -51,7 +52,7 @@ impl Sound {
         cancel: &AtomicBool,
     ) -> Result<Self, ClipError> {
         catch_unwind(AssertUnwindSafe(|| {
-            let bytes = decode::SharedBytes::new(bytes);
+            let bytes = decode::SharedBytes::new(bytes)?;
             let long = LongClip::open(bytes.clone(), extension, cancel)?;
             if !long.playable() {
                 return Err(ClipError::Unsupported);

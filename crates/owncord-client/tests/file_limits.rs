@@ -20,6 +20,11 @@ fn element(id: &[u8], data: &[u8]) -> Vec<u8> {
 /// A WebM with `packets` of sound at `rate`, which say how many seconds they
 /// last.
 fn webm(codec: &str, private: &[u8], rate: f64, packets: &[(&[u8], u64)]) -> Vec<u8> {
+    file(&parts(codec, private, rate, packets))
+}
+
+/// What [`webm`] is made of: its description, its tracks and its cluster.
+fn parts(codec: &str, private: &[u8], rate: f64, packets: &[(&[u8], u64)]) -> [Vec<u8>; 3] {
     let track = [
         element(&[0xD7], &[1]),       // number
         element(&[0x73, 0xC5], &[1]), // UID
@@ -49,15 +54,18 @@ fn webm(codec: &str, private: &[u8], rate: f64, packets: &[(&[u8], u64)]) -> Vec
         element(&[0x57, 0x41], b"test"), // writing app
     ]
     .concat();
-    let segment = [
+    [
         element(&[0x15, 0x49, 0xA9, 0x66], &info),
         element(&[0x16, 0x54, 0xAE, 0x6B], &element(&[0xAE], &track)),
         element(&[0x1F, 0x43, 0xB6, 0x75], &cluster),
     ]
-    .concat();
+}
+
+/// A WebM of `parts`.
+fn file(parts: &[Vec<u8>]) -> Vec<u8> {
     [
         element(&[0x1A, 0x45, 0xDF, 0xA3], &element(&[0x42, 0x82], b"webm")),
-        element(&[0x18, 0x53, 0x80, 0x67], &segment),
+        element(&[0x18, 0x53, 0x80, 0x67], &parts.concat()),
     ]
     .concat()
 }
@@ -79,6 +87,88 @@ fn a_clip_that_says_it_lasts_for_years_does_not_open() {
                 ClipError::Unsupported
             );
         }
+    }
+}
+
+/// The parts of a WebM of one second.
+fn a_second() -> [Vec<u8>; 3] {
+    parts("A_PCM/INT/LIT", &[], 8., &[(&[0, 32].repeat(8), 1)])
+}
+
+/// The parts of a WebM count wherever they are, also when it was written
+/// while it was recorded, with its end left open.
+#[test]
+fn a_webm_opens_whatever_the_order_of_its_parts() {
+    let [info, tracks, cluster] = a_second();
+    let void = element(&[0xEC], &[0; 9]);
+    let index = element(&[0x1C, 0x53, 0xBB, 0x6B], &[]);
+    let head = file(&[]).len() - 12;
+    // The size of the element at `at` says that its end is open.
+    let open_end = |mut bytes: Vec<u8>, at: usize| {
+        bytes[at + 4..at + 12].copy_from_slice(&[1, 255, 255, 255, 255, 255, 255, 255]);
+        bytes
+    };
+    let recorded = [info.clone(), tracks.clone(), open_end(cluster.clone(), 0)];
+    for bytes in [
+        file(&[info.clone(), tracks.clone(), cluster.clone()]),
+        file(&[void, tracks.clone(), info.clone(), index, cluster.clone()]),
+        file(&[cluster, info.clone(), tracks.clone()]),
+        open_end(file(&recorded), head),
+    ] {
+        let sound = open(bytes, "webm", MAX_CLIP_SAMPLES).unwrap();
+        assert_eq!(sound.duration(), Duration::from_secs(1));
+    }
+    let no_tracks = open(file(&[info]), "webm", MAX_CLIP_SAMPLES);
+    assert_eq!(no_tracks.map(|_| ()), Err(ClipError::Unsupported));
+}
+
+/// Edge case: a small file whose tags name the same track over and over, and
+/// one whose index names the same tags over and over.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_tags_of_a_webm_take_no_memory() {
+    let [info, tracks, cluster] = a_second();
+    let id = [0x12, 0x54, 0xC3, 0x67];
+    let tags = |targets: &[u8], tag: &[u8]| {
+        let targets = element(&[0x63, 0xC0], targets);
+        element(&id, &element(&[0x73, 0x73], &[&targets, tag].concat()))
+    };
+    let track = element(&[0x63, 0xC5], &[1]);
+    let name = element(&[0x45, 0xA3], b"TITLE");
+    let short = element(&[0x67, 0xC8], &name);
+    let targets = tags(&track.repeat(1_000), &short.repeat(1_000));
+
+    let long = [name, element(&[0x44, 0x85], &[0; 100_000])].concat();
+    let last = tags(&track, &element(&[0x67, 0xC8], &long));
+    let index = |at: usize| {
+        let at = element(&[0x53, 0xAC], &(at as u64).to_be_bytes());
+        let entry = [element(&[0x53, 0xAB], &id), at].concat();
+        element(
+            &[0x11, 0x4D, 0x9B, 0x74],
+            &element(&[0x4D, 0xBB], &entry).repeat(1_000),
+        )
+    };
+    let before = [&index(0), &info, &tracks, &cluster]
+        .map(Vec::len)
+        .iter()
+        .sum();
+
+    // The most memory this process has used so far, in kB.
+    let most_used = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse::<u64>()
+    };
+    let used = most_used().unwrap();
+    for bytes in [
+        file(&[info.clone(), tracks.clone(), targets, cluster.clone()]),
+        file(&[index(before), info, tracks, cluster, last]),
+    ] {
+        assert!(bytes.len() < 200_000, "{}", bytes.len());
+        let sound = open(bytes, "webm", MAX_CLIP_SAMPLES).unwrap();
+        assert_eq!(sound.duration(), Duration::from_secs(1));
+        let more = most_used().unwrap() - used;
+        assert!(more < 16_000, "{more} kB");
     }
 }
 
