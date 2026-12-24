@@ -53,6 +53,16 @@ pub(super) fn moment(m: &ViewModels, ms: i64, cx: &App) -> String {
     }
 }
 
+/// Why the viewer may join no voice channel of `session` now.
+pub(super) fn join_refusal(m: &ViewModels, session: SessionId, cx: &App) -> Option<Text> {
+    let (key, until_ms) = match m.joining_lock(session, now_unix_ms(), cx)? {
+        PostingLock::TimedOut { until_ms } => (Key::VoiceTimedOutUntil, until_ms),
+        PostingLock::NewMember { until_ms } => (Key::VoiceNewMemberUntil, until_ms),
+        _ => return None,
+    };
+    Some(Text::new(key).arg("time", moment(m, until_ms, cx)))
+}
+
 /// Why the viewer may not post in `channel` now.
 pub(super) fn lock_reason(
     models: &Entity<ViewModels>,

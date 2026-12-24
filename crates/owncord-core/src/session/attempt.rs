@@ -259,6 +259,7 @@ impl Task {
     pub(super) fn terminate(&mut self, r: TerminalReason) {
         self.terminal = Some(r);
         self.set_state(ConnectionState::Terminal(r));
+        self.voice(VoiceSignal::SessionOver);
     }
 
     pub(super) fn after_drop(&mut self, healthy: Option<Duration>) -> Wait {
@@ -741,6 +742,7 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request,
                 code: None,
+                sent: true,
             });
         }
     }

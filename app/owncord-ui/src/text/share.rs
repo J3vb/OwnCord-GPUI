@@ -98,6 +98,10 @@ keys! {
     ShareNotAllowed = "You don't have permission to share your screen here";
     /// Why no screen is shared.
     ShareNotSent = "Your screen could not be sent to the call";
+    /// The server did not take the share: a timeout runs.
+    ShareTimedOut = "You're timed out and can't share your screen right now";
+    /// The server did not take the share: the new-member wait runs.
+    ShareNewMember = "New members can't share their screen yet";
     /// The server did not take the share.
     ShareRefused = "The server did not start your screen share";
     /// The picture goes on without its sound.

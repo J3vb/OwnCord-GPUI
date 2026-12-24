@@ -1352,7 +1352,11 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     join was granted meanwhile, an unanswered or refused join is also taken
     back with a `voice_leave`. A grant for another channel that comes after
     its join was given up ends the held call, since the server moved the
-    user out of it, and is left too. A call held on another
+    user out of it, and is left too. A join whose socket drops before the
+    answer is given up the same way; out of a held call, a `ready` or
+    replayed `voice_state` that shows the user in its channel means the
+    server made the switch, and the client leaves and joins there once more
+    for a token. A call held on another
     session's server gets its `voice_leave` only once the new token is here.
   - `voice_disconnected` "Call moved to another device" sets
     `ElsewhereOnAccount` and never triggers a rejoin.
@@ -1376,7 +1380,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     followed after 1 s by one join without `user_initiated`. When a
     `voice_state` in that second shows the user in a call on another device,
     the call is there now and no join follows. A refusal of that join, or a
-    `voice_disconnected`, ends the call and tells the user.
+    `voice_disconnected`, ends the call and tells the user. After more than
+    5 min without the server, time asleep included, the call is over instead
+    (D-515).
   - A `voice_moved` rejoins the
     new channel with one ordinary `voice_join`, also when it answers the
     session's outstanding join (a join-to-create hub is answered with

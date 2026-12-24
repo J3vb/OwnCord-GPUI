@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use owncord_proto::payloads::{
-    VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
-    VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
-    VoiceWatching,
+    CallEnd, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
+    VoiceWatch, VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::{PendingCert, Unreached};
@@ -84,6 +85,9 @@ pub enum VoiceSignal {
         /// Every entry of the roster was read. When not, a call held here
         /// that it does not list may still be the server's.
         complete: bool,
+        /// How long the server was not heard before this, by the wall clock:
+        /// time asleep counts.
+        away: Duration,
     },
     /// The socket is authenticated again (after `ready` when there was a
     /// full resync, otherwise after `auth_ok`).
@@ -94,6 +98,8 @@ pub enum VoiceSignal {
         /// announcement: a call held here rejoins with one ordinary
         /// `voice_join`.
         after_restart: bool,
+        /// As in [`VoiceSignal::Ready`].
+        away: Duration,
     },
     /// `voice_token`.
     Token {
@@ -132,9 +138,13 @@ pub enum VoiceSignal {
     Disconnected {
         /// The channel of the ended call.
         channel: Option<ChannelId>,
-        /// "Call moved to another device".
-        moved_to_other_device: bool,
+        /// Why.
+        end: CallEnd,
     },
+    /// An `error` FORBIDDEN about no request of this client, while no join
+    /// waits for its answer: the server sends it with the `voice_leave` of a
+    /// user who may no longer be in the channel of their call.
+    Forbidden,
     /// The outstanding `voice_join` failed: refused (`code`) or not sent or
     /// unanswered because the socket was down (`code: None`).
     JoinFailed {
@@ -142,6 +152,8 @@ pub enum VoiceSignal {
         request: RequestId,
         /// The refusal code.
         code: Option<WsErrorCode>,
+        /// It went out, so that the server may have taken it.
+        sent: bool,
     },
     /// `voice_e2ee_announce` of a peer in this user's voice channel (live
     /// or from `voice_roster`). Core keeps the latest per peer for
@@ -183,6 +195,9 @@ pub enum VoiceSignal {
     /// What the others in this user's voice channel watch and hear, all of
     /// it each time; those who do neither are not in it.
     Watching(Arc<[VoiceWatching]>),
+    /// The session ended for good ([`ConnectionState::Terminal`]): a call held
+    /// here is over.
+    SessionOver,
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
@@ -208,17 +223,24 @@ impl std::fmt::Debug for VoiceSignal {
                 roster,
                 after_restart,
                 complete,
+                away,
             } => f
                 .debug_struct("Ready")
                 .field("me", me)
                 .field("roster", &roster.len())
                 .field("after_restart", after_restart)
                 .field("complete", complete)
+                .field("away", away)
                 .finish(),
-            Self::Resumed { me, after_restart } => f
+            Self::Resumed {
+                me,
+                after_restart,
+                away,
+            } => f
                 .debug_struct("Resumed")
                 .field("me", me)
                 .field("after_restart", after_restart)
+                .field("away", away)
                 .finish(),
             Self::Token {
                 channel,
@@ -243,18 +265,21 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("by", by)
                 .field("afk", afk)
                 .finish(),
-            Self::Disconnected {
-                channel,
-                moved_to_other_device,
-            } => f
+            Self::Disconnected { channel, end } => f
                 .debug_struct("Disconnected")
                 .field("channel", channel)
-                .field("moved_to_other_device", moved_to_other_device)
+                .field("end", end)
                 .finish(),
-            Self::JoinFailed { request, code } => f
+            Self::Forbidden => f.write_str("Forbidden"),
+            Self::JoinFailed {
+                request,
+                code,
+                sent,
+            } => f
                 .debug_struct("JoinFailed")
                 .field("request", request)
                 .field("code", code)
+                .field("sent", sent)
                 .finish(),
             Self::Announce(a) => f
                 .debug_struct("Announce")
@@ -291,6 +316,7 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("code", code)
                 .finish(),
             Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
+            Self::SessionOver => f.write_str("SessionOver"),
             Self::Resync {
                 roster,
                 announces,

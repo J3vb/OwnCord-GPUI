@@ -368,6 +368,9 @@ struct Task {
     first_auth: Option<(Instant, Instant)>,
     gap_streak: u32,
     last_gap: Option<Instant>,
+    /// Wall-clock time (Unix ms) a signed-in socket last brought something;
+    /// the voice orchestrator knows about the connection up to then.
+    heard_ms: Option<u64>,
     outstanding_join: Option<(RequestId, ChannelId)>,
     /// The last `voice_join` written, until it is refused. Its refusal still
     /// counts after a token of the channel: that one may have answered an
@@ -551,6 +554,7 @@ impl Task {
             restart_recovery: false,
             gap_streak: 0,
             last_gap: None,
+            heard_ms: None,
             outstanding_join: None,
             last_join: None,
             desk: call_frames::CallDesk::default(),

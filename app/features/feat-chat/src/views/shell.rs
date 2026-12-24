@@ -1264,7 +1264,8 @@ impl ServerShell {
     }
 
     /// A click on voice channel `channel`'s row: joins it, unless the
-    /// user is joining it already or the socket is down; the channel of the
+    /// user is joining it already or the socket is down, or says why the user
+    /// may join none; the channel of the
     /// call held now opens the call view (the current client's
     /// `voiceChannelClick`).
     pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
@@ -1277,7 +1278,12 @@ impl ServerShell {
         if self.call.is_some() && voice.held() && voice.place() == Some((session, channel)) {
             self.models.update(cx, |m, cx| m.open_call(cx));
         } else if may_join(m, session, channel, cx) {
-            self.chat.join_voice(session, channel, cx);
+            match super::posting::join_refusal(m, session, cx) {
+                Some(why) => {
+                    Toast::new(ToastKind::Info, why).show(cx);
+                }
+                None => self.chat.join_voice(session, channel, cx),
+            }
         }
         cx.notify();
     }

@@ -137,7 +137,7 @@ pub use threads::{
 };
 pub use uploads::UploadReply;
 pub use voice::{
-    VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    CallEnd, VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
     VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceScreenshare, VoiceSpeak,
     VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch, VoiceWatching,

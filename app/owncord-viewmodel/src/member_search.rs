@@ -57,7 +57,7 @@ impl MemberList {
 impl ViewModels {
     /// Whether a Join on `user`'s row can enter `channel`, the voice channel
     /// they are in: not on the user's own row, nor for the room they are in,
-    /// the AFK room, a full one, during a timeout or without a connection. A
+    /// the AFK room, a full one, during a timeout or the new-member wait, or without a connection. A
     /// password is asked after the press.
     pub fn may_join_member(
         &self,
@@ -78,7 +78,7 @@ impl ViewModels {
         });
         open && servers.user(session) != Some(user)
             && self.voice.read(cx).joins_on_click(session, channel, up)
-            && self.timed_out_until(session, now_unix_ms(), cx).is_none()
+            && self.joining_lock(session, now_unix_ms(), cx).is_none()
     }
 }
 

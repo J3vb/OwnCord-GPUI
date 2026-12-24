@@ -229,10 +229,14 @@ impl Task {
                     self.voice(VoiceSignal::JoinFailed {
                         request,
                         code: None,
+                        sent: false,
                     });
                 }
             }
-            SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
+            SessionCommand::VoiceLeave { reply } => {
+                self.call_left();
+                self.queue_leave(live, Some(reply));
+            }
             SessionCommand::VoiceResync => self.owe_voice_resync(),
             SessionCommand::Ping { reply } => {
                 if let Some(live) = live

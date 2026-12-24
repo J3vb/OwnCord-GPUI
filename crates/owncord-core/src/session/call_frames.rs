@@ -171,6 +171,12 @@ impl Task {
         }
     }
 
+    /// The user leaves their call.
+    pub(super) fn call_left(&mut self) {
+        self.desk.calls.hung_up();
+        self.calls_changed(Vec::new(), Vec::new());
+    }
+
     /// The DM is gone.
     pub(super) fn call_dm_closed(&mut self, channel: ChannelId) {
         self.desk.calls.forget(channel);

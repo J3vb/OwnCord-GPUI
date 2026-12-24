@@ -240,6 +240,12 @@ impl Calls {
         self.waiting.remove(&channel);
     }
 
+    /// The user leaves their call: their own ring is over, also while no
+    /// roster comes to say so.
+    pub fn hung_up(&mut self) {
+        self.outgoing = None;
+    }
+
     /// `channel` is gone (a closed DM, a group left): nothing about it is
     /// kept, and its ring was not missed.
     pub fn forget(&mut self, channel: ChannelId) {

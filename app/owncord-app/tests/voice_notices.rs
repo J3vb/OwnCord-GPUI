@@ -10,7 +10,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, px};
 use owncord_app::platform::MainWindow;
 use owncord_app::voice_notices::show;
 use owncord_client::types::{
-    CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
+    CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
     SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
@@ -110,6 +110,22 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
             "You don't have permission to join that voice channel",
         ),
         (
+            Some(WsErrorCode::TimedOut),
+            "You're timed out and can't join voice right now",
+        ),
+        (
+            Some(WsErrorCode::NewMemberWait),
+            "New members can't join voice yet",
+        ),
+        (
+            Some(WsErrorCode::VoiceError),
+            "Voice is not available on this server right now",
+        ),
+        (
+            Some(WsErrorCode::BadRequest),
+            "This voice channel was deleted or archived",
+        ),
+        (
             Some(WsErrorCode::Internal),
             "Could not join voice. Try again.",
         ),
@@ -134,10 +150,10 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
 fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     use ToastKind::{Error, Info};
     let models = open(cx);
-    let ended = |moved_to_other_device| VoiceNotice::Disconnected {
+    let ended = |end| VoiceNotice::Disconnected {
         session: session(1),
         channel: channel(LOUNGE),
-        moved_to_other_device,
+        end,
     };
     let failed = |error, was_connected| VoiceNotice::Failed {
         session: session(1),
@@ -148,12 +164,59 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     let device = |kind, status| VoiceNotice::Device(DeviceReport { kind, status });
     for (notice, want) in [
         (
-            ended(false),
+            ended(CallEnd::Unsaid),
             Some((Error, "You were disconnected from voice")),
         ),
         (
-            ended(true),
+            ended(CallEnd::Moderator),
+            Some((Error, "You were disconnected from voice by a moderator")),
+        ),
+        (
+            ended(CallEnd::ChannelGone),
+            Some((Error, "This voice channel was deleted or archived")),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::Forbidden)),
+            Some((
+                Error,
+                "You no longer have permission to be in that voice channel",
+            )),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::ChannelFull)),
+            Some((
+                Error,
+                "You were disconnected from voice, and the channel is full now",
+            )),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::PasswordRequired)),
+            Some((
+                Error,
+                "You were disconnected from voice. The channel asks for a password now: join it again.",
+            )),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::NotFound)),
+            Some((Error, "This voice channel was deleted or archived")),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::Internal)),
+            Some((Error, "You were disconnected from voice")),
+        ),
+        (
+            ended(CallEnd::OtherDevice),
             Some((Info, "Your call goes on on another device")),
+        ),
+        (
+            VoiceNotice::EndedWhileAway {
+                session: session(1),
+                channel: channel(LOUNGE),
+            },
+            Some((
+                Info,
+                "You left the voice channel because you were offline for more than 5 minutes",
+            )),
         ),
         (
             failed(VoiceError::Connect, false),
@@ -222,6 +285,18 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
             refused(Some(WsErrorCode::VideoLimit)),
             "This channel has reached its video limit",
         ),
+        (
+            refused(Some(WsErrorCode::TimedOut)),
+            "You're timed out and can't turn on your camera right now",
+        ),
+        (
+            refused(Some(WsErrorCode::NewMemberWait)),
+            "New members can't turn on their camera yet",
+        ),
+        (
+            refused(Some(WsErrorCode::VoiceError)),
+            "Voice is not available on this server right now",
+        ),
         (refused(None), "The server did not turn your camera on"),
     ] {
         let got = said(&notice, &models, cx);
@@ -249,6 +324,18 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         (
             refused(Some(WsErrorCode::Forbidden)),
             "You don't have permission to share your screen here",
+        ),
+        (
+            refused(Some(WsErrorCode::TimedOut)),
+            "You're timed out and can't share your screen right now",
+        ),
+        (
+            refused(Some(WsErrorCode::NewMemberWait)),
+            "New members can't share their screen yet",
+        ),
+        (
+            refused(Some(WsErrorCode::VoiceError)),
+            "Voice is not available on this server right now",
         ),
         (refused(None), "The server did not start your screen share"),
         (

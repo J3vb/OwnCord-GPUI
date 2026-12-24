@@ -61,6 +61,9 @@ impl Task {
         live: &Live,
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
+        if matches!(msg, Inbound::Activity | Inbound::Text(..)) {
+            self.note_heard(ctx);
+        }
         match msg {
             Inbound::Activity => None,
             Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
@@ -68,6 +71,26 @@ impl Task {
             }),
             Inbound::Text(text, _queued) => self.on_frame(&text, live, ctx),
         }
+    }
+
+    /// Notes when the server was last heard. Not before this attempt told the
+    /// orchestrator that it is back, which counts the absence from here; nor
+    /// just after the PC slept, when a frame can still be from before that.
+    fn note_heard(&mut self, ctx: &AttemptCtx) {
+        let now = self.clock.now_ms();
+        let since_tick = Duration::from_millis(now.saturating_sub(ctx.last_tick_wall));
+        let awake = since_tick <= self.cfg.heartbeat + self.cfg.wake_gap
+            && (ctx.wake_at).is_none_or(|at| at.elapsed() >= self.cfg.wake_deadline);
+        if awake && !self.marks_held {
+            self.heard_ms = Some(now);
+        }
+    }
+
+    /// How long the server was not heard, time asleep included.
+    fn away(&self) -> Duration {
+        self.heard_ms.map_or(Duration::ZERO, |heard| {
+            Duration::from_millis(self.clock.now_ms().saturating_sub(heard))
+        })
     }
 
     pub(super) fn on_frame(
@@ -312,7 +335,12 @@ impl Task {
             let after_restart = std::mem::take(&mut self.restart_recovery);
             self.domain.forget_voice_watching();
             self.signal_watching();
-            self.voice(VoiceSignal::Resumed { me, after_restart });
+            let away = self.away();
+            self.voice(VoiceSignal::Resumed {
+                me,
+                after_restart,
+                away,
+            });
         }
     }
 
@@ -439,6 +467,7 @@ impl Task {
                         roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
+                        away: self.away(),
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -730,7 +759,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -907,7 +936,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -938,7 +971,10 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }
