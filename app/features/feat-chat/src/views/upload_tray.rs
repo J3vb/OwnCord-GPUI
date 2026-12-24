@@ -10,7 +10,6 @@
 //! being converted) land where they were meant to.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -523,7 +522,7 @@ impl UploadTray {
 
     /// Takes the files or the picture of a paste; `false` leaves it to the
     /// message box.
-    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.at.filter(|_| UploadDesk::get(cx).is_some()) else {
             return false;
         };
@@ -944,12 +943,9 @@ impl Render for UploadTray {
         let start = if plus.is_some() { BUTTON } else { 0. };
         let room = (px(start), px(end));
         let me: WeakEntity<Self> = cx.entity().downgrade();
-        let field = self
-            .composer
-            .render_with(id, room, move |item, window, cx| {
-                me.update(cx, |t, cx| t.paste(item, window, cx))
-                    .unwrap_or(false)
-            });
+        let field = self.composer.render_with(id, room, move |item, _, cx| {
+            me.update(cx, |t, cx| t.paste(item, cx)).unwrap_or(false)
+        });
         div()
             .w_full()
             .flex()

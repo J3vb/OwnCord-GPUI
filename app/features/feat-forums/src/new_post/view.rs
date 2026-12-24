@@ -197,9 +197,8 @@ impl Render for NewPostDialog {
                     ))
                     .child(self.message.render_area_with(
                         "new-post-message".into(),
-                        move |item, window, cx| {
-                            me.update(cx, |d, cx| d.paste(item, window, cx))
-                                .unwrap_or(false)
+                        move |item, _, cx| {
+                            me.update(cx, |d, cx| d.paste(item, cx)).unwrap_or(false)
                         },
                     )),
             )

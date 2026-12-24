@@ -1,11 +1,9 @@
 //! The files of the post: the button that picks them, pasting, and the chip
 //! of each.
 
-use std::path::PathBuf;
-
 use gpui::{
     AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, PathPromptOptions, SharedString, Styled as _, div, px,
 };
 use owncord_client::types::UploadPolicy;
 use owncord_client::uploads::{UploadFile, UploadItem, UploadState, plain_name};
@@ -65,12 +63,7 @@ impl NewPostDialog {
 
     /// Takes pasted files and pictures; `false` leaves the paste to the
     /// message.
-    pub(super) fn paste(
-        &self,
-        item: &ClipboardItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn paste(&self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         if self.sending || !self.can_attach(cx) {
             return false;
         }
