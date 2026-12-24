@@ -10,7 +10,7 @@ keys! {
     /// The speed button.
     VoiceMessageSpeed = "Playback speed";
     /// The file did not load or play.
-    VoiceMessageFailed = "Couldn't load this voice message";
+    VoiceMessageFailed = "Couldn't play this voice message";
     /// The microphone button of the message box.
     VoiceRecord = "Record voice message";
     /// The trash button of the recording bar.
