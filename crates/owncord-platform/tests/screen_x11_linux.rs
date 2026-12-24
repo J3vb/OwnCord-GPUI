@@ -151,7 +151,12 @@ fn size(width: u32, height: u32) -> Size {
 /// What a share told, without the bytes.
 #[derive(Debug, PartialEq)]
 enum Told {
-    Picture { size: Size, pixels: Vec<u32> },
+    /// The size that is sent from now on.
+    Started(Size),
+    Picture {
+        size: Size,
+        pixels: Vec<u32>,
+    },
     Ended(ScreenProblem),
 }
 
@@ -175,6 +180,7 @@ fn share(source: SourceId, cursor: bool, look: (usize, usize)) -> (Share, Receiv
         request,
         Box::new(move |event: Event<'_>| {
             let event = match event {
+                Event::Started(started) => Told::Started(started.size),
                 Event::Picture(picture) => {
                     let Pixels::Bgra { bgra, stride, size } = picture.pixels else {
                         panic!("no plain picture");
@@ -212,6 +218,17 @@ fn wait_for(told: &Receiver<Told>, what: &str, size: Size, pixels: [u32; 2]) {
         }
     }
     panic!("{what}: {last:?}");
+}
+
+/// The next size that is sent.
+fn next_size(told: &Receiver<Told>) -> Size {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        match told.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Told::Started(size) => return size,
+            other => assert!(Instant::now() < end, "no new size: {other:?}"),
+        }
+    }
 }
 
 fn named<'a>(all: &'a [Source], title: &str) -> &'a Source {
@@ -294,6 +311,22 @@ fn screens_and_windows_are_listed_and_shared() {
     shadow(&[0; 4]);
     wait_for(&told, "without a shadow", size(500, 200), [GREEN, GREEN]);
 
+    // Somebody drags its edge: one new size follows once it rests.
+    let (dragged, sizes) = share(window, false, (5, 5));
+    assert_eq!(next_size(&sizes), size(500, 200));
+    for step in 1..=20 {
+        let wider = ConfigureWindowAux::new().width(500 + step * 5);
+        desktop.x.configure_window(notes, &wider).unwrap();
+        desktop.x.sync().unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(next_size(&sizes), size(600, 200));
+    drop(dragged);
+    let before = ConfigureWindowAux::new().width(500);
+    desktop.x.configure_window(notes, &before).unwrap();
+    desktop.paint(notes, GREEN);
+    wait_for(&told, "as before", size(500, 200), [GREEN, GREEN]);
+
     // Minimised it stays as it was, and goes on after that.
     desktop.x.unmap_window(notes).unwrap();
     desktop.x.sync().unwrap();
@@ -325,7 +358,7 @@ fn screens_and_windows_are_listed_and_shared() {
     let problem = loop {
         match told.recv_timeout(Duration::from_secs(5)).unwrap() {
             Told::Ended(problem) => break problem,
-            Told::Picture { .. } => assert!(Instant::now() < end, "it goes on"),
+            _ => assert!(Instant::now() < end, "it goes on"),
         }
     };
     assert_eq!(problem, ScreenProblem::Gone);

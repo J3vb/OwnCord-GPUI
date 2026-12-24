@@ -22,8 +22,7 @@ mod listing;
 #[cfg(any(windows, target_os = "linux", test))]
 #[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
 mod pace;
-#[cfg(any(windows, target_os = "linux", test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "the others need a part"))]
 mod rules;
 #[cfg(target_os = "linux")]
 use linux as backend;
@@ -196,12 +195,33 @@ pub struct Encoded {
 pub struct Picture<'a> {
     /// What it shows.
     pub pixels: Pixels<'a>,
-    /// The size to send it at.
+    /// The size to send it at. While a window changes its size this stays as
+    /// it was, and the pixels go where [`Self::place`] says.
     pub size: Size,
     /// When the screen showed it.
     pub at: Instant,
     /// The screen had not changed: the last picture once more.
     pub repeat: bool,
+}
+
+impl Picture<'_> {
+    /// Where the pixels go in a picture of [`Self::size`], with black around
+    /// them: from the left, from the top, and how large. The first two are
+    /// even.
+    #[must_use]
+    pub fn place(&self) -> (u32, u32, Size) {
+        let Pixels::Bgra { size, .. } = self.pixels else {
+            return (0, 0, self.size);
+        };
+        let [left, top, right, bottom] =
+            rules::placed(size, self.size).map(|v| u32::try_from(v).unwrap_or(0));
+        // One that is hundreds of times higher than wide still shows.
+        let size = Size {
+            width: right.saturating_sub(left).max(2),
+            height: bottom.saturating_sub(top).max(2),
+        };
+        (left, top, size)
+    }
 }
 
 impl std::fmt::Debug for Picture<'_> {

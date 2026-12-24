@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{Pictures, portal, x11};
+use super::{Pictures, Shown, portal, x11};
 use crate::screen::pace::{Due, Pace};
-use crate::screen::rules::{Tries, fit};
+use crate::screen::rules::{Sizes, Tries};
 use crate::screen::{
     Event, Link, Output, Picture, Pixels, Request, ScreenProblem, Sink, Size, SourceId, Started,
 };
@@ -72,6 +72,7 @@ fn session(
     sink: &mut Sink,
 ) -> Result<(), ScreenProblem> {
     let mut pace = Pace::new(request.shape.fps);
+    let mut sizes = Sizes::new(request.shape.max);
     let mut told: Option<Size> = None;
     let mut taken = Instant::now();
     loop {
@@ -82,6 +83,7 @@ fn session(
         }
         if let Some(shape) = wishes.shape {
             let old = std::mem::replace(&mut request.shape, shape);
+            sizes.set_max(shape.max);
             if shape.fps != old.fps {
                 pace.set_fps(shape.fps);
                 pictures.set_fps(shape.fps);
@@ -99,8 +101,10 @@ fn session(
             if !repeat && pictures.take()? {
                 taken = now;
             }
-            if let Some(shown) = pictures.shown() {
-                let size = fit(shown.size, request.shape.max);
+            // Nothing to show of a window that was made as small as that.
+            let large = |s: &Shown<'_>| s.size.width > 1 && s.size.height > 1;
+            if let Some(shown) = pictures.shown().filter(large) {
+                let size = sizes.of(shown.size, now);
                 if told != Some(size) {
                     told = Some(size);
                     sink(Event::Started(Started {

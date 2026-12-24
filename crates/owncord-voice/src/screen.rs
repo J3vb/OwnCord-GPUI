@@ -447,12 +447,7 @@ impl ScreenCapture {
     /// Black goes out, unless this capture gave a picture already.
     pub(crate) fn blank(&self, size: PictureSize) {
         if self.state() == CaptureState::Starting {
-            let mut black = I420Buffer::new(size.width, size.height);
-            let (y, u, v) = black.data_mut();
-            y.fill(16);
-            u.fill(128);
-            v.fill(128);
-            self.outlets.give(black);
+            self.outlets.give(black(size.width, size.height));
         }
     }
 
@@ -479,6 +474,41 @@ fn size_of(buffer: &I420Buffer) -> PictureSize {
     PictureSize {
         width: buffer.width(),
         height: buffer.height(),
+    }
+}
+
+fn black(width: u32, height: u32) -> I420Buffer {
+    let mut black = I420Buffer::new(width, height);
+    let (y, u, v) = black.data_mut();
+    y.fill(16);
+    u.fill(128);
+    v.fill(128);
+    black
+}
+
+/// `part` in a black picture of `size`, so far from its left and top edge.
+/// Both are even, as colour has half the resolution.
+fn framed(part: &I420Buffer, (left, top): (u32, u32), size: Size) -> I420Buffer {
+    let mut out = black(size.width, size.height);
+    let (from, to, width) = (part.strides(), out.strides(), size_of(part).width);
+    let (y, u, v) = part.data();
+    let (y_out, u_out, v_out) = out.data_mut();
+    let half = ((left / 2, top / 2), width.div_ceil(2));
+    lay((y, from.0), (y_out, to.0), (left, top), width);
+    lay((u, from.1), (u_out, to.1), half.0, half.1);
+    lay((v, from.2), (v_out, to.2), half.0, half.1);
+    out
+}
+
+/// Copies the rows of a plane, each with its bytes from row to row, into
+/// another one.
+fn lay(from: (&[u8], u32), to: (&mut [u8], u32), (left, top): (u32, u32), width: u32) {
+    let (left, width) = (left as usize, width as usize);
+    let below = (to.0.chunks_mut(to.1 as usize)).skip(top as usize);
+    for (to, from) in below.zip(from.0.chunks(from.1 as usize)) {
+        if let (Some(to), Some(from)) = (to.get_mut(left..left + width), from.get(..width)) {
+            to.copy_from_slice(from);
+        }
     }
 }
 
@@ -533,11 +563,15 @@ fn i420(picture: &Picture<'_>) -> Option<I420Buffer> {
                 h,
             );
             let mut whole = nv12(y, uv, even.width as usize, even)?;
-            if picture.size == even {
+            let (left, top, part) = picture.place();
+            if part != even {
+                let (w, h) = (i32::try_from(part.width), i32::try_from(part.height));
+                whole = whole.scale(w.ok()?, h.ok()?);
+            }
+            if part == picture.size {
                 return Some(whole);
             }
-            let (w, h) = (picture.size.width.max(2), picture.size.height.max(2));
-            Some(whole.scale(i32::try_from(w).ok()?, i32::try_from(h).ok()?))
+            Some(framed(&whole, (left, top), picture.size))
         }
     }
 }
@@ -645,6 +679,32 @@ mod tests {
                 assert!(got.abs_diff(want) <= 2, "{got} is not {want}");
             }
         }
+    }
+
+    #[test]
+    fn a_window_that_changes_its_shape_gets_black_beside_it() {
+        // Red, twice as wide as high, in a video that is still a square.
+        let bgra = [0, 0, 255, 0].repeat(16 * 8);
+        let pixels = Pixels::Bgra {
+            bgra: &bgra,
+            stride: 64,
+            size: Size {
+                width: 16,
+                height: 8,
+            },
+        };
+        let out = taken(pixels, 8, 8).unwrap();
+        assert_eq!((size_of(&out).width, size_of(&out).height), (8, 8));
+        let (stride, half, _) = out.strides();
+        let (y, u, v) = out.data();
+        let red = |row: u32| {
+            let (at, half) = ((row * stride + 4) as usize, (row / 2 * half + 2) as usize);
+            y[at].abs_diff(81) <= 2 && u[half].abs_diff(90) <= 2 && v[half].abs_diff(240) <= 2
+        };
+        let rows: Vec<_> = (0..8).map(red).collect();
+        let (no, yes) = ([false; 2], [true; 4]);
+        assert_eq!(rows, [&no[..], &yes, &no].concat());
+        assert_eq!((y[0], u[0], v[0]), (16, 128, 128));
     }
 
     #[test]

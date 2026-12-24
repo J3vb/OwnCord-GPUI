@@ -21,7 +21,7 @@ use super::{failed, monitor_of, noted};
 use crate::com::Com;
 use crate::media_foundation;
 use crate::screen::pace::{Due, Pace};
-use crate::screen::rules::{Sizes, Tries, fit};
+use crate::screen::rules::{Sizes, Tries};
 use crate::screen::{
     Event, Link, Method, Output, Request, ScreenProblem, Shape, Sink, Size, SourceId, Started,
 };
@@ -307,12 +307,11 @@ impl<'a> Session<'a> {
         let Some(grab) = &self.held else {
             return Ok(());
         };
+        let size = self.sizes.of(grab.content, now);
         if !self.scales {
             let (texture, content) = (grab.texture.clone(), grab.content);
-            let size = fit(content, self.request.shape.max);
             return self.read(&texture, content, size, repeat, sink);
         }
-        let size = self.sizes.of(grab.content, now);
         let (fps, bitrate) = (self.request.shape.fps, self.request.shape.bitrate);
         let picture = match self.scaled.take().filter(|_| self.scaled_fits(size)) {
             Some(picture) => picture,
