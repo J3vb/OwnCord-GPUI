@@ -15,8 +15,8 @@ use gpui::{
 use owncord_client::member_actions::BannedMember;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{SessionId, UserId};
-use owncord_ui::components::section_label;
-use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme, UserText};
+use owncord_ui::components::{label_text, section_label};
+use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme};
 use owncord_viewmodel::{Right, ViewModels, now_unix, parse_rfc3339};
 
 use crate::MemberActions;
@@ -238,7 +238,7 @@ impl BannedList {
         };
         let t = *Theme::of(cx);
         let id = row.id;
-        let name = UserText::new(row.shown_name().to_owned()).0;
+        let name = label_text(row.shown_name());
         let may = (self.seen).is_some_and(|s| {
             let m = self.models.read(cx);
             m.outranks(s.session, &row.role_ids, cx)

@@ -69,6 +69,7 @@ pub(crate) mod message_box;
 mod message_menu;
 mod message_pick;
 pub mod messages;
+mod moderator_items;
 pub mod moderator_lines;
 pub(crate) mod new_message;
 pub mod offline;

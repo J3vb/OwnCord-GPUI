@@ -8,15 +8,18 @@ use gpui::{
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::moderation::{ActionRow, AppealDetail, Decision, MAX_DECISION_CHARS};
+use owncord_ui::components::body_text;
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{kind_key, state_key};
-use owncord_ui::{ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{ButtonKind, Key, Text, Theme};
 
 use crate::center::appeals::{AppealWrite, Standing, standing};
 use crate::center::queue::Load;
 use crate::center::words::{decision_key, overturn_key};
 use crate::center::{Missing, ModerationCenter};
-use crate::parts::{button, choices, facts, heading, hint, hint_key, title, written, wrong};
+use crate::parts::{
+    button, choices, facts, heading, hint, hint_key, title, unsent, written, wrong,
+};
 
 /// The decisions, in the order they are drawn.
 const DECISIONS: [(Decision, Key); 2] = [
@@ -50,7 +53,7 @@ impl ModerationCenter {
             if a.body.is_empty() {
                 hint_key(Key::ModAppealNoStatement, cx)
             } else {
-                written(UserText::new(a.body.clone()).0, cx)
+                written(&a.body, cx)
             },
         ];
         if let Some(report) = a.report_id.clone() {
@@ -86,6 +89,15 @@ impl ModerationCenter {
             Standing::Withdrawn => hint_key(Key::ModWithdrawn, cx),
             Standing::Unknown => hint_key(Key::ModStateUnknown, cx),
         });
+        let note = &self.decision_note;
+        if stands != Standing::Me && !note.value(cx).trim().is_empty() {
+            out.push(unsent(
+                "mod-decision-note",
+                note,
+                Key::ModUnsentDecision,
+                cx,
+            ));
+        }
         out
     }
 
@@ -115,7 +127,7 @@ impl ModerationCenter {
         let reason: SharedString = if a.reason.is_empty() {
             Text::new(Key::ModAppealNoReason).resolve()
         } else {
-            UserText::new(a.reason.clone()).0
+            body_text(&a.reason)
         };
         let mut all = vec![
             (Key::ModAppealActionBy, names.short(a.actor_id, cx)),
@@ -247,7 +259,7 @@ fn decided(a: &AppealDetail, decision: Decision, cx: &App) -> AnyElement {
         Text::new(Key::ModDecisionNoNote).resolve()
     } else {
         Text::new(Key::ModDecisionSent)
-            .arg("note", UserText::new(note.to_owned()).0)
+            .arg("note", body_text(note))
             .resolve()
     };
     let effect = overturn_key(a.action.kind).filter(|_| decision == Decision::Overturn);
@@ -256,7 +268,7 @@ fn decided(a: &AppealDetail, decision: Decision, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(t.space.s1)
-        .child(written(Text::new(decision_key(decision)).resolve(), cx))
+        .child(written(&Text::new(decision_key(decision)).resolve(), cx))
         .when_some(effect, |d, key| d.child(hint_key(key, cx)))
         .child(hint(told, cx))
         .into_any_element()

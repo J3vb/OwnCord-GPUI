@@ -87,6 +87,29 @@ fn a_refused_appeal_keeps_its_text(cx: &mut TestAppContext) {
     );
 }
 
+/// Edge case: Escape closes the window with a half-written appeal, and the
+/// next one about the same action goes on with it. Cancel drops it.
+#[gpui::test]
+fn escape_does_not_lose_a_half_written_appeal(cx: &mut TestAppContext) {
+    let (fake, mut vcx, models) = page(cx);
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    click(&mut vcx, "standing-appeal-8");
+    vcx.simulate_input("I was not there");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!shows(&mut vcx, "appeal"));
+    click(&mut vcx, "standing-appeal-8");
+    click(&mut vcx, "appeal-cancel");
+    click(&mut vcx, "standing-appeal-8");
+    vcx.simulate_input("Sorry");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    click(&mut vcx, "standing-appeal-8");
+    fake.standing.calls();
+    click(&mut vcx, "appeal-confirm");
+    assert_eq!(fake.standing.calls()[0], "appeal 8 Sorry");
+}
+
 #[gpui::test]
 fn an_appeal_is_taken_back_after_a_question(cx: &mut TestAppContext) {
     let (fake, mut vcx, models) = page(cx);

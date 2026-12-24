@@ -12,7 +12,7 @@ use super::ModerationCenter;
 use super::list::{Drafts, Line};
 use super::queue::Said;
 use super::words::{APPEAL_FILTERS, appeal_done, appeal_refused};
-use crate::center::queue::Source;
+use crate::center::queue::{Load, Source};
 
 /// The appeals.
 pub struct Appeals;
@@ -137,6 +137,20 @@ impl Drafts for Appeals {
         center.decision = None;
         center.decision_note.set_value("", window, cx);
         center.missing = None;
+    }
+
+    fn lock(
+        center: &mut ModerationCenter,
+        window: &mut Window,
+        cx: &mut Context<ModerationCenter>,
+    ) {
+        let Some(queue) = &center.appeals else {
+            return;
+        };
+        if let (Some(Load::Ready(a)), Some(me)) = (queue.read(cx).detail(), center.me) {
+            let mine = standing(a, me) == Standing::Me;
+            center.decision_note.set_locked(!mine, window, cx);
+        }
     }
 
     fn sent(

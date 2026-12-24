@@ -2,6 +2,7 @@
 //! in the workspace that names `gpui_kit`; features use these wrappers, so a
 //! breaking gpui-kit release changes one crate.
 
+mod bare_field;
 mod button_ring;
 mod menu_entries;
 mod menu_head;

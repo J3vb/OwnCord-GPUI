@@ -9,7 +9,8 @@ use gpui::{
 use owncord_client::moderation::{EvidenceRow, EvidenceWithheld, ReportDetail};
 use owncord_client::types::ChannelId;
 use owncord_services::{Spot, member_picture};
-use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::components::label_text;
+use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::files;
 
 use super::report_view::Cx;
@@ -97,8 +98,8 @@ impl ModerationCenter {
         let files = e.attachments.iter().map(|f| {
             let kind = if f.mime.is_empty() { "?" } else { &f.mime };
             let line = Text::new(Key::ModEvidenceFile)
-                .arg("name", UserText::new(f.filename.clone()).0)
-                .arg("type", UserText::new(kind.to_owned()).0)
+                .arg("name", label_text(&f.filename))
+                .arg("type", label_text(kind))
                 .arg("size", files::size_text(f.size));
             hint(line.resolve(), cx)
         });
@@ -142,7 +143,7 @@ impl ModerationCenter {
                     .child(if e.content.is_empty() {
                         hint_key(Key::ModEvidenceNoText, cx)
                     } else {
-                        written(UserText::new(e.content.clone()).0, cx)
+                        written(&e.content, cx)
                     })
                     .children(files),
             )

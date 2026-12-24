@@ -16,7 +16,7 @@ use super::list::{Drafts, Line};
 use super::queue::Said;
 use super::words::{REPORT_FILTERS, listed_name, report_done, report_refused};
 use crate::actions::ActRights;
-use crate::center::queue::Source;
+use crate::center::queue::{Load, Source};
 
 /// The reports.
 pub struct Reports;
@@ -224,6 +224,17 @@ impl Drafts for Reports {
         center.note.set_value("", window, cx);
         center.outcome = None;
         center.missing = None;
+    }
+
+    fn lock(
+        center: &mut ModerationCenter,
+        window: &mut Window,
+        cx: &mut Context<ModerationCenter>,
+    ) {
+        if let (Some(Load::Ready(r)), Some(me)) = (center.reports.read(cx).detail(), center.me) {
+            let mine = holder(r, me) == Holder::Me;
+            center.note.set_locked(!mine, window, cx);
+        }
     }
 
     fn sent(

@@ -15,7 +15,7 @@ use super::ModerationCenter;
 use crate::center::queue::{Load, Queue, Said, Source};
 use crate::parts::{button, hint_key, pill};
 
-mod rows;
+pub(super) mod rows;
 
 /// The width of the list.
 const LIST: f32 = 280.;
@@ -29,7 +29,8 @@ impl ModerationCenter {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
-        let list = self.list(queue, window, cx);
+        let list = self.list(queue, cx);
+        let said = said(queue, cx);
         let pane = self.pane(queue, window, cx);
         div()
             .flex_1()
@@ -50,20 +51,30 @@ impl ModerationCenter {
             )
             .child(
                 div()
-                    .id("mod-pane")
-                    .debug_selector(|| "mod-pane".into())
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .p(t.space.s4)
-                    .children(pane),
+                    .flex()
+                    .flex_col()
+                    .children(said)
+                    .child(
+                        div()
+                            .id("mod-pane")
+                            .debug_selector(|| "mod-pane".into())
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p(t.space.s4)
+                            .children(pane),
+                    ),
             )
             .into_any_element()
     }
 
+    /// The line in row `ix` of the list.
     fn line<S: Drafts>(
         &self,
+        ix: usize,
         queue: &Entity<Queue<S>>,
         line: Line,
         open: Option<&str>,
@@ -72,7 +83,8 @@ impl ModerationCenter {
         let t = *Theme::of(cx);
         let c = t.colors;
         let on = open == Some(line.id.as_str());
-        let sel = format!("mod-row-{}", line.id);
+        let sel = row_name(&line.id);
+        let handle = self.keys.drawn_row(ix, SharedString::from(sel.clone()), cx);
         let (queue, id) = (queue.clone(), line.id.clone());
         let small = |text: SharedString, color| {
             div()
@@ -81,13 +93,11 @@ impl ModerationCenter {
                 .text_color(color)
                 .child(text)
         };
-        div()
-            .id(SharedString::from(sel.clone()))
+        let row = div().id(SharedString::from(sel.clone()));
+        (handle.on(row, cx))
             .debug_selector(move || sel.clone())
-            .tab_index(0)
             .px(t.space.s3)
             .py(t.space.s2)
-            .relative()
             .border_b_1()
             .border_color(c.border)
             .cursor_pointer()
@@ -96,7 +106,6 @@ impl ModerationCenter {
                 d.bg(c.bg_active).child(bar.bg(c.accent))
             })
             .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
-            .focus_visible(move |s| s.bg(c.bg_hover).border_color(c.focus_ring))
             .child(
                 div()
                     .flex()
@@ -115,7 +124,7 @@ impl ModerationCenter {
                     .child(pill(line.state, cx)),
             )
             .children(line.who.map(|who| small(who, c.text_muted)))
-            .child(small(line.time, c.text_faint))
+            .child(small(line.time, c.text_muted))
             .on_click(move |_, _, cx| queue.update(cx, |q, cx| q.open(&id, cx)))
             .into_any_element()
     }
@@ -129,22 +138,7 @@ impl ModerationCenter {
     ) -> Vec<AnyElement> {
         let t = *Theme::of(cx);
         let q = queue.read(cx);
-        let said = q.said().and_then(S::say).map(|(key, good)| {
-            div()
-                .debug_selector(|| "mod-said".into())
-                .mb(t.space.s3)
-                .px(t.space.s3)
-                .py(t.space.s2)
-                .rounded(t.radius.sm)
-                .bg(t.colors.bg_secondary)
-                .border_l_2()
-                .border_color(if good { t.colors.green } else { t.colors.red })
-                .text_size(t.text.sm)
-                .text_color(t.colors.text_normal)
-                .child(Text::new(key).resolve())
-                .into_any_element()
-        });
-        let mut out: Vec<_> = said.into_iter().collect();
+        let mut out = Vec::new();
         match q.detail() {
             None => out.push(hint_key(S::PICK, cx)),
             Some(Load::Loading) => out.push(hint_key(Key::ModLoading, cx)),
@@ -170,6 +164,31 @@ impl ModerationCenter {
         }
         out
     }
+}
+
+/// The id of the row of item `id`.
+fn row_name(id: &str) -> String {
+    format!("mod-row-{id}")
+}
+
+/// The words for the last answer. They stand over the open item and don't
+/// scroll with it: the button that was pressed may be far down.
+fn said<S: Drafts>(queue: &Entity<Queue<S>>, cx: &App) -> Option<AnyElement> {
+    let t = *Theme::of(cx);
+    let (key, good) = queue.read(cx).said().and_then(S::say)?;
+    let line = div()
+        .debug_selector(|| "mod-said".into())
+        .px(t.space.s3)
+        .py(t.space.s2)
+        .rounded(t.radius.sm)
+        .bg(t.colors.bg_secondary)
+        .border_l_2()
+        .border_color(if good { t.colors.green } else { t.colors.red })
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_normal)
+        .child(Text::new(key).resolve());
+    let around = div().flex_none().px(t.space.s4).pt(t.space.s4);
+    Some(around.child(line).into_any_element())
 }
 
 /// A row of a list.
@@ -204,6 +223,9 @@ pub(crate) trait Drafts: Source {
         window: &mut Window,
         cx: &mut Context<ModerationCenter>,
     );
+    /// The open item was read: what was typed for it can be changed only
+    /// while the user may send it.
+    fn lock(center: &mut ModerationCenter, window: &mut Window, cx: &mut Context<ModerationCenter>);
     /// `write` worked: its own fields are empty again.
     fn sent(
         center: &mut ModerationCenter,

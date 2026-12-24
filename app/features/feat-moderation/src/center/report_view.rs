@@ -10,13 +10,13 @@ use gpui::{
 use owncord_client::moderation::{MAX_NOTE_CHARS, Outcome, QueueState, ReportDetail, ReportStep};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{outcome_key, report_title, state_key};
-use owncord_ui::{ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{ButtonKind, Key, Text, Theme};
 
 use super::acts::row;
 use crate::center::queue::Load;
 use crate::center::reports::{Holder, ReportWrite, holder};
 use crate::center::{Missing, ModerationCenter};
-use crate::parts::{button, choices, facts, heading, hint_key, title, written, wrong};
+use crate::parts::{button, choices, facts, heading, hint_key, title, unsent, written, wrong};
 
 /// How a report can be closed, in the order they are drawn.
 const OUTCOMES: [(Outcome, Key); 3] = [
@@ -43,7 +43,7 @@ impl ModerationCenter {
         ];
         if !r.detail.is_empty() {
             out.push(heading(Key::ModReporterDetails, cx));
-            out.push(written(UserText::new(r.detail.clone()).0, cx));
+            out.push(written(&r.detail, cx));
         }
         out.push(heading(Key::ModEvidence, cx));
         out.push(self.evidence(&r, busy, cx));
@@ -54,6 +54,8 @@ impl ModerationCenter {
             out.push(self.note_field(busy, cx));
             out.push(heading(Key::ModClose, cx));
             out.push(self.close_form(busy, window, cx));
+        } else if !self.note.value(cx).trim().is_empty() {
+            out.push(unsent("mod-note", &self.note, Key::ModUnsentNote, cx));
         }
         out.push(heading(Key::ModHistory, cx));
         out.push(self.history(&r, cx));
@@ -122,7 +124,7 @@ impl ModerationCenter {
                     .arg("time", names.time(&n.created_at.0, cx));
                 div()
                     .mb(t.space.s2)
-                    .child(written(UserText::new(n.body.clone()).0, cx))
+                    .child(written(&n.body, cx))
                     .child(
                         div()
                             .text_size(t.text.xs)

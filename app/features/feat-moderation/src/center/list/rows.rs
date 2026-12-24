@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
 };
 use owncord_ui::{ButtonKind, Key, Theme};
 
-use super::{Drafts, ModerationCenter};
+use super::{Drafts, ModerationCenter, row_name};
 use crate::center::queue::{Load, Queue};
 use crate::parts::{button, hint_key};
 
@@ -17,9 +17,9 @@ impl ModerationCenter {
     pub(super) fn list<S: Drafts>(
         &self,
         queue: &Entity<Queue<S>>,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.keys.begin_in(self.rows.list());
         let q = queue.read(cx);
         let rows = match q.rows() {
             Load::Loading => return said(Key::ModLoading, None, cx),
@@ -30,6 +30,12 @@ impl ModerationCenter {
         let stale = q.stale().then_some(None);
         let ids = rows.iter().map(|row| Some(S::id(row).to_owned()));
         let ids: Vec<_> = stale.into_iter().chain(ids).collect();
+        for (ix, id) in ids.iter().enumerate() {
+            if let Some(id) = id {
+                self.keys.row_in(ix, key(id), cx);
+            }
+        }
+        self.keys.end(q.open_id().map(key).as_ref());
         let above = usize::from(q.stale());
         let list = div().id("mod-list").flex_1().min_h_0();
         if rows.is_empty() {
@@ -38,21 +44,32 @@ impl ModerationCenter {
             return (list.child(said(S::LIST_EMPTY, None, cx))).into_any_element();
         }
         self.rows.sync_focusable(ids, cx);
-        self.rows.follow_keyboard(window, cx);
         let (me, queue) = (cx.weak_entity(), queue.clone());
         let lines = self.rows.element(move |ix, _, cx| {
-            let Some(ix) = ix.checked_sub(above) else {
+            let Some(at) = ix.checked_sub(above) else {
                 return list_failed(&queue, cx);
             };
             let line = me.upgrade().and_then(|me| {
                 let q = queue.read(cx);
-                let line = S::line(me.read(cx), q.rows().ready()?.get(ix)?, cx);
-                Some(me.read(cx).line(&queue, line, q.open_id(), cx))
+                let line = S::line(me.read(cx), q.rows().ready()?.get(at)?, cx);
+                Some(me.read(cx).line(ix, &queue, line, q.open_id(), cx))
             });
             div().w_full().children(line).into_any_element()
         });
-        list.child(lines.size_full()).into_any_element()
+        (list.on_key_down(cx.listener(|this, ev, window, cx| {
+            if this.keys.on_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+        })))
+        .child(lines.size_full())
+        .child(self.keys.entry())
+        .into_any_element()
     }
+}
+
+/// What the row of item `id` goes by.
+pub(in crate::center) fn key(id: &str) -> ElementId {
+    SharedString::from(row_name(id)).into()
 }
 
 /// Words in place of rows, and what may be done about them.

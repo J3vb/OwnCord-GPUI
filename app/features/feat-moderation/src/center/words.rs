@@ -6,6 +6,7 @@ use owncord_client::moderation::{
     Act, ActionKind, AppealFilter, Decision, ModerationError, ReportFilter, VoiceHalf,
 };
 use owncord_client::types::{SessionId, UserId};
+use owncord_ui::components::label_text;
 use owncord_ui::{Key, Text, UserText, time_text};
 use owncord_viewmodel::{ViewModels, server_time_label};
 
@@ -172,7 +173,7 @@ pub fn listed_name(name: &str) -> SharedString {
     if name.is_empty() {
         unknown()
     } else {
-        UserText::new(name.to_owned()).0
+        label_text(name)
     }
 }
 
