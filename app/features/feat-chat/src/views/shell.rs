@@ -114,6 +114,8 @@ pub struct ServerShell {
     pub(crate) search_panel: Option<super::search_panel::SearchPanel>,
     /// The filter list under the field in message-search mode.
     pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
+    /// The words of the last Enter in that mode were too few to search.
+    pub(crate) search_short: bool,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
     pub(crate) names: Names,
@@ -288,11 +290,12 @@ impl ServerShell {
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => match this.search_mode {
-                    SearchMode::Jump => this.open_jump(this.search_pick, window, cx),
+                    SearchMode::Jump => this.submit_jump(window, cx),
                     SearchMode::Messages => this.submit_message_search(window, cx),
                 },
                 FieldEvent::Changed => {
                     this.search_pick = 0;
+                    this.search_short = false;
                     this.jump_scroll
                         .scroll_to_item(0, gpui::ScrollStrategy::Top);
                     this.refresh_search_suggest(window, cx);
@@ -343,8 +346,10 @@ impl ServerShell {
         let me = cx.entity().downgrade();
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
-            let picks = me.update(cx, |s, cx| s.pick_key(k, window, cx));
-            if picks.unwrap_or(false) {
+            let took = me.update(cx, |s, cx| {
+                s.pick_key(k, window, cx) || s.search_typed_key(k, window, cx)
+            });
+            if took.unwrap_or(false) {
                 cx.stop_propagation();
                 return;
             }
@@ -631,6 +636,7 @@ impl ServerShell {
             search_mode: SearchMode::Jump,
             search_panel: None,
             search_suggest: None,
+            search_short: false,
             members_overlay: false,
             sidebar_overlay: false,
             all_threads: std::collections::HashSet::new(),

@@ -1411,6 +1411,8 @@ mod reopen;
 mod search;
 #[path = "shell/search_results.rs"]
 mod search_results;
+#[path = "shell/search_start.rs"]
+mod search_start;
 #[path = "shell/shortcuts.rs"]
 mod shortcuts;
 #[path = "shell/slash.rs"]

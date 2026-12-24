@@ -89,6 +89,7 @@ mod role_color;
 pub mod room_info;
 pub mod search;
 pub mod search_panel;
+mod search_start;
 pub mod search_suggest;
 mod server_buttons;
 mod server_folders;

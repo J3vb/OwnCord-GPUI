@@ -9,6 +9,16 @@ keys! {
     SearchNoResults = "No matches";
     /// The search field's placeholder in message search mode (UI-09).
     SearchMessagesPlaceholder = "Search messages (Ctrl+F)";
+    /// Heading of the part under "Jump to" that searches messages.
+    SearchMessagesHeading = "Search messages";
+    /// Beside the words in its row.
+    SearchInServer = "in this server";
+    /// The key of that row.
+    SearchMessagesKey = "Ctrl+Enter";
+    /// The key hint under it.
+    SearchKeys = "Ctrl+K jumps \u{b7} Ctrl+F searches messages \u{b7} results open on the right";
+    /// Enter with too few characters.
+    SearchTooShort = "Type at least {count} characters";
     /// The results panel's title (UI-32).
     SearchResultsTitle = "Search results";
     /// Scope: every channel.

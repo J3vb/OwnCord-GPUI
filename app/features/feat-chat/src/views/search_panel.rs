@@ -68,8 +68,9 @@ pub(crate) struct SearchPanel {
     pick: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// Each hit's preview, by its text and the words searched for.
-    previews: Memo<(String, Vec<String>), Rc<owncord_viewmodel::Preview>>,
+    /// Each hit's preview, by its text and the words searched for, with the
+    /// [`NameIndex::fingerprint`] its mentions were named from.
+    previews: Memo<(String, Vec<String>), (u64, Rc<owncord_viewmodel::Preview>)>,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -152,6 +153,7 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.search_mode = mode;
+        self.search_short = false;
         let key = match mode {
             SearchMode::Jump => Key::SearchJumpPlaceholder,
             SearchMode::Messages => Key::SearchMessagesPlaceholder,
@@ -180,24 +182,19 @@ impl ServerShell {
     /// Enter in message-search mode: opens the selected hit when the field
     /// still holds the words shown, otherwise runs the search.
     pub(crate) fn submit_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.search.value(cx).trim().to_owned();
-        if !is_searchable(&text) {
-            return;
-        }
         if let Some(p) = &self.search_panel
-            && p.results.query() == Some(text.as_str())
+            && p.results.query() == Some(self.search.value(cx).trim())
             && !p.results.hits().is_empty()
         {
             let at = p.pick;
             self.open_hit(at, window, cx);
             return;
         }
-        self.search_suggest = None;
-        self.start_search(text, cx);
+        self.search_messages(window, cx);
     }
 
     /// Runs `query` as a new search, opening the panel.
-    fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
+    pub(super) fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
         let Some(session) = self.session(cx) else {
             return;
         };
@@ -656,6 +653,16 @@ pub(crate) fn jump_notice(landing: JumpLanding, cx: &mut App) {
     Toast::new(kind, Text::new(why)).show(cx);
 }
 
+/// What a hit says. The server sends no files with one, so `attachment`
+/// stands for a message that has only those.
+fn words_of<'a>(hit: &'a SearchHit, attachment: &'a str) -> &'a str {
+    match &hit.sticker {
+        _ if !hit.content.is_empty() => &hit.content,
+        Some(sticker) => &sticker.name,
+        None => attachment,
+    }
+}
+
 /// The label of a hit whose author is no member, by the same choice as
 /// [`author_of`].
 fn tag_of(hit: &SearchHit, index: usize) -> Option<AuthorTag> {
@@ -1021,6 +1028,8 @@ fn hit_list(
     let blocks = shell.models.read(cx).blocks.read(cx).clone();
     let hits = panel.results.hits();
     let terms = panel.results.terms();
+    let names = Rc::clone(&shell.names.borrow());
+    let attachment = Text::new(Key::ReplyAttachment).resolve();
     let mut out: Vec<AnyElement> = Vec::new();
 
     if panel.results.too_broad() {
@@ -1053,7 +1062,7 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
-            let picture = hit_picture(hit, panel.session, &shell.names.borrow());
+            let picture = hit_picture(hit, panel.session, &names);
             let when = hit_time(hit, &tz).map(|l| {
                 time_text(
                     shell
@@ -1068,20 +1077,20 @@ fn hit_list(
             let blocked = hidden.then(|| Text::new(Key::BlockedMessage).resolve());
             let content = if let Some(words) = &blocked {
                 words.as_ref()
-            } else if hit.content.is_empty() {
-                hit.sticker.as_ref().map_or("", |s| s.name.as_str())
             } else {
-                hit.content.as_str()
+                words_of(hit, &attachment)
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
             let key = (content.to_owned(), terms.to_vec());
-            let preview = panel.previews.get(
+            let (_, preview) = panel.previews.get(
                 &key,
-                |_| true,
+                |(of, _)| *of == names.fingerprint,
                 || {
                     let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-                    Rc::new(hit_preview(content, terms, &spoiler))
+                    let named = |token: &str| names.token_name(token);
+                    let preview = hit_preview(content, terms, &spoiler, named);
+                    (names.fingerprint, Rc::new(preview))
                 },
             );
             let mark = HighlightStyle {
@@ -1248,6 +1257,13 @@ mod tests {
             name: format!("c{channel}"),
             hits,
         }
+    }
+
+    #[test]
+    fn a_hit_with_only_a_file_says_so() {
+        let hit = |text| owncord_viewmodel::fixtures::search_hit(1, 1, "general", 1, text);
+        assert_eq!(words_of(&hit(""), "Attachment"), "Attachment");
+        assert_eq!(words_of(&hit("hi"), "Attachment"), "hi");
     }
 
     /// Each group is a header and its rows; a notice above shifts all.

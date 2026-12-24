@@ -148,6 +148,8 @@ shows the full date and time.
 - Ctrl+K focuses the field for jumping; Ctrl+F focuses it with message search
   selected. Both keep their current-client meaning. Message results open in
   the right panel.
+- The row that searches the messages comes after the places, whatever they
+  are. When no place matches it is the only one, so Enter searches.
 - With nothing typed, the places shown before come first, then what is
   unread, so Ctrl+K and Enter goes back.
 

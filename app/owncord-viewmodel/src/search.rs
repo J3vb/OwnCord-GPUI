@@ -18,6 +18,8 @@ use owncord_client::types::{
 };
 pub use owncord_text::search::Preview;
 
+use crate::autocomplete::named_mentions;
+
 /// Wait after the last key press before searching.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
@@ -278,9 +280,16 @@ fn regroup(hits: &mut [SearchHit]) {
 
 /// The preview a result row shows for a hit's message `content` (markup):
 /// its plain text cut to a window around the first matched word. Each
-/// spoiler reads as the word `spoiler`.
-pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
-    owncord_text::search::preview(&plain_line(content, spoiler), terms)
+/// spoiler reads as the word `spoiler`, a mention as the name `name_of`
+/// has for its token.
+pub fn hit_preview(
+    content: &str,
+    terms: &[String],
+    spoiler: &str,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Preview {
+    let line = named_mentions(&plain_line(content, spoiler), name_of).0;
+    owncord_text::search::preview(&line, terms)
 }
 
 /// `content` (markup) as one line of words: no markup, a space for a line
@@ -555,7 +564,12 @@ mod tests {
 
     #[test]
     fn a_preview_marks_the_words_in_plain_text() {
-        let p = hit_preview("The **lobby** link", &["lobby".to_owned()], "Spoiler");
+        let p = hit_preview(
+            "The **lobby** link",
+            &["lobby".to_owned()],
+            "Spoiler",
+            |_| None,
+        );
         assert_eq!(p.text, "The lobby link");
         assert_eq!(p.hits.len(), 1);
         assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
@@ -564,10 +578,16 @@ mod tests {
     #[test]
     fn a_spoiler_stays_hidden_in_a_preview() {
         let terms = ["lobby".to_owned()];
-        let p = hit_preview("a ||the **lobby** code|| b ||x|| lobby", &terms, "Spoiler");
+        let p = hit_preview(
+            "a ||the **lobby** code|| b ||x|| lobby",
+            &terms,
+            "Spoiler",
+            |_| None,
+        );
         assert_eq!(p.text, "a Spoiler b Spoiler lobby");
         assert_eq!(p.hits.len(), 1, "no mark inside");
-        assert_eq!(hit_preview("||lobby||", &terms, "Spoiler").text, "Spoiler");
+        let hidden = hit_preview("||lobby||", &terms, "Spoiler", |_| None);
+        assert_eq!(hidden.text, "Spoiler");
     }
 
     #[test]
@@ -576,9 +596,18 @@ mod tests {
             "one\ntwo\r\nlobby\u{2028}end",
             &["lobby".to_owned()],
             "Spoiler",
+            |_| None,
         );
         assert_eq!(p.text, "one two  lobby end");
         assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
+    }
+
+    #[test]
+    fn a_preview_names_who_is_mentioned() {
+        let names = |token: &str| (token == "<@42>").then(|| "Mira".to_owned());
+        let p = hit_preview("<@42> and <@7>", &["mira".to_owned()], "Spoiler", names);
+        assert_eq!(p.text, "@Mira and <@7>");
+        assert_eq!(p.hits.first(), Some(&(1..5)));
     }
 
     #[test]

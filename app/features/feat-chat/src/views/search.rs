@@ -2,8 +2,9 @@
 //! the JUMP TO list under it holds the open server's channels, the user's
 //! DMs there and the other servers, all of them until the user types; typing
 //! also finds people. Up and Down pick, Enter opens (a voice channel is
-//! joined), Escape leaves. Ctrl+F focuses it for message search instead
-//! (`search_panel`).
+//! joined), Escape leaves. Under the list a row searches the messages for
+//! what is typed (`search_start`). Ctrl+F focuses the field for message
+//! search instead (`search_panel`).
 //!
 //! What the list holds and marks follows the current client's
 //! `features/navigation/QuickSwitcher.ts` (J3vb/OwnCord, AGPL-3.0).
@@ -22,6 +23,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, ChannelKind, SessionId, UserId};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -29,10 +31,11 @@ use super::autocomplete::kind_label;
 use super::dm_bar::count_pill;
 use super::dm_data::Pill;
 use super::search_panel::SearchMode;
+use super::search_start::message_search;
 use super::shell::ServerShell;
 
 /// A result's height, and how many show before the list scrolls.
-const ROW_H: f32 = 32.;
+pub(super) const ROW_H: f32 = 32.;
 const ROWS_SHOWN: usize = 10;
 
 /// Where a result leads.
@@ -360,7 +363,9 @@ impl ServerShell {
             cx.stop_propagation();
             return;
         }
-        let count = self.jump_results(cx).len();
+        // The row that searches the messages comes after the places.
+        let places = self.jump_results(cx).len();
+        let count = places + usize::from(self.offers_message_search(cx));
         self.search_pick = self.search_pick.min(count.saturating_sub(1));
         match k.key.as_str() {
             "down" if count > 0 => self.search_pick = (self.search_pick + 1) % count,
@@ -372,8 +377,10 @@ impl ServerShell {
             }
             _ => return,
         }
-        self.jump_scroll
-            .scroll_to_item(self.search_pick, ScrollStrategy::Nearest);
+        if self.search_pick < places {
+            self.jump_scroll
+                .scroll_to_item(self.search_pick, ScrollStrategy::Nearest);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -446,6 +453,17 @@ fn jump_row(
         .into_any_element()
 }
 
+/// The heading over a part of the list.
+pub(super) fn heading(key: Key, t: &ThemeTokens) -> gpui::Div {
+    div()
+        .px(t.space.s3)
+        .py(t.space.s1)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.text_faint)
+        .child(Text::new(key).resolve().to_uppercase())
+}
+
 /// The field and, while it has the focus for jumping, the results under it.
 pub fn search_field(
     shell: &ServerShell,
@@ -473,7 +491,9 @@ pub fn search_field(
         Rc::default()
     };
     let count = results.len();
-    let pick = shell.search_pick.min(count.saturating_sub(1));
+    let messages = focused && jumping && shell.offers_message_search(cx);
+    let last = (count + usize::from(messages)).saturating_sub(1);
+    let pick = shell.search_pick.min(last);
     let me = cx.entity().downgrade();
     let rows = (count > 0).then(|| {
         uniform_list("jump-list", count, move |range, _, cx| {
@@ -499,15 +519,7 @@ pub fn search_field(
                         .w(px(360.))
                         .p(t.space.s2)
                         .text_size(t.text.sm)
-                        .child(
-                            div()
-                                .px(t.space.s3)
-                                .py(t.space.s1)
-                                .text_size(t.text.xs)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c.text_faint)
-                                .child(Text::new(Key::SearchJumpTo).resolve().to_uppercase()),
-                        )
+                        .child(heading(Key::SearchJumpTo, &t))
                         .children(rows)
                         .when(empty, |d| {
                             d.child(
@@ -517,7 +529,8 @@ pub fn search_field(
                                     .text_color(c.text_muted)
                                     .child(Text::new(Key::SearchNoResults).resolve()),
                             )
-                        }),
+                        })
+                        .children(message_search(shell, pick == count, cx)),
                 ),
         )
         .with_priority(1);
