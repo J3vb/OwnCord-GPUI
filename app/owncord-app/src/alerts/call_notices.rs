@@ -37,10 +37,7 @@ impl CallNotices {
     ) {
         let calls = models.calls.read(cx);
         self.shown.retain(|session, tag| {
-            let rings = calls
-                .of(*session)
-                .and_then(|c| c.incoming.as_ref())
-                .is_some_and(|c| c.channel == tag.channel);
+            let rings = calls.rings_in(*session, tag.channel);
             if !rings {
                 notifier.withdraw(tag);
             }
@@ -57,10 +54,8 @@ impl CallNotices {
         cx: &App,
     ) -> Vec<(SessionId, IncomingCall)> {
         let calls = models.calls.read(cx);
-        let rings = |session: &SessionId, call: &mut IncomingCall| {
-            (calls.of(*session).and_then(|c| c.incoming.as_ref()))
-                .is_some_and(|c| c.channel == call.channel)
-        };
+        let rings =
+            |session: &SessionId, call: &mut IncomingCall| calls.rings_in(*session, call.channel);
         self.early.retain(|_, call| call.until > now);
         self.early.extract_if(rings).collect()
     }

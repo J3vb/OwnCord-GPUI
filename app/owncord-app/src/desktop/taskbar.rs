@@ -50,11 +50,7 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
         BadgeUpdate::Done => {}
         #[cfg(target_os = "linux")]
         BadgeUpdate::Later(work) => {
-            let task = owncord_bridge::spawn_tokio(cx, work);
-            cx.spawn(async move |_| {
-                let _ = task.await;
-            })
-            .detach();
+            owncord_bridge::run(cx, work).detach();
         }
     }
 }

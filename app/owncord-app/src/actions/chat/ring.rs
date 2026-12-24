@@ -10,7 +10,7 @@ use owncord_client::types::{
 use owncord_client::{ClientError, DmError, IdentityError};
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{DmCallView, ViewModels, call_channel};
+use owncord_viewmodel::{DmCallView, ViewModels};
 
 use crate::actions::chat::{ClientChat, failed};
 
@@ -112,7 +112,7 @@ impl Place {
     fn now(models: &ViewModels, cx: &App) -> Self {
         Self {
             session: models.navigator.read(cx).session(),
-            call: call_channel(models.voice.read(cx).status()),
+            call: models.voice.read(cx).place(),
         }
     }
 

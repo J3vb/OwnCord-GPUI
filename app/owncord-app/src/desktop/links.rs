@@ -107,17 +107,10 @@ fn session_for(
     models: &Entity<ViewModels>,
     cx: &App,
 ) -> Option<SessionId> {
-    let servers = models.read(cx).servers.read(cx);
+    let m = models.read(cx);
     match host {
-        None => servers.active().and_then(|e| e.session),
-        Some(host) => {
-            let key = server_key_for(host)?;
-            servers
-                .entries()
-                .iter()
-                .find(|e| &*e.key == key.as_str())
-                .and_then(|e| e.session)
-        }
+        None => m.servers.read(cx).active()?.session,
+        Some(host) => m.session_of(server_key_for(host)?.as_str(), cx),
     }
 }
 
@@ -142,7 +135,7 @@ fn open_channel(
         }
         Some(_) => {}
     }
-    if tree.channel(channel).is_none() && !m.direct.read(cx).is_dm(session, channel) {
+    if !m.knows_conversation(session, channel, cx) {
         tracing::info!("a link names a channel this session does not show");
         return Attempt::Refused;
     }

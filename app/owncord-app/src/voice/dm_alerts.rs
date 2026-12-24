@@ -17,7 +17,7 @@ use owncord_client::sounds::{AppSound, SoundSwitch};
 use owncord_client::types::{ChannelId, OutgoingCall, RingPhase, SessionId};
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::{DmCallView, ViewModels, call_channel, title_of};
+use owncord_viewmodel::{DmCallView, ViewModels, title_of};
 
 use crate::alerts::sounds;
 
@@ -85,7 +85,7 @@ pub fn install(store: &SettingsStore, models: &Entity<ViewModels>, cx: &mut App)
 /// What should ring now. A ring that is not heard leaves the ringback on.
 fn wanted(models: &ViewModels, cx: &App) -> Option<Ring> {
     let calls = models.calls.read(cx);
-    let loud = |session| !sounds::dnd_at(models, session, cx);
+    let loud = |session| !models.dnd(session, cx);
     let incoming = calls.rings().into_iter().any(|(s, _)| loud(s));
     let outgoing = calls
         .outgoing()
@@ -120,7 +120,7 @@ fn burst(ring: Ring, models: &Entity<ViewModels>, cx: &mut App) {
         Ring::Outgoing => (AppSound::Ringback, style.ringback_every()),
     };
     // A deafened user hears a call, but not their own ring.
-    let quiet = ring == Ring::Outgoing && sounds::deafened(models.read(cx), cx);
+    let quiet = ring == Ring::Outgoing && models.read(cx).voice.read(cx).deafened_in_call();
     let id = (!quiet)
         .then(|| sounds::play(sound, cx))
         .flatten()
@@ -174,7 +174,11 @@ fn outcomes(models: &Entity<ViewModels>, cx: &mut App) {
     for (session, call) in over {
         end_tone(models, session, cx);
         // The call panel says it where it is on screen.
-        if !on_screen(models.read(cx), session, call.channel, cx)
+        if !models
+            .read(cx)
+            .navigator
+            .read(cx)
+            .shows(session, call.channel)
             && let Some(text) = outcome_text(models.read(cx), session, &call, cx)
         {
             Toast::new(ToastKind::Info, text)
@@ -188,8 +192,8 @@ fn outcomes(models: &Entity<ViewModels>, cx: &mut App) {
 fn end_tone(models: &Entity<ViewModels>, session: SessionId, cx: &mut App) {
     let m = models.read(cx);
     if cx.global::<Rings>().now.is_some()
-        || sounds::dnd_at(m, session, cx)
-        || sounds::deafened(m, cx)
+        || m.dnd(session, cx)
+        || m.voice.read(cx).deafened_in_call()
         || !sounds::switched_on(SoundSwitch::Ringback, cx)
     {
         return;
@@ -220,14 +224,6 @@ fn dm_name(
     Some(UserText::new(title_of(&dm.row).to_string()).0)
 }
 
-/// Whether the DM's conversation is what the user looks at.
-fn on_screen(m: &ViewModels, session: SessionId, dm: ChannelId, cx: &App) -> bool {
-    let nav = m.navigator.read(cx);
-    nav.session() == Some(session)
-        && nav.settings().is_none()
-        && (nav.main_channel_shown() == Some(dm) || nav.open_dm() == Some(dm))
-}
-
 /// Says that the server refused to ring in `dm`: the other person has not
 /// accepted the user's message request. The open conversation says it above
 /// its composer.
@@ -239,7 +235,7 @@ pub fn needs_acceptance(
 ) {
     let m = models.read(cx);
     let group = (m.direct.read(cx).entry(session, dm)).is_some_and(|e| e.row.is_group);
-    if !group && on_screen(m, session, dm, cx) {
+    if !group && m.navigator.read(cx).shows(session, dm) {
         return;
     }
     let name = dm_name(models.read(cx), session, dm, cx)
@@ -262,7 +258,7 @@ pub fn not_rung(
     cx: &mut App,
 ) {
     let m = models.read(cx);
-    if call_channel(m.voice.read(cx).status()) != Some((session, dm)) {
+    if m.voice.read(cx).place() != Some((session, dm)) {
         return;
     }
     let group = (m.direct.read(cx).entry(session, dm)).is_some_and(|e| e.row.is_group);
@@ -278,7 +274,7 @@ pub fn not_rung(
     let quiet = if up {
         !group
     } else {
-        on_screen(models.read(cx), session, dm, cx)
+        models.read(cx).navigator.read(cx).shows(session, dm)
     };
     if say && !quiet {
         Toast::new(ToastKind::Error, Text::new(Key::CallNotRung)).show(cx);

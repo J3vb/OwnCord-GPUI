@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Task};
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle, SoundSwitch};
-use owncord_client::types::{CallStatus, SessionId};
+use owncord_client::types::SessionId;
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceSounds};
 
@@ -78,7 +78,7 @@ fn drive(
         s.call_session
     });
     // Of the call's server, which need not be the one on screen.
-    let dnd = call.is_some_and(|session| dnd_at(models.read(cx), session, cx));
+    let dnd = call.is_some_and(|session| models.read(cx).dnd(session, cx));
     cx.update_global::<Sounds, _>(|s, cx| {
         let (out, store) = (Arc::clone(&s.out), Arc::clone(&s.store));
         step(&mut s.call, &mut |sound| {
@@ -174,15 +174,9 @@ fn start(out: &dyn SoundOut, store: &SettingsStore, sound: AppSound) -> Option<(
 /// Plays a message's chime; the alert policy already asked its switch and
 /// Do Not Disturb. Silent while the user is deafened in a call.
 pub fn chime(sound: AppSound, models: &ViewModels, cx: &App) {
-    if !deafened(models, cx) {
+    if !models.voice.read(cx).deafened_in_call() {
         play(sound, cx);
     }
-}
-
-/// The user is deafened in a call.
-pub(crate) fn deafened(models: &ViewModels, cx: &App) -> bool {
-    let voice = models.voice.read(cx);
-    voice.controls().deafened() && *voice.status() != CallStatus::Idle
 }
 
 /// Whether the user left `switch` on; off without [`install`].
@@ -214,10 +208,4 @@ pub fn stop(id: u64, cx: &App) {
     if let Some(s) = cx.try_global::<Sounds>() {
         s.out.stop(id);
     }
-}
-
-/// The user is on Do Not Disturb at `session`, by what the session itself
-/// says: the member list can hold another session's rows, or a few only.
-pub fn dnd_at(models: &ViewModels, session: SessionId, cx: &App) -> bool {
-    (models.calls.read(cx).of(session)).is_some_and(|c| c.dnd)
 }

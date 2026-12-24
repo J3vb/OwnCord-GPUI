@@ -18,14 +18,14 @@ use gpui::{Entity, TestAppContext};
 use owncord_app::alerts;
 use owncord_app::desktop::apply;
 use owncord_app::desktop::tray::{
-    set_tray_present, tray_live, tray_menu, tray_tooltip, unread_badge, watch_unread,
+    set_tray_present, tray_live, tray_menu, tray_tooltip, watch_unread,
 };
 use owncord_app::desktop::tray_words;
 use owncord_app::window::main::{opened, read_settings_from, window_closed};
 use owncord_client::SettingsStore;
 use owncord_client::platform::{PlatformEvent, TrayCommand, TrayEntryKind, TrayText};
 use owncord_client::types::{SessionId, UserStatus};
-use owncord_viewmodel::{ServerList, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 use recorder::Recorder;
 
 type Sent = Rc<RefCell<Vec<(SessionId, UserStatus)>>>;
@@ -158,24 +158,6 @@ fn tray_text() -> TrayText {
 
 /// Mentions and direct messages count; a signed-out server's do not, and
 /// the sum saturates.
-#[test]
-fn the_tray_counts_mentions_of_signed_in_servers_and_saturates() {
-    let mut list = ServerList::new();
-    assert_eq!(unread_badge(&list), 0);
-    list.signed_in("a", "A", session(1));
-    list.signed_in("b", "B", session(2));
-    list.signed_in("c", "C", session(3));
-    list.set_unread(session(1), true, 2);
-    list.set_unread(session(2), true, 5);
-    list.set_unread(session(3), true, 30);
-    list.set_direct(session(3), 10);
-    assert_eq!(unread_badge(&list), 47);
-    list.session_ended(session(3));
-    assert_eq!(unread_badge(&list), 7, "signed out: not counted");
-    list.set_unread(session(1), true, u32::MAX);
-    assert_eq!(unread_badge(&list), u32::MAX, "saturates");
-}
-
 /// The count that changed before any tray icon existed is the one the icon
 /// shows when it arrives: the kept model always holds the current count.
 #[gpui::test]

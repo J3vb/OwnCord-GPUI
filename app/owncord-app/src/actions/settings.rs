@@ -12,7 +12,7 @@ use gpui::{
     AnyView, App, AppContext as _, Empty, RenderImage, SharedString, Subscription, Task,
     WeakEntity, Window,
 };
-use owncord_bridge::{ask, spawn_tokio};
+use owncord_bridge::{ask, run};
 use owncord_client::account::{AccountApi, BoxFuture};
 use owncord_client::connection_test::{MicrophoneProbe, StageResult, StageStatus};
 use owncord_client::diagnostics::{self, AppFacts};
@@ -240,11 +240,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        let task = spawn_tokio(cx, work);
-        cx.background_executor().spawn(async move {
-            // A runtime that is gone leaves the work without an answer.
-            let _ = task.await;
-        })
+        run(cx, work)
     }
 
     fn log(&self) -> Arc<LogRing> {

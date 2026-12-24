@@ -61,19 +61,6 @@ pub(super) fn unread(cx: &App) -> Option<(u32, String)> {
         .map(|t| (t.model.unread(), t.model.menu(&t.text).tooltip))
 }
 
-/// The badge count (the current client's `unreadBadge.ts`): each signed-in
-/// server's mentions plus what its open DMs add, as the user's mutes and
-/// levels leave them. Saturates.
-pub fn unread_badge(servers: &ServerList) -> u32 {
-    servers
-        .entries()
-        .iter()
-        .filter(|e| e.session.is_some())
-        .fold(0, |sum: u32, e| {
-            sum.saturating_add(e.mentions).saturating_add(e.direct)
-        })
-}
-
 /// Keeps the tray's and the taskbar's unread count in step with the server
 /// list for as long as the returned subscription lives. Call when the tray
 /// is started.
@@ -98,7 +85,7 @@ pub fn recount(cx: &mut App) {
         return;
     };
     let count = if crate::follow::notifications::badge_on(cx) {
-        unread_badge(servers.read(cx))
+        servers.read(cx).unread_badge()
     } else {
         0
     };
@@ -143,11 +130,7 @@ fn push_menu(cx: &mut App) {
         TrayUpdate::Done => {}
         #[cfg(target_os = "linux")]
         TrayUpdate::Later(work) => {
-            let task = owncord_bridge::spawn_tokio(cx, work);
-            cx.spawn(async move |_| {
-                let _ = task.await;
-            })
-            .detach();
+            owncord_bridge::run(cx, work).detach();
         }
     }
 }

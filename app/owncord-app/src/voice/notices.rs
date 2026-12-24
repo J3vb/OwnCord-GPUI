@@ -201,7 +201,7 @@ fn moved(
     let by = m
         .members_of(session, cx)
         .zip(by)
-        .and_then(|(list, user)| list.members().iter().find(|x| x.user == user))
+        .and_then(|(list, user)| list.member(user))
         .filter(|x| !x.name.is_empty());
     match by {
         Some(by) => Text::new(Key::VoiceMovedBy)

@@ -263,11 +263,7 @@ fn act(what: Toggle, cx: &mut App) {
         Toggle::Deafen => m.toggle_deafen(now, cx),
         Toggle::Disconnect | Toggle::Streamer => Vec::new(),
     });
-    let session = match models.read(cx).voice.read(cx).status() {
-        CallStatus::Idle => None,
-        CallStatus::Joining { session, .. } => Some(*session),
-        CallStatus::Held { owner, .. } => Some(owner.session_id),
-    };
+    let session = models.read(cx).voice.read(cx).place().map(|p| p.0);
     let keys = cx.global::<VoiceKeys>();
     controls.into_iter().for_each(|c| (keys.send)(c));
     if what == Toggle::Disconnect

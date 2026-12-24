@@ -46,14 +46,13 @@ impl<'a> ModelView<'a> {
     }
 
     fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
-        self.members?.members().iter().find(|m| m.user == user)
+        self.members?.member(user)
     }
 
     /// Whether the call in the DM `channel` rings here.
     pub(super) fn rings(&self, channel: ChannelId) -> bool {
         let calls = self.models.calls.read(self.cx);
-        (calls.of(self.session).and_then(|c| c.incoming.as_ref()))
-            .is_some_and(|c| c.channel == channel)
+        calls.rings_in(self.session, channel)
     }
 
     /// The name of `channel` when it is a group DM.
@@ -139,7 +138,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn dnd(&self) -> bool {
-        crate::alerts::sounds::dnd_at(self.models, self.session, self.cx)
+        self.models.dnd(self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {

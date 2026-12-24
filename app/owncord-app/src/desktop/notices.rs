@@ -53,12 +53,8 @@ pub(super) fn open_notice(target: &NoticeTarget, models: &Entity<ViewModels>, cx
         session, channel, ..
     } = *target;
     let m = models.read(cx);
-    let signed_in = (m.servers.read(cx).entries().iter()).any(|e| e.session == Some(session));
-    let known = m
-        .tree_of(session, cx)
-        .is_some_and(|t| t.channel(channel).is_some())
-        || m.direct.read(cx).is_dm(session, channel);
-    if !signed_in || !known {
+    let signed_in = m.servers.read(cx).entry(session).is_some();
+    if !signed_in || !m.knows_conversation(session, channel, cx) {
         tracing::info!("a notice names a conversation that is gone");
         return;
     }
