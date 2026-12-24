@@ -900,6 +900,53 @@ async fn a_late_leave_of_an_earlier_stay_keeps_the_new_call() {
     h.shutdown().await;
 }
 
+/// The user's own row in the channel they just switched from can come behind
+/// the switch, until the `voice_leave` there; the same row after that is a
+/// call on another device. So it is for a call a new socket still had.
+#[tokio::test(start_paused = true)]
+async fn a_late_row_of_the_channel_left_keeps_the_new_call() {
+    for new_socket in [false, true] {
+        let server = server();
+        let (client, _engine) = start(ClientTimings::default());
+        let h = client.handle();
+        let sid = held(&server, &h).await;
+        if new_socket {
+            let ready = VoiceSignal::Ready {
+                me: uid(7),
+                roster: vec![own_row(false, false)],
+                after_restart: false,
+                complete: true,
+            };
+            h.voice().on_signal(sid, ready);
+        }
+        server.script(|s| s.swallow_joins = true);
+        let granted = VoiceSignal::Token {
+            channel: ch(11),
+            request: Some(h.join_voice(sid, ch(11)).unwrap()),
+            url: "/livekit".into(),
+            direct_url: None,
+            token: SecretString::from("lk-token"),
+            key_holder: true,
+        };
+        h.voice().on_signal(sid, granted);
+        let in_11 =
+            || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11));
+        assert!(in_11());
+        let late = || VoiceSignal::State(own_row(true, false));
+        h.voice().on_signal(sid, late());
+        assert!(in_11(), "new socket: {new_socket}");
+        let (channel, user) = (ch(10), uid(7));
+        h.voice()
+            .on_signal(sid, VoiceSignal::Left { channel, user });
+        assert!(in_11());
+        h.voice().on_signal(sid, late());
+        let elsewhere = CallOwnership::ElsewhereOnAccount { channel };
+        assert_eq!(h.ownership(sid), elsewhere);
+        assert_eq!(notices(&h), [disconnected(sid, 11, true)]);
+        h.shutdown().await;
+    }
+}
+
 /// An engine that gives up the call ends it here and on the server, so the
 /// user is no silent member (or key holder) of the channel; the user is
 /// told why. During a switch no `voice_leave` goes out that could end what

@@ -58,8 +58,8 @@ enum Step {
 fn step(wanted: bool, encryption: EncryptionType, subscribed: bool, arrives: bool) -> Step {
     match (wanted, subscribed, arrives) {
         (true, ..) if encryption != EncryptionType::Gcm => Step::Refuse,
-        // Paused, not unsubscribed: the SDK never reports a track again
-        // that was unsubscribed once (G-643).
+        // Paused, not unsubscribed: a track that was unsubscribed once may
+        // not be reported again (G-643).
         (_, _, true) => Step::Play(wanted),
         (true, false, false) => Step::Subscribe,
         _ => Step::Leave,

@@ -1900,7 +1900,9 @@ impl SessionInner {
                     let mid = transceiver.mid().unwrap_or_default();
                     let already_dispatched = !mid.is_empty()
                         && !self.dispatched_streams.lock().insert((mid, stream.id()));
-                    if !already_dispatched {
+                    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+                    // One that comes again has a new cryptor, which the room has to know.
+                    if !already_dispatched || (cryptor.is_some() && !self.single_pc_mode) {
                         let _ = self.emitter.send(SessionEvent::MediaTrack {
                             stream,
                             track,

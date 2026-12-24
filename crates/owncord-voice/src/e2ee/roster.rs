@@ -7,18 +7,18 @@ use owncord_proto::UserId;
 use owncord_voice_api::KeyRole;
 
 use super::{
-    Action, E2eeMachine, KeySource, await_offer, cap_roster, lowest_id, retire, stand_down,
+    Action, E2eeMachine, KeySource, MAX_PEERS, await_offer, list, lowest_id, retire, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
-    pub(super) fn snapshot(&mut self, now: Instant, list: Vec<UserId>, out: &mut Vec<Action>) {
+    pub(super) fn snapshot(&mut self, now: Instant, users: Vec<UserId>, out: &mut Vec<Action>) {
         let me = self.me;
-        let mut next: BTreeSet<UserId> = list.into_iter().filter(|u| *u != me).collect();
-        cap_roster(&mut next);
+        let all: BTreeSet<UserId> = users.into_iter().filter(|u| *u != me).collect();
+        let next: BTreeSet<UserId> = all.into_iter().take(MAX_PEERS).collect();
         let gone: BTreeSet<UserId> = match &self.join {
             Some(j) => j
                 .roster
-                .iter()
+                .keys()
                 .chain(j.announces.keys())
                 .chain(j.peers.keys())
                 .filter(|u| !next.contains(u))
@@ -31,7 +31,10 @@ impl<K: KeySource> E2eeMachine<K> {
             had_key |= self.forget(user, out);
         }
         self.with_join(|j| {
-            j.roster = next;
+            j.roster.retain(|u, _| next.contains(u));
+            for user in next {
+                list(j, user, now);
+            }
             j.snapshot_seen = true;
         });
         self.derive_role(now, had_key, out);
