@@ -105,11 +105,11 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceReport, DeviceSelection,
-    DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole, OutboundSignal,
-    PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, ScreenShareProblem,
-    ScreenShareState, ScreenSource, SharedSound, SoundShareProblem, SoundShareState, SoundSource,
-    Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
+    CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceKind, DeviceReport,
+    DeviceSelection, DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole,
+    OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, ScreenShareProblem,
+    ScreenShareState, ScreenSource, ShareRights, SharedSound, SoundShareProblem, SoundShareState,
+    SoundSource, Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
     VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
@@ -162,6 +162,10 @@ pub struct CallMedia {
     /// The media server takes no microphone from this user now: they can
     /// only listen.
     pub listen_only: bool,
+    /// No microphone of this computer works.
+    pub no_microphone: bool,
+    /// What else the media server takes from this user now.
+    pub rights: ShareRights,
     /// How far everyone else's identity is trusted, once their announce was
     /// checked in this call.
     pub peers: Arc<BTreeMap<UserId, PeerSecurity>>,
@@ -222,6 +226,11 @@ impl CallMedia {
                 self.own_speaking = me.is_some_and(|me| users.contains(&me));
             }
             VoiceOutputKind::ListenOnly(on) => self.listen_only = *on,
+            VoiceOutputKind::Device(report) if report.kind == DeviceKind::AudioInput => {
+                self.no_microphone =
+                    matches!(report.status, DeviceStatus::Missing | DeviceStatus::Failed);
+            }
+            VoiceOutputKind::ShareRights(rights) => self.rights = *rights,
             VoiceOutputKind::Peer(peer) => {
                 Arc::make_mut(&mut self.peers).insert(peer.user, peer.clone());
             }
@@ -607,8 +616,10 @@ struct SessionVoice {
     /// broadcast at this time; a `voice_moved` that follows rejoins. Cleared
     /// by any join.
     server_left: Option<(ChannelId, Instant)>,
-    /// When the server last said that the user may not be somewhere, without
-    /// naming a request.
+    /// When the server last said during a call here that the user may not do
+    /// something, without naming a request. An older server refuses a post
+    /// that way too: a call it ends just then for another reason reads as
+    /// one for a lost right.
     forbidden_at: Option<Instant>,
     /// A `voice_leave` found the command queue full and is still to be
     /// queued.
@@ -1902,6 +1913,7 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.send_volumes(&mut st, owner);
+            self.sync_heard(&mut st, owner);
         }
         self.release(st);
     }
@@ -2853,7 +2865,8 @@ impl VoiceOrchestrator {
                 let Some(s) = st.sessions.get_mut(&session) else {
                     return;
                 };
-                s.forbidden_at = Some(now);
+                // Without a call it is about something else.
+                s.forbidden_at = held_here.map(|_| now);
                 let left = (s.server_left)
                     .take_if(|(_, at)| now.saturating_duration_since(*at) < SAME_EVICTION);
                 if let Some((channel, _)) = left {

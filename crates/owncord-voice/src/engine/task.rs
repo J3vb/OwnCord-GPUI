@@ -34,7 +34,7 @@ use std::time::Duration;
 use futures_util::FutureExt as _;
 use owncord_crypto::KeySlot;
 use owncord_voice_api::{
-    CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, VideoStage,
+    CallSecurity, DeviceSelection, DisconnectReason, EngineState, KeyRole, ShareRights, VideoStage,
     VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOutputSender, VoiceOwner,
     VoiceToken,
 };
@@ -408,13 +408,11 @@ impl EngineTask {
             was_live: false,
             lost_at: None,
             listen_only: false,
-            camera_allowed: true,
-            screen_allowed: true,
+            rights: ShareRights::default(),
             video: CallVideo::new(security.me, encoders),
             camera: CallCamera::default(),
             screen: CallScreen::default(),
             sounds: CallSounds::default(),
-            sounds_allowed: true,
             shares: CallShares::default(),
             mic_bitrate: None,
             // Fail safe: nothing is captured or heard until the client

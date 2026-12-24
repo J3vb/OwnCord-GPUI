@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use owncord_crypto::KeySlot;
-use owncord_voice_api::{DisconnectReason, E2eeFailure, EngineState, VoiceError, VoiceOwner};
+use owncord_voice_api::{
+    DisconnectReason, E2eeFailure, EngineState, ShareRights, VoiceError, VoiceOutputKind,
+    VoiceOwner,
+};
 use tokio::time::Instant;
 
 use super::call::{Place, place};
@@ -246,9 +249,16 @@ impl EngineTask {
         if self.is_live_room(id)
             && let Some(call) = self.call.as_mut()
         {
-            call.camera_allowed = rights.camera;
-            call.screen_allowed = rights.screen;
-            call.sounds_allowed = rights.shared_sound;
+            let now = ShareRights {
+                camera: rights.camera,
+                screen: rights.screen,
+                sound: rights.shared_sound,
+            };
+            let changed = std::mem::replace(&mut call.rights, now) != now;
+            let owner = call.owner;
+            if changed {
+                self.emit(owner, VoiceOutputKind::ShareRights(now)).await;
+            }
             self.mic_permission(id, rights.microphone).await;
         }
     }

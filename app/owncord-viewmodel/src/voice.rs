@@ -10,6 +10,7 @@
 
 mod sharing;
 mod watch_next;
+mod why_off;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -26,6 +27,8 @@ use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::identity::CallIdentity;
 use crate::voice_sounds::CallView;
+
+pub use why_off::{CallExtra, WhyOff};
 
 /// One change of the user's own voice controls, sent to the client in
 /// order.
@@ -67,6 +70,10 @@ pub enum OwnMic {
     MutedByModerator,
     /// In the AFK channel, where nobody speaks.
     AfkLocked,
+    /// The user has no right to speak in the channel.
+    NotAllowed,
+    /// No microphone of this computer works: the user only listens.
+    NoMicrophone,
     /// Muted by the user.
     Muted,
     /// Closed until the push-to-talk key goes down.
@@ -79,7 +86,10 @@ impl OwnMic {
     /// Whether nothing the user presses opens it.
     #[must_use]
     pub fn locked(self) -> bool {
-        matches!(self, Self::MutedByModerator | Self::AfkLocked)
+        matches!(
+            self,
+            Self::MutedByModerator | Self::AfkLocked | Self::NotAllowed | Self::NoMicrophone
+        )
     }
 
     /// Whether speaking, or the push-to-talk key, is heard.
@@ -354,6 +364,10 @@ pub struct VoiceCall {
     names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
     /// The AFK channels of each session, as its tree last showed them.
     afk: HashMap<SessionId, BTreeSet<ChannelId>>,
+    /// How many cameras and shared screens a channel takes, where there is a
+    /// limit, and how many the call's channel has.
+    video_limits: HashMap<SessionId, HashMap<ChannelId, u32>>,
+    videos: u32,
     talk: Talk,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
@@ -479,12 +493,24 @@ impl VoiceCall {
             .is_some_and(|(s, c)| self.afk.get(&s).is_some_and(|afk| afk.contains(&c)))
     }
 
+    /// What the engine reported for the held call.
+    fn media(&self) -> Option<&CallMedia> {
+        match &self.status {
+            CallStatus::Held { media, .. } => Some(media),
+            _ => None,
+        }
+    }
+
     /// The user's own microphone.
     pub fn own_mic(&self) -> OwnMic {
         if self.moderation.muted {
             OwnMic::MutedByModerator
         } else if self.in_afk() {
             OwnMic::AfkLocked
+        } else if self.media().is_some_and(|m| m.listen_only) {
+            OwnMic::NotAllowed
+        } else if self.media().is_some_and(|m| m.no_microphone) {
+            OwnMic::NoMicrophone
         } else if self.controls.muted() {
             OwnMic::Muted
         } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
@@ -548,6 +574,7 @@ impl VoiceCall {
     pub fn session_ended(&mut self, session: SessionId) {
         self.names.remove(&session);
         self.afk.remove(&session);
+        self.video_limits.remove(&session);
         self.password.take_if(|p| p.session == session);
     }
 

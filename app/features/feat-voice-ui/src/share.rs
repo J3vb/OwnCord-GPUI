@@ -25,7 +25,7 @@ use owncord_client::types::{
 };
 use owncord_client::{SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{CallExtra, ViewModels};
 
 use crate::CallActions;
 use crate::preview::{PreviewPlace, PreviewSlot};
@@ -265,11 +265,13 @@ impl ScreenShares {
     /// screen is shared the card above the button, or that one closes.
     pub fn press(&mut self, place: PreviewPlace, window: &mut Window, cx: &mut Context<Self>) {
         let on = self.on(cx);
-        if !self.models.read(cx).voice.read(cx).held() {
+        let voice = self.models.read(cx).voice.read(cx);
+        if voice.why_off(CallExtra::Screen).is_some() {
+            return;
+        }
+        if !voice.held() {
             // It goes on once the lost call is back, unless it stops now.
-            if on {
-                self.stop(cx);
-            }
+            self.stop(cx);
             return;
         }
         if !on {

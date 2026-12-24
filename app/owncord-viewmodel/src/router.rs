@@ -1226,27 +1226,26 @@ impl ViewModels {
             .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }
 
-    /// Keeps `session`'s voice channel names and AFK channels for the panel.
+    /// Keeps `session`'s voice channel names, AFK channels and video limits
+    /// for the call.
     fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
         let Some(tree) = self.tree_of(session, cx) else {
             return;
         };
-        let names: HashMap<ChannelId, Arc<str>> = tree
-            .groups()
-            .iter()
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| c.kind == ChannelKind::Voice)
-            .map(|c| (c.id, Arc::clone(&c.name)))
-            .collect();
-        let afk = tree
-            .groups()
-            .iter()
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| c.kind == ChannelKind::Voice && c.voice.afk)
-            .map(|c| c.id)
+        let channels = || {
+            let all = tree.groups().iter().flat_map(|g| g.channels.iter());
+            all.filter(|c| c.kind == ChannelKind::Voice)
+        };
+        let names = channels().map(|c| (c.id, Arc::clone(&c.name))).collect();
+        let afk = (channels().filter(|c| c.voice.afk)).map(|c| c.id).collect();
+        let limits = (channels().filter(|c| c.voice.max_video > 0))
+            .map(|c| (c.id, c.voice.max_video))
             .collect();
         self.voice.update(cx, |v, cx| {
-            if v.set_channel_names(session, names) | v.set_afk_channels(session, afk) {
+            if v.set_channel_names(session, names)
+                | v.set_afk_channels(session, afk)
+                | v.set_video_limits(session, limits)
+            {
                 cx.notify();
             }
         });
@@ -1257,17 +1256,19 @@ impl ViewModels {
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
         let place = self.voice.read(cx).view().place;
-        let (me, (others, resyncs), sharing) = place
+        let (me, (others, resyncs), sharing, videos) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
                 let roster = self.rosters.get(&session)?;
-                Some((me, roster.others(channel, me), roster.sharing(channel)))
+                let (sharing, videos) = (roster.sharing(channel), roster.videos(channel));
+                Some((me, roster.others(channel, me), sharing, videos))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
             if v.set_moderation(moderation)
                 | v.set_others(others, resyncs)
                 | v.set_sharing(sharing, me)
+                | v.set_videos(videos)
             {
                 cx.notify();
             }

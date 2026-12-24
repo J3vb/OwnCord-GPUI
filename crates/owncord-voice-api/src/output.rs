@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::call::{EngineState, VoiceOwner, VoiceStats};
 use crate::camera::{CameraProblem, CameraState};
 use crate::devices::{DeviceId, DeviceReport};
+use crate::rights::ShareRights;
 use crate::screen::{ScreenShareProblem, ScreenShareState, ScreenSource};
 use crate::security::{E2eeFailure, PeerSecurity};
 use crate::sound::{SharedSound, SoundShareProblem, SoundShareState, SoundSource};
@@ -144,6 +145,9 @@ pub enum VoiceOutputKind {
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.
     ListenOnly(bool),
+    /// What else the media server takes from this user now. A call starts
+    /// with all of it; sent when it changes.
+    ShareRights(ShareRights),
 }
 
 /// One engine output, tagged with the call it belongs to.

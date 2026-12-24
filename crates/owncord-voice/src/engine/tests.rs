@@ -11,6 +11,7 @@ mod microphone;
 mod playout;
 mod queue;
 mod rejoining;
+mod rights;
 mod share_change;
 mod share_minimised;
 mod share_pointer;
@@ -31,8 +32,8 @@ use owncord_transport::{AddrPolicy, ServerAddr};
 use owncord_voice_api::{
     DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, EngineBusy,
     EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
-    PictureSize, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource, VideoState,
-    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    PictureSize, ShareRights, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource,
+    VideoState, VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
     VoiceOutputReceiver, VoiceOwner, VoiceParticipant, VoiceToken, test_security,
 };
 use secrecy::{ExposeSecret, SecretString};

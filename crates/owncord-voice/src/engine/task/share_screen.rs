@@ -308,7 +308,7 @@ impl EngineTask {
         let mut out = Vec::new();
         let call = self.call.as_ref();
         let share = call.and_then(|c| c.screen.share);
-        let allowed = share.filter(|_| call.is_some_and(|c| c.screen_allowed));
+        let allowed = share.filter(|_| call.is_some_and(|c| c.rights.screen));
         let rests = call.is_some_and(|c| c.screen.rests_at().is_some_and(|at| at <= now));
         // The user's own tile goes on as before while it shows.
         let unseen = rests

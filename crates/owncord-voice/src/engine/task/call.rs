@@ -4,7 +4,8 @@
 use owncord_crypto::KeySlot;
 use owncord_proto::{ChannelId, SessionId};
 use owncord_voice_api::{
-    DeviceKind, DeviceReport, DeviceStatus, SharedSound, VideoSource, VoiceOwner, VoiceToken,
+    DeviceKind, DeviceReport, DeviceStatus, ShareRights, SharedSound, VideoSource, VoiceOwner,
+    VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -146,16 +147,12 @@ pub(super) struct Call {
     pub(super) lost_at: Option<Instant>,
     /// The media server takes no microphone from this user now.
     pub(super) listen_only: bool,
-    /// It takes a camera.
-    pub(super) camera_allowed: bool,
-    /// It takes a screen.
-    pub(super) screen_allowed: bool,
+    /// What else it takes.
+    pub(super) rights: ShareRights,
     pub(super) video: CallVideo,
     pub(super) camera: CallCamera,
     pub(super) screen: CallScreen,
     pub(super) sounds: CallSounds,
-    /// It takes shared sounds.
-    pub(super) sounds_allowed: bool,
     pub(super) shares: CallShares,
     /// What the server wants the microphone sent with, in bit/s.
     pub(super) mic_bitrate: Option<u32>,

@@ -18,7 +18,7 @@ use owncord_client::types::{
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, MenuSide, Text, Theme, UserText};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{CallExtra, ViewModels};
 
 use crate::surface::{Surface, Unseen, open_own};
 use crate::{CallActions, camera_on};
@@ -150,9 +150,6 @@ impl CameraPreview {
     /// A camera button is pressed: the camera goes off, or the preview
     /// opens above the button, or closes again.
     pub fn press(&mut self, place: PreviewPlace, cx: &mut Context<Self>) {
-        if !self.models.read(cx).voice.read(cx).held() {
-            return;
-        }
         if camera_on(&self.models, cx) {
             self.actions.set_camera(false, cx);
             return;
@@ -161,7 +158,8 @@ impl CameraPreview {
             self.close(cx);
             return;
         }
-        if self.covered(place, cx) {
+        let off = (self.models.read(cx).voice.read(cx)).why_off(CallExtra::Camera);
+        if off.is_some() || self.covered(place, cx) {
             return;
         }
         let Some(window) = self.windows.get(&place).copied() else {

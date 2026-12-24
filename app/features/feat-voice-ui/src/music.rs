@@ -21,7 +21,7 @@ use owncord_client::types::{
 };
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::{TileKey, ViewModels};
+use owncord_viewmodel::{CallExtra, TileKey, ViewModels};
 
 use crate::CallActions;
 use crate::call_view::CallView;
@@ -158,7 +158,7 @@ impl Music {
             self.actions.share_music(None, cx);
             return;
         }
-        if !voice.held() {
+        if voice.why_off(CallExtra::Music).is_some() {
             return;
         }
         let (me, actions) = (cx.entity().downgrade(), Rc::clone(&self.actions));

@@ -63,8 +63,8 @@ pub use owncord_voice_api::{
     DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
     E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture,
     PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode,
-    ShareQuality, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem,
-    SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoKind, VideoSource,
-    VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
+    ShareQuality, ShareRights, ShareableScreen, SharedSound, SoundApp, SoundAppId,
+    SoundShareProblem, SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoKind,
+    VideoSource, VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

@@ -279,7 +279,7 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::Camera(CameraProblem::NotAllowed),
-            "You may not show your camera in this channel",
+            "You don't have permission to use video here",
         ),
         (
             refused(Some(WsErrorCode::VideoLimit)),

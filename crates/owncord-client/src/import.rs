@@ -11,6 +11,8 @@
 //! live stores, so the import and the app's own changes go through the same
 //! locks and the same write path; an entry already here always stays.
 
+mod share;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -113,7 +115,7 @@ impl Found {
             && self.peer_pins.is_empty()
             && self.settings.is_empty()
             && self.notify.servers.is_empty()
-            && self.volumes.servers.is_empty()
+            && self.volumes == PeerVolumeFile::default()
             && self.trusted_sites.is_empty()
             && self.games == GamesFile::default()
             && self.themes.themes.is_empty()
@@ -479,7 +481,7 @@ impl ImportTarget {
                 report.issues.push(part);
             }
         }
-        if !found.volumes.servers.is_empty() {
+        if found.volumes != PeerVolumeFile::default() {
             if !self.volumes_blocked {
                 report.settings += self.volumes.import(&found.volumes);
             } else if !report.issues.contains(&part) {
@@ -608,6 +610,12 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         .cloned()
         .or_else(|| pref("theme").and_then(|v| v.as_str().map(str::to_owned)));
     let name = |key: &str| pref(key).and_then(|v| v.as_str().map(str::to_owned));
+    let share = share::Share {
+        mode: name("screenShareMode"),
+        quality: name("screenShareQuality"),
+        fps: pref("screenShareFps").and_then(|v| v.as_u64()),
+    }
+    .filled();
     // As it was drawn there: Log exists only in Command Deck, whose own
     // default it is. Nothing chosen keeps our default.
     let deck = name("screenLayout").as_deref() == Some("deck");
@@ -736,14 +744,11 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
         ("voice.camera_quality", word("streamQuality")),
-        ("voice.share_mode", word("screenShareMode")),
-        ("voice.share_quality", word("screenShareQuality")),
+        ("voice.share_mode", share.mode.map(|m| text(&m))),
+        ("voice.share_quality", share.quality.map(|q| text(&q))),
         (
             "voice.share_fps",
-            // It hides 120, and shares with 60 then.
-            pref("screenShareFps")
-                .and_then(|v| v.as_u64())
-                .map(|fps| text(&fps.min(60).to_string())),
+            share.fps.map(|fps| text(&fps.to_string())),
         ),
         ("voice.share_cursor", flag("screenShareCursor")),
         ("voice.share_copy", flag("screenShareBackupLayer")),
@@ -1566,6 +1571,10 @@ mod tests {
                     SettingValue::Text(Arc::from("high"))
                 ),
                 ("voice.share_mode", SettingValue::Text(Arc::from("motion"))),
+                (
+                    "voice.share_quality",
+                    SettingValue::Text(Arc::from("medium"))
+                ),
                 ("voice.share_fps", SettingValue::Text(Arc::from("60"))),
                 ("app.developer_mode", SettingValue::Bool(true)),
                 ("app.streamer_on_obs", SettingValue::Bool(false)),

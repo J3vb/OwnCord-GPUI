@@ -362,7 +362,7 @@ impl EngineTask {
 
         // On, as long as it may be sent and nothing went wrong.
         if let Some(call) = self.call.as_mut().filter(|c| c.camera.on) {
-            if !call.camera_allowed {
+            if !call.rights.camera {
                 call.camera.fail(CameraProblem::NotAllowed, &mut out);
             } else if call.gave_up_sending(Own::Camera) {
                 call.camera.fail(CameraProblem::NotSent, &mut out);

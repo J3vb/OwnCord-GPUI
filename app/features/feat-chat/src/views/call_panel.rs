@@ -28,14 +28,14 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::play_on_hover;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
-    ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, call_channel,
-    format_call_timer,
+    CallExtra, ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, WhyOff,
+    call_channel, format_call_timer,
 };
 
 use super::chrome::{VoiceButton, VoiceButtons};
 use super::identity::shield_mark;
 use super::shell::ServerShell;
-use super::voice::{phase_text, secured_chip, tone_color};
+use super::voice::{extra_text, phase_text, secured_chip, tone_color};
 use crate::ChatActions;
 
 mod fit;
@@ -111,6 +111,8 @@ struct Shown {
     sharing: bool,
     /// The user shares music.
     music: bool,
+    /// Why the buttons for the camera, the screen and music are off.
+    why_off: [Option<WhyOff>; 3],
     connected: bool,
     /// The name of the call that joining this one leaves.
     leaves: Option<SharedString>,
@@ -353,6 +355,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         camera: voice.camera() != CameraState::Off,
         sharing: voice.screen() != ScreenShareState::Off,
         music: voice.music() != SoundShareState::Off,
+        why_off: CallExtra::ALL.map(|what| voice.why_off(what)),
         connected: (server.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected),
         leaves,
         view,
@@ -633,45 +636,39 @@ impl CallPanel {
                 })
                 .into_any_element(),
         ];
-        let camera = self.shell.upgrade().and_then(|s| s.read(cx).camera_press());
-        if let Some(press) = camera {
-            let (label, look) = if s.camera {
-                (Key::CallCameraOff, Look::Lit)
-            } else {
-                (Key::CallCameraOn, Look::Plain)
+        let presses = self.shell.upgrade().map(|shell| {
+            let shell = shell.read(cx);
+            [
+                shell.camera_press(),
+                shell.screen_press(),
+                shell.music_press(),
+            ]
+        });
+        let extras = [
+            (CallExtra::Camera, s.camera, "call-camera", IconName::Video),
+            (
+                CallExtra::Screen,
+                s.sharing,
+                "call-screen",
+                IconName::Monitor,
+            ),
+            (CallExtra::Music, s.music, "call-music", IconName::Music),
+        ];
+        for (((what, on, id, glyph), press), off) in
+            (extras.into_iter().zip(presses.into_iter().flatten())).zip(s.why_off)
+        {
+            let Some(press) = press else { continue };
+            let look = match off {
+                Some(_) => Look::Off,
+                None if on => Look::Lit,
+                None => Look::Plain,
             };
-            let label = Text::new(label).resolve();
+            let label = Text::new(extra_text(what, on, off)).resolve();
             out.push(
-                call_button("call-camera", IconName::Video, label, look, size, cx)
-                    .on_click(move |_, window, cx| press(window, cx))
-                    .into_any_element(),
-            );
-        }
-        let screen = self.shell.upgrade().and_then(|s| s.read(cx).screen_press());
-        if let Some(press) = screen {
-            let (label, look) = if s.sharing {
-                (Key::ShareButtonOn, Look::Lit)
-            } else {
-                (Key::ShareButton, Look::Plain)
-            };
-            let label = Text::new(label).resolve();
-            out.push(
-                call_button("call-screen", IconName::Monitor, label, look, size, cx)
-                    .on_click(move |_, window, cx| press(window, cx))
-                    .into_any_element(),
-            );
-        }
-        let music = self.shell.upgrade().and_then(|s| s.read(cx).music_press());
-        if let Some(press) = music {
-            let (label, look) = if s.music {
-                (Key::MusicStop, Look::Lit)
-            } else {
-                (Key::MusicShare, Look::Plain)
-            };
-            let label = Text::new(label).resolve();
-            out.push(
-                call_button("call-music", IconName::Music, label, look, size, cx)
-                    .on_click(move |_, window, cx| press(window, cx))
+                call_button(id, glyph, label, look, size, cx)
+                    .when(off.is_none(), |d| {
+                        d.on_click(move |_, window, cx| press(window, cx))
+                    })
                     .into_any_element(),
             );
         }
