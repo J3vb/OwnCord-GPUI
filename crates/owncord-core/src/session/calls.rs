@@ -9,7 +9,7 @@ use crate::session::{ActionOutcome, CallAction, LiveAlert, Waits};
 use crate::state::DomainState;
 use owncord_proto::payloads::{
     CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, UserStatus,
-    VoiceChannelSession, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
+    VoiceChannelSession, VoiceJoin, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
     VoiceRoomWarning, VoiceStatusSet,
 };
 use owncord_proto::{
@@ -174,6 +174,19 @@ impl Task {
         if self.domain.me().is_some_and(|me| me.id != author) {
             self.desk.calls.message_from_other(channel);
             self.calls_changed(Vec::new(), Vec::new());
+        }
+    }
+
+    /// Sends `join`, or says that it could not go out.
+    pub(super) fn join_call(&mut self, live: Option<&Live>, request: RequestId, join: &VoiceJoin) {
+        // One the user did not ask for depends on where the server has them,
+        // which `ready` tells first.
+        let live = live.filter(|_| join.user_initiated || !self.marks_held);
+        if live.is_some_and(|l| write(l, Some(request), join)) {
+            self.outstanding_join = Some((request, join.channel_id));
+            self.last_join = Some(request);
+        } else {
+            self.join_not_sent(request);
         }
     }
 

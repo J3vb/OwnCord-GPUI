@@ -121,12 +121,31 @@ impl SessionVoice {
         }
     }
 
+    /// The user's `voice_leave` for `channel`: forgets what waited for an
+    /// answer from before it. True when it is about an earlier stay there
+    /// than that of the `held` call, or of the join that is out.
+    pub(super) fn left_earlier_stay(
+        &mut self,
+        channel: ChannelId,
+        held: Option<RequestId>,
+        now: Instant,
+    ) -> bool {
+        // The server answers in order: no token of before comes now.
+        self.late_refresh.take_if(|(c, _)| *c == channel);
+        if self.leave_ends_earlier_stay(channel, held, now) {
+            return true;
+        }
+        self.spare.take_if(|(_, t)| t.channel == channel);
+        self.cut.take_if(|c| c.join.channel == channel);
+        false
+    }
+
     /// The user's `voice_leave` for `channel` ends the oldest stay asked
     /// for there. True when that is not the `held` call and a later join of
     /// the channel is out or granted: the leave is not about the call the
     /// user is in, or on the way into (the current client's
     /// `leaveEndsEarlierStay`).
-    pub(super) fn leave_ends_earlier_stay(
+    fn leave_ends_earlier_stay(
         &mut self,
         channel: ChannelId,
         held: Option<RequestId>,
