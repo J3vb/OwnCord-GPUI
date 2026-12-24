@@ -121,18 +121,34 @@ impl UploadFile {
 
 /// The local files `text` names when it is a list of `file://` addresses, one
 /// per line: what some Linux file managers copy as text. `None` for any
-/// other text, plain paths included, which a user may well mean as text.
+/// other text, plain paths included, which a user may well mean as text, and
+/// for a list with an address that is not on this computer.
 pub fn files_of_uri_list(text: &str) -> Option<Vec<PathBuf>> {
     let files: Vec<PathBuf> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(|l| {
-            let url = url::Url::parse(l).ok().filter(|u| u.scheme() == "file")?;
-            url.to_file_path().ok()
-        })
+        .map(local_file)
         .collect::<Option<_>>()?;
     (!files.is_empty()).then_some(files)
+}
+
+/// The path of a `file://` address on this computer. `None` on every system
+/// for an address with a host and for a path that starts with two slashes, as
+/// a Windows network or device path does: a paste asks this computer's disk
+/// only.
+fn local_file(address: &str) -> Option<PathBuf> {
+    let url = url::Url::parse(address).ok()?;
+    // The parser drops `localhost`.
+    if url.scheme() != "file" || url.host().is_some() {
+        return None;
+    }
+    let path = url.to_file_path().ok()?;
+    let network = matches!(
+        path.as_os_str().as_encoded_bytes(),
+        [b'/' | b'\\', b'/' | b'\\', ..]
+    );
+    (!network).then_some(path)
 }
 
 /// Whether every one of `paths` is a file here. Asks the disk: call it off
@@ -312,6 +328,45 @@ mod tests {
             "https://e.example",
         ] {
             assert_eq!(files_of_uri_list(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn file_addresses_name_files_of_this_computer_only() {
+        #[cfg(unix)]
+        let (address, path) = ("/tmp/a.png", "/tmp/a.png");
+        #[cfg(windows)]
+        let (address, path) = ("/C:/tmp/a.png", r"C:\tmp\a.png");
+        for host in ["", "localhost", "LOCALHOST"] {
+            let text = format!("file://{host}{address}");
+            assert_eq!(files_of_uri_list(&text), Some(vec![path.into()]), "{text}");
+        }
+        for text in [
+            "file://host.example/share/a.png",
+            "file://host.example/C:/a.png",
+            "file://127.0.0.1/share/a.png",
+            "file://[::1]/share/a.png",
+            r"file:\\host.example\share\a.png",
+            "file:///%5C%5Chost.example%5Cshare%5Ca.png",
+            "file:///%2Fhost.example/share/a.png",
+            "file:///%5C%5C.%5Cpipe%5Ca",
+        ] {
+            assert_eq!(files_of_uri_list(text), None, "{text}");
+            let both = format!("file://{address}\n{text}");
+            assert_eq!(files_of_uri_list(&both), None, "{both}");
+        }
+        // The parser makes one slash of more: a path here, or none.
+        for text in [
+            "file:////host.example/share/a.png",
+            "file://localhost//host.example/share/a.png",
+            r"file:///\\host.example\share\a.png",
+            "file:////?/UNC/host.example/share/a.png",
+            "file:////./pipe/a",
+        ] {
+            for path in files_of_uri_list(text).into_iter().flatten() {
+                let path = path.to_str().unwrap();
+                assert!(!path[1..].starts_with(['/', '\\']), "{text}: {path}");
+            }
         }
     }
 
