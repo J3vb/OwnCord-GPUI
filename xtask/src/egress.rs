@@ -214,6 +214,7 @@ mod tests {
             member,
             &SourceFile {
                 rel: rel.into(),
+                text: code.to_owned(),
                 ast: syn::parse_file(code).unwrap(),
             },
         )
