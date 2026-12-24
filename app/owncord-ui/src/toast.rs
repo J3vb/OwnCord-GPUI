@@ -12,10 +12,8 @@
 //! clear of marks itself: the bottom bar with [`above_here`], the DM popup
 //! with [`beside_here`]. A mark lasts one frame, so whatever is not drawn any
 //! more no longer counts.
-//!
-//! The call's own window has a stack of its own ([`Toasts::of_call`]), for
-//! what is said about the call with [`Toast::show_in_call`]: a toast belongs
-//! to one window, which knows whether the user is at it.
+
+mod call;
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,7 +23,7 @@ use gpui::{
     Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
     InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
     Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakEntity, WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
+    WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
 };
 
 use crate::kit::{Button, ButtonKind, IconName, icon};
@@ -127,16 +125,6 @@ impl Toast {
         toasts.update(cx, |t, cx| t.push(self, cx))
     }
 
-    /// Shows the toast in the call's own window, or in the main one while the
-    /// call has none.
-    pub fn show_in_call(self, cx: &mut App) -> ToastId {
-        let call = cx.try_global::<CallToasts>().and_then(|t| t.0.upgrade());
-        match call {
-            Some(toasts) => toasts.update(cx, |t, cx| t.push(self, cx)),
-            None => self.show(cx),
-        }
-    }
-
     fn is_sticky(&self) -> bool {
         self.duration.is_none()
     }
@@ -233,6 +221,7 @@ struct Marks {
 
 /// The app's toasts, and the view that draws them (the window root adds it
 /// last, over everything).
+#[derive(Default)]
 pub struct Toasts {
     entries: Vec<Entry>,
     last_id: u64,
@@ -254,14 +243,9 @@ struct GlobalToasts(Entity<Toasts>);
 
 impl Global for GlobalToasts {}
 
-/// Those of the call's own window, while that is open.
-struct CallToasts(WeakEntity<Toasts>);
-
-impl Global for CallToasts {}
-
 /// Creates the app's toasts.
 pub(crate) fn init(cx: &mut App) {
-    let toasts = cx.new(|_| Toasts::above(px(0.)));
+    let toasts = cx.new(|_| Toasts::default());
     cx.set_global(GlobalToasts(toasts));
 }
 
@@ -269,28 +253,6 @@ impl Toasts {
     /// The app's toasts, for the window root to draw.
     pub fn global(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<GlobalToasts>().map(|g| g.0.clone())
-    }
-
-    /// The toasts of the call's own window, for its root to draw over
-    /// everything but the lowest `floor`. They are there until it lets go of
-    /// them.
-    pub fn of_call(floor: Pixels, cx: &mut App) -> Entity<Self> {
-        let toasts = cx.new(|_| Self::above(floor));
-        cx.set_global(CallToasts(toasts.downgrade()));
-        toasts
-    }
-
-    fn above(floor: Pixels) -> Self {
-        Self {
-            entries: Vec::new(),
-            last_id: 0,
-            marks: Marks::default(),
-            back_to: None,
-            pointer: false,
-            window: None,
-            floor,
-            tick: None,
-        }
     }
 
     /// Those that show, oldest first, without those fading out.

@@ -164,6 +164,53 @@ impl ShareCard {
             .child(div().absolute().bottom(px(6.)).right(px(6.)).child(button))
             .into_any_element()
     }
+
+    /// Another source, and Stop.
+    fn buttons(&self, cx: &App) -> gpui::Div {
+        let t = Theme::of(cx);
+        div()
+            .flex_none()
+            .mt(t.space.s1)
+            .flex()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .debug_selector(|| "share-change".into())
+                    .flex_1()
+                    .child(
+                        Button::new(
+                            "share-change",
+                            ButtonKind::Secondary,
+                            owncord_ui::Text::new(Key::ShareChange),
+                        )
+                        .leading_icon(IconName::Monitor)
+                        .full_width()
+                        .on_click({
+                            let shares = self.shares.clone();
+                            move |window, cx| {
+                                shares.update(cx, |s, cx| s.pick(true, window, cx)).ok();
+                            }
+                        }),
+                    ),
+            )
+            .child(
+                div().debug_selector(|| "share-stop".into()).flex_1().child(
+                    Button::new(
+                        "share-stop",
+                        ButtonKind::Danger,
+                        owncord_ui::Text::new(Key::ShareStop),
+                    )
+                    .leading_icon(IconName::Square)
+                    .full_width()
+                    .on_click({
+                        let shares = self.shares.clone();
+                        move |_, cx| {
+                            shares.update(cx, |s, cx| s.stop(cx)).ok();
+                        }
+                    }),
+                ),
+            )
+    }
 }
 
 fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
@@ -192,6 +239,38 @@ fn heading(key: Key, cx: &App) -> gpui::Div {
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(t.colors.text_muted)
         .child(words(key))
+}
+
+/// What is shared, and whether it is on its way or the desktop still asks what
+/// to share.
+fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    let what = match source {
+        ScreenSource::Screen { .. } => Key::ShareCardScreen,
+        ScreenSource::Desktop { .. } => Key::ShareCardAny,
+        _ => Key::ShareCardWindow,
+    };
+    div()
+        .debug_selector(|| "share-card-title".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .child(if live {
+            div()
+                .debug_selector(|| "share-card-live".into())
+                .child(live_badge(cx))
+        } else {
+            pill(words(Key::ShareStarting), false, cx)
+                .debug_selector(|| "share-card-starting".into())
+        })
+        .child(
+            div()
+                .text_size(t.text.md)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.colors.header_primary)
+                .child(words(what)),
+        )
 }
 
 impl Render for ShareCard {
@@ -227,11 +306,6 @@ impl Render for ShareCard {
             SoundShareState::On => (Key::ShareSoundOn, "share-card-sound-on"),
             SoundShareState::Starting => (Key::ShareSoundStarting, "share-card-sound-starting"),
             _ => (Key::ShareSoundOff, "share-card-sound-off"),
-        };
-        let what = match shared.source {
-            ScreenSource::Screen { .. } => Key::ShareCardScreen,
-            ScreenSource::Desktop { .. } => Key::ShareCardAny,
-            _ => Key::ShareCardWindow,
         };
         let shares = self.shares.clone();
         let set = move |choice: ShareChoice, cx: &mut App| {
@@ -333,75 +407,9 @@ impl Render for ShareCard {
             .border_1()
             .border_color(c.border_strong)
             .shadow_lg()
-            .child(
-                div()
-                    .debug_selector(|| "share-card-title".into())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    // On its way, or the desktop still asks what to share.
-                    .child(if live {
-                        div()
-                            .debug_selector(|| "share-card-live".into())
-                            .child(live_badge(cx))
-                    } else {
-                        pill(words(Key::ShareStarting), false, cx)
-                            .debug_selector(|| "share-card-starting".into())
-                    })
-                    .child(
-                        div()
-                            .text_size(t.text.md)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(words(what)),
-                    ),
-            )
+            .child(title(shared.source, live, cx))
             .child(rest)
-            .child(
-                div()
-                    .flex_none()
-                    .mt(t.space.s1)
-                    .flex()
-                    .gap(t.space.s2)
-                    .child(
-                        div()
-                            .debug_selector(|| "share-change".into())
-                            .flex_1()
-                            .child(
-                                Button::new(
-                                    "share-change",
-                                    ButtonKind::Secondary,
-                                    owncord_ui::Text::new(Key::ShareChange),
-                                )
-                                .leading_icon(IconName::Monitor)
-                                .full_width()
-                                .on_click({
-                                    let shares = self.shares.clone();
-                                    move |window, cx| {
-                                        shares.update(cx, |s, cx| s.pick(true, window, cx)).ok();
-                                    }
-                                }),
-                            ),
-                    )
-                    .child(
-                        div().debug_selector(|| "share-stop".into()).flex_1().child(
-                            Button::new(
-                                "share-stop",
-                                ButtonKind::Danger,
-                                owncord_ui::Text::new(Key::ShareStop),
-                            )
-                            .leading_icon(IconName::Square)
-                            .full_width()
-                            .on_click({
-                                let shares = self.shares.clone();
-                                move |_, cx| {
-                                    shares.update(cx, |s, cx| s.stop(cx)).ok();
-                                }
-                            }),
-                        ),
-                    ),
-            );
+            .child(self.buttons(cx));
         slot.child(body)
     }
 }
