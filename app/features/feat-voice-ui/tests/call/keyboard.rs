@@ -13,7 +13,7 @@ fn press(w: &mut VisualTestContext, keys: &'static str) {
 }
 
 impl Call {
-    fn type_keys(&mut self, keys: &'static str) {
+    pub(super) fn type_keys(&mut self, keys: &'static str) {
         press(&mut self.vcx, keys);
     }
 
@@ -95,9 +95,17 @@ fn the_arrows_go_from_tile_to_tile(cx: &mut TestAppContext) {
     assert_eq!((staged.user, staged.kind), (user(4), VideoKind::Camera));
     assert_eq!(c.with_buttons(), Some("tile-camera-4"), "it keeps it");
 
-    // The pointer takes over once it moves.
+    // The pointer takes over once it moves, but not from under the keyboard.
     let away = c.center("call-line");
     c.hover(away);
+    assert_eq!(c.with_buttons(), None);
+    c.type_keys("tab");
+    assert_eq!(c.with_buttons(), Some("tile-camera-4"));
+    c.hover(away + point(px(5.), px(0.)));
+    assert_eq!(c.with_buttons(), Some("tile-camera-4"));
+
+    // From its last button Tab leaves the tiles, also with one that waits.
+    c.type_keys("tab tab tab tab tab");
     assert_eq!(c.with_buttons(), None);
 }
 
@@ -137,6 +145,10 @@ fn tab_stays_in_the_picture_over_the_whole_screen(cx: &mut TestAppContext) {
     c.type_keys("tab tab");
     c.pass(CONTROLS_IDLE * 2);
     assert!(c.shown("tile-buttons"));
+    let at = c.center("call-full-screen");
+    c.hover(at);
+    c.pass(CONTROLS_IDLE * 2);
+    assert!(c.shown("tile-buttons"), "the pointer takes them away");
     for _ in 0..12 {
         c.type_keys("tab");
         assert!(c.shown("call-full-screen"), "Tab went out of it");
@@ -147,8 +159,13 @@ fn tab_stays_in_the_picture_over_the_whole_screen(cx: &mut TestAppContext) {
 
     // With the mouse nothing changed: F, and Tab brings the buttons.
     c.click("tile-camera-4");
-    c.type_keys("f tab");
-    assert!(c.shown("call-full-screen") && c.shown("tile-buttons"));
+    c.type_keys("f");
+    let at = c.center("call-full-screen");
+    c.vcx.simulate_click(at, Modifiers::none());
+    for _ in 0..8 {
+        c.type_keys("tab");
+        assert!(c.shown("call-full-screen") && c.shown("tile-buttons"));
+    }
     c.type_keys("f");
     assert!(!c.shown("call-full-screen"));
 }

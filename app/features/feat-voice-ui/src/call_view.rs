@@ -84,7 +84,7 @@ pub struct CallView {
     /// The tile whose buttons show because the keyboard is in it.
     keyed: Option<ElementId>,
     /// What Tab stays in while a tile has the whole screen.
-    layer: FocusHandle,
+    pub(crate) layer: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,11 +144,11 @@ impl CallView {
             full: None,
             clicked: None,
             idle: None,
-            focus,
-            tiles: RowFocus::around(),
-            people: RowFocus::around(),
+            tiles: RowFocus::around(focus.clone()),
+            people: RowFocus::around(focus.clone()),
             keyed: None,
             layer: cx.focus_handle(),
+            focus,
             _subscriptions: subs,
         };
         view.sync(window, cx);
@@ -265,7 +265,7 @@ impl CallView {
     pub fn controls_shown(&self, key: TileKey) -> bool {
         self.menu == Some(key)
             || self.pointer.is_some_and(|p| p.on == key && !p.idle)
-            || (self.keyed.as_ref()).is_some_and(|on| *on == tile_id(key).into())
+            || self.keyed(key)
     }
 
     /// The tile over the whole screen.
@@ -332,6 +332,18 @@ impl CallView {
         self.tiles.holder(window, cx).as_ref() == Some(&tile) && self.tiles.go_to(&tile, window, cx)
     }
 
+    /// `back` takes the keys when the map of `source` goes.
+    fn keys_from_map(&self, source: VideoSource, back: FocusHandle, cx: &mut App) {
+        if let Some((surface, _)) = self.surfaces.get(&source) {
+            surface.update(cx, |s, _| s.keys_back(back));
+        }
+    }
+
+    /// Whether the tile `key` has the keyboard in it.
+    pub(crate) fn keyed(&self, key: TileKey) -> bool {
+        (self.keyed.as_ref()).is_some_and(|on| *on == tile_id(key).into())
+    }
+
     /// A click on the tile of `source`: it goes on the stage; a video that
     /// waits starts, a second click shows it over the whole screen.
     pub(crate) fn click_tile(
@@ -392,6 +404,7 @@ impl CallView {
                 window.toggle_fullscreen();
             }
             self.full = Some(Full { on: source, was });
+            self.keys_from_map(source, self.layer.clone(), cx);
             if !self.keys_to_tile(source, window, cx) {
                 window.focus(&self.layer, cx);
             }
@@ -403,6 +416,7 @@ impl CallView {
         let Some(full) = self.full.take() else {
             return;
         };
+        self.keys_from_map(full.on, self.focus.clone(), cx);
         // What had the keyboard goes with the layer.
         if self.layer.contains_focused(window, cx)
             && !(self.surfaces.contains_key(&full.on) && self.keys_to_tile(full.on, window, cx))
@@ -578,11 +592,16 @@ fn report(
 
 impl Render for CallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Over the whole screen the tile itself has the keyboard all the
-        // time, and only its buttons keep each other on the screen.
-        let on_button = |on: &ElementId| self.full.is_none() || !self.tiles.is_on(on, window);
-        self.keyed = (self.tiles.holder(window, cx))
-            .filter(|on| window.last_input_was_keyboard() && on_button(on));
+        let by_key = window.last_input_was_keyboard();
+        self.keyed = self.tiles.holder(window, cx).filter(|on| {
+            if self.tiles.is_on(on, window) {
+                // Over the whole screen it has the keyboard all the time.
+                by_key && self.full.is_none()
+            } else {
+                // The button would go from under the keyboard with the pointer.
+                by_key || self.keyed.as_ref() == Some(on)
+            }
+        });
         self.tiles.begin();
         self.people.begin();
         let full = self.full.map(|f| self.full_layer(f.on, window, cx));

@@ -1160,6 +1160,13 @@ impl Button {
         self
     }
 
+    /// Whether Tab stops at it, as it does by default.
+    #[must_use]
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.inner = self.inner.tab_stop(stop);
+        self
+    }
+
     /// Writes the label in `color` (a quiet button that ends something).
     #[must_use]
     pub fn label_color(mut self, color: gpui::Hsla) -> Self {

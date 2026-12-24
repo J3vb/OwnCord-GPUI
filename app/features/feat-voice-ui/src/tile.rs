@@ -173,6 +173,8 @@ impl CallView {
         let volume = (shown && !low).then(|| self.stream_volume(source, cx));
         let me = cx.entity().downgrade();
         let focus = self.tiles.row(id.clone(), cx);
+        // Tab stays on what is over the whole screen.
+        let focus = if full { focus.home(&self.layer) } else { focus };
         let tile = focus
             .framed(div().id(id))
             .debug_selector(move || format!("tile-{selector}"))
@@ -200,9 +202,6 @@ impl CallView {
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if this.surface(source).is_some_and(|s| s.read(cx).dragged()) {
                     return;
-                }
-                if !ev.is_keyboard() {
-                    window.focus(&this.keys(), cx);
                 }
                 this.click_tile(source, ev.click_count(), window, cx);
             }))
@@ -270,6 +269,7 @@ impl CallView {
                     )
                     .leading_icon(glyph)
                     .small()
+                    .tab_stop(self.keyed(TileKey::Video(source)))
                     .on_click(move |window, cx| {
                         cx.stop_propagation();
                         me.update(cx, |v, cx| {
@@ -307,6 +307,7 @@ impl CallView {
                         Text::new(Key::CallBringBack),
                     )
                     .small()
+                    .tab_stop(self.keyed(TileKey::Video(source)))
                     .on_click(move |window, cx| {
                         cx.stop_propagation();
                         me.update(cx, |v, cx| {

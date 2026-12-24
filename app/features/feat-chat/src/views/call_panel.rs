@@ -518,13 +518,10 @@ fn call_button(
         Look::Accept => (c.call_fill(), c.call_fill_hover(), c.on_fill),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill),
     };
-    let button = div().id(id);
-    let button = match look {
-        // A press does nothing.
-        Look::Off | Look::Running => button,
-        _ => owncord_ui::pressable(button, cx),
-    };
-    button
+    owncord_ui::pressable(div().id(id), cx)
+        // Where a press does nothing Tab goes on, but one that was just
+        // pressed keeps the keyboard.
+        .tab_stop(!matches!(look, Look::Off | Look::Running))
         .debug_selector(move || id.into())
         .flex_none()
         .size(px(size))

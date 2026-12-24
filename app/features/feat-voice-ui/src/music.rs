@@ -21,11 +21,11 @@ use owncord_client::types::{
 };
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{TileKey, ViewModels};
 
 use crate::CallActions;
 use crate::call_view::CallView;
-use crate::tile::shown_name;
+use crate::tile::{shown_name, tile_id};
 use crate::watching::names;
 use picker::MusicPicker;
 
@@ -242,13 +242,16 @@ impl CallView {
         } else {
             Button::new(id, kind, label.into()).leading_icon(sign)
         };
-        let button = button.small().on_click(move |_, cx| {
+        let key = TileKey::Music(user);
+        let button = (button.small().tab_stop(self.keyed(key))).on_click(move |_, cx| {
             music.update(cx, |m, cx| m.listen((!on).then_some(user), cx));
         });
         let button = div()
             .debug_selector(move || format!("music-listen-{user}"))
             .child(button);
-        div()
+        let focus = self.tiles.row(tile_id(key), cx);
+        focus
+            .framed(div().id(tile_id(key)))
             .debug_selector(move || format!("tile-music-{user}"))
             .size_full()
             .p(t.space.s2)
@@ -262,6 +265,7 @@ impl CallView {
             .bg(c.bg_tertiary)
             .border_1()
             .border_color(if on { c.accent } else { c.border_strong })
+            .focus_visible(move |s| s.border_color(c.focus_ring))
             .when(!low, |d| {
                 d.child(
                     div()

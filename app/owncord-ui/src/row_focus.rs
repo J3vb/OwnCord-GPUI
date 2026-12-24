@@ -71,6 +71,13 @@ impl RowHandle {
         move || at.get().bottom_left()
     }
 
+    /// A press of the mouse gives the focus to `home` instead.
+    #[must_use]
+    pub fn home(mut self, home: &FocusHandle) -> Self {
+        self.home = Some(home.clone());
+        self
+    }
+
     /// Gives the focus to `el`, the element whose click the row is.
     pub fn on(self, el: Stateful<Div>, cx: &App) -> Stateful<Div> {
         let ring = focus_ring(cx);
@@ -84,7 +91,8 @@ impl RowHandle {
         el.relative()
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                if let Some(home) = &home {
+                // A button in the row leaves the focus where it is.
+                if let Some(home) = home.as_ref().filter(|_| !window.default_prevented()) {
                     window.focus(home, cx);
                 }
                 window.prevent_default();
@@ -139,12 +147,12 @@ impl RowFocus {
         }
     }
 
-    /// Tiles beside and above each other: an arrow goes to the nearest one on
-    /// its side.
-    pub fn around() -> Self {
+    /// Tiles beside and above each other in what `home` is the focus of: an
+    /// arrow goes to the nearest one on its side.
+    pub fn around(home: FocusHandle) -> Self {
         Self {
             arrows: Arrows::Around,
-            ..Self::default()
+            ..Self::within(home)
         }
     }
 

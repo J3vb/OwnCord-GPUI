@@ -309,6 +309,8 @@ pub struct PopOut {
     surface: Entity<Surface>,
     title: gpui::SharedString,
     controls: bool,
+    /// The keyboard is on one of the buttons.
+    keyed: bool,
     idle: Option<Task<()>>,
     press: Press,
     music: Entity<Music>,
@@ -381,6 +383,7 @@ impl PopOut {
             surface,
             title: Default::default(),
             controls: false,
+            keyed: false,
             idle: None,
             press: Press::default(),
             music,
@@ -533,11 +536,11 @@ fn button(
 impl Render for PopOut {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        // With the keyboard on one of them the buttons stay.
-        let keyed = window.last_input_was_keyboard()
+        // They would go from under the keyboard with the pointer.
+        self.keyed = (self.keyed || window.last_input_was_keyboard())
             && !self.focus.is_focused(window)
             && self.focus.contains_focused(window, cx);
-        let controls = self.controls || keyed;
+        let controls = self.controls || self.keyed;
         let header = controls.then(|| self.header(window, cx));
         let volume = (self.volume.as_ref().filter(|_| controls))
             .map(|v| volume_strip(v.line(&self.music, cx), cx));
