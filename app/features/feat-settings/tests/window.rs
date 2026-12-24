@@ -1339,6 +1339,24 @@ fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
     assert_eq!(on(registry::SHARE_COPY), Some(true));
 }
 
+/// Another mode brings the rate that goes with it; the same one pressed
+/// again leaves the rate.
+#[gpui::test]
+fn another_share_mode_brings_its_rate(cx: &mut TestAppContext) {
+    let (_view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    for (button, rate) in [
+        ("settings-share_mode-motion", "60"),
+        ("settings-share_fps-15", "15"),
+        ("settings-share_mode-motion", "15"),
+        ("settings-share_mode-detail", "30"),
+    ] {
+        click(&mut vcx, button);
+        let value = fake.store.get(registry::SHARE_FPS).unwrap();
+        assert_eq!(value.as_text(), Some(rate), "{button}");
+    }
+}
+
 /// UI-73: the graphics card shows only where there is a choice (Windows);
 /// the page says so when the picked one is not in use.
 #[gpui::test]
