@@ -136,13 +136,30 @@ impl Cameras for SystemCameras {
     }
 }
 
-/// The first one is what opens without a choice.
-fn infos(found: Vec<owncord_platform::camera::CameraDevice>) -> Vec<DeviceInfo> {
-    let device = |(i, c): (usize, owncord_platform::camera::CameraDevice)| DeviceInfo {
-        id: DeviceId(c.id.into()),
-        name: c.name.into(),
-        kind: DeviceKind::Camera,
-        is_default: i == 0,
+/// The first one is what opens without a choice. An infrared sensor, which
+/// logs people in by their face, is no choice beside a real camera (D-282),
+/// and cameras with the same name are numbered (the current client's
+/// `native/devices.ts`): V4L2 cuts a name at 31 characters.
+fn infos(mut found: Vec<owncord_platform::camera::CameraDevice>) -> Vec<DeviceInfo> {
+    if found.iter().any(|c| !c.infrared) {
+        found.retain(|c| !c.infrared);
+    }
+    let names: Vec<_> = found.iter().map(|c| c.name.clone()).collect();
+    let same = |name: &str, among: &[String]| among.iter().filter(|n| *n == name).count();
+    let device = |(i, c): (usize, owncord_platform::camera::CameraDevice)| {
+        let name = match same(&c.name, &names) {
+            0 | 1 => c.name.into(),
+            _ => {
+                let before = same(&c.name, names.get(..i).unwrap_or_default());
+                format!("{} ({})", c.name, before + 1).into()
+            }
+        };
+        DeviceInfo {
+            id: DeviceId(c.id.into()),
+            name,
+            kind: DeviceKind::Camera,
+            is_default: i == 0,
+        }
     };
     found.into_iter().enumerate().map(device).collect()
 }
