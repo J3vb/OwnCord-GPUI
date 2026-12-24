@@ -1249,7 +1249,8 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   window 500 rows per open conversation (2,000 while scrolling history); recent
   channel cache of 100 rows for 8 channels, stale-marked (4.8).
   `owncord_ui::MessageList` maps the window's `ListChange`s onto the
-  `ListState` (rows in place become remeasures, G-220), keeps the anchor by
+  `ListState` (rows in place become remeasures, G-220; a folded run is one
+  item, D-571), keeps the anchor by
   message key across a snapshot (to the next newer row when the anchored one
   is gone) and asks its owner for pages through `MessageListEvent`
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise

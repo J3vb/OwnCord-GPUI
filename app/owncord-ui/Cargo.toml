@@ -34,6 +34,10 @@ name = "overlay"
 required-features = ["test-support"]
 
 [[test]]
+name = "folded_rows"
+required-features = ["test-support"]
+
+[[test]]
 name = "message_list"
 required-features = ["test-support"]
 

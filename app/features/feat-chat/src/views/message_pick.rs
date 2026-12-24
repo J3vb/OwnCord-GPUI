@@ -12,6 +12,7 @@ use gpui::{
 use owncord_client::types::{MessageKey, MessageRow};
 use owncord_ui::kit::{IconName, icon, menu_focused, open_menu};
 use owncord_ui::{Key, MessageListEvent, Text, Theme, focus_ring};
+use owncord_viewmodel::{Fold, MessageWindow};
 
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
@@ -30,6 +31,11 @@ pub(crate) struct Picked {
 pub(crate) struct PickKeys {
     pub(crate) reply: bool,
     pub(crate) edit: bool,
+}
+
+/// Whether row `ix` is a message to see: a folded one is not.
+fn shows(held: &MessageWindow, ix: usize) -> bool {
+    matches!(held.fold_at(ix), Fold::None | Fold::Head { open: true, .. })
 }
 
 impl ServerShell {
@@ -64,14 +70,15 @@ impl ServerShell {
         }
         let row = Arc::clone(&p.row);
         let to = {
-            let rows = p.shown.list.read(cx).window().read(cx).rows();
-            let last = rows.len().saturating_sub(1);
+            let held = p.shown.list.read(cx).window().read(cx);
+            let rows = held.rows();
+            let shown = |ix: &usize| shows(held, *ix);
             let here = rows.iter().position(|r| r.row.key == row.key);
             let to = match (k.key.as_str(), here) {
-                ("up", Some(at)) => Some(at.saturating_sub(1)),
-                ("down", Some(at)) => Some((at + 1).min(last)),
-                ("home", _) => Some(0),
-                ("end", _) => Some(last),
+                ("up", Some(at)) => (0..at).rev().find(shown).or(here),
+                ("down", Some(at)) => (at + 1..rows.len()).find(shown).or(here),
+                ("home", _) => (0..rows.len()).find(shown),
+                ("end", _) => (0..rows.len()).rev().find(shown),
                 _ => None,
             };
             to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row))
@@ -124,10 +131,12 @@ impl ServerShell {
         let row = {
             let list = shown.list.read(cx);
             let newest = list.newest_in_view();
-            let rows = list.window().read(cx).rows();
-            (rows.iter().find(|r| Some(r.row.key) == newest))
-                .or(rows.last())
-                .map(|r| Arc::clone(&r.row))
+            let held = list.window().read(cx);
+            let rows = held.rows();
+            let at = (rows.iter().position(|r| Some(r.row.key) == newest))
+                .unwrap_or(rows.len().saturating_sub(1));
+            let at = (0..=at).rev().find(|ix| shows(held, *ix));
+            at.and_then(|at| rows.get(at)).map(|r| Arc::clone(&r.row))
         };
         let Some(row) = row else {
             return false;
