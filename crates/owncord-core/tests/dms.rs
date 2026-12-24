@@ -13,85 +13,33 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use std::sync::Arc;
+mod common;
+
 use std::time::Duration;
 
-use owncord_core::{
-    ConnectionState, DeltaView, ServerSession, SessionConfig, SessionHandle, SessionParams,
-    SharedAccumulator, VisiblePanes,
-};
-use owncord_proto::{ChannelId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
-use secrecy::SecretString;
-use tokio::sync::{mpsc, watch};
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use owncord_core::VisiblePanes;
+use owncord_proto::SessionId;
+use owncord_proto::{ChannelId, UserId};
+use owncord_testserver::FakeServer;
 
-const TOKEN: &str = "device-a";
-const ME: i64 = 7;
+use common::{Harness, ME, TOKEN, panes};
 
 fn c(n: i64) -> ChannelId {
     ChannelId::new(n).unwrap()
 }
 
-struct Harness {
-    session: Option<ServerSession>,
-    handle: SessionHandle,
-    acc: Arc<SharedAccumulator>,
-    view: DeltaView,
-    panes: watch::Sender<VisiblePanes>,
-    _voice: mpsc::Receiver<owncord_core::VoiceSignal>,
+/// A session on channel 1, read as the DM list and its counters.
+trait DmsHarness {
+    fn new(server: &FakeServer) -> Self;
+    fn dm_ids(&mut self) -> Vec<i64>;
+    fn unread(&mut self, channel: i64) -> Option<u32>;
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool);
+    async fn connected(&mut self);
 }
 
-impl Harness {
+impl DmsHarness for Harness {
     fn new(server: &FakeServer) -> Self {
-        let sid = SessionId::new(1).unwrap();
-        let acc = Arc::new(SharedAccumulator::new(|| {}));
-        let (voice_tx, voice) = mpsc::channel(16);
-        let (panes, panes_rx) = watch::channel(VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(c(1)),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
-        });
-        let session = ServerSession::spawn(SessionParams {
-            session_id: sid,
-            token: SecretString::from(TOKEN),
-            identity_public_key: None,
-            config: SessionConfig::default(),
-            connector: Arc::new(MemConnector::new(server.clone())),
-            history: server.history(),
-            dms: server.dms(),
-            assets: server.assets(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            warm: None,
-            unsent: None,
-            clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-            sink: acc.clone(),
-            alerts: None,
-            voice: voice_tx,
-            panes: panes_rx,
-            first_sign_in: false,
-            leave_owed: false,
-            rng_seed: Some(42),
-            parent: CancellationToken::new(),
-        });
-        Self {
-            handle: session.handle(),
-            session: Some(session),
-            acc,
-            view: DeltaView::default(),
-            panes,
-            _voice: voice,
-        }
-    }
-
-    fn pump(&mut self) {
-        let groups = self.acc.take_all();
-        self.view.apply_all(groups.iter());
+        Harness::spawn(server.clone(), panes(), 16, |_| {})
     }
 
     fn dm_ids(&mut self) -> Vec<i64> {
@@ -104,27 +52,12 @@ impl Harness {
         self.view.unread.get(&c(channel)).map(|u| u.unread)
     }
 
-    async fn until(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(120);
-        while !f(self) {
-            assert!(Instant::now() < end, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool) {
+        self.wait(what, Duration::from_secs(120), f).await;
     }
 
     async fn connected(&mut self) {
-        self.until("connected", |h| {
-            matches!(
-                *h.handle.state().borrow(),
-                ConnectionState::Connected { .. }
-            )
-        })
-        .await;
-    }
-
-    async fn finish(mut self) {
-        let s = self.session.take().unwrap();
-        let _ = s.finish(Duration::from_secs(2)).await;
+        self.until("connected", |h| h.is_connected()).await;
     }
 }
 

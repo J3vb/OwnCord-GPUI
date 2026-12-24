@@ -13,26 +13,24 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::threads::{ThreadAction, ThreadRow};
 use owncord_core::{
-    ConnectionState, DeltaView, JumpLanding, MessageRow, ReplySnippet, ReplyTo, ServerSession,
-    SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator, ThreadQuery,
-    VisiblePanes, WindowKey, new_request_id,
+    JumpLanding, MessageRow, ReplySnippet, ReplyTo, SessionCommand, ThreadQuery, WindowKey,
+    new_request_id,
 };
 use owncord_proto::payloads::ReactionAction;
-use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
-use secrecy::SecretString;
-use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use owncord_proto::{ChannelId, MessageId, WsErrorCode};
+use owncord_testserver::FakeServer;
+use tokio::sync::oneshot;
 
-const TOKEN: &str = "device-a";
-const ME: i64 = 7;
+use common::{Harness, ME, TOKEN, panes};
+
 const OTHER: i64 = 2;
 
 fn ch() -> ChannelId {
@@ -43,66 +41,22 @@ fn w() -> WindowKey {
     WindowKey(ch())
 }
 
-struct Harness {
-    session: Option<ServerSession>,
-    handle: SessionHandle,
-    acc: Arc<SharedAccumulator>,
-    view: DeltaView,
-    _panes: watch::Sender<VisiblePanes>,
-    _voice: mpsc::Receiver<owncord_core::VoiceSignal>,
+/// A connected session on channel 1, and the message actions sent through it.
+trait ActionsHarness {
+    async fn connected(server: &FakeServer) -> Self;
+    fn row(&mut self, id: i64) -> Option<Arc<MessageRow>>;
+    fn unread(&mut self) -> Option<(u32, Option<MessageId>)>;
+    fn chips(&mut self, id: i64) -> Vec<(String, u32, bool)>;
+    fn act(&self, id: i64, action: MessageAction) -> oneshot::Receiver<ActionOutcome>;
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool);
 }
 
-impl Harness {
+impl ActionsHarness for Harness {
     async fn connected(server: &FakeServer) -> Self {
-        let sid = SessionId::new(1).unwrap();
-        let acc = Arc::new(SharedAccumulator::new(|| {}));
-        let (voice_tx, voice) = mpsc::channel(16);
-        let (panes, panes_rx) = watch::channel(VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(ch()),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
+        let mut h = Harness::spawn(server.clone(), panes(), 16, |p| {
+            p.history = server.history_for(ME);
         });
-        let session = ServerSession::spawn(SessionParams {
-            session_id: sid,
-            token: SecretString::from(TOKEN),
-            identity_public_key: None,
-            config: SessionConfig::default(),
-            connector: Arc::new(MemConnector::new(server.clone())),
-            history: server.history_for(ME),
-            dms: server.dms(),
-            assets: server.assets(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            warm: None,
-            unsent: None,
-            clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-            sink: acc.clone(),
-            alerts: None,
-            voice: voice_tx,
-            panes: panes_rx,
-            first_sign_in: false,
-            leave_owed: false,
-            rng_seed: Some(42),
-            parent: CancellationToken::new(),
-        });
-        let mut h = Self {
-            handle: session.handle(),
-            session: Some(session),
-            acc,
-            view: DeltaView::default(),
-            _panes: panes,
-            _voice: voice,
-        };
-        h.until("connected", |h| {
-            matches!(
-                *h.handle.state().borrow(),
-                ConnectionState::Connected { .. }
-            )
-        })
-        .await;
+        h.until("connected", |h| h.is_connected()).await;
         h
     }
 
@@ -147,17 +101,8 @@ impl Harness {
         rx
     }
 
-    async fn until(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(60);
-        while !f(self) {
-            assert!(Instant::now() < end, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
-    async fn finish(mut self) {
-        let s = self.session.take().unwrap();
-        let _ = s.finish(Duration::from_secs(2)).await;
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool) {
+        self.wait(what, Duration::from_secs(60), f).await;
     }
 }
 
@@ -234,7 +179,7 @@ async fn a_message_is_read_alone() {
     server.add_account(TOKEN, ME, "me");
     let id = server.post(1, OTHER, "start here");
     server.post(1, OTHER, "later");
-    let h = Harness::connected(&server).await;
+    let mut h = Harness::connected(&server).await;
     let read = async |id: i64| {
         let (reply, rx) = oneshot::channel();
         let (channel, message) = (ch(), MessageId::new(id).unwrap());
@@ -366,7 +311,7 @@ async fn the_reaction_users_read_names_who_reacted_with_that_emoji() {
     server.react(id, OTHER, "👍", true);
     server.react(id, ME, "👍", true);
     server.react(id, OTHER, "🎉", true);
-    let h = Harness::connected(&server).await;
+    let mut h = Harness::connected(&server).await;
 
     let read = |emoji: &str| {
         let (reply, rx) = oneshot::channel();

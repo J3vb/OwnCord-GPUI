@@ -13,157 +13,46 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use std::sync::{Arc, Mutex};
+mod common;
+
+use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_core::{
-    AlertSink, ConnectionState, LiveAlert, ServerSession, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, VisiblePanes, WallClock,
-};
-use owncord_proto::{ChannelId, SessionId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
-use secrecy::SecretString;
+use owncord_core::{AlertSink, WallClock};
+use owncord_testserver::MemConnector;
 use serde_json::json;
-use tokio::sync::{mpsc, watch};
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
 
-const TOKEN: &str = "device-a";
-const ME: i64 = 7;
-const NOW: u64 = 1_800_000_000_000;
+use common::{Collect, Harness, panes, server};
 
-#[derive(Default)]
-struct Collect(Mutex<Vec<LiveAlert>>);
-
-impl AlertSink for Collect {
-    fn offer(&self, _session: SessionId, alert: LiveAlert) {
-        self.0.lock().unwrap().push(alert);
-    }
+/// A session that offers its alerts to [`Collect`].
+trait AlertsHarness {
+    fn new() -> Self;
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool);
+    async fn connected(&mut self);
+    fn post(&self, channel: i64, id: i64, ago_ms: u64);
+    fn unsequenced(&self, kind: &str, payload: serde_json::Value);
 }
 
-impl Collect {
-    fn messages(&self) -> Vec<i64> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|a| match a {
-                LiveAlert::Message(m) => Some(m.id.get()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn activity(&self) -> Vec<(i64, i64)> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|a| match a {
-                LiveAlert::Activity(e) => Some(e.to_vec()),
-                _ => None,
-            })
-            .flatten()
-            .map(|e| (e.channel_id.get(), e.message_id.get()))
-            .collect()
-    }
-
-    fn mentions(&self) -> Vec<(i64, u32, u32)> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|a| match a {
-                LiveAlert::MentionCount {
-                    channel,
-                    previous,
-                    count,
-                } => Some((channel.get(), *previous, *count)),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-struct Harness {
-    server: FakeServer,
-    conn: MemConnector,
-    session: Option<ServerSession>,
-    handle: SessionHandle,
-    alerts: Arc<Collect>,
-    clock: ManualClock,
-    _panes: watch::Sender<VisiblePanes>,
-    _voice: mpsc::Receiver<owncord_core::VoiceSignal>,
-}
-
-impl Harness {
+impl AlertsHarness for Harness {
     fn new() -> Self {
-        let server = FakeServer::new();
-        server.add_account(TOKEN, ME, "me");
+        let server = server();
         let conn = MemConnector::new(server.clone());
-        let sid = SessionId::new(1).unwrap();
-        let (voice_tx, voice) = mpsc::channel(64);
-        let (panes, panes_rx) = watch::channel(VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(ChannelId::new(1).unwrap()),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
-        });
         let alerts = Arc::new(Collect::default());
-        let clock = ManualClock::new(NOW);
-        let session = ServerSession::spawn(SessionParams {
-            session_id: sid,
-            token: SecretString::from(TOKEN),
-            identity_public_key: None,
-            config: SessionConfig::default(),
-            connector: Arc::new(conn.clone()),
-            history: server.history(),
-            dms: server.dms(),
-            assets: server.assets(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            warm: None,
-            unsent: None,
-            clock: Arc::new(clock.clone()),
-            sink: Arc::new(SharedAccumulator::new(|| {})),
-            alerts: Some(alerts.clone() as Arc<dyn AlertSink>),
-            voice: voice_tx,
-            panes: panes_rx,
-            first_sign_in: false,
-            leave_owed: false,
-            rng_seed: Some(42),
-            parent: CancellationToken::new(),
+        let mut h = Harness::spawn(server, panes(), 64, |p| {
+            p.connector = Arc::new(conn.clone());
+            p.alerts = Some(alerts.clone() as Arc<dyn AlertSink>);
         });
-        Self {
-            server,
-            conn,
-            handle: session.handle(),
-            session: Some(session),
-            alerts,
-            clock,
-            _panes: panes,
-            _voice: voice,
-        }
+        h.conn = Some(conn);
+        h.alerts = alerts;
+        h
     }
 
-    async fn until(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(120);
-        while !f(self) {
-            assert!(Instant::now() < end, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    async fn until(&mut self, what: &str, f: impl FnMut(&mut Self) -> bool) {
+        self.wait(what, Duration::from_secs(120), f).await;
     }
 
     async fn connected(&mut self) {
-        self.until("connected", |h| {
-            matches!(
-                h.handle.state().borrow().clone(),
-                ConnectionState::Connected { .. }
-            )
-        })
-        .await;
+        self.until("connected", |h| h.is_connected()).await;
     }
 
     /// A sequenced `chat_message` from user 2, sent `ago_ms` before now.
@@ -181,11 +70,6 @@ impl Harness {
         self.server
             .inject(&json!({"type": kind, "payload": payload}).to_string());
     }
-
-    async fn finish(mut self) {
-        let s = self.session.take().unwrap();
-        let _ = s.finish(Duration::from_secs(2)).await;
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -196,7 +80,7 @@ async fn a_live_message_is_offered_and_a_replayed_one_is_not() {
     h.until("live message", |h| h.alerts.messages() == [100])
         .await;
     // Missed while offline: replayed on resume, stamped before it.
-    h.conn.fail_next_dials(1);
+    h.conn().fail_next_dials(1);
     h.server.cut_all();
     h.post(2, 101, 1_000);
     h.until("resume", |h| h.server.client_frames("auth").len() >= 2)

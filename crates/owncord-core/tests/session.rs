@@ -13,53 +13,65 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaView, FailReason, HistoryEdge, HistorySource, MessageKey,
-    RowState, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
-    SharedAccumulator, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
+    ConnectionState, Connector, FailReason, HistoryEdge, HistorySource, MessageKey, RowState,
+    SessionCommand, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
     WindowKey,
 };
 use owncord_proto::payloads::{UserStatus, VoiceSpeak, VoiceWatching};
-use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
+use owncord_proto::{ChannelId, ClientMessageId, WsErrorCode};
+use owncord_testserver::{FakeServer, MemConnector, TlsFake};
 use owncord_transport::Unreached;
-use secrecy::SecretString;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
 
-const TOKEN: &str = "device-a";
-const ME: i64 = 7;
+use common::{Harness, ME, TOKEN, ch, panes, server};
 
-fn ch(id: i64) -> ChannelId {
-    ChannelId::new(id).unwrap()
+/// The ways the session suite starts a session, and what it reads of one.
+trait SessionHarness {
+    fn mem(server: FakeServer) -> Self;
+    fn with(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+    ) -> Self;
+    fn mem_opts(
+        server: FakeServer,
+        panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+    ) -> Self;
+    fn with_opts(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        edit_panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+    ) -> Self;
+    fn with_first(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        edit_panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+        first: bool,
+    ) -> Self;
+    fn ids(&mut self, channel: i64) -> Vec<i64>;
+    fn restart_at(&self) -> Option<Instant>;
+    async fn until(&mut self, what: &str, limit: Duration, f: impl FnMut(&mut Self) -> bool);
+    async fn connected(&mut self);
+    async fn window(&mut self, channel: i64, expect: &[i64]);
+    fn auths(&self) -> Vec<Value>;
 }
 
-struct Harness {
-    server: FakeServer,
-    conn: Option<MemConnector>,
-    session: Option<ServerSession>,
-    handle: SessionHandle,
-    acc: Arc<SharedAccumulator>,
-    view: DeltaView,
-    voice: mpsc::Receiver<VoiceSignal>,
-    panes: watch::Sender<VisiblePanes>,
-    clock: ManualClock,
-}
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(TOKEN, ME, "me");
-    s
-}
-
-impl Harness {
+impl SessionHarness for Harness {
     fn mem(server: FakeServer) -> Self {
         let conn = MemConnector::new(server.clone());
         let mut h = Self::with(server.clone(), Arc::new(conn.clone()), server.history());
@@ -108,73 +120,18 @@ impl Harness {
         voice_cap: usize,
         first: bool,
     ) -> Self {
-        let sid = SessionId::new(1).unwrap();
-        let acc = Arc::new(SharedAccumulator::new(|| {}));
-        let (voice_tx, voice) = mpsc::channel(voice_cap);
-        let mut initial = VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(ch(1)),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
-        };
+        let mut initial = panes();
         edit_panes(&mut initial);
-        let (panes, panes_rx) = watch::channel(initial);
-        let clock = ManualClock::new(1_800_000_000_000);
-        let session = ServerSession::spawn(SessionParams {
-            session_id: sid,
-            token: SecretString::from(TOKEN),
-            identity_public_key: None,
-            config: SessionConfig::default(),
-            connector,
-            history,
-            dms: server.dms(),
-            assets: server.assets(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            warm: None,
-            unsent: None,
-            clock: Arc::new(clock.clone()),
-            sink: acc.clone(),
-            alerts: None,
-            voice: voice_tx,
-            panes: panes_rx,
-            first_sign_in: first,
-            leave_owed: false,
-            rng_seed: Some(42),
-            parent: CancellationToken::new(),
-        });
-        Self {
-            server,
-            conn: None,
-            handle: session.handle(),
-            session: Some(session),
-            acc,
-            view: DeltaView::default(),
-            voice,
-            panes,
-            clock,
-        }
-    }
-
-    fn conn(&self) -> &MemConnector {
-        self.conn.as_ref().unwrap()
-    }
-
-    /// Applies everything pending to the view.
-    fn pump(&mut self) {
-        let groups = self.acc.take_all();
-        self.view.apply_all(groups.iter());
+        Harness::spawn(server, initial, voice_cap, |p| {
+            p.connector = connector;
+            p.history = history;
+            p.first_sign_in = first;
+        })
     }
 
     fn ids(&mut self, channel: i64) -> Vec<i64> {
         self.pump();
         self.view.server_ids(WindowKey(ch(channel)))
-    }
-
-    fn state(&self) -> ConnectionState {
-        self.handle.state().borrow().clone()
     }
 
     /// When an announced restart drops the connection.
@@ -185,19 +142,8 @@ impl Harness {
         }
     }
 
-    async fn until(&mut self, what: &str, limit: Duration, mut f: impl FnMut(&mut Self) -> bool) {
-        let end = Instant::now() + limit;
-        loop {
-            if f(self) {
-                return;
-            }
-            assert!(
-                Instant::now() < end,
-                "timed out waiting for {what}; state {:?}",
-                self.state()
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    async fn until(&mut self, what: &str, limit: Duration, f: impl FnMut(&mut Self) -> bool) {
+        self.wait(what, limit, f).await;
     }
 
     async fn connected(&mut self) {
@@ -217,11 +163,6 @@ impl Harness {
 
     fn auths(&self) -> Vec<Value> {
         self.server.client_frames("auth")
-    }
-
-    async fn finish(mut self) {
-        let s = self.session.take().unwrap();
-        let _ = s.finish(Duration::from_secs(2)).await;
     }
 }
 
