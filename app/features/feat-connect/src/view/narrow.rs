@@ -1,5 +1,5 @@
 //! The sign-in screen in a window where the saved servers and the form do
-//! not fit side by side (UI-170): one page that scrolls, with the list
+//! not fit side by side (UI-179): one page that scrolls, with the list
 //! folded into one row over the form.
 
 use gpui::{

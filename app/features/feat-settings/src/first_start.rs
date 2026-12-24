@@ -1,7 +1,7 @@
 //! The card on the sign-in screen that says, before it is done for the first
 //! time, that the app asks GitHub for newer versions (UI-134). Settings >
 //! About has the same choice. In a narrow window it stands on the page, under
-//! the form (UI-170).
+//! the form (UI-179).
 
 use std::rc::Rc;
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! The room of the sign-in screen (UI-170), and what stands under its form
+//! The room of the sign-in screen (UI-179), and what stands under its form
 //! when that is on a page of its own.
 
 use gpui::{AnyView, App, Global, Pixels, Window, px};

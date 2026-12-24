@@ -1,4 +1,4 @@
-//! The settings where the menu and the page do not fit side by side (UI-171):
+//! The settings where the menu and the page do not fit side by side (UI-180):
 //! the menu folds into one row with the page's name, and a press of it opens
 //! the whole list over the page.
 

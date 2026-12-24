@@ -1,5 +1,5 @@
 //! The sign-in screen in a window where the list and the form do not fit
-//! side by side: one page, with the list folded over the form (UI-170).
+//! side by side: one page, with the list folded over the form (UI-179).
 
 use std::collections::BTreeSet;
 
