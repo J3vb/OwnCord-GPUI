@@ -22,7 +22,7 @@ use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectPar
 use owncord_core::{ConnectionState, SessionConfig, VoiceSignal};
 use owncord_proto::payloads::CallEnd;
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
 use owncord_voice_api::{
     CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
 };
@@ -31,6 +31,7 @@ use serde_json::json;
 use tokio::time::Instant;
 
 const A: &str = "device-a";
+const PHONE: &str = "device-b";
 
 fn ch(id: i64) -> ChannelId {
     ChannelId::new(id).unwrap()
@@ -39,6 +40,7 @@ fn ch(id: i64) -> ChannelId {
 /// This device, the fake server, and the PC's wall clock.
 struct Setup {
     server: FakeServer,
+    conn: MemConnector,
     _client: Client,
     h: ClientHandle,
     engine: Arc<FakeVoiceEngine>,
@@ -56,9 +58,11 @@ impl Setup {
         let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
         let h = client.handle();
         let clock = ManualClock::new(1_800_000_000_000);
-        let sid = sign_in(&h, "one", &server, &clock).await;
+        let conn = MemConnector::new(server.clone());
+        let sid = sign_in(&h, "one", &server, &conn, &clock).await;
         Self {
             server,
+            conn,
             _client: client,
             h,
             engine,
@@ -96,6 +100,30 @@ impl Setup {
             .count()
     }
 
+    fn connected(&self) -> bool {
+        let state = self.h.connection_state(self.sid).unwrap();
+        let state = state.borrow();
+        matches!(*state, ConnectionState::Connected { .. })
+    }
+
+    /// Cuts the connection; no dial gets through until
+    /// `conn.fail_next_dials(0)`.
+    async fn offline(&self) {
+        self.conn.fail_next_dials(1_000);
+        self.server.cut_token(A);
+        until("offline", || !self.connected()).await;
+    }
+
+    /// Another device of the user joins `channel`.
+    fn phone_joins(&self, channel: i64) -> VirtualDevice {
+        self.server.add_account(PHONE, 7, "me");
+        let phone = self.server.virtual_device(PHONE);
+        let auth = json!({"token": PHONE, "epoch": owncord_proto::PROTOCOL_EPOCH});
+        phone.send("auth", auth);
+        phone.send("voice_join", json!({"channel_id": channel}));
+        phone
+    }
+
     fn idle(&self) -> bool {
         *self.h.call_status().borrow() == CallStatus::Idle
     }
@@ -114,12 +142,13 @@ async fn sign_in(
     h: &ClientHandle,
     profile: &str,
     server: &FakeServer,
+    conn: &MemConnector,
     clock: &ManualClock,
 ) -> SessionId {
     let params = ConnectParams {
         profile: profile.to_owned(),
         token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
+        connector: Arc::new(conn.clone()),
         history: server.history(),
         dms: server.dms(),
         assets: server.assets(),
@@ -160,13 +189,22 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
 /// The PC slept for a night in a call. Awake again it stays out of the
 /// channel and says so, whether the server sends its whole state or replays
 /// what was missed, and also when a frame from before the night is read only
-/// now.
+/// now: at once, or after the client noticed the night.
 #[tokio::test(start_paused = true)]
 async fn a_call_does_not_come_back_by_itself_after_a_night() {
-    for (full, late_frame) in [(true, false), (false, false), (true, true)] {
+    for (full, late_frame, noticed) in [
+        (true, false, false),
+        (false, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
         let s = Setup::held().await;
         s.server.script(|x| x.force_full = full);
         s.clock.jump(8 * 60 * 60 * 1000);
+        if noticed {
+            let pings = s.sent("ping");
+            until("noticed", || s.sent("ping") > pings).await;
+        }
         if late_frame {
             let row = json!({"channel_id": 10, "user_id": 2, "username": "fox"});
             s.server.broadcast("voice_state", row);
@@ -283,6 +321,65 @@ async fn a_switch_cut_before_its_token_goes_on_in_the_new_channel() {
     }
 }
 
+/// Without a connection a click on a channel goes nowhere, and the server
+/// does not keep a switch it cut off for long: the user in that channel after
+/// the reconnect is their phone, whose call goes on there.
+#[tokio::test(start_paused = true)]
+async fn a_switch_that_came_to_nothing_takes_no_call_from_another_device() {
+    for (full, went_out) in [(false, false), (true, false), (true, true)] {
+        let s = Setup::held().await;
+        s.server.script(|x| {
+            x.force_full = full;
+            x.cut_at_join = went_out;
+        });
+        if went_out {
+            s.conn.fail_next_dials(1_000);
+            s.h.join_voice(s.sid, ch(11)).unwrap();
+            until("cut", || !s.connected()).await;
+            tokio::time::sleep(Duration::from_secs(40)).await;
+        } else {
+            s.offline().await;
+            s.h.join_voice(s.sid, ch(11)).unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // The server lets the call of this device go for the phone's.
+        s.server
+            .broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        let _phone = s.phone_joins(11);
+        s.conn.fail_next_dials(0);
+        let elsewhere = CallOwnership::ElsewhereOnAccount { channel: ch(11) };
+        until("on the phone", || s.h.ownership(s.sid) == elsewhere).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(s.server.call_of_token(PHONE), Some(11));
+        let joins = 1 + usize::from(went_out);
+        assert_eq!((s.sent("voice_join"), s.sent("voice_leave")), (joins, 0));
+        assert_eq!(s.h.ownership(s.sid), elsewhere);
+        let told = VoiceNotice::Disconnected {
+            session: s.sid,
+            channel: ch(10),
+            end: CallEnd::OtherDevice,
+        };
+        assert_eq!(s.notices(), [unanswered(s.sid, 11), told]);
+        s.h.shutdown().await;
+    }
+}
+
+/// Such a click does not undo a switch that did go out before it.
+#[tokio::test(start_paused = true)]
+async fn a_click_without_a_connection_keeps_the_switch_before_it() {
+    let s = Setup::held().await;
+    s.server.script(|x| x.cut_at_join = true);
+    s.conn.fail_next_dials(1_000);
+    s.h.join_voice(s.sid, ch(11)).unwrap();
+    until("cut", || !s.connected()).await;
+    s.h.join_voice(s.sid, ch(12)).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    s.conn.fail_next_dials(0);
+    until("held in 11", || s.held_in() == Some(ch(11))).await;
+    assert_eq!(s.on_server(), Some(11));
+    s.h.shutdown().await;
+}
+
 /// The server says the user is in a channel this client holds no token for:
 /// it leaves there, and the next click joins.
 #[tokio::test(start_paused = true)]
@@ -291,7 +388,11 @@ async fn a_join_the_server_already_has_is_left() {
     s.server.script(|x| x.swallow_joins = true);
     let request = s.h.join_voice(s.sid, ch(10)).unwrap();
     let code = Some(WsErrorCode::AlreadyJoined);
-    let refused = VoiceSignal::JoinFailed { request, code };
+    let refused = VoiceSignal::JoinFailed {
+        request,
+        code,
+        sent: true,
+    };
     s.h.voice().on_signal(s.sid, refused);
     until("left", || s.sent("voice_leave") == 1).await;
     assert!(s.idle());
@@ -330,7 +431,14 @@ async fn a_call_ends_with_its_session() {
     let s = Setup::held().await;
     let other = FakeServer::new();
     other.add_account(A, 7, "me");
-    let second = sign_in(&s.h, "two", &other, &s.clock).await;
+    let second = sign_in(
+        &s.h,
+        "two",
+        &other,
+        &MemConnector::new(other.clone()),
+        &s.clock,
+    )
+    .await;
     other.inject_to(A, &banned.to_string());
     let state = s.h.connection_state(second).unwrap();
     until("over", || {

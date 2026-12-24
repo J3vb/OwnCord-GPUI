@@ -355,6 +355,10 @@ const REFRESH_BUSY: Duration = Duration::from_secs(1);
 /// How long after a resumed socket a `voice_leave` for this user counts as
 /// one the replay carried.
 const REPLAY_WINDOW: Duration = Duration::from_secs(5);
+/// How long a switch whose answer went with the connection can still show in
+/// what the server says: it keeps the call of a dropped connection for 15
+/// seconds. The user can be in that channel on another device after that.
+const CUT_WITHIN: Duration = Duration::from_secs(30);
 /// How long an earlier stay's `voice_leave` may trail the token of a later
 /// join (the current client's `joinRequest.ts`).
 const LEAVE_ECHO_WAIT: Duration = Duration::from_secs(10);
@@ -550,9 +554,8 @@ struct Outstanding {
 #[derive(Debug, Clone, Copy)]
 struct CutSwitch {
     join: Outstanding,
-    /// When the replay no longer tells of it; `None` until the connection is
-    /// back.
-    until: Option<Instant>,
+    /// When nothing the server says is about it any more.
+    until: Instant,
 }
 
 /// One `voice_join` this session sent: the stay in `channel` it asked for.
@@ -710,6 +713,21 @@ struct State {
     generation: u64,
 }
 
+impl State {
+    /// The server has the user of `session` in `channel`: the switch to it
+    /// that the connection cut off, if there is one and the user is not on
+    /// the way to another call since.
+    fn take_cut(&mut self, session: SessionId, channel: ChannelId) -> Option<Outstanding> {
+        if self.sessions.values().any(|s| s.outstanding.is_some()) {
+            return None;
+        }
+        let now = Instant::now();
+        (self.sessions.get_mut(&session)?.cut)
+            .take_if(|c| c.join.channel == channel && now < c.until)
+            .map(|c| c.join)
+    }
+}
+
 impl SessionVoice {
     /// Queues `cmd`, in `room` when one was reserved on this session.
     fn command(&self, room: Option<&mut CommandRoom<'_>>, cmd: SessionCommand) -> Result<(), Busy> {
@@ -737,21 +755,9 @@ impl SessionVoice {
     /// The connection is back: what the server did with a switch it cut off
     /// follows now, or never.
     fn cut_is_told(&mut self, now: Instant) {
-        self.cut = (self.cut.take())
-            .filter(|c| c.until.is_none())
-            .map(|c| CutSwitch {
-                until: Some(now + REPLAY_WINDOW),
-                ..c
-            });
-    }
-
-    /// The server has the user in `channel`: the switch to it that the
-    /// connection cut off, if there is one.
-    fn take_cut(&mut self, channel: ChannelId) -> Option<Outstanding> {
-        let now = Instant::now();
-        self.cut
-            .take_if(|c| c.join.channel == channel && c.until.is_none_or(|at| now < at))
-            .map(|c| c.join)
+        if let Some(c) = self.cut.as_mut() {
+            c.until = c.until.min(now + REPLAY_WINDOW);
+        }
     }
 
     /// Records the stay a join just queued asks for.
@@ -1971,7 +1977,6 @@ impl VoiceOrchestrator {
         let mut leave_on_refusal = false;
         for (id, s) in &mut st.sessions {
             s.server_left = None;
-            s.cut = None;
             let replaced = s.outstanding.take();
             leave_on_refusal |= *id == session && replaced.is_some_and(|o| o.leave_on_refusal);
         }
@@ -2540,11 +2545,7 @@ impl VoiceOrchestrator {
                         return;
                     }
                     let mine = roster.iter().find(|r| r.user_id == me);
-                    let cut = st
-                        .sessions
-                        .get_mut(&session)
-                        .zip(mine)
-                        .and_then(|(s, row)| s.take_cut(row.channel_id));
+                    let cut = mine.and_then(|row| st.take_cut(session, row.channel_id));
                     if let Some(join) = cut {
                         self.finish_switch(st, owner, join);
                         self.on_roster(st, session, Some(me), &roster, None, None);
@@ -2662,9 +2663,8 @@ impl VoiceOrchestrator {
             }
             VoiceSignal::State(row) => {
                 if let Some(owner) = held_here
-                    && let Some(s) = st.sessions.get_mut(&session)
-                    && s.me == Some(row.user_id)
-                    && let Some(join) = s.take_cut(row.channel_id)
+                    && st.sessions.get(&session).and_then(|s| s.me) == Some(row.user_id)
+                    && let Some(join) = st.take_cut(session, row.channel_id)
                 {
                     self.finish_switch(st, owner, join);
                     return;
@@ -2837,7 +2837,11 @@ impl VoiceOrchestrator {
                     });
                 }
             }
-            VoiceSignal::JoinFailed { request, code } => {
+            VoiceSignal::JoinFailed {
+                request,
+                code,
+                sent,
+            } => {
                 let attempt = st.attempt;
                 let Some(s) = st.sessions.get_mut(&session) else {
                     return;
@@ -2862,13 +2866,13 @@ impl VoiceOrchestrator {
                 // Dropped with the connection, or joined with no token here:
                 // the server may have the user in that channel, where nobody
                 // would hear them.
-                let cut = code.is_none();
+                let cut = sent && code.is_none();
                 if out.leave_on_refusal || (cut && held_here.is_none()) || (joined && !back) {
                     Self::queue_leave(s, None, None);
                 } else if cut {
                     s.cut = Some(CutSwitch {
                         join: out,
-                        until: None,
+                        until: Instant::now() + CUT_WITHIN,
                     });
                 }
                 if back && joined {
@@ -3114,6 +3118,9 @@ impl VoiceOrchestrator {
         devices: DeviceSelection,
     ) {
         let now = Instant::now();
+        for s in st.sessions.values_mut() {
+            s.cut = None;
+        }
         let held = st.held;
         let holds = held.is_some_and(|o| o.session_id == session);
         let Some(s) = st.sessions.get_mut(&session) else {

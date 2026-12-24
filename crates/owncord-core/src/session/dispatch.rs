@@ -936,7 +936,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -967,6 +971,7 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
         } else if code == Some(WsErrorCode::Forbidden) {
             self.voice(VoiceSignal::Forbidden);

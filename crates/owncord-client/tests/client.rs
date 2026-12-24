@@ -943,6 +943,7 @@ async fn a_call_the_engine_gives_up_is_left_on_the_server() {
         VoiceSignal::JoinFailed {
             request,
             code: Some(WsErrorCode::ChannelFull),
+            sent: true,
         },
     );
     until("left on the server", || server.call_of_token(A).is_none()).await;
@@ -3352,6 +3353,7 @@ async fn a_refused_join_is_told_with_its_reason() {
             VoiceSignal::JoinFailed {
                 request,
                 code: Some(WsErrorCode::ChannelFull),
+                sent: true,
             },
         );
     }

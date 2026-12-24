@@ -742,6 +742,7 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request,
                 code: None,
+                sent: true,
             });
         }
     }
