@@ -48,5 +48,5 @@ pub fn register(
     });
 }
 
-// Layer edge from docs/architecture.md section 2.4 not used yet.
+// Imported so that the declared layer edge counts as used.
 use owncord_bridge as _;

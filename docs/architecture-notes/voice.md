@@ -132,7 +132,7 @@ the engine's, as it needs state.
 
 ## Key-holder machine (D-55)
 
-- `owncord_voice::e2ee::E2eeMachine` is a port of the current client's key
+- `e2ee::E2eeMachine` in `owncord-voice` is a port of the current client's key
   exchange with no LiveKit, no async and no clock: the engine passes each
   `Input` with the current instant, carries out the returned `Action`s in
   order (`Send` a frame, `SetKey` / `SendWith` a slot, `ClearKeys`,
@@ -256,7 +256,7 @@ the engine's, as it needs state.
   an `.await`.
 - After a full reconnect the SDK publishes the microphone again by itself.
   Captured frames go only to the publication (by its id) that is known to be
-  encrypted and has the send slot (`MicGate`), so the new one gets none
+  encrypted and has the send slot, so the new one gets none
   before it was checked; one the media server took unencrypted is withdrawn. When the
   room is back the engine checks that the publication exists and publishes
   a new one if not (D-257).
@@ -271,7 +271,7 @@ the engine's, as it needs state.
 
 ## Video (D-280, D-281)
 
-- `VideoViews` and `VideoStage` (`owncord-voice-api/src/video.rs`) are the two
+- `VideoViews` and `VideoStage` (`owncord-voice-api/src/video/`) are the two
   ends of one shared state behind a short lock: open views with their size
   and next picture, the feed of each source, refused sources. Sources are
   keyed by session, since user ids are per server.
@@ -329,12 +329,12 @@ the engine's, as it needs state.
   the publication). Nothing else starts or stops them, so an order that comes
   in the middle of a publish, a rejoin or a device switch needs no case of
   its own. What comes of a publish that was given up is withdrawn.
-- **Sending.** `room/publish.rs` builds the options: up to three sizes (VP9
+- **Sending.** `room/video_track.rs` builds the options: up to three sizes (VP9
   as one stream with layers), none for the Source quality, the rate under
   the server's limit (`VoiceDirective::SetVideoCap`). `dynacast` pauses sizes
   nobody watches. As for the microphone, nothing is published before the
   call is secured, and the send slot is set again on the new track.
-- **Format.** `engine/format.rs` sends the chosen format while everyone in
+- **Format.** `engine/video_format.rs` sends the chosen format while everyone in
   the call announced it, else VP8. It goes down 1.5 s after somebody who
   cannot show it joins, and up again once that has been stable for 10 s and
   30 s after the last change, so that people coming and going do not cause a
@@ -482,7 +482,7 @@ the engine's, as it needs state.
 - Encrypted tracks only (E2E-5): a remote microphone track is played only
   when its publication's `encryption_type` is the call's scheme (`Gcm`) and
   the SDK holds a receiver frame cryptor for it (`classify_subscription` in
-  `room/livekit.rs`, fed by the cryptor table's lookup in `forward()`). Any other (a publication the server relays
+  `room/livekit/checked.rs`, fed by the cryptor table's lookup in `forward()`). Any other (a publication the server relays
   in the clear, or another scheme) is unsubscribed in the SDK, never read,
   and reported as `RoomSignal::RemoteAudioRefused`; the engine logs one
   warning (no participant, no URL) and tells the audio side with

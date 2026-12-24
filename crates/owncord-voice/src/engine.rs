@@ -5,13 +5,13 @@
 //! owns, and the E2EE machine is driven from it. Nothing is shared under a
 //! lock with that task.
 
-mod format;
-mod ring;
+mod own_speaking;
 mod speakers;
 mod task;
 #[cfg(test)]
 mod tests;
 mod video;
+mod video_format;
 
 use std::fmt;
 use std::future::Future;

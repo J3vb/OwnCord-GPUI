@@ -561,8 +561,7 @@ pub const COMPOSER_MAX_ROWS: usize = 10;
 
 /// The message composer (section 10.3): multi-line, grows from one row to
 /// [`COMPOSER_MAX_ROWS`], Enter sends, Shift+Enter inserts a newline, IME
-/// through the kit's input handler. Mentions, emoji tokens and caret-anchored
-/// popups build on this type in phase 2.
+/// through the kit's input handler.
 #[derive(Debug, Clone)]
 pub struct ComposerEditor {
     state: Entity<TextareaState>,
