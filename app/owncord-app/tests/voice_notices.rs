@@ -387,7 +387,7 @@ fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
     let over = VoiceNotice::Disconnected {
         session: session(1),
         channel: channel(LOUNGE),
-        moved_to_other_device: false,
+        end: CallEnd::Unsaid,
     };
     assert!(said(&over, &models, cx).is_some());
     assert_eq!(call.read_with(cx, |t, _| t.shown().len()), here.len());
