@@ -181,7 +181,7 @@ impl DirectDock {
                 places: Rc::clone(&self.places),
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
-                cached: None,
+                shell: self.shell.clone(),
             };
             cx.new(|cx| Conversation::new(parts, cx))
         };
@@ -191,6 +191,8 @@ impl DirectDock {
         });
         self.set_dm_at_bottom(pane.read(cx).reading(), cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        let reply = super::cached::follow_reply(&self.message_box, list.entity_id(), cx);
+        media.push(reply);
         self.popup = Some(PopupWindow {
             session,
             channel,

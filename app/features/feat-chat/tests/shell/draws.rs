@@ -59,6 +59,25 @@ impl Parts {
         draws(self) != before
     }
 
+    /// Whether `act` had the messages of the thread and those of the DM
+    /// popup drawn again.
+    fn beside(&mut self, act: impl FnOnce(&mut Self)) -> [bool; 2] {
+        let draws = |p: &Self| {
+            p.vcx.read(|cx| {
+                let shell = p.shell.read(cx);
+                let thread = shell.thread_panel().read(cx).list();
+                let popup = shell.dock().read(cx).popup_list();
+                [thread, popup].map(|l| l.map_or(0, |l| l.read(cx).draws()))
+            })
+        };
+        self.vcx.run_until_parked();
+        let before = draws(self);
+        act(self);
+        self.vcx.run_until_parked();
+        let now = draws(self);
+        [now[0] != before[0], now[1] != before[1]]
+    }
+
     fn apply(&mut self, session: SessionId, kind: DeltaKind) {
         self.models.update(&mut self.vcx, |m, cx| {
             m.apply_group(DeltaGroup::new(session, Rev(90), vec![kind]), cx);
@@ -299,4 +318,73 @@ fn the_search_results_draw_for_themselves(cx: &mut TestAppContext) {
     let others = p.changed(|p| drawn = p.searched(|p| wheel(&mut p.vcx, "search-body")));
     assert!(drawn, "scrolling them");
     assert_eq!(others, NONE, "scrolling the results");
+}
+
+/// The messages of a thread beside the chat and of the DM popup follow the
+/// same as those of the channel, and what is in their own box.
+#[gpui::test]
+fn a_thread_and_a_popup_draw_their_messages_only_on_a_change(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    p.models(|m, cx| fixtures::call(m, session(), Duration::ZERO, cx));
+    p.models(|m, cx| {
+        let dms = vec![fixtures::dm(70, "badger", 3, "hi")];
+        fixtures::set_dms(m, session(), dms, cx);
+    });
+    thread_delta(&p.models, &mut p.vcx, 90, vec![map_vote(true)]);
+    click(&mut p.vcx, "thread-chip-3");
+    let dm = |p: &mut Parts, change: fn(&mut owncord_viewmodel::Navigator) -> bool| {
+        p.models(|m, cx| {
+            let navigator = m.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                assert!(change(n));
+                cx.notify();
+            });
+        });
+        p.vcx.run_until_parked();
+    };
+    dm(&mut p, |n| n.open_dm_popup(ch(70)));
+    let rows = fixtures::messages(50, 12);
+    let said = |channel: i64, n: usize| DeltaKind::MessagesAppended {
+        window: WindowKey(ch(channel)),
+        rows: vec![Arc::clone(&rows[n])],
+    };
+    // The first message places a conversation at its end.
+    p.apply(session(), said(50, 0));
+    p.apply(session(), said(70, 0));
+    p.vcx.simulate_input("h");
+    p.beside(|p| p.shell(|_, _, cx| cx.notify()));
+
+    let quiet = p.beside(|p| {
+        p.vcx.simulate_input("ey");
+        p.vcx.run_until_parked();
+        p.models(|m, cx| fixtures::set_typing(m, session(), 70, &[3], cx));
+        p.vcx.run_until_parked();
+        p.models(|m, cx| fixtures::set_unread(m, session(), 2, 3, 1, cx));
+    });
+    assert_eq!(quiet, [false; 2], "a key, typing, a count");
+    let speaking = p.beside(|p| {
+        p.models(|m, cx| {
+            let tree = m.read(cx).shown_tree().clone();
+            tree.update(cx, |_, cx| cx.notify());
+        });
+    });
+    assert_eq!(speaking, [false; 2], "a change of the rooms");
+
+    let name = person(2, "fox", "Fox Cooper");
+    assert_eq!(p.beside(|p| p.apply(session(), name)), [true; 2], "a name");
+    let thread = p.beside(|p| p.apply(session(), said(50, 1)));
+    assert_eq!(thread, [true, false], "a reply in the thread");
+    let popup = p.beside(|p| p.apply(session(), said(70, 1)));
+    assert_eq!(popup, [false, true], "a message in the DM");
+
+    let row = Arc::clone(&rows[0]);
+    let marked = p.beside(|p| p.shell(move |s, w, cx| s.start_reply(&row, w, cx)));
+    assert!(marked[0], "the message answered is marked");
+    // The popup lies over the button.
+    dm(&mut p, |n| n.minimise_dm());
+    // The first move after a key draws the window for the focus ring.
+    hover(&mut p.vcx, "reply-cancel");
+    let left = p.beside(|p| click(&mut p.vcx, "reply-cancel"));
+    assert!(p.vcx.debug_bounds("reply-bar").is_none());
+    assert!(left[0], "it is not any more");
 }

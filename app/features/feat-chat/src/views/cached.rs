@@ -11,6 +11,7 @@ use gpui::{
 };
 use owncord_viewmodel::{Audience, ViewModels};
 
+use super::message_box::MessageBox;
 use super::panels;
 use super::search_panel::search_panel;
 use super::shell::ServerShell;
@@ -31,6 +32,35 @@ pub(crate) fn follow<M: PartialEq + 'static>(
     let mut subs = ViewModels::follow(models, part, view, cx);
     subs.push(follow_shell(shell, view, shows, cx));
     subs
+}
+
+/// [`follow`] for the list of a conversation.
+pub(crate) fn follow_messages(
+    models: &Entity<ViewModels>,
+    shell: &Entity<ServerShell>,
+    list: EntityId,
+    cx: &mut App,
+) -> Vec<Subscription> {
+    let shows = ServerShell::messages_show;
+    follow((models, Audience::Messages), (shell, shows), list, cx)
+}
+
+/// Draws `list` again when the box under it answers another message, which
+/// is marked there. The shell hears of its own box alone.
+pub(crate) fn follow_reply(
+    message_box: &Entity<MessageBox>,
+    list: EntityId,
+    cx: &mut App,
+) -> Subscription {
+    let answered = |b: &MessageBox| b.replying().map(|r| r.message);
+    let mut last = answered(message_box.read(cx));
+    cx.observe(message_box, move |b, cx| {
+        let now = answered(b.read(cx));
+        if now != last {
+            last = now;
+            cx.notify(list);
+        }
+    })
 }
 
 /// Draws `view` again when the shell changed and `shows` answers something

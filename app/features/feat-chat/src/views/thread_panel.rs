@@ -12,8 +12,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{
@@ -35,11 +35,13 @@ use super::message_box::MessageBox;
 use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::{ChatResolve, physical};
+use super::rich::{ChatResolve, SeenNames, physical};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
+
+mod rows;
 
 /// The most height the starter's text takes above the replies.
 const STARTER_HEIGHT: gpui::Pixels = px(120.);
@@ -71,6 +73,8 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
+    /// The names its messages were last measured with.
+    names_seen: SeenNames,
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -133,6 +137,7 @@ impl ThreadPanel {
             m.shown_tree().clone(),
             m.times.clone(),
         );
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 // The connection came or went.
@@ -162,7 +167,7 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
             cx.observe_in(&times, window, |this, _, window, cx| {
-                this.names_moved(cx);
+                this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
         ];
@@ -186,6 +191,7 @@ impl ThreadPanel {
             open: None,
             today,
             names,
+            names_seen,
             drag: None,
             resize_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -298,15 +304,6 @@ impl ThreadPanel {
                 }
             });
         }
-    }
-
-    /// Measures the rows again when a name they may show changed, or how
-    /// times are written.
-    fn names_moved(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            open.list.update(cx, MessageList::remeasure_all);
-        }
-        cx.notify();
     }
 
     /// Leaves the thread: its text becomes its draft, and an edit in it is
@@ -425,6 +422,7 @@ impl ThreadPanel {
         // A new list opens at the live edge.
         self.set_at_bottom(true, cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        media.extend(self.follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -874,6 +872,7 @@ impl Render for ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return div().into_any_element();
         };
+        let list = (open.list.clone()).cached(StyleRefinement::default().size_full());
         let row = self.row(cx);
         let name = row.as_ref().map(|r| r.name.to_string()).unwrap_or_default();
         let following = row.as_ref().is_some_and(|r| r.following == Some(true));
@@ -1018,7 +1017,7 @@ impl Render for ThreadPanel {
                 window.scale_factor(),
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(open.list.clone()))
+            .child(div().flex_1().min_h_0().child(list))
             .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
                 if writable {
                     d.when(archived, |d| {
