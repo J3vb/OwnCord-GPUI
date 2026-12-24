@@ -185,6 +185,11 @@ impl State {
 }
 
 impl FakeServer {
+    /// The channels with a new message that hints have not told of yet.
+    pub fn waiting_hints(&self) -> Vec<i64> {
+        self.lock().reads.hints.pending.keys().copied().collect()
+    }
+
     /// Sends the hints that have to wait once it is time for them.
     /// Before the first client came nobody waits for one.
     pub(super) fn send_hints_in_time(&self) {

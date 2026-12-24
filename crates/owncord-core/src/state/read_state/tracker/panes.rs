@@ -11,8 +11,7 @@ pub struct ReadPanes {
     /// pane's channel, the DM popup's and the open thread, each when it is
     /// at the bottom.
     pub reading: [Option<ChannelId>; 3],
-    /// Channels with a live subscription (main, thread, DM popup): their own
-    /// `chat_message`s count, so `channel_activity` for them is ignored.
+    /// Channels with a live subscription (main, thread, DM popup).
     pub live: [Option<ChannelId>; 3],
 }
 

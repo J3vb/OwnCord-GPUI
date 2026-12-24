@@ -421,12 +421,14 @@ impl ReadTracker {
     }
 
     /// `channel_activity`: one more unread message per entry newer than
-    /// what the channel knows. Live channels count their own messages.
+    /// what the channel knows. One that is live as well was not yet when the
+    /// message was written: no `chat_message` told of it. The channel being
+    /// read counts nothing: [`Self::sync`] reads it.
     pub fn activity(&mut self, entries: &[ActivityEntry]) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         for e in entries {
             let c = e.channel_id;
-            if self.panes.is_live(c) {
+            if self.is_reading(c) {
                 continue;
             }
             let Some(row) = self.rows.get(&c).copied() else {

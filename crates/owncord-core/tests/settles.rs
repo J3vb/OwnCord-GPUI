@@ -54,7 +54,9 @@ struct Walk {
     /// Channels and DMs whose unread count the server keeps from the device
     /// that stays: it tells nobody of a message deleted in a channel they do
     /// not have open, nor another device that writing in one read it, and a
-    /// mark made while a device is away is not told later. A channel being
+    /// mark made while a device is away is not told later. A hint that waits
+    /// for its second is lost to a device that is cut off meanwhile (the
+    /// server replays none). A channel being
     /// read shows no badge either when another device marks it unread.
     unsure: BTreeSet<i64>,
     /// Marked on the other device at this very moment.
@@ -252,6 +254,7 @@ impl Walk {
         let kind = self.rng.u32(0..6);
         self.note("wrong", kind);
         self.unsure.append(&mut self.marked_now);
+        self.unsure.extend(self.server.waiting_hints());
         self.lost_now = true;
         match kind {
             0 => {
