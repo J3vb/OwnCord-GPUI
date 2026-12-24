@@ -12,17 +12,19 @@ machine here has a graphics card, so everything is drawn by the processor;
 the numbers of a reference PC with one are still to come.
 
 **Machines.** *Windows* and *Linux runner*: GitHub's `windows-2025` and
-`ubuntu-24.04`, 4 vCPU, the nightly run 51391771549 on `d48a15c`
-(`scripts/measure.ps1`, `scripts/measure.sh`, `scripts/measure-b3.sh`).
+`ubuntu-24.04`, 4 vCPU, the nightly run 51467535333 on `f9adaa6`, built like
+the packages (D-368), with `scripts/measure.ps1`, `scripts/measure.sh` and
+`scripts/measure-b3.sh`.
 *Container*: Ubuntu 24.04.5, 4 vCPU (Intel Xeon @ 2.30 GHz), Mesa lavapipe
-(software Vulkan), Xvfb 1920x1080 with openbox. All release builds, gpui 0.3.0.
+(software Vulkan), Xvfb 1920x1080 with openbox, the plain release build. gpui
+0.3.0 everywhere.
 
 | ID | Target | Measured | Where | |
 | --- | --- | --- | --- | --- |
-| B1 Start to channel list | 500 ms | 132 ms; 202 ms | Windows; Linux runner | met |
-| B1c First frame | 150 ms | 98 ms; 121 ms | Windows; Linux runner | met |
-| B2 Idle, 1 server, 10 min | 150 MB | 46 MB; 249 MB | Windows; Linux runner | met on Windows, over the limit on Linux, see below |
-| B3 Idle, 5 servers | 260 MB, 20 MB each | 65 MB, 3 MB each; 267 MB, 4 MB each | Windows; Linux runner | met on Windows, over the target on Linux, see below |
+| B1 Start to channel list | 500 ms | 136 ms; 224 ms | Windows; Linux runner | met |
+| B1c First frame | 150 ms | 103 ms; 143 ms | Windows; Linux runner | met |
+| B2 Idle, 1 server, 10 min | 150 MB | 45 MB; 222 MB | Windows; Linux runner | met on Windows, over the limit on Linux, see below |
+| B3 Idle, 5 servers | 260 MB, 20 MB each | 65 MB, 3 MB each; 244 MB, 3 MB each | Windows; Linux runner | met |
 | B4 1,000 pictures | +120 MB, then +40 MB | +159 MB, then +12 MB | Container | over the target, under the limit of 250 MB |
 | B5 Scrolling, p99 | 12 ms | 4.6 ms | Container, 2026-12-17; gated in `Perf` | met |
 | B6 Key to glyph, p99 | 25 ms | 25.2 ms (p50 16.7 ms) | Container | on the target |
@@ -31,7 +33,7 @@ the numbers of a reference PC with one are still to come.
 | B9 Video frame to the graphics card | 2 ms | not measured | | needs a graphics card |
 | B10 Nine moving tiles | 25% of a core | 14% | Container | met, see below |
 | B11 Back after a 5 s drop | 3 s | 24 ms with a signal, else p50 3.3 s and at most 7.0 s | Container | see below |
-| B12 Installed size | 40 MB | SIZES | `packages.yml` | SIZEVERDICT |
+| B12 Installed size | 110 MB, was 40 MB | 105 MB; 86 MB; 106 MB | Windows x64; ARM; Linux | met since it was set again (D-368) |
 | B13 100 changes at once | 1 ms | p99 0.51 ms (new), 0.74 ms (edited) | Container | met |
 
 **How, for the new ones.** `app/owncord-app/examples/budgets.rs`, with
@@ -41,11 +43,12 @@ five cameras and four shared screens of 1280x720.
 
 **Reading.**
 
-- *Linux memory (B2, B3).* These are over the limit there. 81 MB of the 249 MB
-  is the app's own memory; the rest is files mapped into it, for the most part
-  probably Mesa's software renderer, which a PC with a graphics card does not
-  use. Only such a PC can tell. The first start on a runner takes 8.3 s, while lavapipe compiles; the two
-  after it are in the table.
+- *Linux memory (B2).* This is over the limit there. 72 MB of the 222 MB is the
+  app's own memory; the rest is files mapped into it, for the most part probably
+  Mesa's software renderer, which a PC with a graphics card does not use. Only
+  such a PC can tell.
+- *Linux start (B1).* The slower of the second and third start. The first one
+  on a fresh runner takes 4.7 s, while lavapipe compiles.
 - *B4.* It was +259 MB at most and +224 to +259 MB after leaving. Two causes,
   both fixed: the pictures of a channel stayed until others took their place
   (D-367), and on Linux freed pictures stayed in the process (G-722). The
