@@ -233,8 +233,8 @@ pub struct ServerShell {
     /// shell, never a typing change.
     unread_rev: u64,
     pub(crate) focus: FocusHandle,
-    /// The keyboard on the rows of the channel list.
-    pub(crate) channel_rows: RowFocus,
+    /// The rows of the channel list, and the keyboard on them.
+    pub(crate) channel_rows: super::channel_list::ChannelList,
     /// The message picked with the keyboard (UI-143).
     pub(crate) picked: Option<super::message_pick::Picked>,
     /// The same on the tabs of the servers.
@@ -666,7 +666,7 @@ impl ServerShell {
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
-            channel_rows: RowFocus::within(focus.clone()),
+            channel_rows: super::channel_list::ChannelList::new(focus.clone()),
             picked: None,
             server_tabs: RowFocus::across(),
             popout_rows: RowFocus::within(popout_focus),

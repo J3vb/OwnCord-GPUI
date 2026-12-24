@@ -1369,6 +1369,8 @@ mod jumps;
 mod layout;
 #[path = "shell/leaving.rs"]
 mod leaving;
+#[path = "shell/long_lists.rs"]
+mod long_lists;
 #[path = "shell/media.rs"]
 mod media;
 #[path = "shell/members.rs"]

@@ -505,8 +505,7 @@ impl ViewModels {
         let (Some(me), Some(list)) = (me, list) else {
             return Rights::default();
         };
-        let row = list.members().iter().find(|m| m.user == me);
-        row.map_or(Rights::default(), |m| {
+        list.member(me).map_or(Rights::default(), |m| {
             Rights::of(list.roles(), &m.row.role_ids)
         })
     }

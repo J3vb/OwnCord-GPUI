@@ -381,8 +381,9 @@ fn source(
         .into_any_element()
 }
 
-/// The row of `ch`, to drag to another place. Not in the pinned group, whose
-/// rows have no place of their own.
+/// The row of `ch`, to drag to another place in `session`, whose channels the
+/// viewer may order. Not in the pinned group, whose rows have no place of
+/// their own.
 pub(super) fn drag_channel(
     shell: &ServerShell,
     session: Option<SessionId>,
@@ -390,10 +391,8 @@ pub(super) fn drag_channel(
     ch: &ChannelRow,
     row: AnyElement,
     me: &WeakEntity<ServerShell>,
-    cx: &App,
 ) -> AnyElement {
-    let may = |s: &SessionId| *group != GroupKey::Pinned && shell.may_order(*s, cx);
-    let Some(session) = session.filter(may) else {
+    let Some(session) = session.filter(|_| *group != GroupKey::Pinned) else {
         return row;
     };
     let name = SharedString::from(ch.name.to_string());
@@ -406,37 +405,38 @@ pub(super) fn drag_channel(
 }
 
 /// Everything of channel `ch` (its row, its people, its threads), to let a
-/// row go on.
+/// row go on when the viewer `may_order` the channels.
 pub(super) fn drop_on_channel(
     shell: &ServerShell,
-    session: Option<SessionId>,
+    may_order: bool,
     group: &GroupKey,
     ch: ChannelId,
     content: AnyElement,
     me: &WeakEntity<ServerShell>,
     cx: &App,
 ) -> AnyElement {
-    if session.is_some_and(|s| shell.may_order(s, cx)) {
+    if may_order {
         target(shell, group, Some(ch), content, me, cx)
     } else {
         content
     }
 }
 
-/// The header of `group` with `below`, the line of an empty category: rows
-/// can be let go on both, and a category can be dragged by its header.
+/// The header of `group` with `below`, the line of an empty category: in the
+/// `session` whose channels the viewer may order, rows can be let go on both,
+/// and a category can be dragged by its header.
 pub(super) fn header(
     shell: &ServerShell,
-    session: SessionId,
+    session: Option<SessionId>,
     group: &ChannelGroup,
     content: AnyElement,
     below: Option<AnyElement>,
     me: &WeakEntity<ServerShell>,
     cx: &App,
 ) -> AnyElement {
-    if !shell.may_order(session, cx) {
+    let Some(session) = session else {
         return div().child(content).children(below).into_any_element();
-    }
+    };
     let content = match (&group.key, &group.name) {
         (GroupKey::Category(id), Some(name)) => {
             let name = SharedString::from(name.to_string());

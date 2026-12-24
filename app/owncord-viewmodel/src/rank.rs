@@ -32,8 +32,7 @@ impl ViewModels {
         let (Some(me), Some(list)) = (me, list) else {
             return false;
         };
-        let row = list.members().iter().find(|m| m.user == me);
-        let mine = row.and_then(|m| top(list.roles(), &m.row.role_ids));
+        let mine = (list.member(me)).and_then(|m| top(list.roles(), &m.row.role_ids));
         mine > top(list.roles(), held)
     }
 

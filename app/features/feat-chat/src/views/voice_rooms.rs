@@ -8,7 +8,6 @@
 //! `Client/src/features/voice/dragMove.ts`.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -30,6 +29,9 @@ use owncord_viewmodel::{
 use super::shell::ServerShell;
 use super::status_menu::custom_status_text;
 
+mod each_second;
+pub(super) mod status_key;
+
 /// The green time on a voice channel's row, its own view: it draws itself
 /// again each second, all of them on the same one.
 pub(crate) struct RoomTimer {
@@ -47,14 +49,9 @@ impl RoomTimer {
 }
 
 impl Render for RoomTimer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_unix_ms();
-        // Scheduled from here, so a row that is not drawn wakes nobody.
-        let wait = Duration::from_millis(1000 - now.rem_euclid(1000).unsigned_abs());
-        self.tick = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        }));
+        self.tick = each_second::next(now, window, cx);
         let t = Theme::of(cx);
         let green = t.colors.green;
         div()
@@ -350,9 +347,11 @@ fn room_mark(makes_rooms: bool, view: ChannelRowView, cx: &App) -> ChannelRowVie
         .trailing(mark.into_any_element())
 }
 
-/// The status line under voice channel `row`, or what offers to write one.
+/// The status line in row `ix`, under voice channel `row`, or what offers to
+/// write one.
 pub(super) fn status_line(
     shell: &ServerShell,
+    ix: usize,
     session: Option<SessionId>,
     row: &ChannelRow,
     me: &WeakEntity<ServerShell>,
@@ -416,7 +415,7 @@ pub(super) fn status_line(
         (text, tip)
     };
     let line = quote(if empty { c.border_strong } else { c.accent })
-        .id(("voice-room-status", channel.get().unsigned_abs()))
+        .id(status_key::id(channel))
         .debug_selector(move || format!("voice-room-status-{}", channel.get()))
         .py(px(3.))
         .text_color(if empty { c.text_muted } else { c.text_normal })
@@ -424,8 +423,8 @@ pub(super) fn status_line(
         .tooltip(owncord_ui::kit::tooltip(tip))
         .when(info.can_set_status, |d| {
             let me = me.clone();
-            let key = ("voice-room-status", channel.get().unsigned_abs());
-            (shell.channel_rows.row(key, cx).on(d, cx))
+            let keys = &shell.channel_rows.keys;
+            (keys.drawn_row(ix, status_key::id(channel), cx).on(d, cx))
                 .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(move |_, window, cx| {

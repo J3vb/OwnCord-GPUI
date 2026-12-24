@@ -20,13 +20,13 @@ impl ServerShell {
     /// Whether the keyboard is on the shell itself or on a row of the
     /// channel list, which takes no text.
     pub(super) fn has_keyboard(&self, window: &Window) -> bool {
-        self.focus.is_focused(window) || self.channel_rows.is_focused(window)
+        self.focus.is_focused(window) || self.channel_rows.keys.is_focused(window)
     }
 
     /// The rows the keyboard is on (tests).
     pub fn rows_with_keyboard(&self, window: &Window) -> Option<&'static str> {
         [
-            ("channels", &self.channel_rows),
+            ("channels", &self.channel_rows.keys),
             ("servers", &self.server_tabs),
             ("popout", &self.popout_rows),
         ]
