@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallMedia, CallStatus, CameraState, ChannelId, EngineState, ScreenShareState, SessionId,
-    SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow, VoiceWatching,
-    WsErrorCode,
+    CallMedia, CallStatus, CameraState, ChannelId, EngineState, ScreenShareState, ScreenSource,
+    SessionId, SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow,
+    VoiceWatching, WsErrorCode,
 };
 
 use crate::call_link::{CallLink, Pings};
@@ -380,6 +380,15 @@ impl VoiceCall {
             CallStatus::Held { media, .. } => media.screen,
             CallStatus::Joining { resumes, .. } if resumes.screen => ScreenShareState::Starting,
             _ => ScreenShareState::Off,
+        }
+    }
+
+    /// The source picked last, which does not work, and the one before it,
+    /// which is still shared.
+    pub fn share_kept(&self) -> Option<(ScreenSource, ScreenSource)> {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.share_kept,
+            _ => None,
         }
     }
 

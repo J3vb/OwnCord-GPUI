@@ -269,4 +269,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     let quiet = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::Failed);
     let text = "Couldn't share this sound. The picture is still shared.".to_owned();
     assert_eq!(said(&quiet, &models, cx), Some((ToastKind::Warning, text)));
+    let kept = said(&VoiceNotice::ScreenShareKept, &models, cx);
+    let text = "Couldn't change what you're sharing".to_owned();
+    assert_eq!(kept, Some((ToastKind::Warning, text)));
 }

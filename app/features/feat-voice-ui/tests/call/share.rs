@@ -462,6 +462,35 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     assert!(!c.shown("share-card"));
 }
 
+/// The window picked on the card is gone: the card is about the one before
+/// again, so a change of its quality goes to that.
+#[gpui::test]
+fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("right enter");
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    c.click("call-screen");
+    c.click("share-change");
+    c.click("share-source-1");
+    c.click("share-go");
+    c.asked();
+    c.vcx.update(|_, cx| {
+        c.models.update(cx, |m, cx| {
+            let mut status = m.voice.read(cx).status().clone();
+            if let CallStatus::Held { media, .. } = &mut status {
+                media.share_kept = Some((NOTES, GAME));
+            }
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    });
+    c.vcx.run_until_parked();
+    c.click("call-screen");
+    c.click("share-card-mode-1");
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::Medium, 60);
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
+}
+
 #[gpui::test]
 fn the_card_goes_with_a_click_beside_it_and_with_the_share(cx: &mut TestAppContext) {
     let mut c = Call::off(cx);

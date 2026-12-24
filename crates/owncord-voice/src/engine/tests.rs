@@ -2,6 +2,7 @@
 
 mod camera;
 mod camera_switch;
+mod share_change;
 mod share_screen;
 mod share_sound;
 mod sounds;

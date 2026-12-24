@@ -456,6 +456,11 @@ impl ScreenCapture {
         }
     }
 
+    /// The pictures go nowhere, until they are sent or shown again.
+    pub(crate) fn hide(&self) {
+        self.outlets.clear();
+    }
+
     /// Sends only a few pictures from now on, or all of them.
     pub(crate) fn rest(&self, rests: bool) {
         self.outlets.rest(rests);
@@ -470,7 +475,7 @@ impl ScreenCapture {
 impl Drop for ScreenCapture {
     /// The capture's thread may give a little more; it goes nowhere.
     fn drop(&mut self) {
-        self.outlets.clear();
+        self.hide();
     }
 }
 

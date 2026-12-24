@@ -415,3 +415,52 @@ async fn the_engine_knows_whether_somebody_watches() {
     assert_eq!(watched(), [false]);
     h.shutdown().await;
 }
+
+/// The window picked in place of another is gone: the earlier one goes on in
+/// the engine, and gets its own sound back. The user reads it once.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_does_not_work_brings_the_earlier_share_back() {
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let mut notices = h.take_voice_notices().unwrap();
+    let (_, call) = held(&server, &h).await;
+    h.share_screen(Some(SHARE), true);
+    screen(&engine, call, ScreenShareState::On).await;
+    let whole = ScreenShare {
+        source: ScreenSource::Screen { monitor: 1 },
+        ..SHARE
+    };
+    h.share_screen(Some(whole), false);
+    asked(&engine, call);
+    let error = VoiceError::ScreenShareKept {
+        picked: whole.source,
+        kept: SHARE.source,
+    };
+    let kept = || VoiceOutputKind::Error(error.clone());
+    emit(&engine, call, kept()).await;
+    assert_eq!(asked(&engine, call), [Asked::Sound(Some(SOUND))]);
+    assert_eq!(notices.try_recv().unwrap(), VoiceNotice::ScreenShareKept);
+    let status = h.call_status();
+    let went_back = |status: &CallStatus| match status {
+        CallStatus::Held { media, .. } => media.share_kept,
+        _ => None,
+    };
+    let both = Some((whole.source, SHARE.source));
+    assert_eq!(went_back(&status.borrow()), both);
+    assert_eq!(told(&server), [true]);
+
+    // Said when something else was picked already: nothing changes.
+    h.share_screen(Some(whole), false);
+    let other = ScreenShare {
+        source: ScreenSource::Screen { monitor: 2 },
+        ..SHARE
+    };
+    h.share_screen(Some(other), false);
+    asked(&engine, call);
+    emit(&engine, call, kept()).await;
+    assert_eq!(asked(&engine, call), []);
+    assert!(notices.try_recv().is_err());
+    assert_eq!(went_back(&status.borrow()), None);
+    h.shutdown().await;
+}

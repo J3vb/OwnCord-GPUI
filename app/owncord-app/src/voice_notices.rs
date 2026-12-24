@@ -133,6 +133,7 @@ fn message(
             (Error, Text::new(key))
         }
         VoiceNotice::ScreenShare(problem) => (Error, share_problem(*problem)),
+        VoiceNotice::ScreenShareKept => (Warning, Text::new(Key::ShareKept)),
         VoiceNotice::SoundShare(SharedSound::Stream, _) => {
             (Warning, Text::new(Key::ShareSoundFailed))
         }

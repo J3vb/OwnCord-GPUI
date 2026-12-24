@@ -92,6 +92,8 @@ keys! {
     ShareGone = "What you shared was closed";
     /// Why no screen is shared.
     ShareFailed = "Failed to start screen sharing";
+    /// The source picked in place of another does not work.
+    ShareKept = "Couldn't change what you're sharing";
     /// Why no screen is shared.
     ShareNotAllowed = "You don't have permission to share your screen here";
     /// Why no screen is shared.
