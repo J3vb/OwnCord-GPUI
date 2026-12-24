@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Task};
+use owncord_bridge::follow;
 use owncord_client::notify::AlertView as _;
 use owncord_client::platform::{NoticeTag, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::{AppSound, SoundSwitch};
@@ -56,6 +57,8 @@ struct Rings {
     ended: Option<u64>,
     /// The user's own ring per session, as last seen.
     outgoing: HashMap<SessionId, OutgoingCall>,
+    /// Rings or stops as the settings change.
+    _settings: Task<()>,
 }
 
 impl Global for Rings {}
@@ -63,22 +66,19 @@ impl Global for Rings {}
 /// Rings for the calls of `models` while the returned subscription lives;
 /// `sounds` plays them.
 pub fn install(store: &SettingsStore, models: &Entity<ViewModels>, cx: &mut App) -> Subscription {
+    let weak = models.downgrade();
+    let changes = store.subscribe(SettingGroup::Notifications);
+    let settings = follow(changes, cx, move |_, cx| {
+        if let Some(models) = weak.upgrade() {
+            ring(&models, cx);
+        }
+    });
     cx.set_global(Rings {
         now: None,
         ended: None,
         outgoing: HashMap::new(),
+        _settings: settings,
     });
-    let mut settings = store.subscribe(SettingGroup::Notifications);
-    let weak = models.downgrade();
-    cx.spawn(async move |cx| {
-        while settings.changed().await.is_ok() {
-            let Some(models) = weak.upgrade() else {
-                return;
-            };
-            cx.update(|cx| ring(&models, cx));
-        }
-    })
-    .detach();
     let calls = models.read(cx).calls.clone();
     let weak = models.downgrade();
     cx.observe(&calls, move |_, cx| {

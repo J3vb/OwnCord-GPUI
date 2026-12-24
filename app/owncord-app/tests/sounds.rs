@@ -71,7 +71,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         .unwrap();
     let (models, follows) = cx.update(|cx| {
         alerts::install_silent(cx);
-        notifications::follow(Arc::clone(&store), cx);
+        notifications::follow(Arc::clone(&store), cx).detach();
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
         fixtures::load(&m, session(), 5, cx);
         m.update(cx, |m, cx| {

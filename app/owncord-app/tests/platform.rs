@@ -470,7 +470,8 @@ fn the_badge_switch_clears_the_tray_too(cx: &mut TestAppContext) {
     use owncord_client::{SettingValue, SettingsStore};
 
     let store = std::sync::Arc::new(SettingsStore::new());
-    cx.update(|cx| owncord_app::follow::notifications::follow(std::sync::Arc::clone(&store), cx));
+    cx.update(|cx| owncord_app::follow::notifications::follow(std::sync::Arc::clone(&store), cx))
+        .detach();
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
     let _watch = cx.update(|cx| watch_unread(&models, tray_text(), cx));
     cx.update(|cx| {
@@ -504,7 +505,7 @@ fn the_level_for_every_server_counts_again(cx: &mut TestAppContext) {
     let store = std::sync::Arc::new(SettingsStore::new());
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
     let _watchers = cx.update(|cx| {
-        notifications::follow(std::sync::Arc::clone(&store), cx);
+        notifications::follow(std::sync::Arc::clone(&store), cx).detach();
         fixtures::load(&models, session(1), 1, cx);
         let levels = models.read(cx).notify_levels.clone();
         levels.update(cx, |l, _| {

@@ -6,7 +6,7 @@ use feat_chat::{
 };
 use feat_connect::ConnectBackend as _;
 use gpui::{App, AppContext as _, WeakEntity};
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::{ask, spawn_tokio};
 use owncord_client::channel_media::{
     ChannelMedia, ChannelMediaMonths, ChannelMediaPage, MediaError, MediaQuery,
 };
@@ -562,13 +562,11 @@ impl ChatActions for ClientChat {
         let Some(invites) = self.0.invites(session) else {
             return gpui::Task::ready(Err(ModerationError::Failed));
         };
-        let answer = spawn_tokio(cx, async move { invites.run(call).await });
+        let answer = ask(cx, ModerationError::Failed, async move {
+            invites.run(call).await
+        });
         cx.background_executor().spawn(async move {
-            let result = answer.await.unwrap_or(Err(ModerationError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, "invites");
-            }
-            result
+            (answer.await).inspect_err(|e| tracing::warn!(error = %e, "invites"))
         })
     }
 
@@ -645,17 +643,12 @@ impl ChatActions for ClientChat {
     ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
         crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
-        let answer = spawn_tokio(cx, async move {
+        let answer = ask(cx, owncord_client::ChannelError::Failed, async move {
             client.set_age_consent(session, channel, agreed).await
         });
         cx.background_executor().spawn(async move {
-            let result = answer
-                .await
-                .unwrap_or(Err(owncord_client::ChannelError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, agreed, "age consent not saved");
-            }
-            result
+            (answer.await)
+                .inspect_err(|e| tracing::warn!(error = %e, agreed, "age consent not saved"))
         })
     }
 
@@ -667,15 +660,12 @@ impl ChatActions for ClientChat {
     ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
         crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
-        let answer = spawn_tokio(cx, async move { client.manage_channels(session, op).await });
+        let answer = ask(cx, owncord_client::ChannelError::Failed, async move {
+            client.manage_channels(session, op).await
+        });
         cx.background_executor().spawn(async move {
-            let result = answer
-                .await
-                .unwrap_or(Err(owncord_client::ChannelError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, "the channels were not changed");
-            }
-            result
+            (answer.await)
+                .inspect_err(|e| tracing::warn!(error = %e, "the channels were not changed"))
         })
     }
 
@@ -900,11 +890,7 @@ impl ChatActions for ClientChat {
     ) -> gpui::Task<Result<SearchPage, SearchFailure>> {
         // The request reads over the transport, which needs tokio's reactor.
         match self.0.search(session, request) {
-            Ok(reply) => {
-                let task = spawn_tokio(cx, reply);
-                cx.background_executor()
-                    .spawn(async move { task.await.unwrap_or(Err(SearchFailure::Network)) })
-            }
+            Ok(reply) => ask(cx, SearchFailure::Network, reply),
             Err(e) => {
                 tracing::debug!(error = %e, "search not started");
                 gpui::Task::ready(Err(SearchFailure::Network))
@@ -994,8 +980,8 @@ impl ChatActions for ClientChat {
         crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
-            let task = cx.update(|cx| {
-                spawn_tokio(cx, async move {
+            let answer = cx.update(|cx| {
+                ask(cx, DmError::Failed, async move {
                     match action {
                         DmAction::Rename { channel, name } => {
                             client.rename_group_dm(session, channel, name).await
@@ -1015,10 +1001,8 @@ impl ChatActions for ClientChat {
             });
             // A runtime that is gone cancelled the call: the dialog that
             // asked shows its generic failure.
-            let result = task.await.unwrap_or(Err(DmError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, "direct message change refused");
-            }
+            let result = (answer.await)
+                .inspect_err(|e| tracing::warn!(error = %e, "direct message change refused"));
             cx.update(|cx| done(result, cx));
         })
         .detach();
@@ -1035,18 +1019,16 @@ impl ChatActions for ClientChat {
         crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
-            let task = cx.update(|cx| {
-                spawn_tokio(cx, async move {
+            let answer = cx.update(|cx| {
+                ask(cx, DmError::Failed, async move {
                     client.create_group_dm(session, recipients, name).await
                 })
             });
             // A runtime that is gone cancelled the call: the picker that
             // asked shows its generic failure. The group is shown by the
             // picker, which knows whether the viewer is still on `session`.
-            let result = task.await.unwrap_or(Err(DmError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, "group direct message not created");
-            }
+            let result = (answer.await)
+                .inspect_err(|e| tracing::warn!(error = %e, "group direct message not created"));
             cx.update(|cx| done(result, cx));
         })
         .detach();
@@ -1062,18 +1044,16 @@ impl ChatActions for ClientChat {
         crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
-            let task = cx.update(|cx| {
-                spawn_tokio(cx, async move {
+            let answer = cx.update(|cx| {
+                ask(cx, DmError::Failed, async move {
                     client.accept_dm_request(session, request).await
                 })
             });
             // A runtime that is gone cancelled the call: the row shows its
             // generic failure. The DM is shown by the Direct panel, which
             // knows whether the viewer is still on `session`.
-            let result = task.await.unwrap_or(Err(DmError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, "message request not accepted");
-            }
+            let result = (answer.await)
+                .inspect_err(|e| tracing::warn!(error = %e, "message request not accepted"));
             cx.update(|cx| done(result, cx));
         })
         .detach();
@@ -1090,8 +1070,8 @@ impl ChatActions for ClientChat {
         crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
-            let task = cx.update(|cx| {
-                spawn_tokio(cx, async move {
+            let answer = cx.update(|cx| {
+                ask(cx, DmError::Failed, async move {
                     match how {
                         Dismissal::Ignore => client.ignore_dm_request(session, request).await,
                         Dismissal::Delete => client.delete_dm_request(session, request).await,
@@ -1099,10 +1079,8 @@ impl ChatActions for ClientChat {
                     }
                 })
             });
-            let result = task.await.unwrap_or(Err(DmError::Failed));
-            if let Err(e) = &result {
-                tracing::warn!(error = %e, "message request not decided");
-            }
+            let result = (answer.await)
+                .inspect_err(|e| tracing::warn!(error = %e, "message request not decided"));
             cx.update(|cx| done(result, cx));
         })
         .detach();

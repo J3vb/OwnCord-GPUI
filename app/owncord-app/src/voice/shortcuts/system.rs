@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use owncord_bridge::follow;
 use owncord_client::SettingGroup;
 use owncord_client::platform::APP_ID;
 use owncord_client::platform::global_keys::{
@@ -50,38 +51,30 @@ pub fn start_global(cx: &mut App) -> Task<()> {
         // Full: the user pressed far over the toggle budget.
         let _ = tx.try_send(what);
     });
-    let (mut status, mut held) = (global.status(), global.held());
+    let (mut status, held) = (global.status(), global.held());
     if cx.has_global::<VoiceKeys>() {
         let keys = cx.global_mut::<VoiceKeys>();
         global.watch(keys.watched);
         keys.global = Some(Arc::new(global));
     }
+    // The status now is shown too.
+    status.mark_changed();
+    let mut asked = false;
+    let statuses = follow(status, cx, move |now, cx| {
+        if now.backend == Backend::Portal && !now.refused && !asked {
+            asked = true;
+            if !holds(&now) {
+                bind_again(cx);
+            }
+        }
+        show_status(now, cx);
+    });
+    let lights = follow(held, cx, |seen, cx| {
+        if cx.has_global::<VoiceKeys>() {
+            see(seen, cx);
+        }
+    });
     cx.spawn(async move |cx| {
-        let statuses = cx.spawn(async move |cx| {
-            let mut asked = false;
-            loop {
-                let now = status.borrow_and_update().clone();
-                if now.backend == Backend::Portal && !now.refused && !asked {
-                    asked = true;
-                    let holds = holds(&now);
-                    cx.update(|cx| (!holds).then(|| bind_again(cx)));
-                }
-                cx.update(|cx| show_status(now, cx));
-                if status.changed().await.is_err() {
-                    break;
-                }
-            }
-        });
-        let lights = cx.spawn(async move |cx| {
-            while held.changed().await.is_ok() {
-                let seen = *held.borrow_and_update();
-                cx.update(|cx| {
-                    if cx.has_global::<VoiceKeys>() {
-                        see(seen, cx);
-                    }
-                });
-            }
-        });
         while let Some(what) = presses.recv().await {
             cx.update(|cx| toggle(what, cx));
         }

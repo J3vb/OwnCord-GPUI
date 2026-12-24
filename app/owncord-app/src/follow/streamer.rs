@@ -30,6 +30,8 @@ struct Streamer {
     found: bool,
     /// Waits for the end of the time it holds on.
     holding: Option<Task<()>>,
+    /// Follows the settings.
+    _changes: Task<()>,
 }
 
 impl Global for Streamer {}
@@ -48,7 +50,8 @@ pub fn start(settings: Arc<SettingsStore>, models: &Entity<ViewModels>, cx: &mut
 }
 
 fn start_with(settings: Arc<SettingsStore>, models: &Entity<ViewModels>, look: Look, cx: &mut App) {
-    let mut changes = settings.subscribe(SettingGroup::App);
+    let changes = settings.subscribe(SettingGroup::App);
+    let changes = owncord_bridge::follow(changes, cx, |_, cx| follow(cx));
     cx.set_global(Streamer {
         settings,
         models: models.clone(),
@@ -57,13 +60,8 @@ fn start_with(settings: Arc<SettingsStore>, models: &Entity<ViewModels>, look: L
         looking: None,
         found: false,
         holding: None,
+        _changes: changes,
     });
-    cx.spawn(async move |cx| {
-        while changes.changed().await.is_ok() {
-            cx.update(follow);
-        }
-    })
-    .detach();
     let call = models.read(cx).call_grid.clone();
     cx.observe(&call, |_, cx| follow(cx)).detach();
     follow(cx);

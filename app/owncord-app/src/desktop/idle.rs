@@ -11,7 +11,7 @@
 use std::time::Instant;
 
 use gpui::{App, Global, Subscription, Task};
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::{follow, spawn_tokio};
 use owncord_client::ClientHandle;
 use owncord_client::platform::{AwayWatch, IDLE_POLL, system_idle};
 use owncord_client::voice::CallStatus;
@@ -55,16 +55,13 @@ pub fn start(client: ClientHandle, cx: &mut App) -> ([Task<()>; 2], Subscription
     let keys = cx.observe_keystrokes(|_, _, cx| input(cx));
     let voice = {
         let client = client.clone();
-        let mut call = client.call_status();
-        cx.spawn(async move |cx| {
-            let mut spoke = false;
-            while call.changed().await.is_ok() {
-                let speaks = speaking(&call.borrow_and_update());
-                // Both when it starts and when it ends.
-                if speaks != spoke {
-                    spoke = speaks;
-                    cx.update(|cx| note_activity(&client, cx));
-                }
+        let mut spoke = false;
+        follow(client.call_status(), cx, move |status, cx| {
+            let speaks = speaking(&status);
+            // Both when it starts and when it ends.
+            if speaks != spoke {
+                spoke = speaks;
+                note_activity(&client, cx);
             }
         })
     };

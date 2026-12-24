@@ -170,11 +170,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         cx.set_global(card);
         owncord_services::init_themes(Arc::clone(&persistence.themes), cx);
         crate::follow::theme_keep::init(cx);
-        crate::follow::appearance::follow(handle.settings(), cx);
-        crate::follow::notifications::follow(handle.settings(), cx);
+        let mut tasks = vec![
+            crate::follow::appearance::follow(handle.settings(), cx),
+            crate::follow::notifications::follow(handle.settings(), cx),
+            crate::process::logging::follow(logs.clone(), &handle.settings(), cx),
+            follow_event_switch(&handle.settings(), Arc::clone(&history), cx),
+        ];
         crate::window::main::follow_settings(handle.settings(), cx);
-        crate::process::logging::follow(logs.clone(), &handle.settings(), cx);
-        follow_event_switch(&handle.settings(), Arc::clone(&history), cx);
         history.record(Event::Started {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
@@ -186,7 +188,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         );
         Tokio::init(cx, slot);
-        let models = services::start(&handle, &persistence, &logs, left, cx);
+        let (models, followed) = services::start(&handle, &persistence, &logs, left, cx);
+        tasks.extend(followed);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -213,11 +216,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::follow::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
         watchers.push(ViewModels::follow_layout(&models, cx));
-        watch_call(&handle, &models, cx);
+        tasks.push(watch_call(&handle, &models, cx));
         crate::voice::notices::follow(&handle, &models, cx);
         // Before any call: the first join starts with them.
         let voice_client = handle.clone();
-        watchers.push(crate::voice::saved_controls::keep(
+        let (saved_controls, own_controls) = crate::voice::saved_controls::keep(
             handle.settings(),
             &models,
             move |control| match control {
@@ -225,7 +228,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
                 owncord_viewmodel::VoiceControl::Deafen(on) => voice_client.set_voice_deafened(on),
             },
             cx,
-        ));
+        );
+        tasks.push(saved_controls);
+        watchers.push(own_controls);
         watchers.push(crate::alerts::sounds::install(
             Arc::new(crate::voice::SoundDevice::default()),
             handle.settings(),
@@ -309,7 +314,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         });
         let (key_changes, key_calls) = crate::voice::shortcuts::start(handle.clone(), &models, cx);
         watchers.push(key_calls);
-        let mut tasks = vec![pump, key_changes, health];
+        tasks.extend([pump, key_changes, health]);
         tasks.extend(save_notice);
         if let Some(updating) = updating {
             tasks.push(updating.task);

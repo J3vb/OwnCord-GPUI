@@ -7,10 +7,11 @@ use std::sync::atomic::AtomicU64;
 
 use feat_settings::{FirstStart, UpdateButton};
 use gpui::{AnyView, App, Entity, Subscription, Task};
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::ask;
 use owncord_client::settings::{SettingGroup, SettingsStore, registry};
 use owncord_client::updater::{Offer, ServerEpoch, UpdateError, Updater, Verdict};
 use owncord_client::{AppPaths, ProfileStore, SavedServer};
+use owncord_services::follow_settings;
 use owncord_services::updates::{Ready, UpdateHost, init_updates};
 use owncord_viewmodel::ViewModels;
 
@@ -30,10 +31,10 @@ impl UpdateHost for Host {
     fn check(&self, asked: bool, cx: &mut App) -> Task<Result<Verdict, UpdateError>> {
         let updater = Arc::clone(&self.updater);
         let servers: Vec<ServerEpoch> = self.profiles.list().iter().map(epoch_of).collect();
-        let check = spawn_tokio(cx, async move { updater.check(&servers, asked).await });
         // Without an answer the app is closing.
-        cx.background_executor()
-            .spawn(async move { check.await.unwrap_or(Err(UpdateError::Network)) })
+        ask(cx, UpdateError::Network, async move {
+            updater.check(&servers, asked).await
+        })
     }
 
     fn download(
@@ -43,9 +44,8 @@ impl UpdateHost for Host {
         cx: &mut App,
     ) -> Task<Result<Box<dyn Ready>, UpdateError>> {
         let updater = Arc::clone(&self.updater);
-        let download = spawn_tokio(cx, async move { updater.download(&offer, progress).await });
-        cx.background_executor().spawn(async move {
-            let ready = download.await.unwrap_or(Err(UpdateError::Network))?;
+        ask(cx, UpdateError::Network, async move {
+            let ready = updater.download(&offer, progress).await?;
             Ok(Box::new(ready) as Box<dyn Ready>)
         })
     }
@@ -114,20 +114,15 @@ pub fn start_with(
     };
     // Nothing is asked before the sign-in screen has said so: with the first
     // saved server the user has been there (UI-134).
-    let mut switch = store.subscribe(SettingGroup::App);
+    let settings = Arc::clone(&store);
     let follow = move |cx: &mut App| {
-        let on = store.bool(registry::UPDATE_CHECKS) && !profiles.list().is_empty();
+        let on = settings.bool(registry::UPDATE_CHECKS) && !profiles.list().is_empty();
         updates.update(cx, |u, cx| u.set_background(on, cx));
     };
-    follow(cx);
-    let servers = models.read(cx).servers.clone();
     let again = follow.clone();
-    let signed_in = cx.observe(&servers, move |_, cx| again(cx));
-    let task = cx.spawn(async move |cx| {
-        while switch.changed().await.is_ok() {
-            cx.update(&follow);
-        }
-    });
+    let task = follow_settings(&store, SettingGroup::App, cx, move |_, cx| again(cx));
+    let servers = models.read(cx).servers.clone();
+    let signed_in = cx.observe(&servers, move |_, cx| follow(cx));
     Updating {
         task,
         signed_in,

@@ -5,25 +5,21 @@
 
 use std::sync::Arc;
 
-use gpui::{App, WeakEntity};
+use gpui::{App, Task, WeakEntity};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::embeds::EmbedKinds;
 
-/// Does what the switches ask for, now and on every change.
-pub fn follow(store: Arc<SettingsStore>, models: WeakEntity<ViewModels>, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::TextImages);
+/// Does what the switches ask for, now and on every change while the returned
+/// task lives.
+pub fn follow(store: Arc<SettingsStore>, models: WeakEntity<ViewModels>, cx: &mut App) -> Task<()> {
+    let changes = store.subscribe(SettingGroup::TextImages);
     apply(&store, cx);
-    cx.spawn(async move |cx| {
-        while rx.changed().await.is_ok() {
-            cx.update(|cx| {
-                apply(&store, cx);
-                redraw(&models, cx);
-            });
-        }
+    owncord_bridge::follow(changes, cx, move |_, cx| {
+        apply(&store, cx);
+        redraw(&models, cx);
     })
-    .detach();
 }
 
 fn apply(store: &SettingsStore, cx: &mut App) {
@@ -81,7 +77,7 @@ mod tests {
             .unwrap();
         cx.update(|cx| {
             owncord_services::init_external_content(Consent::over(Arc::clone(&profiles)), cx);
-            follow(Arc::clone(&store), WeakEntity::new_invalid(), cx);
+            follow(Arc::clone(&store), WeakEntity::new_invalid(), cx).detach();
             assert!(!owncord_services::shown_embeds(cx).videos);
         });
         assert_eq!(profiles.external_content("s"), auto, "nothing changed yet");

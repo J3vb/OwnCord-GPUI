@@ -15,20 +15,16 @@ struct NotificationSettings(Arc<SettingsStore>);
 impl Global for NotificationSettings {}
 
 /// Reads the switches from `store` from now on; when they change, the unread
-/// state is counted again and the badges are drawn again.
-pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::Notifications);
+/// state is counted again and the badges are drawn again while the returned
+/// task lives.
+pub fn follow(store: Arc<SettingsStore>, cx: &mut App) -> Task<()> {
+    let changes = store.subscribe(SettingGroup::Notifications);
     cx.set_global(NotificationSettings(store));
-    cx.spawn(async move |cx| {
-        while rx.changed().await.is_ok() {
-            cx.update(|cx| {
-                // The level for every server is one of them.
-                levels_changed(cx);
-                crate::desktop::tray::recount(cx);
-            });
-        }
+    owncord_bridge::follow(changes, cx, |_, cx| {
+        // The level for every server is one of them.
+        levels_changed(cx);
+        crate::desktop::tray::recount(cx);
     })
-    .detach();
 }
 
 /// The longest wait for the end of a mute: the timer stands still while the
@@ -113,7 +109,7 @@ mod tests {
     fn the_switches_follow_the_store(cx: &mut gpui::TestAppContext) {
         assert!(cx.update(|cx| prefs(cx).desktop_notifications && badge_on(cx)));
         let store = Arc::new(SettingsStore::new());
-        cx.update(|cx| follow(Arc::clone(&store), cx));
+        cx.update(|cx| follow(Arc::clone(&store), cx)).detach();
         assert!(cx.update(|cx| prefs(cx).desktop_notifications && badge_on(cx)));
         store
             .set(registry::DESKTOP_NOTIFICATIONS, SettingValue::Bool(false))

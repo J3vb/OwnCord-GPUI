@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Entity};
-use owncord_bridge::spawn_tokio;
+use gpui::{App, Entity, Task};
+use owncord_bridge::follow;
 use owncord_client::ClientHandle;
 use owncord_client::event_log::{CallPhase, Event, EventLog};
 use owncord_client::types::CallStatus;
@@ -26,43 +26,25 @@ impl CallNotes {
 }
 
 /// Follows the client's call status into the view models (the voice
-/// panel and the user's own speaking ring) until the client stops.
-pub(crate) fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
+/// panel and the user's own speaking ring) until the client stops or the
+/// returned task is dropped.
+pub(crate) fn watch_call(
+    client: &ClientHandle,
+    models: &Entity<ViewModels>,
+    cx: &mut App,
+) -> Task<()> {
     let mut rx = client.call_status();
-    let first = rx.borrow().clone();
     let mut noted = CallNotes {
         events: client.event_log(),
         last: CallPhase::Left,
     };
-    noted.note(&first);
-    models.update(cx, |m, cx| {
-        m.set_call_status(first, std::time::Instant::now(), cx);
-    });
     let models = models.downgrade();
-    cx.spawn(async move |cx| {
-        loop {
-            let next = cx.update(|cx| {
-                spawn_tokio(cx, async move {
-                    let open = rx.changed().await.is_ok();
-                    let status: CallStatus = rx.borrow_and_update().clone();
-                    (rx, open, status)
-                })
-            });
-            let Ok((back, open, status)) = next.await else {
-                return;
-            };
-            rx = back;
-            noted.note(&status);
-            let Some(models) = models.upgrade() else {
-                return;
-            };
-            models.update(cx, |m, cx| {
-                m.set_call_status(status, std::time::Instant::now(), cx);
-            });
-            if !open {
-                return;
-            }
-        }
-    })
-    .detach();
+    let mut show = move |status: CallStatus, cx: &mut App| {
+        noted.note(&status);
+        let now = std::time::Instant::now();
+        (models.update(cx, |m, cx| m.set_call_status(status, now, cx))).ok();
+    };
+    let now = rx.borrow_and_update().clone();
+    show(now, cx);
+    follow(rx, cx, show)
 }

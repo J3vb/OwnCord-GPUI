@@ -15,7 +15,7 @@ use feat_connect::{
     SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::{ask, spawn_tokio};
 use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SecretStore, SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
@@ -226,12 +226,8 @@ impl ClientConnect {
 
     /// Runs a step on the runtime and brings its answer back to the screen.
     fn spawn(&self, cx: &App, step: impl Future<Output = StepResult> + Send + 'static) -> StepTask {
-        let task = spawn_tokio(cx, step);
-        cx.background_executor().spawn(async move {
-            match task.await {
-                Ok(answer) => answer.map(backend_step),
-                Err(_) => Err(FailureKind::Session.into()),
-            }
+        ask(cx, FailureKind::Session.into(), async move {
+            step.await.map(backend_step)
         })
     }
 }
@@ -383,12 +379,9 @@ impl ConnectBackend for ClientConnect {
         let Some(pending) = pending.filter(|p| cert_prompt(p) == *shown) else {
             return gpui::Task::ready(Err(FailureKind::Certificate.into()));
         };
-        let task = spawn_tokio(cx, self.sign_ins.trust(pending));
-        cx.background_executor().spawn(async move {
-            match task.await {
-                Ok(done) => done.map(|()| BackendStep::Trusted),
-                Err(_) => Err(FailureKind::Certificate.into()),
-            }
+        let trust = self.sign_ins.trust(pending);
+        ask(cx, FailureKind::Certificate.into(), async move {
+            trust.await.map(|()| BackendStep::Trusted)
         })
     }
 

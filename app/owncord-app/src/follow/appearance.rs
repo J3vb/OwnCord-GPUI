@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Context, Global, Window, WindowAppearance};
+use gpui::{App, Context, Global, Task, Window, WindowAppearance};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingValue, SettingsStore};
-use owncord_services::{ThemeDesk, themes};
+use owncord_services::{ThemeDesk, follow_settings, themes};
 use owncord_ui::theme::{Adjust, BASE_TEXT_PX, Density};
 use owncord_ui::{Theme, ThemeTokens};
 
@@ -16,22 +16,15 @@ struct ThemeSetting(Arc<SettingsStore>);
 
 impl Global for ThemeSetting {}
 
-/// Installs the theme the settings ask for now and again on every change; a
-/// theme the user made goes before it.
-pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::Appearance);
+/// Installs the theme the settings ask for now and, while the returned task
+/// lives, again on every change; a theme the user made goes before it.
+pub fn follow(store: Arc<SettingsStore>, cx: &mut App) -> Task<()> {
     crate::window::zoom::init(&store, cx);
-    cx.set_global(ThemeSetting(store));
+    cx.set_global(ThemeSetting(Arc::clone(&store)));
     if let Some(desk) = ThemeDesk::get(cx) {
         cx.observe(&desk, |_, cx| apply(cx)).detach();
     }
-    apply(cx);
-    cx.spawn(async move |cx| {
-        while rx.changed().await.is_ok() {
-            cx.update(apply);
-        }
-    })
-    .detach();
+    follow_settings(&store, SettingGroup::Appearance, cx, |_, cx| apply(cx))
 }
 
 /// Follows the OS light or dark mode through `window` (the main window),
@@ -156,7 +149,7 @@ mod tests {
     async fn the_theme_follows_the_setting(cx: &mut gpui::TestAppContext) {
         owncord_ui::testing::init(cx);
         let store = Arc::new(SettingsStore::new());
-        cx.update(|cx| follow(Arc::clone(&store), cx));
+        cx.update(|cx| follow(Arc::clone(&store), cx)).detach();
         assert_eq!(cx.update(|cx| Theme::of(cx).name), "gunmetal");
         store
             .set(registry::THEME, SettingValue::Text(Arc::from("midnight")))
@@ -182,7 +175,7 @@ mod tests {
         cx.update(|cx| {
             owncord_services::init_themes(Arc::clone(&themes), cx);
             crate::follow::theme_keep::init(cx);
-            follow(Arc::clone(&store), cx);
+            follow(Arc::clone(&store), cx).detach();
         });
         let id = themes
             .save(SavedTheme {
@@ -224,7 +217,7 @@ mod tests {
     async fn accessibility_settings_outlive_a_theme_change(cx: &mut gpui::TestAppContext) {
         owncord_ui::testing::init(cx);
         let store = Arc::new(SettingsStore::new());
-        cx.update(|cx| follow(Arc::clone(&store), cx));
+        cx.update(|cx| follow(Arc::clone(&store), cx)).detach();
         store
             .set(registry::LARGE_FONT, SettingValue::Bool(true))
             .unwrap();
@@ -255,7 +248,7 @@ mod tests {
     async fn accent_and_density_reach_the_theme(cx: &mut gpui::TestAppContext) {
         owncord_ui::testing::init(cx);
         let store = Arc::new(SettingsStore::new());
-        cx.update(|cx| follow(Arc::clone(&store), cx));
+        cx.update(|cx| follow(Arc::clone(&store), cx)).detach();
         let own = cx.update(|cx| Theme::of(cx).colors.accent);
         let set = |key: &str, v: &str| store.set(key, SettingValue::Text(Arc::from(v))).unwrap();
         set(registry::ACCENT, "#57f287");
@@ -277,7 +270,7 @@ mod tests {
     async fn reduce_motion_sets_the_flag_every_animation_reads(cx: &mut gpui::TestAppContext) {
         owncord_ui::testing::init(cx);
         let store = Arc::new(SettingsStore::new());
-        cx.update(|cx| follow(Arc::clone(&store), cx));
+        cx.update(|cx| follow(Arc::clone(&store), cx)).detach();
         let set = |key: &str, value| store.set(key, SettingValue::Bool(value)).unwrap();
         for sync in [false, true] {
             set(registry::SYNC_OS_MOTION, sync);

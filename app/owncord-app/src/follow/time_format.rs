@@ -3,46 +3,42 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, Task};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::{ClockCycle, DateOrder, TimeFormats};
 
-/// Sets how `times` writes, now and again on every change of the settings.
-/// `region` is the OS's, read at start.
+/// Sets how `times` writes, now and again on every change of the settings while
+/// the returned task lives. `region` is the OS's, read at start.
 pub fn follow(
     times: &Entity<TimeFormats>,
     store: Arc<SettingsStore>,
     region: Option<String>,
     cx: &mut App,
-) {
-    let mut rx = store.subscribe(SettingGroup::Appearance);
+) -> Task<()> {
+    let changes = store.subscribe(SettingGroup::Appearance);
     let mut shown = chosen(&store);
     times.update(cx, |t, cx| {
         *t = TimeFormats::new(region.as_deref(), shown.0, shown.1);
         cx.notify();
     });
     let times = times.downgrade();
-    cx.spawn(async move |cx| {
-        while rx.changed().await.is_ok() {
-            // The theme and the zoom are in this group too.
-            let now = chosen(&store);
-            if now == shown {
-                continue;
-            }
-            shown = now;
-            let set = times.update(cx, |t, cx| {
-                *t = TimeFormats::new(region.as_deref(), now.0, now.1);
-                cx.notify();
-            });
-            if set.is_err() {
-                return;
-            }
+    owncord_bridge::follow(changes, cx, move |_, cx| {
+        // The theme and the zoom are in this group too.
+        let now = chosen(&store);
+        if now == shown {
+            return;
+        }
+        shown = now;
+        let set = times.update(cx, |t, cx| {
+            *t = TimeFormats::new(region.as_deref(), now.0, now.1);
+            cx.notify();
+        });
+        if set.is_ok() {
             // Pins, the search panel and Settings draw times too.
-            cx.update(App::refresh_windows);
+            cx.refresh_windows();
         }
     })
-    .detach();
 }
 
 fn chosen(store: &SettingsStore) -> (DateOrder, ClockCycle) {
@@ -72,7 +68,8 @@ mod tests {
     fn the_region_and_then_the_settings_decide(cx: &mut gpui::TestAppContext) {
         let store = Arc::new(SettingsStore::new());
         let times = cx.new(|_| TimeFormats::default());
-        cx.update(|cx| follow(&times, Arc::clone(&store), Some("nl-BE".into()), cx));
+        cx.update(|cx| follow(&times, Arc::clone(&store), Some("nl-BE".into()), cx))
+            .detach();
         let shown = |cx: &mut gpui::TestAppContext| {
             cx.run_until_parked();
             times.read_with(cx, |t, _| {

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::App;
+use gpui::{App, Task};
 use owncord_client::logs::{
     CLIENT_LOG, LOG_FILE_BYTES, LOG_FILES, LogLevel, LogLine, LogRing, RollingLog, one_line,
     part_of,
@@ -27,6 +27,7 @@ use owncord_client::logs::{
 use owncord_client::platform::ErrorFile;
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
+use owncord_services::follow_settings;
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
@@ -366,24 +367,16 @@ impl Logs {
     }
 }
 
-/// Follows `logs.min_level` in `store` from now on.
-pub fn follow(logs: Logs, store: &SettingsStore, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::Logs);
+/// Follows `logs.min_level` in `store` while the returned task lives.
+pub fn follow(logs: Logs, store: &SettingsStore, cx: &mut App) -> Task<()> {
     let mut last = None;
-    let mut apply = move |id: &str| {
-        let level = LogLevel::from_setting(id);
+    follow_settings(store, SettingGroup::Logs, cx, move |values, _| {
+        let level = LogLevel::from_setting(values.text(registry::LOG_MIN_LEVEL));
         if let Some(level) = level.filter(|_| level != last) {
             logs.set_level(level);
         }
         last = level;
-    };
-    apply(rx.borrow_and_update().text(registry::LOG_MIN_LEVEL));
-    cx.spawn(async move |_| {
-        while rx.changed().await.is_ok() {
-            apply(rx.borrow_and_update().text(registry::LOG_MIN_LEVEL));
-        }
     })
-    .detach();
 }
 
 /// Installs the global subscriber and the `log` bridge, writing into `dir`

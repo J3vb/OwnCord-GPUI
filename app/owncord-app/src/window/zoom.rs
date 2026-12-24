@@ -107,7 +107,7 @@ mod tests {
         owncord_ui::testing::init(cx);
         let store = Arc::new(SettingsStore::new());
         cx.update(|cx| {
-            crate::follow::appearance::follow(Arc::clone(&store), cx);
+            crate::follow::appearance::follow(Arc::clone(&store), cx).detach();
         });
         let hits = Rc::new(Cell::new(0));
         let window = cx.add_window(|_, _| Corner(Rc::clone(&hits)));

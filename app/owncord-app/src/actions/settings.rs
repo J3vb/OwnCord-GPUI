@@ -12,7 +12,7 @@ use gpui::{
     AnyView, App, AppContext as _, Empty, RenderImage, SharedString, Subscription, Task,
     WeakEntity, Window,
 };
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::{ask, spawn_tokio};
 use owncord_client::account::{AccountApi, BoxFuture};
 use owncord_client::connection_test::{MicrophoneProbe, StageResult, StageStatus};
 use owncord_client::diagnostics::{self, AppFacts};
@@ -111,13 +111,9 @@ impl SettingsActions for ClientSettings {
         cx: &mut App,
     ) -> Task<Result<(), ProfileEditError>> {
         let client = self.0.clone();
-        let task = spawn_tokio(
-            cx,
-            async move { client.update_profile(session, changes).await },
-        );
-        cx.background_executor().spawn(async move {
-            task.await
-                .unwrap_or(Err(ProfileEditError::Client(ClientError::NoSession)))
+        let lost = ProfileEditError::Client(ClientError::NoSession);
+        ask(cx, lost, async move {
+            client.update_profile(session, changes).await
         })
     }
 
@@ -317,11 +313,7 @@ pub(crate) fn privacy_task<T: Send + 'static>(
     cx: &App,
     call: impl std::future::Future<Output = Result<T, PrivacyError>> + Send + 'static,
 ) -> Task<Result<T, PrivacyError>> {
-    let task = spawn_tokio(cx, call);
-    cx.background_executor().spawn(async move {
-        task.await
-            .unwrap_or(Err(PrivacyError::Client(ClientError::NoSession)))
-    })
+    ask(cx, PrivacyError::Client(ClientError::NoSession), call)
 }
 
 /// What the app knows about itself now.

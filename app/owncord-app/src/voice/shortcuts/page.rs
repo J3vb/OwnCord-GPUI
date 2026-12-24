@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use feat_settings::{KeysNow, VoiceKeysApi};
 use gpui::{App, Entity, Task};
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::ask;
 use owncord_client::platform::global_keys::{BindError, KeyCode, KeysStatus, Watched};
 use owncord_client::settings::registry;
 use owncord_client::{SettingValue, SettingsStore};
@@ -45,9 +45,13 @@ impl AppVoiceKeys {
             return Task::ready(Err(BindError::Unsupported));
         };
         let status = global.status();
-        let bound = spawn_tokio(cx, async move { global.bind(wanted).await });
+        let bound = ask(
+            cx,
+            BindError::Failed,
+            async move { global.bind(wanted).await },
+        );
         cx.spawn(async move |_| {
-            let bound = bound.await.unwrap_or(Err(BindError::Failed));
+            let bound = bound.await;
             let now = status.borrow().clone();
             let remember = match bound {
                 Ok(()) => Some(holds(&now)),
@@ -113,8 +117,10 @@ impl VoiceKeysApi for AppVoiceKeys {
         let Some(global) = cx.try_global::<VoiceKeys>().and_then(|k| k.global.clone()) else {
             return Task::ready(Err(BindError::Unsupported));
         };
-        let opened = spawn_tokio(cx, async move { global.configure().await });
-        cx.background_executor()
-            .spawn(async move { opened.await.unwrap_or(Err(BindError::Failed)) })
+        ask(
+            cx,
+            BindError::Failed,
+            async move { global.configure().await },
+        )
     }
 }

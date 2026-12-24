@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, Task};
 use owncord_client::last_run::LeftRun;
 use owncord_client::platform as os;
 use owncord_client::{ClientHandle, Persistence};
@@ -13,14 +13,15 @@ use crate::app::screens::build_models;
 use crate::process::logging::Logs;
 
 /// Starts the services of `owncord-services` and builds the view models they
-/// follow.
+/// follow. The tasks keep the look of times, pictures and texts in step with
+/// the settings.
 pub(super) fn start(
     handle: &ClientHandle,
     persistence: &Persistence,
     logs: &Logs,
     left: Option<Option<LeftRun>>,
     cx: &mut App,
-) -> Entity<ViewModels> {
+) -> (Entity<ViewModels>, [Task<()>; 2]) {
     owncord_services::init_pictures(handle.media_fetch(), cx);
     owncord_services::init_downloads(handle.file_saver(), cx);
     owncord_services::init_uploads(std::sync::Arc::new(handle.uploads()), cx);
@@ -52,8 +53,10 @@ pub(super) fn start(
     owncord_services::forget_left_pictures(&models, cx);
     owncord_services::gifs::follow_sessions(&models, cx);
     let times = models.read(cx).times.clone();
-    crate::follow::time_format::follow(&times, handle.settings(), os::region(), cx);
-    crate::follow::text_images::follow(handle.settings(), models.downgrade(), cx);
+    let followed = [
+        crate::follow::time_format::follow(&times, handle.settings(), os::region(), cx),
+        crate::follow::text_images::follow(handle.settings(), models.downgrade(), cx),
+    ];
     crate::follow::streamer::start(handle.settings(), &models, cx);
     let about = (handle.clone(), logs.dir.clone());
     owncord_services::init_support(
@@ -64,5 +67,5 @@ pub(super) fn start(
         cx,
     );
     owncord_services::init_games(Arc::clone(&persistence.games), handle, &models, cx);
-    models
+    (models, followed)
 }

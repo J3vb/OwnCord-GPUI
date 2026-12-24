@@ -308,7 +308,7 @@ pub(crate) fn start_with(
     cx: &mut App,
 ) -> (Task<()>, Subscription) {
     let now = cx.new(|_| KeysNow::default());
-    let mut changes = settings.subscribe(SettingGroup::Voice);
+    let changes = settings.subscribe(SettingGroup::Voice);
     cx.set_global(VoiceKeys {
         settings,
         models: models.clone(),
@@ -330,11 +330,7 @@ pub(crate) fn start_with(
     });
     let voice = models.read(cx).voice.clone();
     let calls = cx.observe(&voice, |_, cx| follow(cx));
-    let settings = cx.spawn(async move |cx| {
-        while changes.changed().await.is_ok() {
-            cx.update(follow);
-        }
-    });
+    let settings = owncord_bridge::follow(changes, cx, |_, cx| follow(cx));
     (settings, calls)
 }
 

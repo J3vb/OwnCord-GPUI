@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Entity, Subscription};
+use gpui::{App, Entity, Subscription, Task};
+use owncord_bridge::follow;
 use owncord_client::settings::{SettingGroup, registry};
 use owncord_client::{SettingValue, SettingsStore};
 use owncord_viewmodel::{SelfVoice, ViewModels, VoiceCall, VoiceControl};
@@ -17,34 +18,29 @@ pub fn keep(
     models: &Entity<ViewModels>,
     send: impl Fn(VoiceControl) + 'static,
     cx: &mut App,
-) -> Subscription {
+) -> (Task<()>, Subscription) {
     let start = saved(&store);
     let voice = models.read(cx).voice.clone();
     voice.update(cx, |v, _| *v.controls_mut() = start);
     send(VoiceControl::Mute(start.muted()));
     send(VoiceControl::Deafen(start.deafened()));
-    let mut changes = store.subscribe(SettingGroup::Voice);
     let (weak, written) = (voice.downgrade(), Arc::clone(&store));
-    cx.spawn(async move |cx| {
-        while changes.changed().await.is_ok() {
-            let other = saved(&written);
-            let joined = weak.update(cx, |v, cx| {
-                let now = v.controls();
-                let next = now.joined(other);
-                if next != now {
-                    *v.controls_mut() = next;
-                    send(VoiceControl::Mute(next.muted()));
-                    send(VoiceControl::Deafen(next.deafened()));
-                    cx.notify();
-                }
-            });
-            if joined.is_err() {
-                return;
+    let changes = follow(store.subscribe(SettingGroup::Voice), cx, move |_, cx| {
+        let other = saved(&written);
+        weak.update(cx, |v, cx| {
+            let now = v.controls();
+            let next = now.joined(other);
+            if next != now {
+                *v.controls_mut() = next;
+                send(VoiceControl::Mute(next.muted()));
+                send(VoiceControl::Deafen(next.deafened()));
+                cx.notify();
             }
-        }
-    })
-    .detach();
-    cx.observe(&voice, move |voice, cx| save(&store, voice.read(cx)))
+        })
+        .ok();
+    });
+    let own = cx.observe(&voice, move |voice, cx| save(&store, voice.read(cx)));
+    (changes, own)
 }
 
 fn saved(store: &SettingsStore) -> SelfVoice {
@@ -107,7 +103,9 @@ mod tests {
         let models = cx.update(|cx| {
             let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
             let store = Arc::clone(store);
-            keep(store, &models, move |c| out.borrow_mut().push(c), cx).detach();
+            let (changes, own) = keep(store, &models, move |c| out.borrow_mut().push(c), cx);
+            changes.detach();
+            own.detach();
             models
         });
         (models, sent)

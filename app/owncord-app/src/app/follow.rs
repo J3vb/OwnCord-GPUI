@@ -1,31 +1,29 @@
 //! What the app follows from its start on: the event log switch, the
 //! servers' faces, the panes shown and each session's connection.
 
-use std::collections::HashSet;
-use std::rc::Rc;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{App, Entity};
-use owncord_bridge::spawn_tokio;
+use gpui::{App, Entity, Task};
 use owncord_client::event_log::{Event, EventLog, Link};
 use owncord_client::settings::registry as setting;
 use owncord_client::types::{ConnectionState, SessionId};
 use owncord_client::{ClientHandle, SettingGroup, SettingsStore};
+use owncord_services::follow_settings;
 use owncord_viewmodel::ViewModels;
 
 use crate::actions::connect::ClientConnect;
 
-/// Follows `logs.events` in `store`: off stops the event log and deletes it.
-pub(super) fn follow_event_switch(store: &SettingsStore, events: Arc<EventLog>, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::Logs);
-    events.set_on(rx.borrow_and_update().bool(setting::EVENT_LOG));
-    cx.spawn(async move |_| {
-        while rx.changed().await.is_ok() {
-            let on = rx.borrow_and_update().bool(setting::EVENT_LOG);
-            events.set_on(on);
-        }
+/// Follows `logs.events` in `store` while the returned task lives: off stops
+/// the event log and deletes it.
+pub(super) fn follow_event_switch(
+    store: &SettingsStore,
+    events: Arc<EventLog>,
+    cx: &mut App,
+) -> Task<()> {
+    follow_settings(store, SettingGroup::Logs, cx, move |values, _| {
+        events.set_on(values.bool(setting::EVENT_LOG));
     })
-    .detach();
 }
 
 /// Asks each server signed in to for its name and icon, once a session.
@@ -69,7 +67,8 @@ pub(super) fn publish_navigation(
             nav_client.navigate(panes);
         }
     });
-    let watched: Rc<std::cell::RefCell<HashSet<SessionId>>> = Rc::default();
+    // What watches each session's connection.
+    let mut watched: HashMap<SessionId, [Option<Task<()>>; 2]> = HashMap::new();
     let watch_client = client.clone();
     let follow = cx.observe(&servers, move |list, cx| {
         let sessions: Vec<SessionId> = list
@@ -79,10 +78,12 @@ pub(super) fn publish_navigation(
             .filter_map(|e| e.session)
             .collect();
         for s in sessions {
-            if watched.borrow_mut().insert(s) {
-                watch_state(&watch_client, s, list.clone(), cx);
-                watch_filter(&watch_client, s, list.clone(), cx);
-            }
+            watched.entry(s).or_insert_with(|| {
+                [
+                    watch_state(&watch_client, s, list.clone(), cx),
+                    watch_filter(&watch_client, s, list.clone(), cx),
+                ]
+            });
         }
     });
     vec![publish, follow]
@@ -114,48 +115,26 @@ impl LinkNotes {
     }
 }
 
+/// Follows the connection of `session`, from its state now on.
 fn watch_state(
     client: &ClientHandle,
     session: SessionId,
     servers: Entity<owncord_viewmodel::ServerList>,
     cx: &mut App,
-) {
-    let Ok(mut rx) = client.connection_state(session) else {
-        return;
-    };
-    let first = rx.borrow().clone();
+) -> Option<Task<()>> {
+    let mut rx = client.connection_state(session).ok()?;
     let mut noted = LinkNotes::new(client.event_log(), session);
-    noted.note(&first);
-    servers.update(cx, |s, cx| {
-        if s.set_state(session, &first) {
-            cx.notify();
-        }
-    });
-    cx.spawn(async move |cx| {
-        loop {
-            let next = cx.update(|cx| {
-                spawn_tokio(cx, async move {
-                    let open = rx.changed().await.is_ok();
-                    let state: ConnectionState = rx.borrow().clone();
-                    (rx, open, state)
-                })
-            });
-            let Ok((back, open, state)) = next.await else {
-                return;
-            };
-            rx = back;
-            noted.note(&state);
-            servers.update(cx, |s, cx| {
-                if s.set_state(session, &state) {
-                    cx.notify();
-                }
-            });
-            if !open {
-                return;
+    let mut show = move |state: ConnectionState, cx: &mut App| {
+        noted.note(&state);
+        servers.update(cx, |s, cx| {
+            if s.set_state(session, &state) {
+                cx.notify();
             }
-        }
-    })
-    .detach();
+        });
+    };
+    let now = rx.borrow_and_update().clone();
+    show(now, cx);
+    Some(owncord_bridge::follow(rx, cx, show))
 }
 
 /// Follows whether a filter answers instead of `session`'s server.
@@ -164,28 +143,15 @@ fn watch_filter(
     session: SessionId,
     servers: Entity<owncord_viewmodel::ServerList>,
     cx: &mut App,
-) {
-    let Some(mut rx) = client.filtered(session) else {
-        return;
-    };
-    cx.spawn(async move |cx| {
-        loop {
-            let on = *rx.borrow_and_update();
-            servers.update(cx, |s, cx| {
-                if s.set_filtered(session, on) {
-                    cx.notify();
-                }
-            });
-            // Cancel safety: `changed` is not cancelled; the task ends with
-            // the session's transport.
-            let next = cx.update(|cx| {
-                spawn_tokio(cx, async move { rx.changed().await.is_ok().then_some(rx) })
-            });
-            let Ok(Some(back)) = next.await else {
-                return;
-            };
-            rx = back;
-        }
-    })
-    .detach();
+) -> Option<Task<()>> {
+    let mut rx = client.filtered(session)?;
+    // One may answer already.
+    rx.mark_changed();
+    Some(owncord_bridge::follow(rx, cx, move |on, cx| {
+        servers.update(cx, |s, cx| {
+            if s.set_filtered(session, on) {
+                cx.notify();
+            }
+        });
+    }))
 }

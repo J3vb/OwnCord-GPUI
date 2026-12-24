@@ -7,7 +7,7 @@ use std::sync::Arc;
 use feat_chat::{ChatActions as _, ContentParts};
 use feat_forums::{ForumActions, ForumSettingsView};
 use gpui::{App, AppContext as _, Entity, Task};
-use owncord_bridge::spawn_tokio;
+use owncord_bridge::ask;
 use owncord_client::forums::{ForumSettings, ForumSettingsError};
 use owncord_client::types::{ChannelId, NewPost, PostOutcome, SessionId, ThreadPage, ThreadQuery};
 use owncord_client::uploads::PostFiles;
@@ -60,10 +60,9 @@ impl ForumActions for ClientForums {
         cx: &mut App,
     ) -> Task<Result<(), ForumSettingsError>> {
         let answer = self.0.save_forum_settings(session, forum, settings);
-        let answer = spawn_tokio(cx, answer);
+        let answer = ask(cx, ForumSettingsError::Failed, answer);
         cx.background_spawn(async move {
-            let answer = answer.await.unwrap_or(Err(ForumSettingsError::Failed));
-            answer.inspect_err(|e| tracing::warn!(error = %e, "forum settings not saved"))
+            (answer.await).inspect_err(|e| tracing::warn!(error = %e, "forum settings not saved"))
         })
     }
 }

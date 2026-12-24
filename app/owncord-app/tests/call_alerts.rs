@@ -120,7 +120,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     let (models, follows) = cx.update(|cx| {
         owncord_ui::init(cx);
         alerts::install(Arc::clone(&out) as _, cx);
-        notifications::follow(Arc::clone(&store), cx);
+        notifications::follow(Arc::clone(&store), cx).detach();
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
         fixtures::load(&m, session(), 5, cx);
         let dms = vec![
