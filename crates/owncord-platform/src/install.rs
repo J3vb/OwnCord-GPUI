@@ -40,11 +40,7 @@ pub fn kind() -> InstallKind {
     #[cfg(windows)]
     return windows_kind(&exe);
     #[cfg(not(windows))]
-    return linux_kind(
-        &exe,
-        std::env::var_os("APPIMAGE").map(PathBuf::from),
-        std::env::var_os("APPDIR").map(PathBuf::from),
-    );
+    return linux_kind(&exe, own_appimage(&exe));
 }
 
 #[cfg(any(windows, test))]
@@ -56,19 +52,31 @@ fn windows_kind(exe: &Path) -> InstallKind {
     }
 }
 
+/// The AppImage file that the program `exe` runs from, if it does.
+#[cfg(not(windows))]
+pub(crate) fn own_appimage(exe: &Path) -> Option<PathBuf> {
+    let path = |name| std::env::var_os(name).map(PathBuf::from);
+    appimage_of(exe, path("APPIMAGE")?, &path("APPDIR")?)
+}
+
 /// `image` and `mount` are what the AppImage runtime sets. Programs started
 /// from another AppImage inherit them, so the program must be in that mount.
 #[cfg(not(windows))]
-fn linux_kind(exe: &Path, image: Option<PathBuf>, mount: Option<PathBuf>) -> InstallKind {
-    let ours = mount.is_some_and(|m| m.is_absolute() && exe.starts_with(m));
-    match image {
-        Some(image) if ours && image.is_absolute() && image.is_file() => {
-            InstallKind::AppImage(image)
-        }
-        _ if exe.starts_with("/usr") && !exe.starts_with("/usr/local") => {
+fn appimage_of(exe: &Path, image: PathBuf, mount: &Path) -> Option<PathBuf> {
+    // The system gives the program's path without links.
+    let ours = mount.is_absolute()
+        && (exe.starts_with(mount) || mount.canonicalize().is_ok_and(|m| exe.starts_with(m)));
+    (ours && image.is_absolute() && image.is_file()).then_some(image)
+}
+
+#[cfg(not(windows))]
+fn linux_kind(exe: &Path, appimage: Option<PathBuf>) -> InstallKind {
+    match appimage {
+        Some(image) => InstallKind::AppImage(image),
+        None if exe.starts_with("/usr") && !exe.starts_with("/usr/local") => {
             InstallKind::SystemPackage
         }
-        _ => InstallKind::Other,
+        None => InstallKind::Other,
     }
 }
 
@@ -203,27 +211,31 @@ mod tests {
         let dir = folder("kind");
         let image = dir.join("OwnCord.AppImage");
         std::fs::write(&image, "x").unwrap();
-        let mount = Some(PathBuf::from("/tmp/.mount_OwnCab12"));
+        let mount = Path::new("/tmp/.mount_OwnCab12");
         let exe = Path::new("/tmp/.mount_OwnCab12/usr/bin/owncord-native");
-        let kind = |exe: &Path, mount: &Option<PathBuf>, image: &Path| {
-            linux_kind(exe, Some(image.to_path_buf()), mount.clone())
-        };
-        assert_eq!(
-            kind(exe, &mount, &image),
-            InstallKind::AppImage(image.clone())
-        );
-        assert_eq!(kind(exe, &None, &image), InstallKind::Other);
-        assert_eq!(kind(exe, &mount, &dir.join("gone")), InstallKind::Other);
+        let of = |exe: &Path, image: &Path| appimage_of(exe, image.to_path_buf(), mount);
+        assert_eq!(of(exe, &image), Some(image.clone()));
+        assert_eq!(of(exe, &dir.join("gone")), None);
+        assert_eq!(appimage_of(exe, image.clone(), Path::new("")), None);
         // Started from another AppImage: its variables, our own program.
-        let packaged = Path::new("/usr/bin/owncord-native");
-        assert_eq!(kind(packaged, &mount, &image), InstallKind::SystemPackage);
-        for by_hand in ["/usr/local/bin/owncord-native", "/home/me/owncord-native"] {
-            assert_eq!(
-                kind(Path::new(by_hand), &mount, &image),
-                InstallKind::Other,
-                "{by_hand}"
-            );
+        for (own, kind) in [
+            ("/usr/bin/owncord-native", InstallKind::SystemPackage),
+            ("/usr/local/bin/owncord-native", InstallKind::Other),
+            ("/home/me/owncord-native", InstallKind::Other),
+        ] {
+            let own = Path::new(own);
+            assert_eq!(of(own, &image), None, "{own:?}");
+            assert_eq!(linux_kind(own, None), kind, "{own:?}");
         }
+        // The runtime names its mount through a link in the temp folder.
+        let real = dir.join("mount");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("link")).unwrap();
+        let exe = real.canonicalize().unwrap().join("usr/bin/owncord-native");
+        assert_eq!(
+            appimage_of(&exe, image.clone(), &dir.join("link")),
+            Some(image)
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

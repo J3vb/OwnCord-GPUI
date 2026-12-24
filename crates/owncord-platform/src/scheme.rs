@@ -128,10 +128,7 @@ mod imp {
     /// The AppImage file when running from one (its mount path changes per
     /// run), else the binary.
     pub(crate) fn launcher(exe: &Path) -> PathBuf {
-        std::env::var_os("APPIMAGE")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_file())
-            .unwrap_or_else(|| exe.to_path_buf())
+        crate::install::own_appimage(exe).unwrap_or_else(|| exe.to_path_buf())
     }
 
     pub(super) fn link_entry(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<String> {
