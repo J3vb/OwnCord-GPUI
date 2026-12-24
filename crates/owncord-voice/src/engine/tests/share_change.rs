@@ -84,7 +84,7 @@ async fn the_share_before_comes_back_only_right_after_the_change() {
     assert!(h.screens.captures()[0].1.is_some());
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(h.screens.captures(), [(FIRST, None), (WINDOW, Some(720))]);
-    assert_eq!(told(&mut h, a).await, [""; 0]);
+    assert_eq!(told(&mut h, a).await, ["ScreenShare(NoPicture)"]);
     h.screens.tell(Event::Ended(ScreenProblem::Gone));
     let off = ["error:ScreenShare(Gone)", "ScreenShare(Off)"];
     assert_eq!(told(&mut h, a).await, off);

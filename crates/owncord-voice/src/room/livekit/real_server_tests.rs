@@ -5,20 +5,25 @@
 //! `cargo test -p owncord-voice real_server -- --ignored`
 
 use std::collections::{HashMap, HashSet};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
 
+use futures_util::StreamExt as _;
 use livekit::SimulateScenario;
 use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
+use owncord_proto::UserId;
 use owncord_transport::{AddrPolicy, LiveKitClients, PinStore, TransportOptions};
-use owncord_voice_api::{PictureSize, SoundSource, VideoFormat, VideoKind, VoiceToken};
+use owncord_voice_api::{
+    PictureSize, SharedSound, SoundSource, VideoFormat, VideoKind, VideoSource, VoiceToken,
+};
 use secrecy::SecretString;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{sleep, timeout};
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::room::SlotKey;
+use crate::audio::Sound;
+use crate::room::{MediaRoom as _, SlotKey, VideoSignal, VideoSpec};
 
 const LIVEKIT_BIN: &str = "OWNCORD_LIVEKIT_BIN";
 const KEYS: &str = "testkey: real-server-test-secret-0123456789abcdef";
@@ -50,7 +55,7 @@ fn livekit_bin() -> String {
 }
 
 impl MediaServer {
-    async fn start() -> Self {
+    fn start() -> Self {
         let (port, tcp, udp) = (free_port(), free_port(), free_port());
         let config = format!(
             "port: {port}\nbind_addresses: [\"127.0.0.1\"]\n\
@@ -65,17 +70,11 @@ impl MediaServer {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let server = Self {
+        Self {
             child,
             port,
             config,
-        };
-        let end = Instant::now() + WAIT;
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(Instant::now() < end, "livekit-server does not listen");
-            sleep(Duration::from_millis(50)).await;
         }
-        server
     }
 
     /// A join token of the server's own making.
@@ -90,9 +89,10 @@ impl MediaServer {
         SecretString::from(token.to_owned())
     }
 
-    /// Joins as `user` with the key every user of the call has.
+    /// Joins as `user` with the key every user of the call has, as soon as
+    /// the server listens.
     async fn join(&self, user: u32) -> (LiveKitRoom, mpsc::Receiver<RoomSignal>) {
-        let request = RoomRequest {
+        let request = || RoomRequest {
             url: ::url::Url::parse(&format!("ws://127.0.0.1:{}", self.port)).unwrap(),
             token: VoiceToken(self.token(user)),
             keys: vec![SlotKey {
@@ -101,9 +101,15 @@ impl MediaServer {
             }],
             send: KeySlot::Zero,
         };
-        let joined = timeout(WAIT, open(request)).await.unwrap();
-        let (room, signals, _) = joined.unwrap();
-        (room, signals)
+        let joined = timeout(WAIT, async {
+            loop {
+                match open(request()).await {
+                    Ok((room, signals, _)) => break (room, signals),
+                    Err(_) => sleep(Duration::from_millis(50)).await,
+                }
+            }
+        });
+        joined.await.expect("the server lets nobody join")
     }
 }
 
@@ -218,7 +224,7 @@ async fn everybody_is_heard_and_seen_again_after_a_full_reconnect() {
     let pins = Arc::new(PinStore::new(None));
     let clients = LiveKitClients::new(pins, TransportOptions::default(), policy);
     owncord_transport::register_livekit_clients(&clients);
-    let server = MediaServer::start().await;
+    let server = MediaServer::start();
 
     let (sender, _heard) = server.join(1).await;
     let _feeding = send_everything(&sender).await;

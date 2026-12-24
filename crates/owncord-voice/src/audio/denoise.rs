@@ -1,8 +1,6 @@
 //! What one capture stream runs its frames through: libwebrtc's module,
 //! the input volume, RNNoise and the voice gate with automatic sensitivity.
 
-use std::collections::VecDeque;
-
 use livekit::webrtc::native::apm::AudioProcessingModule;
 use nnnoiseless::DenoiseState;
 use owncord_voice_api::{AudioProcessing, Sensitivity};
@@ -144,7 +142,7 @@ pub(super) struct Gated {
     /// Moves the threshold; `None` on a fixed one.
     pub(super) auto: Option<Auto>,
     /// The voice behind the gate's detector.
-    late: Lookahead,
+    pub(super) late: Lookahead,
 }
 
 impl Gated {

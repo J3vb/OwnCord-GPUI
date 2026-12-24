@@ -9,6 +9,7 @@ use owncord_crypto::KeySlot;
 use owncord_voice_api::{DisconnectReason, E2eeFailure, EngineState, VoiceError, VoiceOwner};
 use tokio::time::Instant;
 
+use super::call::{Place, place};
 use super::{Done, EngineTask, Live, LiveAudio, LiveRoom, LiveStats, Media, now, retry_delay};
 use crate::e2ee::Input;
 use crate::room::{JoinFailed, Joined, Rights, RoomRequest, RoomSignal};
@@ -106,7 +107,7 @@ impl EngineTask {
         });
     }
 
-    fn close_room(&mut self, place: Place, room: LiveRoom) {
+    pub(super) fn close_room(&mut self, place: Place, room: LiveRoom) {
         if !room.is_open() {
             return;
         }

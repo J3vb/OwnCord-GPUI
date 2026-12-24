@@ -117,7 +117,7 @@ pub(super) struct Script {
     log: Mutex<Vec<Log>>,
     /// How long the graphics driver takes to say what it decodes, and as
     /// long again what it encodes.
-    slow_driver: Mutex<Option<Duration>>,
+    pub(super) slow_driver: Mutex<Option<Duration>>,
     pub(super) not_ready: AtomicBool,
     pub(super) refuse_keys: AtomicBool,
     /// The SDK panics when it gets a key.
@@ -318,7 +318,10 @@ struct FakeRoom {
 
 impl MediaRoom for FakeRoom {
     fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
-        assert!(!self.script.keys_panic.load(Ordering::SeqCst), "sdk failure");
+        assert!(
+            !self.script.keys_panic.load(Ordering::SeqCst),
+            "sdk failure"
+        );
         self.script.push(Log::SetKey {
             room: self.room,
             slot,

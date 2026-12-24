@@ -11,7 +11,7 @@ use owncord_voice_api::{PictureSize, ScreenShare};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::picture::i420;
+use super::picture::{black, i420};
 use super::rates::request;
 use super::{RunningScreen, Screens};
 use crate::outlets::{Outlets, PictureSink};

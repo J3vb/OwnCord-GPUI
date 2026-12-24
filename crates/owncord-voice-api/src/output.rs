@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use crate::call::{EngineState, VoiceOwner, VoiceStats};
 use crate::camera::{CameraProblem, CameraState};
-use crate::devices::DeviceReport;
-use crate::screen::{ScreenShareProblem, ScreenShareState};
+use crate::devices::{DeviceId, DeviceReport};
+use crate::screen::{ScreenShareProblem, ScreenShareState, ScreenSource};
 use crate::security::{E2eeFailure, PeerSecurity};
 use crate::sound::{SharedSound, SoundShareProblem, SoundShareState, SoundSource};
 

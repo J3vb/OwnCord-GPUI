@@ -6,7 +6,9 @@ use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::prelude::I420Buffer;
 use owncord_platform::screen::{Picture, Pixels, Size};
 
-fn black(width: u32, height: u32) -> I420Buffer {
+use super::capture::size_of;
+
+pub(super) fn black(width: u32, height: u32) -> I420Buffer {
     let mut black = I420Buffer::new(width, height);
     let (y, u, v) = black.data_mut();
     y.fill(16);

@@ -2,6 +2,7 @@
 //! what a finished background future brings back.
 
 use owncord_crypto::KeySlot;
+use owncord_proto::{ChannelId, SessionId};
 use owncord_voice_api::{
     DeviceKind, DeviceReport, DeviceStatus, SharedSound, VideoSource, VoiceOwner, VoiceToken,
 };
@@ -275,8 +276,8 @@ pub(super) enum Done {
 }
 
 /// The media server has one room for each channel.
-type Place = (SessionId, ChannelId);
+pub(super) type Place = (SessionId, ChannelId);
 
-fn place(owner: &VoiceOwner) -> Place {
+pub(super) fn place(owner: &VoiceOwner) -> Place {
     (owner.session_id, owner.channel)
 }

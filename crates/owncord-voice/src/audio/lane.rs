@@ -122,7 +122,7 @@ pub(super) struct Lane {
     pub(super) reported: bool,
     /// The device the stream before was on: opening another one because it
     /// is gone tells the engine that this lane switched.
-    left: Option<DeviceId>,
+    pub(super) left: Option<DeviceId>,
     /// The chosen device the engine was told another one plays for.
     pub(super) passed_over: Option<DeviceId>,
     pub(super) warn: Throttle,

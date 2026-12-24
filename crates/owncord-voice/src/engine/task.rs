@@ -43,7 +43,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use self::call::{Call, Done, Live, Media};
+use self::call::{Call, Done, Live, Media, Place};
 use self::camera::{CallCamera, LocalCamera};
 use self::heard_sounds::CallSounds;
 use self::microphone::Mic;

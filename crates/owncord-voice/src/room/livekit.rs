@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, ROOM_EVENT_CAPACITY, Rights, RoomConnector, RoomRequest,
-    receive_sound::SoundReceiver, receive_video::VideoReceiver,
+    RoomSignal, receive_sound::SoundReceiver, receive_video::VideoReceiver,
 };
 use crate::audio::SAMPLE_RATE;
 use crate::video::Encoders;

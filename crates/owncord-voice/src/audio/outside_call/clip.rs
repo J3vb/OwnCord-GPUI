@@ -143,8 +143,8 @@ fn open(host: &mut dyn Backend, on: DeviceId, fill: &Arc<Mutex<ClipFill>>) -> Op
 mod tests {
     use owncord_voice_api::{DeviceInfo, DeviceKind};
 
-    use super::super::backend::{BackendError, Fault, InputFactory};
-    use super::super::reopen::SETTLED;
+    use super::super::super::backend::{BackendError, Fault, InputFactory};
+    use super::super::super::reopen::SETTLED;
     use super::*;
 
     /// Outputs that play when the test says so.

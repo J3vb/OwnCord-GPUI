@@ -118,7 +118,7 @@ pub(super) fn subscribe(
 /// so what [`subscribe`] asked meanwhile went to the old one (G-861). For a
 /// track that is on its way the media server takes the second request as
 /// nothing new.
-fn ask_again(room: &Room) {
+pub(super) fn ask_again(room: &Room) {
     for participant in room.remote_participants().into_values() {
         for publication in participant.track_publications().into_values() {
             if publication.is_desired() && !publication.is_subscribed() {

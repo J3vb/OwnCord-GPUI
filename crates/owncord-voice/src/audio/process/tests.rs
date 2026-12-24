@@ -1,6 +1,5 @@
 //! The microphone's processing on generated frames.
 
-use super::super::denoise::LOOKAHEAD;
 use super::super::frames::clamp_i16;
 use super::super::lookahead::LOOKAHEAD;
 use super::super::processing::LEVEL_FRESH;
@@ -8,7 +7,6 @@ use super::*;
 use owncord_voice_api::PeerVolume;
 use owncord_voice_api::{Sensitivity, TalkGate};
 use rtrb::{Producer, RingBuffer};
-use std::collections::VecDeque;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

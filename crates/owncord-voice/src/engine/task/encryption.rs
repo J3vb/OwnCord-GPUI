@@ -1,7 +1,7 @@
 //! The E2EE machine of the call: what it is told and what its actions do to
 //! the room. A failure ends the call.
 
-use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_proto::UserId;
 use owncord_voice_api::{
     DisconnectReason, E2eeFailure, VoiceError, VoiceInboundEvent, VoiceOutputKind,
 };
