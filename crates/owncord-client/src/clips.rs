@@ -9,6 +9,7 @@ mod long;
 mod play;
 mod speed;
 mod voice;
+mod vorbis;
 
 pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use long::LongClip;
