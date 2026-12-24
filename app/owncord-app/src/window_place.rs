@@ -2,7 +2,7 @@
 //! `layout.json`, or the middle of the main screen when there is none yet or
 //! its screen is gone.
 
-use gpui::{App, Bounds, Context, Pixels, Size, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, Context, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
 use owncord_client::layout::{MAX_WINDOW_SIDE, WindowPlace};
 
 use owncord_viewmodel::ViewModels;
@@ -15,54 +15,60 @@ const REACH: Size<Pixels> = Size {
     height: px(24.),
 };
 
-/// Where to open the window: as `saved`, else `default` large.
+/// Where to open the window: as `saved`, else `default` large. The screen is
+/// named with it, because Windows takes the main one when it is not and then
+/// refuses a place outside that.
 pub fn opening(
     saved: Option<WindowPlace>,
     default: Size<Pixels>,
     min: Size<Pixels>,
     cx: &App,
-) -> WindowBounds {
+) -> (WindowBounds, Option<DisplayId>) {
     let Some(place) = saved else {
-        return WindowBounds::centered(None, default, cx);
+        return (WindowBounds::centered(None, default, cx), None);
     };
-    let screens: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
+    let displays = cx.displays();
+    let screens: Vec<_> = displays.iter().map(|d| d.bounds()).collect();
     let main = cx.primary_display().map(|d| d.bounds());
-    let bounds = match on_screen(place, min, &screens) {
-        Ok(bounds) => bounds,
+    let (bounds, screen) = match on_screen(place, min, &screens) {
+        Ok((bounds, at)) => (bounds, displays.get(at).map(|d| d.id())),
         Err(wanted) => {
             let fits = main.map_or(wanted, |m| wanted.min(&m.size));
-            Bounds::centered(None, fits.max(&min), cx)
+            (Bounds::centered(None, fits.max(&min), cx), None)
         }
     };
-    if place.maximized {
+    let bounds = if place.maximized {
         WindowBounds::Maximized(bounds)
     } else {
         WindowBounds::Windowed(bounds)
-    }
+    };
+    (bounds, screen)
 }
 
-/// `place` when its title bar can be reached on one of `screens`, else only
-/// the size it wants.
+/// `place` when its title bar can be reached on one of `screens`, with the
+/// screen its middle is on (what Windows goes by), else only the size it
+/// wants.
 fn on_screen(
     place: WindowPlace,
     min: Size<Pixels>,
     screens: &[Bounds<Pixels>],
-) -> Result<Bounds<Pixels>, Size<Pixels>> {
+) -> Result<(Bounds<Pixels>, usize), Size<Pixels>> {
     #[expect(clippy::cast_precision_loss, reason = "bounded by the layout file")]
     let (origin, wanted) = (
         point(px(place.x as f32), px(place.y as f32)),
         size(px(place.width as f32), px(place.height as f32)).max(&min),
     );
     let bar = Bounds::new(origin, size(wanted.width, REACH.height));
-    let reachable = screens.iter().any(|s| {
-        let seen = s.intersect(&bar);
-        seen.size.width >= REACH.width && seen.size.height >= REACH.height
-    });
-    if reachable {
-        Ok(Bounds::new(origin, wanted))
-    } else {
-        Err(wanted)
-    }
+    let place = Bounds::new(origin, wanted);
+    let reached = screens
+        .iter()
+        .position(|s| {
+            let seen = s.intersect(&bar).size;
+            seen.width >= REACH.width && seen.height >= REACH.height
+        })
+        .ok_or(wanted)?;
+    let middle = screens.iter().position(|s| s.contains(&place.center()));
+    Ok((place, middle.unwrap_or(reached)))
 }
 
 /// Keeps where `window` stands each time it moves, grows or is maximized.
@@ -148,7 +154,10 @@ mod tests {
     #[test]
     fn a_window_on_a_second_screen_comes_back_there() {
         let both = [screen(0.), screen(-1920.)];
-        let back = on_screen(place(-1800, 60), MIN, &both).unwrap();
+        let (back, at) = on_screen(place(-1800, 60), MIN, &both).unwrap();
+        assert_eq!(at, 1, "the screen is named, Windows asks for it");
+        let (_, at) = on_screen(place(-300, 60), MIN, &both).unwrap();
+        assert_eq!(at, 0, "over the edge: where its middle is");
         assert_eq!(back.origin, point(px(-1800.), px(60.)));
         assert_eq!(
             place_of(WindowBounds::Windowed(back)),

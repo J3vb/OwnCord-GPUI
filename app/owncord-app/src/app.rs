@@ -858,9 +858,10 @@ fn open_shell(
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
     let saved = models.read(cx).layout.read(cx).window();
-    let place = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
+    let (place, display_id) = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
     let options = WindowOptions {
         window_bounds: Some(place),
+        display_id,
         window_min_size: Some(MIN_WINDOW),
         app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
