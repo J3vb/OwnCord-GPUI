@@ -397,10 +397,9 @@ pub(crate) fn offer_button(
 /// (the same in every look).
 pub(crate) fn kind_row(
     (ix, names): (usize, &NameIndex),
-    line: KindLine,
+    (line, opens): (KindLine, Opens),
     (time, full): (SharedString, Option<SharedString>),
     (day, new_line, look): (Option<SharedString>, bool, RowLook),
-    opens: Opens,
     button: Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,

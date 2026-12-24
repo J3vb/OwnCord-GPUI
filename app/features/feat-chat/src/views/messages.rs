@@ -570,10 +570,9 @@ fn message(
         });
         let el = super::kind_row::kind_row(
             (ix, &ctx.names.borrow()),
-            line,
+            (line, super::kind_row::Opens { message, pins }),
             (time, full),
             (day, new_line, look),
-            super::kind_row::Opens { message, pins },
             button,
             window,
             cx,
