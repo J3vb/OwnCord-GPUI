@@ -1,23 +1,17 @@
-//! What a command does, and the outbox it feeds.
+//! What each command does.
 
-use std::sync::Arc;
-use std::time::Duration;
-
+use crate::outbox::Delivery;
+use crate::session::{
+    Live, MAX_PINGS, OwnVideo, SessionCommand, Task, VoiceFrame, VoiceSignal, bump, new_request_id,
+    random_bytes, write,
+};
+use crate::state::{JumpStart, PageDir};
 use owncord_proto::payloads::{Ping, TypingStart, VoiceCamera, VoiceJoin, VoiceScreenshare};
-use owncord_proto::{ChannelId, ClientMessageId, RequestId};
+use std::sync::Arc;
 use tokio::time::Instant;
 
-use super::{
-    CLOCK_SLACK_MS, Live, MAX_PINGS, OwnVideo, SessionCommand, Task, VoiceFrame, VoiceSignal, bump,
-    new_request_id, random_bytes, write,
-};
-use crate::delta::{DeltaKind, WindowKey};
-use crate::outbox::{Delivery, MAX_RETRY_WINDOW};
-use crate::rows::MessageKey;
-use crate::state::{JumpStart, PageDir};
-
 impl Task {
-    pub(super) fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
+    pub(in crate::session) fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
         match cmd {
             SessionCommand::OpenDm { user, reply } => self.start_open_dm(user, reply),
             SessionCommand::GroupDm { op, reply } => self.start_group_dm(op, reply),
@@ -389,172 +383,6 @@ impl Task {
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
                 self.stop.cancel();
-            }
-        }
-    }
-
-    /// Whether the first `ready` is still due: a message minted from a wrong
-    /// PC clock gets its id again once it arrives, so none is written before.
-    pub(super) fn outbox_waits_for_clock(&self) -> bool {
-        self.marks_held && !self.clock_known
-    }
-
-    /// The first `ready`: with a PC clock far off the server's, messages not
-    /// written yet get ids the server takes.
-    pub(super) fn remint_outbox(&mut self) {
-        if self.domain.clock_offset_ms().unsigned_abs() <= CLOCK_SLACK_MS {
-            return;
-        }
-        let floor = self.domain.capabilities().message_retry_floor_ms;
-        let millis = self.server_now_ms().max(floor);
-        for (old, new, channel) in self.domain.outbox_mut().remint(millis, random_bytes) {
-            self.emit(vec![DeltaKind::MessageRemoved {
-                window: WindowKey(channel),
-                key: MessageKey::Local(old),
-            }]);
-            let d = self.domain.echo_appended(new, channel);
-            self.emit(d);
-        }
-    }
-
-    /// The outbox took the message `id`: its row shows and, while connected,
-    /// it goes out.
-    fn queued(
-        &mut self,
-        id: ClientMessageId,
-        channel: ChannelId,
-        request: RequestId,
-        live: Option<&Live>,
-    ) {
-        let d = self.domain.echo_appended(id, channel);
-        self.emit(d);
-        // Sending from deep in history shows the present. Offline, the
-        // reconnect's revalidation does that.
-        let w = WindowKey(channel);
-        let jumping = self.domain.clear_anchor(w).map(|d| self.emit(d)).is_some();
-        if live.is_some() && (jumping || self.domain.is_detached(w)) {
-            self.start_fetch(w);
-        }
-        if let Some(l) = live {
-            self.domain.outbox_mut().owe(id, Some(request));
-            self.flush_outbox(l);
-        }
-    }
-
-    /// Writes every outbox entry whose turn it is.
-    pub(super) fn flush_outbox(&mut self, live: &Live) {
-        if self.outbox_waits_for_clock() {
-            return;
-        }
-        let now = Instant::now();
-        while let Some((_, id)) = self.domain.outbox_due(now).filter(|(at, _)| *at <= now) {
-            let request = self
-                .domain
-                .outbox_mut()
-                .take_request(id)
-                .unwrap_or_else(new_request_id);
-            let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) else {
-                return;
-            };
-            // A full writer queue leaves the entry for the next auth_ok.
-            if write(live, Some(request), &frame) {
-                self.domain.outbox_mut().note_sent(id);
-            }
-        }
-    }
-
-    /// `ms` of this device's clock on the server's clock.
-    pub(super) fn to_server_ms(&self, ms: u64) -> u64 {
-        let ms = i64::try_from(ms).unwrap_or(i64::MAX);
-        u64::try_from(ms.saturating_add(self.domain.clock_offset_ms())).unwrap_or(0)
-    }
-
-    pub(super) fn server_now_ms(&self) -> u64 {
-        self.to_server_ms(self.clock.now_ms())
-    }
-
-    /// Takes an entry out of the outbox and its echo off the screen; its
-    /// files learn `why`.
-    pub(super) fn discard(&mut self, id: ClientMessageId, why: Delivery) {
-        let channel = self.domain.outbox_channel(id);
-        if self.domain.outbox_mut().discard(id)
-            && let Some(c) = channel
-        {
-            self.emit(vec![DeltaKind::MessageRemoved {
-                window: WindowKey(c),
-                key: MessageKey::Local(id),
-            }]);
-        }
-        if let Some(settled) = self.file_sends.remove(&id) {
-            let _ = settled.try_send(why);
-        }
-    }
-
-    /// Makes room in a full outbox: drops the failed messages of channels
-    /// the session does not have, which no view can show or discard. Until
-    /// then they are kept, since a channel the user lost sight of can come
-    /// back.
-    pub(super) fn discard_unreachable_sends(&mut self) {
-        if !self.clock_known {
-            return;
-        }
-        let ids = self
-            .domain
-            .outbox()
-            .ids_where(|c, failed| failed && !self.domain.has_conversation(c));
-        for id in ids {
-            self.discard(id, Delivery::Discarded);
-        }
-    }
-
-    /// Tells every message with files that just left the outbox which of
-    /// them were `skipped`. Called after each frame that acknowledges.
-    pub(super) fn settle_file_sends(&mut self, skipped: &[String]) {
-        let outbox = self.domain.outbox();
-        let done: Vec<ClientMessageId> = self
-            .file_sends
-            .keys()
-            .copied()
-            .filter(|id| !outbox.contains(*id))
-            .collect();
-        for id in done {
-            if let Some(settled) = self.file_sends.remove(&id) {
-                let _ = settled.try_send(Delivery::Answered {
-                    skipped: skipped.to_vec(),
-                });
-            }
-        }
-    }
-
-    /// An outbox entry's shown state changed.
-    pub(super) fn emit_echo(&mut self, id: ClientMessageId) {
-        if let Some(channel) = self.domain.outbox_channel(id) {
-            let d = self.domain.echo_changed(id, channel);
-            self.emit(d);
-        }
-    }
-
-    pub(super) fn outbox_tick(&mut self) {
-        let now = Instant::now();
-        let now_ms = self.server_now_ms();
-        let window = self
-            .domain
-            .capabilities()
-            .message_retry_window_seconds
-            .map_or(MAX_RETRY_WINDOW, Duration::from_secs);
-        let changed = self.domain.outbox_mut().expire(now, now_ms, window);
-        for id in changed {
-            self.emit_echo(id);
-        }
-        self.hold_lapsed(now_ms);
-    }
-
-    /// Holds the entries whose uploads may be gone, and asks for new ones.
-    pub(super) fn hold_lapsed(&mut self, now_ms: u64) {
-        for id in self.domain.outbox_mut().hold_lapsed(now_ms) {
-            self.emit_echo(id);
-            if let Some(settled) = self.file_sends.get(&id) {
-                let _ = settled.try_send(Delivery::Lapsed);
             }
         }
     }

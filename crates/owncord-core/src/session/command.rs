@@ -1,16 +1,16 @@
 //! The commands a session takes.
 
-use std::sync::Arc;
-
-use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId};
-use secrecy::SecretString;
-use tokio::sync::oneshot;
-
 use super::{HeldFiles, LeaveOutcome, VoiceFrame, actions, dm_requests};
 use crate::delta::WindowKey;
 use crate::outbox::{OutboxError, ReplyTo};
 use crate::rows::{FailReason, MessageRow};
-use crate::session::{ActionOutcome, MessageAction};
+use crate::session::{ActionOutcome, GroupDmOp, MessageAction};
+use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId};
+use secrecy::SecretString;
+use std::sync::Arc;
+use tokio::sync::oneshot;
+
+mod run;
 
 /// A session command (UI -> client -> session).
 #[non_exhaustive]
@@ -465,49 +465,4 @@ impl std::fmt::Debug for SessionCommand {
         };
         f.write_str(name)
     }
-}
-
-/// One group DM route with its arguments (api.md "Group DMs").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GroupDmOp {
-    /// `POST /dms/group`.
-    Create {
-        /// 2 to 9 other users.
-        recipients: Vec<UserId>,
-        /// The name, or `""`.
-        name: String,
-    },
-    /// `PATCH /dms/{id}`.
-    Rename {
-        /// The group.
-        channel: ChannelId,
-        /// The new name; `""` clears it.
-        name: String,
-    },
-    /// `POST /dms/{id}/members`.
-    AddMembers {
-        /// The group.
-        channel: ChannelId,
-        /// 1 to 9 users.
-        users: Vec<UserId>,
-    },
-    /// `DELETE /dms/{id}/members/{user}` (owner only).
-    RemoveMember {
-        /// The group.
-        channel: ChannelId,
-        /// The member to remove.
-        user: UserId,
-    },
-    /// `PUT /dms/{id}/owner` (owner only).
-    TransferOwner {
-        /// The group.
-        channel: ChannelId,
-        /// The new owner, a member.
-        user: UserId,
-    },
-    /// `DELETE /dms/{id}/icon`.
-    RemoveIcon {
-        /// The group.
-        channel: ChannelId,
-    },
 }

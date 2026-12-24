@@ -19,8 +19,7 @@
 //! `Client/src/features/direct-messages/callVoiceSync.ts`, `callClock.ts` and
 //! `pendingRequests.ts`.
 
-use crate::rows::clean_name;
-use crate::rows::{AnsweredCall, CallsView, IncomingCall, OutgoingCall, RingPhase};
+use crate::rows::{AnsweredCall, CallsView, IncomingCall, OutgoingCall, RingPhase, clean_name};
 use owncord_proto::payloads::CallIncoming;
 use owncord_proto::{ChannelId, UserId, WsErrorCode};
 use std::collections::BTreeSet;

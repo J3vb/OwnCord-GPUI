@@ -1,95 +1,20 @@
-//! Starting a session and the handle that queues commands to it.
+//! The handle that queues commands to a session, and what a send gives back.
 
-use std::sync::Arc;
-use std::time::Duration;
-
-use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, RequestId, SessionId, UserId};
-use secrecy::SecretString;
-use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
-
-use super::{
-    AttemptId, COMMAND_QUEUE, ConnectionState, GroupDmOp, KILL_GRACE, SessionCommand,
-    SessionCounters, SessionExit, Task, VoiceSignal,
-};
-use crate::accumulator::DeltaSink;
-use crate::asset_api::AssetSource;
-use crate::dm_api::DmSource;
+use super::{ConnectionState, GroupDmOp, SessionCommand, SessionCounters};
 use crate::error::Busy;
-use crate::history::HistorySource;
 use crate::outbox::{Delivery, OutboxError, ReplyTo};
-use crate::session::AlertSink;
-use crate::session::VisiblePanes;
-use crate::session::{Connector, SessionConfig, WallClock};
-
-/// Everything a session needs.
-pub struct SessionParams {
-    /// The sign-in.
-    pub session_id: SessionId,
-    /// Session token (KEY-5).
-    pub token: SecretString,
-    /// This device's voice identity key (section 4.5 step 2).
-    pub identity_public_key: Option<String>,
-    /// Timings.
-    pub config: SessionConfig,
-    /// Dials the socket.
-    pub connector: Arc<dyn Connector>,
-    /// Reads history for revalidation.
-    pub history: Arc<dyn HistorySource>,
-    /// The DM routes.
-    pub dms: Arc<dyn DmSource>,
-    /// The custom emoji and sticker lists, read at each `ready`.
-    pub assets: Arc<dyn AssetSource>,
-    /// The profile route.
-    pub profile_source: Arc<dyn crate::profile_api::ProfileSource>,
-    /// The privacy routes.
-    pub privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
-    /// The channel routes.
-    pub channels_source: Arc<dyn crate::channels_api::ChannelsSource>,
-    /// The warm start: shown first, saved while the session runs (D-194).
-    /// `None` keeps nothing on disk.
-    pub warm: Option<crate::warm::Warm>,
-    /// Messages the last run left unsent, and where the outbox is kept.
-    /// `None` keeps nothing on disk.
-    pub unsent: Option<crate::outbox::Unsent>,
-    /// Wall clock (wake detection, `client_message_id` time).
-    pub clock: Arc<dyn WallClock>,
-    /// Receives delta groups; never blocks.
-    pub sink: Arc<dyn DeltaSink>,
-    /// Receives alert inputs for notifications; never blocks.
-    pub alerts: Option<Arc<dyn AlertSink>>,
-    /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`]).
-    pub voice: mpsc::Sender<VoiceSignal>,
-    /// The visible panes.
-    pub panes: watch::Receiver<VisiblePanes>,
-    /// A first sign-in: the 20 s / 70 s first-auth deadline applies.
-    pub first_sign_in: bool,
-    /// A `voice_leave` owed from an earlier session of this profile.
-    pub leave_owed: bool,
-    /// Seed for jitter (tests); `None` seeds from the OS.
-    pub rng_seed: Option<u64>,
-    /// Parent token (the client's root token).
-    pub parent: CancellationToken,
-}
-
-impl std::fmt::Debug for SessionParams {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SessionParams")
-            .field("session_id", &self.session_id)
-            .finish_non_exhaustive()
-    }
-}
+use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, RequestId, SessionId, UserId};
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// A cheap handle for commands. Every method is a bounded `try_send` that
 /// answers at once (section 3.2).
 #[derive(Debug, Clone)]
 pub struct SessionHandle {
-    id: SessionId,
-    commands: mpsc::Sender<SessionCommand>,
-    state: watch::Receiver<ConnectionState>,
-    counters: Arc<SessionCounters>,
+    pub(super) id: SessionId,
+    pub(super) commands: mpsc::Sender<SessionCommand>,
+    pub(super) state: watch::Receiver<ConnectionState>,
+    pub(super) counters: Arc<SessionCounters>,
 }
 
 /// Room reserved in a session's command queue: each [`CommandRoom::send`]
@@ -424,121 +349,5 @@ impl SessionHandle {
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::GroupDm { op, reply })?;
         Ok(result)
-    }
-}
-
-/// A running session. Dropping it aborts the task; [`ServerSession::finish`]
-/// closes it gracefully and joins it.
-#[derive(Debug)]
-pub struct ServerSession {
-    handle: SessionHandle,
-    stop: CancellationToken,
-    /// Fired at the graceful deadline: the task aborts and joins every
-    /// task it owns, then ends.
-    kill: CancellationToken,
-    task: Option<tokio::task::JoinHandle<SessionExit>>,
-}
-
-impl Drop for ServerSession {
-    fn drop(&mut self) {
-        if let Some(t) = self.task.take() {
-            t.abort();
-        }
-    }
-}
-
-impl ServerSession {
-    /// Starts the session task. It dials at once.
-    pub fn spawn(params: SessionParams) -> Self {
-        let (cmd_tx, cmd_rx) = mpsc::channel(COMMAND_QUEUE);
-        let (state_tx, state_rx) = watch::channel(ConnectionState::Connecting {
-            attempt: AttemptId(0),
-        });
-        let stop = params.parent.child_token();
-        let counters = Arc::new(SessionCounters::default());
-        let handle = SessionHandle {
-            id: params.session_id,
-            commands: cmd_tx,
-            state: state_rx,
-            counters: Arc::clone(&counters),
-        };
-        let kill = CancellationToken::new();
-        let task = Task::new(
-            params,
-            cmd_rx,
-            state_tx,
-            stop.clone(),
-            kill.clone(),
-            counters,
-        );
-        Self {
-            handle,
-            stop,
-            kill,
-            task: Some(tokio::spawn(task.run())),
-        }
-    }
-
-    /// A command handle.
-    pub fn handle(&self) -> SessionHandle {
-        self.handle.clone()
-    }
-
-    /// The session id.
-    pub fn id(&self) -> SessionId {
-        self.handle.id
-    }
-
-    /// Teardown step 1 (synchronous): stops processing and reconnecting.
-    /// The socket stays open for a final `voice_leave` and the graceful
-    /// close of [`ServerSession::finish`].
-    pub fn begin_teardown(&self) {
-        self.stop.cancel();
-    }
-
-    /// Teardown step 3: graceful close within `deadline`. At the deadline
-    /// the task aborts and joins every task it owns (within a short grace)
-    /// before this returns.
-    pub async fn finish(mut self, deadline: Duration) -> SessionExit {
-        let until = Instant::now() + deadline;
-        self.stop.cancel();
-        let (reply, _done) = oneshot::channel();
-        // `Close` is delivered even when the command queue is full: the
-        // task keeps draining commands until it arrives.
-        if let Err(TrySendError::Full(close)) = self
-            .handle
-            .commands
-            .try_send(SessionCommand::Close { reply })
-        {
-            let _ = tokio::time::timeout_at(until, self.handle.commands.send(close)).await;
-        }
-        let Some(mut task) = self.task.take() else {
-            return SessionExit::default();
-        };
-        let aborted = SessionExit {
-            aborted: true,
-            ..SessionExit::default()
-        };
-        match tokio::time::timeout_at(until, &mut task).await {
-            Ok(Ok(exit)) => exit,
-            Ok(Err(_)) => aborted,
-            Err(_) => {
-                self.kill.cancel();
-                match tokio::time::timeout(KILL_GRACE, &mut task).await {
-                    Ok(Ok(exit)) => SessionExit {
-                        aborted: true,
-                        ..exit
-                    },
-                    Ok(Err(_)) => aborted,
-                    Err(_) => {
-                        // Last resort: dropping the task drops its JoinSets,
-                        // which aborts their tasks.
-                        task.abort();
-                        let _ = task.await;
-                        aborted
-                    }
-                }
-            }
-        }
     }
 }

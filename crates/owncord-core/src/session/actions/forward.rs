@@ -2,13 +2,11 @@
 //! user sends along as a message of its own. Neither goes through the
 //! outbox: the caller waits for the answer and retries with the same id.
 
+use crate::session::{ActionOutcome, Live, Task, Waits, write};
 use owncord_proto::payloads::{ChatForward, ChatForwardOk, ChatSend, MAX_MESSAGE_CHARS};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
-
-use crate::session::{ActionOutcome, Waits};
-use crate::session::{Live, Task, write};
 
 /// One step of forwarding a message to one target.
 #[derive(Clone, PartialEq, Eq)]

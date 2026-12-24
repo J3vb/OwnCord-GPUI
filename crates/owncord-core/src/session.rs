@@ -7,28 +7,25 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
-use owncord_proto::payloads::{Auth, ClientPayload, MessagePage, ServerPayload, VoiceWatching};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::time::Duration;
 
-use owncord_proto::{
-    ChannelId, ClientFrame, ClientMessageId, Envelope, RequestId, SessionId, UserId, WsErrorCode,
-};
+use owncord_proto::payloads::VoiceWatching;
+use owncord_proto::{ChannelId, ClientMessageId, RequestId, SessionId, UserId, WsErrorCode};
 
 use crate::accumulator::DeltaSink;
 use crate::asset_api::AssetSource;
-use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
+use crate::delta::{Rev, WindowKey};
 use crate::dm_api::DmSource;
 use crate::error::TerminalReason;
 use crate::history::HistorySource;
 use crate::outbox::Delivery;
-use crate::state::{DomainState, FetchTicket, PageTicket};
+use crate::state::DomainState;
 use owncord_transport::Unreached;
 use secrecy::SecretString;
-use secrecy::zeroize::Zeroizing;
-use tokio::sync::{Notify, OwnedSemaphorePermit, mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -36,21 +33,30 @@ use tokio_util::sync::CancellationToken;
 mod actions;
 mod age_gate;
 mod alerts;
-mod attempt;
 mod blocks;
 mod calls;
 mod command;
-mod commands;
 mod connection;
 mod dispatch;
 mod dm_requests;
+mod dms;
 mod handle;
-mod history_fetch;
+mod history;
 mod own_status;
+mod panes;
+mod sends;
 mod server_frames;
+mod server_session;
 mod signals;
 mod subscriptions;
+mod task;
 mod warm_save;
+
+use connection::{AttemptEnd, Inbound, Outbound, Phase, RestartPlan, decode, healthy, write};
+use dms::DmDone;
+use handle::random_bytes;
+use history::{FetchResult, PageResult};
+use signals::bump;
 
 pub use actions::{
     ACTION_TIMEOUT, ActionOutcome, CallAction, ForwardAction, MAX_PENDING_ACTIONS, MessageAction,
@@ -60,31 +66,24 @@ pub use actions::{
 pub(crate) use actions::{PendingActions, PendingPosts, Waits};
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, MAX_UNTRACKED, REPLAY_WINDOW_MS, ReplayGate};
 pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, VoiceRooms};
+pub use command::SessionCommand;
 pub use connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES,
     SeqState, SeqVerdict, SessionConfig, Socket, SystemClock, TransportConnector, WRITER_QUEUE,
     WallClock, gap_delay, jitter,
 };
+pub use dms::GroupDmOp;
+pub use handle::{CommandRoom, HeldFiles, SendTicket, SessionHandle, new_request_id};
 pub use own_status::{
     GameOut, MAX_GAME_NAME_CHARS, PRESENCE_GAP, PRESENCE_RETRY, PlayedGame, PresenceChange,
     PresenceOut, TYPING_SEND_INTERVAL, TypingOut, Waiting,
 };
-pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
-
-use attempt::healthy;
-pub use command::{GroupDmOp, SessionCommand};
-use handle::random_bytes;
-
-pub use handle::{
-    CommandRoom, HeldFiles, SendTicket, ServerSession, SessionHandle, SessionParams, new_request_id,
-};
-
-use signals::bump;
-
+pub use server_session::{ServerSession, SessionParams};
 pub use signals::{
     AttemptId, ConnectionState, LeaveOutcome, OwnVideo, SessionCounters, SessionExit, VoiceFrame,
     VoiceSignal,
 };
+pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 /// Capacity of the session command queue (UI -> client commands, 256).
 pub const COMMAND_QUEUE: usize = 256;
@@ -149,122 +148,6 @@ const JOIN_REFUSAL_CODES: &[WsErrorCode] = &[
     WsErrorCode::WrongPassword,
 ];
 
-// ---------------------------------------------------------------------------
-// The session task
-// ---------------------------------------------------------------------------
-
-enum Inbound {
-    /// A frame, holding its share of [`READER_QUEUE_BYTES`] until handled.
-    Text(String, OwnedSemaphorePermit),
-    Activity,
-    Closed,
-    Failed,
-}
-
-enum Outbound {
-    Text(String),
-    /// The `auth` frame: zeroized when dropped unwritten.
-    Secret(Zeroizing<String>),
-    /// `voice_leave`: the writer answers `reply` once the frame is written
-    /// and counts it out of `leaves_unwritten`.
-    Leave {
-        text: String,
-        reply: Option<oneshot::Sender<LeaveOutcome>>,
-    },
-    Ping,
-    Close,
-}
-
-enum Wait {
-    Now,
-    For(Duration),
-    /// A `server_restart` redial: a network-return signal does not shorten it.
-    Restart(Instant),
-    /// `SERVER_BUSY`: wait at least this long.
-    Busy(Duration),
-    /// The sign-in frames could not be read; may be cut short like `For`.
-    Unreadable(Duration),
-}
-
-enum AttemptEnd {
-    /// The socket dropped or failed; `healthy` says how long it was
-    /// authenticated.
-    Dropped { healthy: Option<Duration> },
-    /// `SERVER_BUSY` before `auth_ok`.
-    Busy(Duration),
-    /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
-    GapResume,
-    /// `auth_ok` or `ready` did not decode: the connection is of no use.
-    Unreadable,
-    /// A terminal outcome.
-    Terminal(TerminalReason),
-    /// Teardown began: the writer is kept for the final frames.
-    Stopped,
-}
-
-#[derive(PartialEq, Eq)]
-enum Phase {
-    AwaitingAuth,
-    Connected(Instant),
-}
-
-/// The pages one revalidation read.
-struct Fetched {
-    /// The newest page first, then the `after` pages that fill the gap.
-    pages: Vec<MessagePage>,
-    /// The pages reach the window's resident rows.
-    contiguous: bool,
-}
-
-/// What a revalidation read.
-enum FetchReply {
-    /// The newest page and the gap pages.
-    Tail(Fetched),
-    /// The history around the window's anchor (a jump).
-    Around(owncord_proto::payloads::AroundPage),
-}
-
-/// What a history fetch task delivers.
-type FetchResult = (FetchTicket, Result<FetchReply, crate::error::ApiError>);
-
-/// What a DM task delivers to the session.
-enum DmDone {
-    Opened(DmOpened),
-    /// The list read again after a delete, with the close count at its start.
-    Reread(
-        Result<owncord_proto::payloads::DmList, crate::error::ApiError>,
-        u64,
-    ),
-    Group(Box<GroupDone>),
-    RequestRead(Box<dm_requests::RequestsRead>),
-    RequestDecided(Box<dm_requests::RequestDecided>),
-    BlocksRead(Box<blocks::BlocksRead>),
-    BlockWritten(Box<blocks::BlockWritten>),
-    ConsentWritten(Box<age_gate::ConsentWritten>),
-}
-
-/// A group DM route answered.
-struct GroupDone {
-    channel: ChannelId,
-    /// The close and `dm_channel_open` counts when the route was called.
-    marks: crate::state::DmMarks,
-    /// The summary the route answered with; `None` for a `204`.
-    summary: Option<owncord_proto::payloads::DmSummary>,
-    reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
-}
-
-/// A DM opened over REST and the list read after it.
-struct DmOpened {
-    channel: ChannelId,
-    /// The DM close count when the list was asked for.
-    closes: u64,
-    list: Result<owncord_proto::payloads::DmList, crate::error::ApiError>,
-    reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
-}
-
-/// What a history page task delivers.
-type PageResult = (PageTicket, Result<MessagePage, crate::error::ApiError>);
-
 /// The live socket of the current attempt.
 struct Live {
     id: AttemptId,
@@ -308,13 +191,6 @@ const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
 /// How long an announced drop may be late before the announcement no longer
 /// counts: the restart was given up, or the frame was a replayed old one.
 const RESTART_GRACE: Duration = Duration::from_secs(30);
-
-struct RestartPlan {
-    drop_at: Instant,
-    offset: Duration,
-    /// Whether the user is told.
-    shown: bool,
-}
 
 struct Task {
     id: SessionId,
@@ -472,173 +348,4 @@ struct Task {
     /// The running history page of each window (its page generation): a
     /// revalidation of the window aborts it, as its result would be dropped.
     pages: HashMap<WindowKey, (u64, AbortHandle)>,
-}
-
-impl Task {
-    fn new(
-        p: SessionParams,
-        commands: mpsc::Receiver<SessionCommand>,
-        state_tx: watch::Sender<ConnectionState>,
-        stop: CancellationToken,
-        kill: CancellationToken,
-        counters: Arc<SessionCounters>,
-    ) -> Self {
-        let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
-        let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
-        let (dm_tx, dm_rx) = mpsc::channel(HISTORY_QUEUE);
-        let (lists_tx, lists_rx) = mpsc::channel(4);
-        let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
-        let limits = actions::call_limits();
-        let now = Instant::now();
-        let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
-        let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
-        let status_timer = seed.and_then(|s| s.status_timer);
-        let mut domain = DomainState::new();
-        if let Some(unsent) = p.unsent {
-            domain.outbox_mut().restore(unsent);
-        }
-        Self {
-            id: p.session_id,
-            token: p.token,
-            identity_key: p
-                .identity_public_key
-                .filter(|k| Auth::identity_key_is_valid(k)),
-            backoff: Backoff::new(p.config.backoff_base, p.config.backoff_cap),
-            first_auth: p.first_sign_in.then(|| (now, now + p.config.first_auth)),
-            cfg: p.config,
-            connector: p.connector,
-            history: p.history,
-            dms: p.dms,
-            profile_source: p.profile_source,
-            privacy_source: p.privacy_source,
-            channels_source: p.channels_source,
-            shown_panes: VisiblePanes::default(),
-            consents_withdrawn: HashMap::new(),
-            dm_tx,
-            dm_rx,
-            assets: p.assets,
-            lists_tx,
-            lists_rx,
-            warm_seed: p.warm.as_ref().and_then(|w| w.seed.clone()),
-            warm_sink: p.warm.map(|w| w.sink),
-            warm_saved: None,
-            warm_next: None,
-            marks_held: true,
-            last_main: None,
-            warm_failed: Arc::new(AtomicBool::new(false)),
-            clock: p.clock,
-            root: p.parent.clone(),
-            sink: p.sink,
-            alerts: p.alerts,
-            replay: ReplayGate::default(),
-            alert_memory: AlertMemory::default(),
-            voice_tx: p.voice,
-            voice_resync_owed: false,
-            user_away: false,
-            voice_lost: false,
-            voice_resync_after: false,
-            voice_lost_after: false,
-            voice_parked: VecDeque::new(),
-            panes: p.panes,
-            panes_open: true,
-            commands,
-            state_tx,
-            stop,
-            kill,
-            counters,
-            rng: p
-                .rng_seed
-                .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
-            domain,
-            subs: Subscriptions::new(),
-            seq: SeqState::default(),
-            rev: Rev::default(),
-            attempts: 0,
-            full_state_owed: false,
-            unreadable: false,
-            unreached: None,
-            wake_next_dial: false,
-            leave_owed: p.leave_owed,
-            thread_focus_sent: None,
-            thread_focus_at: None,
-            late_reads: Vec::new(),
-            leaves_unwritten: Arc::new(AtomicUsize::new(0)),
-            restart: None,
-            restart_recovery: false,
-            gap_streak: 0,
-            last_gap: None,
-            outstanding_join: None,
-            last_join: None,
-            desk: calls::CallDesk::default(),
-            video_frames: Vec::new(),
-            video_cap: 0,
-            watching: Arc::default(),
-            presence: crate::session::PresenceOut::new(idle_chosen, status_timer),
-            game: crate::session::GameOut::default(),
-            typing_out: crate::session::TypingOut::default(),
-            pings: Vec::new(),
-            terminal: None,
-            close_reply: None,
-            history_tx,
-            history_rx,
-            page_tx,
-            page_rx,
-            act_tx,
-            act_rx,
-            actions: PendingActions::default(),
-            posts: crate::session::PendingPosts::default(),
-            file_sends: HashMap::new(),
-            rereading_dms: false,
-            clock_known: false,
-            aux: JoinSet::new(),
-            action_calls: limits.0,
-            read_calls: Arc::new(tokio::sync::Semaphore::new(actions::MAX_READ_CALLS)),
-            hover_calls: Arc::new(tokio::sync::Semaphore::new(actions::MAX_HOVER_CALLS)),
-            recheck_calls: limits.1,
-            pinning: std::collections::HashSet::new(),
-            rechecking: std::collections::HashSet::new(),
-            fetches: HashMap::new(),
-            pages: HashMap::new(),
-        }
-    }
-
-    // ----- outputs ---------------------------------------------------------
-
-    fn alert(&self, alert: LiveAlert) {
-        if let Some(sink) = self.alerts.as_ref().filter(|_| !self.stop.is_cancelled()) {
-            sink.offer(self.id, alert);
-        }
-    }
-
-    fn emit(&mut self, kinds: Vec<DeltaKind>) {
-        if kinds.is_empty() || self.stop.is_cancelled() {
-            return;
-        }
-        self.rev = self.rev.next();
-        let outcome = self.sink.push(DeltaGroup::new(self.id, self.rev, kinds));
-        for w in outcome.overflowed {
-            self.rev = self.rev.next();
-            let snap = self.domain.snapshot(w, self.rev);
-            let _ = self
-                .sink
-                .push(DeltaGroup::new(self.id, self.rev, vec![snap]));
-        }
-    }
-
-    fn set_state(&self, s: ConnectionState) {
-        self.state_tx.send_replace(s);
-    }
-}
-
-fn decode<T: ServerPayload>(env: &Envelope<'_>) -> Result<T, owncord_proto::DecodeError> {
-    env.decode::<T>()
-}
-
-/// Serialises and queues a frame without waiting. `false` when the writer
-/// queue is full or gone.
-fn write<T: ClientPayload>(live: &Live, id: Option<RequestId>, payload: &T) -> bool {
-    let Ok(text) = ClientFrame::new(id, payload).to_json() else {
-        return false;
-    };
-    live.out.try_send(Outbound::Text(text)).is_ok()
 }

@@ -4,8 +4,7 @@ use crate::delta::JumpLanding;
 use crate::error::ApiError;
 use crate::history::ThreadQuery;
 use crate::session::actions::{ActResult, slot};
-use crate::session::{ActionOutcome, Waits};
-use crate::session::{Live, Task, write};
+use crate::session::{ActionOutcome, Live, Task, Waits, write};
 use owncord_proto::payloads::{
     ChatMessage, MAX_POST_TAGS, ThreadCreate, ThreadDelete, ThreadFollow, ThreadInfo, ThreadPage,
     ThreadUpdate,

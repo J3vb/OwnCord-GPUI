@@ -2,20 +2,18 @@
 //! and `nsfw_ack` (section 5.5, "Sidebar", "Emoji and stickers",
 //! "Policies"), kept out of the main dispatch so lanes do not collide in it.
 
-use owncord_proto::payloads::{
-    ChannelCategories, EmojiUpdate, GameActivityPolicy, JoinAlarm, ModQueue, NotificationDefault,
-    NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
-    UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat,
-};
-use owncord_proto::payloads::{WireEmoji, WireSticker};
-use owncord_proto::{ChannelId, DecodeError, Envelope, RequestId, ServerMsgType};
-use tokio::sync::oneshot;
-use tokio::time::Instant;
-
 use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
 use crate::error::ApiError;
 use crate::session::{ActionOutcome, Waits};
 use crate::state::ListRead;
+use owncord_proto::payloads::{
+    ChannelCategories, EmojiUpdate, GameActivityPolicy, JoinAlarm, ModQueue, NotificationDefault,
+    NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
+    UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat, WireEmoji, WireSticker,
+};
+use owncord_proto::{ChannelId, DecodeError, Envelope, RequestId, ServerMsgType};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 /// The emoji and sticker lists one `ready` asked for.
 pub(super) struct ListsRead {

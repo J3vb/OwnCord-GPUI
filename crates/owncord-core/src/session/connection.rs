@@ -15,6 +15,15 @@ mod seq;
 pub use backoff::{Backoff, gap_delay, jitter};
 pub use seq::{CseqTracker, SeqState, SeqVerdict};
 
+mod attempt;
+mod dial;
+mod socket;
+mod teardown;
+
+pub(super) use attempt::{AttemptEnd, Phase, healthy};
+pub(super) use dial::RestartPlan;
+pub(super) use socket::{Inbound, Outbound, decode, write};
+
 /// Timings of one session. [`SessionConfig::default`] is the production
 /// set from section 4.5; tests shorten them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

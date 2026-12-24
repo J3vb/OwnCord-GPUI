@@ -3,8 +3,7 @@
 //! What the viewer does with a poll (protocol.md "poll_create" to
 //! "poll_update"): voting, ending, and the draft of a new one.
 
-use crate::session::{ActionOutcome, Waits};
-use crate::session::{Live, Task, random_bytes, write};
+use crate::session::{ActionOutcome, Live, Task, Waits, random_bytes, write};
 use owncord_proto::payloads::{
     MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS, MAX_POLL_QUESTION_CHARS, MIN_POLL_ANSWERS,
     NewPollAnswer, POLL_HOURS, PollCreate, PollCreateOk, PollEnd, PollEndOk, PollUpdate, PollVote,

@@ -4,9 +4,7 @@
 //! The rules of a new post are those of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/forums/NewPostDialog.ts`.
 
-use crate::session::handle::random_bytes;
-use crate::session::thread_name_is_valid;
-use crate::session::{Live, Task, write};
+use crate::session::{Live, Task, random_bytes, thread_name_is_valid, write};
 use owncord_proto::payloads::{
     ForumPostCreate, ForumPostCreateOk, MAX_POST_TAGS, message_too_long,
 };
