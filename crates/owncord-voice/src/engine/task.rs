@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
 use owncord_crypto::KeySlot;
-use owncord_proto::UserId;
+use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_voice_api::{
     CallSecurity, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
     E2eeFailure, EngineState, KeyRole, OutboundSignal, SharedSound, VideoSource, VideoStage,
@@ -378,6 +378,7 @@ struct Live {
 enum Done {
     Joined {
         id: u64,
+        place: Place,
         result: Result<Live, JoinFailed>,
     },
     /// The microphone publish of room `id` ended.
@@ -416,7 +417,14 @@ enum Done {
         id: u64,
         counters: Option<RoomCounters>,
     },
-    Closed,
+    Closed(Place),
+}
+
+/// The media server has one room for each channel.
+type Place = (SessionId, ChannelId);
+
+fn place(owner: &VoiceOwner) -> Place {
+    (owner.session_id, owner.channel)
 }
 
 pub(super) struct EngineTask {
@@ -428,11 +436,10 @@ pub(super) struct EngineTask {
     call: Option<Call>,
     /// Joins and closes in flight.
     work: JoinSet<Done>,
-    /// Rooms of ended calls not yet closed (joins still running count). A
-    /// new room is joined only when this is zero, so two rooms of this
-    /// client never overlap (the media server would drop one as a duplicate
-    /// identity).
-    closing: usize,
+    /// Where rooms are not closed yet (joins of ended calls that still run
+    /// count). None is joined there meanwhile: the media server would drop
+    /// one of the two as a duplicate identity (G-213).
+    closing: Vec<Place>,
     next_room: u64,
     video: Video,
     camera: LocalCamera,
@@ -475,7 +482,7 @@ impl EngineTask {
             stop,
             call: None,
             work: JoinSet::new(),
-            closing: 0,
+            closing: Vec::new(),
             next_room: 0,
             video: Video::new(stage),
             camera: LocalCamera::new(cameras),
@@ -910,17 +917,18 @@ impl EngineTask {
     // ── Rooms ───────────────────────────────────────────────────────────────
 
     /// Starts a join when the call is secured, has no room, and every older
-    /// room is closed. Media never flows before the room key is in place
-    /// (fail closed).
+    /// room of its channel is closed. Media never flows before the room key is
+    /// in place (fail closed).
     fn join_if_due(&mut self) {
-        if self.closing > 0 || self.stop.is_cancelled() {
+        if self.stop.is_cancelled() {
             return;
         }
         let ready = self.connector.clients_ready();
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        if !call.secured || !matches!(call.media, Media::Idle) {
+        let place = place(&call.owner);
+        if !call.secured || !matches!(call.media, Media::Idle) || self.closing.contains(&place) {
             return;
         }
         let keys = call.slot_keys();
@@ -939,6 +947,7 @@ impl EngineTask {
             self.work.spawn(async move {
                 Done::Joined {
                     id,
+                    place,
                     result: Err(JoinFailed),
                 }
             });
@@ -964,19 +973,26 @@ impl EngineTask {
                     events: joined.events,
                     rights: joined.rights,
                 });
-            Done::Joined { id, result }
+            Done::Joined { id, place, result }
         });
     }
 
-    fn close_room(&mut self, room: LiveRoom) {
+    fn close_room(&mut self, place: Place, room: LiveRoom) {
         if !room.is_open() {
             return;
         }
-        self.closing += 1;
+        self.closing.push(place);
         self.work.spawn(async move {
             let _ = AssertUnwindSafe(room.close()).catch_unwind().await;
-            Done::Closed
+            Done::Closed(place)
         });
+    }
+
+    /// One room fewer is closing in `place`.
+    fn closed(&mut self, place: Place) {
+        if let Some(at) = self.closing.iter().position(|p| *p == place) {
+            self.closing.swap_remove(at);
+        }
     }
 
     /// Ends the current call: machine first (keys wiped), then its room is
@@ -994,13 +1010,13 @@ impl EngineTask {
             } => {
                 audio.release(&*self.audio);
                 self.video.release(*video);
-                self.close_room(room);
+                self.close_room(place(&call.owner), room);
             }
             Media::Joining { cancel, .. } => {
                 // Counted until the join returns; cancelled, it returns at
                 // once (after the room it may have made is closed).
                 cancel.cancel();
-                self.closing += 1;
+                self.closing.push(place(&call.owner));
             }
             Media::Idle | Media::Backoff(_) => {}
         }
@@ -1010,8 +1026,8 @@ impl EngineTask {
 
     async fn done(&mut self, done: Done) {
         match done {
-            Done::Closed => {
-                self.closing = self.closing.saturating_sub(1);
+            Done::Closed(place) => {
+                self.closed(place);
                 self.join_if_due();
             }
             Done::Published { id, result } => self.published(id, result).await,
@@ -1021,16 +1037,16 @@ impl EngineTask {
             Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
-            Done::Joined { id, result } => {
+            Done::Joined { id, place, result } => {
                 let current = self
                     .call
                     .as_ref()
                     .is_some_and(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id));
                 if !current {
                     // A join of an ended call: close what it made.
-                    self.closing = self.closing.saturating_sub(1);
+                    self.closed(place);
                     match result {
-                        Ok(live) => self.close_room(live.room),
+                        Ok(live) => self.close_room(place, live.room),
                         Err(JoinFailed) => self.join_if_due(),
                     }
                     return;
@@ -1669,9 +1685,10 @@ impl EngineTask {
                 call.failures = 0;
                 call.lost_at = None;
             }
+            let place = place(&call.owner);
             audio.release(&*self.audio);
             self.video.release(*video);
-            self.close_room(room);
+            self.close_room(place, room);
         }
         self.tell_sounds(Vec::new()).await;
         self.join_failed().await;
@@ -1784,10 +1801,12 @@ impl EngineTask {
         self.camera.close().await;
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {
-                result: Ok(live), ..
+                place,
+                result: Ok(live),
+                ..
             }) = done
             {
-                self.close_room(live.room);
+                self.close_room(place, live.room);
             }
         }
         self.readers.shutdown().await;

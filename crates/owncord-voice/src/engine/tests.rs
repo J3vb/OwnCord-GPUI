@@ -6,6 +6,7 @@ mod share_change;
 mod share_screen;
 mod share_sound;
 mod sounds;
+mod switch_call;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

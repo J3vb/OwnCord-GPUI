@@ -215,10 +215,11 @@ the engine's, as it needs state.
   join given up or timed out drops the SDK's connect, whose room the SDK
   closes in a task of its own with no bound; the join stays counted for
   2 s after that, which usually covers that close, or 250 ms when the
-  engine is stopping (G-214). A new room is joined only when every
-  earlier room of this client is closed or counted out that way,
-  including one whose join finished after its call ended: two rooms with
-  one identity would drop each other (G-213).
+  engine is stopping (G-214). A room is joined only when every earlier
+  one of the same channel is closed or counted out that way, including one
+  whose join finished after its call ended: two rooms with one identity
+  would drop each other (G-213). Another channel is another room, and is
+  joined at once.
 - Media reconnect (section 9.2; the engine only ever holds a call held
   here): the SDK's own reconnects show as `Reconnecting` and `Connected`.
   One the SDK has not restored after 10 s is given up. A lost room,
