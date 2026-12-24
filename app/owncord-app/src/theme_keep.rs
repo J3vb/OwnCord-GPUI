@@ -7,9 +7,8 @@
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, KeyBinding, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, div,
-    prelude::FluentBuilder as _, px, rgb,
+    IntoElement, KeyBinding, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, actions, div, prelude::FluentBuilder as _, px, rgb,
 };
 use owncord_services::ThemeDesk;
 use owncord_ui::{Key, Text};
