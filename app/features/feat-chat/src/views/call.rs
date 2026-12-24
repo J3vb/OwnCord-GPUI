@@ -14,7 +14,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource};
 use owncord_ui::{Key, Text, Theme, ThemeTokens};
 
-use super::shell::ServerShell;
+use super::shell::{Fold, ServerShell};
 use super::voice::CallButtons;
 
 /// The least width of the chat beside the call.
@@ -143,6 +143,12 @@ impl ServerShell {
         let preview = self.call.as_ref()?.preview.clone();
         let at = div().absolute().left(t.space.s2).bottom(t.space.s2);
         Some(at.child(gpui::deferred(preview)))
+    }
+
+    /// The preview, while its place above the voice panel is folded away.
+    pub(crate) fn narrow_preview(&self, fold: Fold, t: &ThemeTokens) -> Option<gpui::Div> {
+        let folded = fold == Fold::Narrow && !self.sidebar_overlay;
+        folded.then(|| self.call_preview(t)).flatten()
     }
 
     /// What the camera button does.

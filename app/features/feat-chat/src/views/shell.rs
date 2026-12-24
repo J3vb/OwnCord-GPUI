@@ -1586,10 +1586,7 @@ impl Render for ServerShell {
                         )
                     })
                     .children(popout)
-                    // Its place above the voice panel is folded away.
-                    .when(fold == Fold::Narrow && !self.sidebar_overlay, |d| {
-                        d.children(self.call_preview(&t))
-                    }),
+                    .children(self.narrow_preview(fold, &t)),
             )
             .child(super::chrome::bottom_bar(self, fold, window, cx))
             .children(self.mini_player())
