@@ -440,15 +440,31 @@ fn webp_decoder(cursor: Cursor<&[u8]>) -> Result<WebPDecoder<Cursor<&[u8]>>, Dec
     WebPDecoder::new(cursor).map_err(fail)
 }
 
-/// The name and the data of the chunk at `at`, cut off where the file ends,
-/// and where the next one starts.
-fn chunk(bytes: &[u8], at: usize) -> Option<(&[u8], &[u8], usize)> {
+/// A part of a WebP.
+struct Chunk<'a> {
+    name: &'a [u8],
+    /// Cut off where the file ends.
+    data: &'a [u8],
+    /// Whether the decoder would make room for more than the file holds: it
+    /// reads metadata in one piece, by the size that is stated.
+    too_long: bool,
+    /// Where the next one starts.
+    next: usize,
+}
+
+/// The chunk at `at`.
+fn chunk(bytes: &[u8], at: usize) -> Option<Chunk<'_>> {
     let header = bytes.get(at..at.checked_add(8)?)?;
-    let size = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+    let (name, size) = header.split_at(4);
+    let size = u32::from_le_bytes(size.try_into().ok()?) as usize;
     let start = at + 8;
     let data = &bytes[start..start.saturating_add(size).min(bytes.len())];
-    let next = start.saturating_add(size).saturating_add(size & 1);
-    Some((&header[..4], data, next))
+    Some(Chunk {
+        name,
+        data,
+        too_long: data.len() < size && matches!(name, b"ICCP" | b"EXIF" | b"XMP "),
+        next: start.saturating_add(size).saturating_add(size & 1),
+    })
 }
 
 /// A 24-bit little-endian size stored less one.
@@ -469,18 +485,27 @@ fn bitstream_size(name: &[u8], data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Whether every bitstream of a WebP has the size its container declares,
-/// which is the size the limits are checked against. Only the extended form
-/// (`VP8X`) declares a size apart from the bitstream.
+/// which is the size the limits are checked against, and its metadata is
+/// whole. Only the extended form (`VP8X`) declares a size apart from the
+/// bitstream, and has metadata.
 fn webp_frames_agree(bytes: &[u8]) -> bool {
-    let Some((b"VP8X", header, mut at)) = chunk(bytes, 12) else {
+    let Some(first) = chunk(bytes, 12).filter(|c| c.name == b"VP8X") else {
         return true;
     };
-    let Some(sides) = header.get(4..10) else {
+    let Some(sides) = first.data.get(4..10) else {
         return false;
     };
     let canvas = (size24(&sides[..3]), size24(&sides[3..]));
-    while let Some((name, data, next)) = chunk(bytes, at) {
+    let mut at = first.next;
+    while let Some(Chunk {
+        name,
+        data,
+        too_long,
+        next,
+    }) = chunk(bytes, at)
+    {
         match name {
+            _ if too_long => return false,
             b"VP8 " | b"VP8L" if bitstream_size(name, data) != Some(canvas) => return false,
             // A whole frame always has an even length.
             b"ANMF" if data.len() % 2 != 0 || !anmf_agrees(data) => return false,
@@ -492,22 +517,30 @@ fn webp_frames_agree(bytes: &[u8]) -> bool {
 }
 
 /// [`webp_frames_agree`] for one animation frame: a bitstream, or alpha and
-/// then a lossy bitstream.
+/// then a lossy bitstream. What follows them may be metadata.
 fn anmf_agrees(data: &[u8]) -> bool {
     let Some(sides) = data.get(6..12) else {
         return false;
     };
     let frame = (size24(&sides[..3]), size24(&sides[3..]));
-    let Some((mut name, mut body, next)) = chunk(data, 16) else {
+    let Some(mut picture) = chunk(data, 16) else {
         return false;
     };
-    if name == b"ALPH" {
-        match chunk(data, next) {
-            Some((b"VP8 ", lossy, _)) => (name, body) = (b"VP8 ", lossy),
-            _ => return false,
+    if picture.name == b"ALPH" {
+        match chunk(data, picture.next).filter(|c| c.name == b"VP8 ") {
+            Some(lossy) => picture = lossy,
+            None => return false,
         }
     }
-    matches!(name, b"VP8 " | b"VP8L") && bitstream_size(name, body) == Some(frame)
+    let mut at = picture.next;
+    while let Some(rest) = chunk(data, at) {
+        if rest.too_long {
+            return false;
+        }
+        at = rest.next;
+    }
+    matches!(picture.name, b"VP8 " | b"VP8L")
+        && bitstream_size(picture.name, picture.data) == Some(frame)
 }
 
 /// Checks the header and sets the decoder's limits (IMG-3).
@@ -993,6 +1026,46 @@ mod tests {
                 Err(DecodeFailure::Corrupt)
             );
         }
+    }
+
+    #[test]
+    fn webp_metadata_that_goes_on_after_the_end_of_the_file_is_refused() {
+        let fit = Fit {
+            width: 4,
+            height: 4,
+        };
+        let long = |name: &[u8; 4]| [name.as_slice(), &0xFFFF_FFFE_u32.to_le_bytes()].concat();
+        let cases = [
+            riff(&[vp8x(0x08, 4, 4), lossless(4), long(b"EXIF")]),
+            riff(&[vp8x(0x04, 4, 4), lossless(4), long(b"XMP ")]),
+            riff(&[vp8x(0x20, 4, 4), long(b"ICCP"), lossless(4)]),
+            animated_webp(&[anmf(4, 4, &[lossless(4), long(b"EXIF")].concat())]),
+        ];
+        for bytes in cases {
+            assert!(!webp_frames_agree(&bytes));
+            assert_eq!(decode(&bytes, None), Err(DecodeFailure::Corrupt));
+            assert_eq!(frame_pixels(&bytes), None);
+            assert_eq!(
+                animate(&bytes, fit, |_, _| true),
+                Err(DecodeFailure::Corrupt)
+            );
+        }
+    }
+
+    /// Whole metadata is fine, also with its padding byte left out, and so is
+    /// something else after the end. A file cut short plays up to the cut.
+    #[test]
+    fn a_webp_with_metadata_or_a_cut_off_end_decodes() {
+        let exif = riff_chunk(b"EXIF", &[0; 3]);
+        let mut whole = riff(&[vp8x(0x08, 4, 4), lossless(4), exif.clone()]);
+        whole.pop();
+        assert_eq!(decode(&whole, None).unwrap().width(), 4);
+        whole.extend(b"\0another file");
+        assert_eq!(decode(&whole, None).unwrap().width(), 4);
+        let frame = anmf(4, 4, &[lossless(4), exif].concat());
+        assert!(decode(&animated_webp(&[frame]), None).is_ok());
+        let cut = animated_webp(&[anmf(4, 4, &lossless(4)), anmf(4, 4, &lossless(4))]);
+        assert!(decode(&cut[..cut.len() - 2], None).is_ok());
     }
 
     #[test]
