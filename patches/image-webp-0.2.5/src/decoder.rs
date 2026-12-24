@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: the second part of an animation frame is read where it starts (patches/README.md).
 use byteorder_lite::{LittleEndian, ReadBytesExt};
 use quick_error::quick_error;
 
@@ -525,8 +526,8 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
                 // hashmap so that we can read them later.
                 if let Some(range) = self.chunks.get(&WebPRiffChunk::ANMF).cloned() {
                     let mut position = range.start + 16;
-                    self.r.seek(io::SeekFrom::Start(position))?;
                     for _ in 0..2 {
+                        self.r.seek(io::SeekFrom::Start(position))?;
                         let (subchunk, subchunk_size, subchunk_size_rounded) =
                             read_chunk_header(&mut self.r)?;
                         let subrange = position + 8..position + 8 + subchunk_size;
