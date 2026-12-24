@@ -9,38 +9,19 @@
 
 mod common;
 
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use common::standing::{FakeStanding, One};
-use feat_moderation::{ReportDialog, StandingActions};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use common::standing::FakeStanding;
+use common::{DialogWindow, One, TestWindow as _, session};
+use feat_moderation::ReportDialog;
+use gpui::TestAppContext;
 use owncord_client::moderation::ModerationError;
-use owncord_client::types::{MessageId, SessionId, UserId};
-use owncord_ui::OverlayHost;
+use owncord_client::types::{MessageId, UserId};
 
-struct Screen {
-    api: Arc<FakeStanding>,
-    actions: Rc<dyn StandingActions>,
-    overlay: Entity<OverlayHost>,
-    vcx: VisualTestContext,
-}
+type Screen = DialogWindow<FakeStanding>;
 
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
-    let api = Arc::new(FakeStanding::default());
-    let actions = Rc::new(One(RefCell::new(Some(Arc::clone(&api)))));
-    let (overlay, _, vcx) =
-        owncord_ui::testing::open_window(cx, size(px(900.), px(800.)), |_, cx| {
-            cx.new(OverlayHost::new)
-        });
-    Screen {
-        api,
-        actions,
-        overlay,
-        vcx,
-    }
+    Screen::new(cx)
 }
 
 impl Screen {
@@ -53,22 +34,10 @@ impl Screen {
             Rc::clone(&self.actions),
             files.collect(),
         );
-        let (session, message) = (SessionId::new(1).unwrap(), MessageId::new(40).unwrap());
+        let (session, message) = (session(1), MessageId::new(40).unwrap());
         self.vcx.update(|w, cx| {
             ReportDialog::message(&host, actions, session, message, files, w, cx);
         });
-        self.vcx.run_until_parked();
-    }
-
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
         self.vcx.run_until_parked();
     }
 }
@@ -119,10 +88,9 @@ fn a_refused_report_keeps_what_was_filled_in(cx: &mut TestAppContext) {
 fn without_a_session_the_report_stays(cx: &mut TestAppContext) {
     let mut s = screen(cx);
     let user = UserId::new(9).unwrap();
-    let (host, actions) = (s.overlay.clone(), Rc::new(One(RefCell::new(None))));
+    let (host, actions) = (s.overlay.clone(), Rc::new(One::<FakeStanding>(None)));
     s.vcx.update(|w, cx| {
-        let session = SessionId::new(1).unwrap();
-        ReportDialog::person(&host, actions, session, (user, "alex"), w, cx);
+        ReportDialog::person(&host, actions, session(1), (user, "alex"), w, cx);
     });
     s.click("report-reason-0");
     s.click("report-confirm");

@@ -9,108 +9,41 @@
 
 mod common;
 
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::members::FakeMembers;
-use feat_moderation::{MemberActions, PurgeDialog, Purged, StandingActions};
-use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Task, TestAppContext, VisualTestContext, Window, div, px, size,
-};
-use owncord_client::account::BoxFuture;
-use owncord_client::member_actions::MemberApi;
+use common::{DialogWindow, TestWindow as _, session};
+use feat_moderation::{PurgeDialog, Purged};
+use gpui::TestAppContext;
 use owncord_client::moderation::ModerationError;
-use owncord_client::standing::StandingApi;
-use owncord_client::types::{ChannelId, SessionId};
-use owncord_ui::OverlayHost;
-use owncord_ui::toast::Toasts;
+use owncord_client::types::ChannelId;
 
-/// The calls, which take a second to be answered.
-struct Around(RefCell<Option<Arc<FakeMembers>>>);
+type Screen = DialogWindow<FakeMembers>;
 
-impl StandingActions for Around {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        None
-    }
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        let run = cx.background_executor().clone();
-        run.clone().spawn(async move {
-            run.timer(Duration::from_secs(1)).await;
-            work.await;
-        })
-    }
-}
-
-impl MemberActions for Around {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
-        Some(self.0.borrow().clone()? as Arc<dyn MemberApi>)
-    }
-}
-
-struct Host(Entity<OverlayHost>);
-
-impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let toasts = Toasts::global(cx);
-        div().size_full().child(self.0.clone()).children(toasts)
-    }
-}
-
-struct Screen {
-    api: Arc<FakeMembers>,
-    actions: Rc<dyn MemberActions>,
-    overlay: Entity<OverlayHost>,
-    vcx: VisualTestContext,
-}
+/// How long the server takes to answer.
+const ANSWER: Duration = Duration::from_secs(1);
 
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
-    let api = Arc::new(FakeMembers::default());
-    let actions = Rc::new(Around(RefCell::new(Some(Arc::clone(&api)))));
-    let (host, _, vcx) = owncord_ui::testing::open_window(cx, size(px(900.), px(800.)), |_, cx| {
-        let overlay = cx.new(OverlayHost::new);
-        cx.new(|_| Host(overlay))
-    });
-    let overlay = host.read_with(&vcx, |h, _| h.0.clone());
-    Screen {
-        api,
-        actions,
-        overlay,
-        vcx,
-    }
+    let s = Screen::new(cx);
+    s.api.answers_after(ANSWER, cx.executor());
+    s
 }
 
 impl Screen {
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
-        self.vcx.run_until_parked();
-    }
-
     fn toasts(&mut self) -> usize {
         self.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len())
     }
 
     fn answered(&mut self) {
-        self.vcx
-            .background_executor
-            .advance_clock(Duration::from_secs(1));
+        self.vcx.background_executor.advance_clock(ANSWER);
         self.vcx.run_until_parked();
     }
 
     fn purge(&mut self) {
         let (host, actions) = (self.overlay.clone(), Rc::clone(&self.actions));
         let of = Purged {
-            session: SessionId::new(1).unwrap(),
+            session: session(1),
             channel: ChannelId::new(5).unwrap(),
             name: "#games".into(),
         };

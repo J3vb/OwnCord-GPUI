@@ -12,12 +12,17 @@
 pub mod members;
 pub mod standing;
 
+use std::cell::Cell;
 use std::future::poll_fn;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
 use feat_moderation::{ActRights, ModerationActions, StandingActions};
-use gpui::{App, Task};
+use gpui::{
+    App, AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
+    Styled as _, Task, TestAppContext, VisualTestContext, Window, div, px, size,
+};
 use owncord_client::account::BoxFuture;
 use owncord_client::moderation::{
     Act, Answer, AppealDetail, AppealFilter, AppealRow, Decision, ModerationApi, ModerationError,
@@ -25,12 +30,82 @@ use owncord_client::moderation::{
 };
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{ChannelId, SessionId, UserId};
+use owncord_ui::OverlayHost;
+use owncord_ui::toast::Toasts;
 
 /// The user of the tests.
 pub const ME: i64 = 2;
 
 pub fn user(id: i64) -> UserId {
     UserId::new(id).unwrap()
+}
+
+pub fn session(id: u64) -> SessionId {
+    SessionId::new(id).unwrap()
+}
+
+/// What a test sees and does in its window.
+pub trait TestWindow {
+    fn vcx(&mut self) -> &mut VisualTestContext;
+
+    fn shows(&mut self, name: &'static str) -> bool {
+        self.vcx().run_until_parked();
+        self.vcx().debug_bounds(name).is_some()
+    }
+
+    fn click(&mut self, name: &'static str) {
+        let vcx = self.vcx();
+        vcx.run_until_parked();
+        let b = (vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
+        vcx.simulate_click(b.center(), Modifiers::none());
+        vcx.run_until_parked();
+    }
+}
+
+/// The app around the screens: one server for every session, or none.
+pub struct One<Api>(pub Option<Arc<Api>>);
+
+/// A window that dialogs open in, over the server `api`.
+pub struct DialogWindow<Api> {
+    pub api: Arc<Api>,
+    pub actions: Rc<One<Api>>,
+    pub overlay: Entity<OverlayHost>,
+    pub vcx: VisualTestContext,
+}
+
+struct Host(Entity<OverlayHost>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toasts = Toasts::global(cx);
+        div().size_full().child(self.0.clone()).children(toasts)
+    }
+}
+
+impl<Api: Default> DialogWindow<Api> {
+    pub fn new(cx: &mut TestAppContext) -> Self {
+        owncord_ui::testing::init(cx);
+        let api = Arc::new(Api::default());
+        let actions = Rc::new(One(Some(Arc::clone(&api))));
+        let size = size(px(900.), px(800.));
+        let (host, _, vcx) = owncord_ui::testing::open_window(cx, size, |_, cx| {
+            let overlay = cx.new(OverlayHost::new);
+            cx.new(|_| Host(overlay))
+        });
+        let overlay = host.read_with(&vcx, |h, _| h.0.clone());
+        Self {
+            api,
+            actions,
+            overlay,
+            vcx,
+        }
+    }
+}
+
+impl<Api> TestWindow for DialogWindow<Api> {
+    fn vcx(&mut self) -> &mut VisualTestContext {
+        &mut self.vcx
+    }
 }
 
 /// A report in a JSON the server could send; `more` replaces fields.
@@ -276,7 +351,7 @@ impl ModerationApi for FakeModeration {
 }
 
 /// The app around the center: every session has the same queues.
-pub struct Fake(pub Arc<FakeModeration>, pub std::cell::Cell<ActRights>);
+pub struct Fake(pub Arc<FakeModeration>, pub Cell<ActRights>);
 
 impl StandingActions for Fake {
     fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {

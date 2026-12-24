@@ -13,14 +13,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::{Fake, FakeModeration, ME, appeal, report, user};
+use common::{Fake, FakeModeration, ME, TestWindow, appeal, report, session, user};
 use feat_moderation::{ActRights, CenterPage, ModerationCenter, Tab};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, VisualTestContext, Window, div, px, size,
 };
 use owncord_client::moderation::ModerationError;
-use owncord_client::types::{DeltaGroup, DeltaKind, ModerationChanges, Rev, SessionId};
+use owncord_client::types::{DeltaGroup, DeltaKind, ModerationChanges, Rev};
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{ViewModels, fixtures};
 
@@ -53,17 +53,14 @@ struct Screen {
     vcx: VisualTestContext,
 }
 
-fn session() -> SessionId {
-    SessionId::new(1).unwrap()
-}
-
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
     let models = cx.update(|cx| {
         let m = fixtures::models(cx);
-        fixtures::load(&m, session(), 12, cx);
+        fixtures::load(&m, session(1), 12, cx);
         m.update(cx, |m, cx| {
-            m.servers.update(cx, |s, _| s.set_user(session(), user(ME)));
+            m.servers
+                .update(cx, |s, _| s.set_user(session(1), user(ME)));
             m.navigator.update(cx, |n, _| n.toggle_moderation());
         });
         m
@@ -102,19 +99,13 @@ fn screen(cx: &mut TestAppContext) -> Screen {
     }
 }
 
+impl TestWindow for Screen {
+    fn vcx(&mut self) -> &mut VisualTestContext {
+        &mut self.vcx
+    }
+}
+
 impl Screen {
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
-        self.vcx.run_until_parked();
-    }
-
     fn open(&mut self, name: &'static str) {
         self.click(name);
         self.api.calls();
@@ -135,7 +126,7 @@ impl Screen {
             },
         };
         self.models.update(&mut self.vcx, |m, cx| {
-            m.apply_group(DeltaGroup::new(session(), Rev(2), vec![kind]), cx);
+            m.apply_group(DeltaGroup::new(session(1), Rev(2), vec![kind]), cx);
         });
         self.vcx.run_until_parked();
     }
@@ -167,7 +158,7 @@ fn a_report_shows_what_its_holder_may_do(cx: &mut TestAppContext) {
     // Neither has a role, so the member is no longer below the user.
     s.rights(ALL);
     let models = s.models.clone();
-    (s.vcx).update(|_, cx| fixtures::crowd(&models, session(), 12, 0, cx));
+    (s.vcx).update(|_, cx| fixtures::crowd(&models, session(1), 12, 0, cx));
     assert!(s.shows("mod-act-remove") && !s.shows("mod-act-warn") && !s.shows("mod-act-ban"));
 }
 

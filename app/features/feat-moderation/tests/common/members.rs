@@ -1,10 +1,17 @@
 //! The calls about a member, without a server.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use feat_moderation::{MemberActions, StandingActions};
+use gpui::{App, BackgroundExecutor, Task};
+use owncord_client::account::BoxFuture;
 use owncord_client::member_actions::{Ban, BannedMember, MemberApi, Purge};
 use owncord_client::moderation::{Answer, ModerationError, VoiceHalf};
-use owncord_client::types::{ChannelId, RoleId, UserId};
+use owncord_client::standing::StandingApi;
+use owncord_client::types::{ChannelId, RoleId, SessionId, UserId};
+
+use super::One;
 
 #[derive(Default)]
 struct State {
@@ -12,6 +19,7 @@ struct State {
     refuse: Option<ModerationError>,
     purge: Option<Purge>,
     banned: Vec<BannedMember>,
+    delay: Option<(BackgroundExecutor, Duration)>,
 }
 
 #[derive(Default)]
@@ -36,11 +44,22 @@ impl FakeMembers {
         self.0.lock().unwrap().purge = Some(Purge { deleted, complete });
     }
 
+    /// From now on an answer takes `time` on `clock`.
+    pub fn answers_after(&self, time: Duration, clock: BackgroundExecutor) {
+        self.0.lock().unwrap().delay = Some((clock, time));
+    }
+
     fn done<T: Send + 'static>(&self, call: String, of: impl Fn(&State) -> T) -> Answer<'_, T> {
         let mut s = self.0.lock().unwrap();
         s.calls.push(call);
         let answer = s.refuse.map_or_else(|| Ok(of(&s)), Err);
-        Box::pin(async move { answer })
+        let delay = s.delay.clone();
+        Box::pin(async move {
+            if let Some((clock, time)) = delay {
+                clock.timer(time).await;
+            }
+            answer
+        })
     }
 }
 
@@ -84,5 +103,21 @@ impl MemberApi for FakeMembers {
         self.done(format!("purge {channel} {count}"), move |_| {
             u64::from(count.min(7))
         })
+    }
+}
+
+impl StandingActions for One<FakeMembers> {
+    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        None
+    }
+
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
+        cx.background_executor().spawn(work)
+    }
+}
+
+impl MemberActions for One<FakeMembers> {
+    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+        Some(self.0.clone()? as Arc<dyn MemberApi>)
     }
 }

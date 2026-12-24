@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use common::members::FakeMembers;
 use common::standing::FakeStanding;
+use common::{TestWindow, session};
 use feat_moderation::{MemberActions, NoticeActions, Notices, StandingActions};
 use gpui::{App, Entity, Task, TestAppContext, VisualTestContext, px, size};
 use owncord_client::account::BoxFuture;
@@ -67,10 +68,6 @@ struct Screen {
     vcx: VisualTestContext,
 }
 
-fn session(id: u64) -> SessionId {
-    SessionId::new(id).unwrap()
-}
-
 fn warning(id: i64, more: &str) -> String {
     format!(
         r#"{{"id":{id},"kind":"warning","reason":"Name-calling","created_at":"2026-12-05 10:00:00"{more}}}"#
@@ -118,6 +115,12 @@ fn screen(cx: &mut TestAppContext) -> Screen {
     }
 }
 
+impl TestWindow for Screen {
+    fn vcx(&mut self) -> &mut VisualTestContext {
+        &mut self.vcx
+    }
+}
+
 impl Screen {
     /// The server on `of` says the standing changed for the `own`th time.
     fn changed(&mut self, of: u64, own: u64) {
@@ -147,18 +150,6 @@ impl Screen {
         self.vcx
             .executor()
             .advance_clock(Duration::from_secs(seconds));
-        self.vcx.run_until_parked();
-    }
-
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
         self.vcx.run_until_parked();
     }
 }
