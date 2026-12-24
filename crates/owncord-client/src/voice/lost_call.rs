@@ -2,7 +2,7 @@
 //!
 //! | State | Kept in | Ends when |
 //! |---|---|---|
-//! | lost | `State::held`, with `State::lost` | [`LOST_SETTLE`](super::LOST_SETTLE) is over, or the connection is back without the call: joined again |
+//! | lost | `State::held`, with `State::lost` | [`LOST_SETTLE`] is over, or the connection is back without the call: joined again |
 //! | waiting to try | `State::lost_call`, [`Next::At`] | that time is there, or the connection is back: joined again |
 //! | joining | `State::lost_call`, [`Next::Answer`], and the session's `outstanding` | the token comes: held; it fails in a way that passes: waiting to try |
 //! | listed | `State::lost_call`, [`Next::Left`] | the `voice_leave` of an earlier join comes: joined again; none does: given up |
