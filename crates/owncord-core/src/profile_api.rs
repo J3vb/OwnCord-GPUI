@@ -10,7 +10,7 @@ use owncord_proto::UserId;
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
 
 /// Cap for the reply body (the updated user object).

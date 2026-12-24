@@ -17,39 +17,28 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-pub mod app_sound;
-pub mod autostart;
-pub mod camera;
-#[cfg(windows)]
-mod com;
-pub mod crash;
-#[cfg(target_os = "linux")]
-mod desktop_file;
-pub mod global_keys;
-pub mod graphics;
-#[cfg(target_os = "linux")]
-mod gst;
-pub mod idle;
+mod capture;
 pub mod install;
-pub mod instance;
-pub mod keychain;
-pub mod launchers;
+#[cfg(target_os = "linux")]
+mod linux;
+mod machine;
+mod secrets;
+mod shell;
 #[cfg(windows)]
-mod media_foundation;
-pub mod notify;
-pub mod perms;
-pub mod player;
-pub mod process;
-pub mod programs;
-pub mod realtime;
-pub mod region;
-pub mod scheme;
-pub mod screen;
-pub mod system_record;
-pub mod taskbar;
-pub mod tray;
-pub mod web_mark;
-pub mod window;
+mod windows;
+
+pub use capture::{app_sound, camera, screen};
+pub use install::{autostart, instance, scheme};
+pub use machine::{
+    crash, graphics, idle, launchers, process, programs, realtime, region, system_record,
+};
+pub use secrets::{keychain, perms, web_mark};
+pub use shell::{global_keys, notify, player, taskbar, tray, window};
+
+#[cfg(target_os = "linux")]
+use self::linux::{desktop_file, gst};
+#[cfg(windows)]
+use self::windows::{com, media_foundation};
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,

@@ -157,7 +157,6 @@ crates/                    no crate here depends on GPUI
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
-  owncord-testutil/        dev: fixture loader
   owncord-testserver/      dev: scripted fake server
   owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
   owncord-bench/           dev: the message mix and the memory and tick counters of measurements
@@ -676,7 +675,7 @@ chat (D-450), the pop-out of pins or threads, the DM tabs of each session, the
 open DM popup and the Direct popup.
 
 `Navigator` is the single writer. From it the view-model layer publishes
-`VisiblePanes` (defined in `crates/owncord-core/src/subscriptions.rs`: the
+`VisiblePanes` (defined in `crates/owncord-core/src/session/subscriptions.rs`: the
 session, the channels and popups on screen, the window's focus and which panes
 are scrolled to the bottom) to the client over a `watch`. Core derives from
 `VisiblePanes`, and nothing else does:
@@ -942,7 +941,7 @@ them into text. No `String` errors across crate boundaries; no `anyhow` outside
 | crypto | `CryptoError` | `crates/owncord-crypto/src/error.rs` |
 | transport | `TransportError` | `crates/owncord-transport/src/error.rs` |
 | persist | `PersistError` | `crates/owncord-persist/src/error.rs` |
-| platform | `PlatformError` (the keychain's) | `crates/owncord-platform/src/keychain.rs` |
+| platform | `PlatformError` (the keychain's) | `crates/owncord-platform/src/secrets/keychain.rs` |
 | core | `SessionError`, `ApiError` | `crates/owncord-core/src/error.rs` |
 | voice-api | `VoiceError` | `crates/owncord-voice-api/src/output.rs` |
 | client | `ClientError`, `DmError`, `PrivacyError`, `ProfileEditError`, ... | `crates/owncord-client/src/error.rs` |

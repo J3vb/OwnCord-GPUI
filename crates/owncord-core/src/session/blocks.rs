@@ -8,9 +8,9 @@ use tokio::sync::oneshot;
 
 use super::server_frames::with_retries;
 use super::{DmDone, Task};
-use crate::blocks::BlockRead;
 use crate::error::ApiError;
 use crate::privacy_api::{PrivacyCall, PrivacyReply};
+use crate::state::BlockRead;
 
 /// Where a privacy call's answer goes.
 pub(super) type PrivacyAnswer = oneshot::Sender<Result<PrivacyReply, ApiError>>;

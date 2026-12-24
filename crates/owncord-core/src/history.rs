@@ -9,9 +9,9 @@ use owncord_proto::{ChannelId, MessageId, TagId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
-use crate::forums::ForumSort;
+use crate::rows::ForumSort;
 
 /// Largest page the server serves.
 pub const PAGE_LIMIT: u32 = 100;

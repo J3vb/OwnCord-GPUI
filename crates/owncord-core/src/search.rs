@@ -11,7 +11,7 @@ use owncord_transport::{Transport, TransportError};
 use secrecy::SecretString;
 use url::form_urlencoded::byte_serialize;
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
 
 /// Results per page (the server's default; at most 100).

@@ -27,8 +27,11 @@ pub const ROOM_MODULE_PREFIXES: &[&str] = &["crates/owncord-voice/src/room"];
 
 /// Web view paths, each with the only place that may name it.
 const WEB_VIEW_PATHS: &[(&str, &str)] = &[
-    ("webview2_com", "crates/owncord-platform/src/player/"),
-    ("webview2_com_sys", "crates/owncord-platform/src/player/"),
+    ("webview2_com", "crates/owncord-platform/src/shell/player/"),
+    (
+        "webview2_com_sys",
+        "crates/owncord-platform/src/shell/player/",
+    ),
     ("player::open", "app/owncord-app/src/youtube.rs"),
 ];
 
@@ -286,10 +289,10 @@ mod tests {
     fn a_web_view_only_for_the_player() {
         let host = r#"use webview2_com::take_pwstr; fn f() { webview2_com::pwstr(); }"#;
         let open = r#"async fn f() { let _ = player::open(w, d, v).await; }"#;
-        let player = "crates/owncord-platform/src/player/windows.rs";
+        let player = "crates/owncord-platform/src/shell/player/windows.rs";
         assert!(check("owncord-platform", player, host).is_empty());
         assert!(check("owncord-app", "app/owncord-app/src/youtube.rs", open).is_empty());
-        let other = "crates/owncord-platform/src/tray.rs";
+        let other = "crates/owncord-platform/src/shell/tray.rs";
         assert_eq!(check("owncord-platform", other, host).len(), 2);
         let feature = "app/features/feat-chat/src/a.rs";
         assert_eq!(check("feat-chat", feature, open).len(), 1);

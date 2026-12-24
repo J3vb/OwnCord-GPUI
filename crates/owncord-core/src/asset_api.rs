@@ -10,7 +10,7 @@ use owncord_proto::payloads::{WireEmoji, WireSticker};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
 
 /// Cap for one list reply: a few thousand short entries.
