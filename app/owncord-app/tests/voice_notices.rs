@@ -170,7 +170,7 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     for (notice, want) in [
         (
             ended(CallEnd::Unsaid),
-            Some((Error, "You were disconnected from voice")),
+            Some((Error, "You were disconnected from voice.")),
         ),
         (
             ended(CallEnd::Moderator),
