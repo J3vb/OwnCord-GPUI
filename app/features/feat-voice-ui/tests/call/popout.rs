@@ -79,6 +79,39 @@ fn a_video_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
     assert!(!c.grid(|g| g.popped(camera(2))));
 }
 
+/// A second window does not hide the first, and the place of one that closed
+/// is used again.
+#[gpui::test]
+fn each_pop_out_has_a_place_of_its_own(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let main = c.vcx.update(|w, _| w.window_handle().window_id());
+    let pop = |c: &mut Call, n: i64, out: bool| {
+        let grid = c.vcx.update(|_, cx| c.models.read(cx).call_grid.clone());
+        c.vcx.update(|_, cx| {
+            grid.update(cx, |g, cx| {
+                g.pop_out(camera(n), out);
+                cx.notify();
+            });
+        });
+        c.vcx.run_until_parked();
+        let windows = c.vcx.windows();
+        let mut places: Vec<_> = (windows.into_iter())
+            .filter(|w| w.window_id() != main)
+            .map(|w| {
+                let bounds = w.update(&mut c.vcx, |_, w, _| w.bounds());
+                bounds.unwrap().origin
+            })
+            .collect();
+        places.sort_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)));
+        places
+    };
+    let first = pop(&mut c, 2, true)[0];
+    let step = point(px(25.), px(25.));
+    assert_eq!(pop(&mut c, 4, true), [first, first + step]);
+    pop(&mut c, 2, false);
+    assert_eq!(pop(&mut c, 2, true), [first, first + step]);
+}
+
 #[gpui::test]
 fn a_pop_out_is_moved_by_its_picture_and_stays_above_when_asked(cx: &mut TestAppContext) {
     let mut c = Call::standard(cx);

@@ -11,7 +11,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, WindowBounds,
-    WindowId, WindowOptions, black, div, linear_color_stop, linear_gradient,
+    WindowId, WindowOptions, black, div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::types::{VideoKind, VideoSource, VideoState};
@@ -39,6 +39,8 @@ const WIDTH: f32 = 720.;
 const MIN: (f32, f32) = (240., 135.);
 /// The size of the call's window at first, and the least one.
 const CALL: ((f32, f32), (f32, f32)) = ((960., 620.), (420., 320.));
+/// How far a window opens from one that stands in its place.
+const CASCADE: f32 = 25.;
 /// How far the pointer goes before a press moves the window.
 const DRAG: f32 = 4.;
 
@@ -73,10 +75,20 @@ pub(crate) fn movable(
     .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
 }
 
-/// The options of a window without a title bar.
-fn options(at: Size<Pixels>, least: (f32, f32), cx: &App) -> WindowOptions {
+/// The options of a window without a title bar, `at` large. It opens in the
+/// middle of the screen the user works on, and beside the `open` ones.
+fn options(at: Size<Pixels>, least: (f32, f32), open: &[Point<Pixels>], cx: &App) -> WindowOptions {
+    let screen = cx.active_display().map(|d| d.id());
+    let mut bounds = Bounds::centered(screen, at, cx);
+    let covers = |o: &Point<Pixels>, by: Point<Pixels>| {
+        (o.x - by.x).abs() < px(CASCADE) && (o.y - by.y).abs() < px(CASCADE)
+    };
+    while open.iter().any(|o| covers(o, bounds.origin)) {
+        bounds.origin += point(px(CASCADE), px(CASCADE));
+    }
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, at, cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: screen,
         window_min_size: Some(size(px(least.0), px(least.1))),
         ..owncord_ui::chrome::window_options()
     }
@@ -162,6 +174,12 @@ impl PopOuts {
     fn open(&self, of: Of, cx: &mut Context<Self>) {
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         let own = self.own.clone();
+        let open: Vec<_> = (self.windows.values().flatten())
+            .filter_map(|w| {
+                w.update(cx, |_, w, _| w.window_bounds().get_bounds().origin)
+                    .ok()
+            })
+            .collect();
         let opened = match of {
             Of::Video(source) => {
                 let shape = models.read(cx).call_grid.read(cx).shape(source);
@@ -169,17 +187,15 @@ impl PopOuts {
                 let build = move |window: &mut Window, cx: &mut App| {
                     cx.new(|cx| PopOut::new(models, actions, source, own.music, window, cx))
                 };
-                handle(
-                    owncord_ui::kit::open_window(options(at, MIN, cx), cx, build),
-                    cx,
-                )
+                let options = options(at, MIN, &open, cx);
+                handle(owncord_ui::kit::open_window(options, cx, build), cx)
             }
             Of::Call => {
                 let ((w, h), least) = CALL;
                 let build = move |window: &mut Window, cx: &mut App| {
                     cx.new(|cx| CallWindow::new(models, actions, own, window, cx))
                 };
-                let options = options(size(px(w), px(h)), least, cx);
+                let options = options(size(px(w), px(h)), least, &open, cx);
                 handle(owncord_ui::kit::open_window(options, cx, build), cx)
             }
         };
