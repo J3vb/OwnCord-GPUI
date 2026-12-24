@@ -440,6 +440,8 @@ pub struct DomainState {
     voice: BTreeMap<UserId, VoiceStateRow>,
     /// How often the server sent the whole roster again.
     voice_resyncs: u64,
+    /// How often somebody else came into this user's voice channel.
+    voice_joins: u64,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
@@ -1346,7 +1348,15 @@ impl DomainState {
         if self.voice.get(&row.user_id) == Some(row) {
             return false;
         }
-        self.voice.insert(row.user_id, row.clone());
+        let old = self.voice.insert(row.user_id, row.clone());
+        let came = old.is_none_or(|old| old.channel_id != row.channel_id);
+        if came
+            && let Some(me) = self.me.as_ref().map(|m| m.id)
+            && row.user_id != me
+            && self.voice_channel_of(me) == Some(row.channel_id)
+        {
+            self.voice_joins += 1;
+        }
         self.retain_voice_keys();
         true
     }
@@ -1356,6 +1366,7 @@ impl DomainState {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
             resyncs: self.voice_resyncs,
+            joins: self.voice_joins,
         }
     }
 
@@ -3242,6 +3253,33 @@ mod tests {
             panic!("{kind:?}")
         };
         roster.to_vec()
+    }
+
+    /// Only the last roster of a batch is looked at: one who came and left
+    /// within it still shows in the count.
+    #[test]
+    fn a_join_into_the_users_voice_channel_is_counted() {
+        let joins = |s: &DomainState| match s.voice_roster_changed() {
+            DeltaKind::VoiceRosterChanged { joins, .. } => joins,
+            other => panic!("{other:?}"),
+        };
+        let mut s = state();
+        let me = s.me().unwrap().id.get();
+        let (here, other) = (10, 11);
+        s.apply_voice_state(&voice_row(50, here, false));
+        s.apply_voice_state(&voice_row(me, here, false));
+        assert_eq!(joins(&s), 0, "there before the user, and the user");
+        let roster = roster_of(&s.voice_roster_changed());
+        s.apply_voice_state(&voice_row(99, here, false));
+        s.apply_voice_left(ChannelId::new(here).unwrap(), UserId::new(99).unwrap());
+        assert_eq!(roster_of(&s.voice_roster_changed()), roster);
+        assert_eq!(joins(&s), 1);
+        // A mute is no join, nor is one elsewhere; a move here is.
+        s.apply_voice_state(&voice_row(50, here, true));
+        s.apply_voice_state(&voice_row(99, other, false));
+        assert_eq!(joins(&s), 1);
+        s.apply_voice_state(&voice_row(99, here, false));
+        assert_eq!(joins(&s), 2);
     }
 
     /// The roster delta goes out for a change only: a new or changed row,

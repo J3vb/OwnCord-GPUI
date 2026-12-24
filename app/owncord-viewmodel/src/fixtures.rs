@@ -218,6 +218,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
     kinds.push(DeltaKind::VoiceRosterChanged {
         roster: (1..=3).map(|n| voice_state(LOUNGE, n)).collect(),
         resyncs: 0,
+        joins: 0,
     });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
@@ -280,7 +281,11 @@ pub fn lounge(
     let group = DeltaGroup::new(
         session,
         Rev(50),
-        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+        vec![DeltaKind::VoiceRosterChanged {
+            roster,
+            resyncs: 0,
+            joins: 0,
+        }],
     );
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);
@@ -671,7 +676,11 @@ pub fn set_voice(
     let group = DeltaGroup::new(
         session,
         Rev(102),
-        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+        vec![DeltaKind::VoiceRosterChanged {
+            roster,
+            resyncs: 0,
+            joins: 0,
+        }],
     );
     models.update(cx, |m, cx| m.apply_group(group, cx));
 }
@@ -917,6 +926,7 @@ pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, 
                 voice_state(11, 5),
             ]),
             resyncs: 0,
+            joins: 0,
         },
         DeltaKind::VoiceRoomsChanged {
             rooms: Arc::from([

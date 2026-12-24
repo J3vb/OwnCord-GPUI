@@ -351,6 +351,7 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
             vec![DeltaKind::VoiceRosterChanged {
                 roster: roster.into(),
                 resyncs: 0,
+                joins: 0,
             }],
         );
         o.vcx.update(|_, cx| {

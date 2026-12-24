@@ -438,6 +438,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
                 resyncs: 0,
+                joins: 0,
             }],
         )
     };
@@ -547,6 +548,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
                 resyncs: 0,
+                joins: 0,
             }],
         )
     };
@@ -644,6 +646,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: Arc::from(vec![in_voice(7, 2)]),
                         resyncs: 0,
+                        joins: 0,
                     }],
                 ),
                 cx,
@@ -1203,6 +1206,7 @@ fn a_call_on_another_server_keeps_its_names(cx: &mut TestAppContext) {
         DeltaKind::VoiceRosterChanged {
             roster: Arc::from(vec![in_voice(9, 2)]),
             resyncs: 0,
+            joins: 0,
         },
     );
     let name = |cx: &mut TestAppContext| {

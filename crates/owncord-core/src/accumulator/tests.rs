@@ -1088,6 +1088,7 @@ fn two_roster_changes_before_a_drain_leave_the_later() {
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from([row(muted)]),
                 resyncs: 0,
+                joins: 0,
             }],
         ));
     }

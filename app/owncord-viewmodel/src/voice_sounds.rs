@@ -28,6 +28,17 @@ pub const LOST_GRACE: Duration = Duration::from_millis(800);
 
 type Place = (SessionId, ChannelId);
 
+/// The others in the call's channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Others {
+    /// Who they are now.
+    pub users: Arc<BTreeSet<UserId>>,
+    /// How often the server sent the whole roster again.
+    pub resyncs: u64,
+    /// How often one came, also one who is gone again by now.
+    pub joins: u64,
+}
+
 /// The parts of the call an edge is measured on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallView {
@@ -38,9 +49,7 @@ pub struct CallView {
     /// The media connection is up.
     pub connected: bool,
     /// Everyone else in the call's channel.
-    pub others: Arc<BTreeSet<UserId>>,
-    /// How often the server sent the whole roster again.
-    pub resyncs: u64,
+    pub others: Others,
     /// The user's own mute.
     pub muted: bool,
     /// The user's own deafen.
@@ -222,14 +231,16 @@ impl VoiceSounds {
     }
 }
 
-/// Someone else joined or left the channel the user stayed in.
+/// Someone else joined or left the channel the user stayed in. One who came
+/// and left between two looks is heard as a join.
 fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
-    if next.place.is_none() || next.resyncs != prev.resyncs {
+    let (was, now) = (&prev.others, &next.others);
+    if next.place.is_none() || now.resyncs != was.resyncs {
         return None;
     }
-    if next.others.difference(&prev.others).next().is_some() {
+    if now.joins != was.joins || now.users.difference(&was.users).next().is_some() {
         Some(AppSound::Join)
-    } else if prev.others.difference(&next.others).next().is_some() {
+    } else if was.users.difference(&now.users).next().is_some() {
         Some(AppSound::Leave)
     } else {
         None
@@ -254,7 +265,10 @@ mod tests {
     fn within(channel: i64, others: &[i64]) -> CallView {
         CallView {
             connected: true,
-            others: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+            others: Others {
+                users: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+                ..Others::default()
+            },
             ..joining(channel)
         }
     }
@@ -390,12 +404,16 @@ mod tests {
         let mut c = Call::new(within(7, &[2]));
         assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
         assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
-        let again = CallView {
-            resyncs: 1,
-            ..within(7, &[2, 3, 4])
-        };
+        let mut again = within(7, &[2, 3, 4]);
+        again.others.resyncs = 1;
         assert!(c.to(again.clone()).is_empty());
         assert!(c.to(again).is_empty());
+        // One who is gone again before the roster was looked at.
+        let mut passed = within(7, &[2]);
+        let mut c = Call::new(passed.clone());
+        passed.others.joins += 1;
+        assert_eq!(c.to(passed.clone()), [AppSound::Join]);
+        assert!(c.to(passed).is_empty());
         // Nobody else is heard without a call.
         let mut c = Call::new(CallView::default());
         assert!(c.to(CallView::default()).is_empty());

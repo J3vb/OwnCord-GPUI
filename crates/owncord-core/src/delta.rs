@@ -218,6 +218,10 @@ pub enum DeltaKind {
         /// moved, the difference to the roster before is no live join or
         /// leave.
         resyncs: u64,
+        /// How often somebody else came live into the voice channel this
+        /// user is in. It moves for one who is gone again before the roster
+        /// is looked at, too.
+        joins: u64,
     },
     /// The DM call state: what rings here, the user's own ring and the call
     /// they are in. Last write wins.

@@ -658,6 +658,9 @@ the engine's, as it needs state.
   arrive together by user id), named from the member list; an unknown
   member shows as "Unknown member". The member list's speaker icon reads
   the same tree.
+- The view looks only at the newest roster of a batch, so the change also
+  counts who came live into the user's channel (`joins`): one who is gone
+  again by then is still heard as a join.
 - Rosters are kept per session in the view model: the tree lists the
   roster of the session it shows (none: nobody), and the call's moderation
   comes from the call's own session.

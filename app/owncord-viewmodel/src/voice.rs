@@ -22,7 +22,7 @@ use crate::call_link::{CallLink, Pings};
 use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::identity::CallIdentity;
-use crate::voice_sounds::CallView;
+use crate::voice_sounds::{CallView, Others};
 
 /// One change of the user's own voice controls, sent to the client in
 /// order.
@@ -339,7 +339,7 @@ pub struct VoiceCall {
     moderation: Moderation,
     /// Everyone else in the call's channel, and how often the server sent
     /// that session's roster again as a whole.
-    others: (Arc<BTreeSet<UserId>>, u64),
+    others: Others,
     /// When the last allowed toggles were pressed.
     toggles: VecDeque<Instant>,
     /// The voice channel names of each session, as its tree last showed
@@ -446,11 +446,11 @@ impl VoiceCall {
     }
 
     /// Sets who else is in the call's channel; returns whether it changed.
-    pub fn set_others(&mut self, others: BTreeSet<UserId>, resyncs: u64) -> bool {
-        if *self.others.0 == others && self.others.1 == resyncs {
+    pub fn set_others(&mut self, others: Others) -> bool {
+        if self.others == others {
             return false;
         }
-        self.others = (Arc::new(others), resyncs);
+        self.others = others;
         true
     }
 
@@ -503,8 +503,7 @@ impl VoiceCall {
             ),
             connected: matches!(&self.status, CallStatus::Held { media, .. }
                 if matches!(media.state, Some(EngineState::Connected { .. }))),
-            others: Arc::clone(&self.others.0),
-            resyncs: self.others.1,
+            others: self.others.clone(),
             muted: self.controls.muted(),
             deafened: self.controls.deafened(),
             talk: self.talk,
@@ -754,7 +753,8 @@ pub struct VoiceRoster {
     /// there (a counter).
     arrived: HashMap<UserId, (ChannelId, u64)>,
     next: u64,
-    resyncs: u64,
+    /// The server's counts of whole rosters and of live joins.
+    counts: (u64, u64),
 }
 
 impl VoiceRoster {
@@ -807,21 +807,26 @@ impl VoiceRoster {
         self.rows = rows;
     }
 
-    /// Notes how often the server sent the roster again as a whole.
-    pub fn set_resyncs(&mut self, resyncs: u64) {
-        self.resyncs = resyncs;
+    /// Notes how often the server sent the roster again as a whole, and how
+    /// often somebody came into the user's channel.
+    pub fn set_counts(&mut self, resyncs: u64, joins: u64) {
+        self.counts = (resyncs, joins);
     }
 
-    /// Everyone but `me` in `channel`, and how often the whole roster came
-    /// again.
-    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> (BTreeSet<UserId>, u64) {
-        let others = self
+    /// Everyone but `me` in `channel`.
+    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> Others {
+        let users = self
             .rows
             .iter()
             .filter(|r| r.channel_id == channel && Some(r.user_id) != me)
             .map(|r| r.user_id)
             .collect();
-        (others, self.resyncs)
+        let (resyncs, joins) = self.counts;
+        Others {
+            users: Arc::new(users),
+            resyncs,
+            joins,
+        }
     }
 
     /// Forgets `session`'s roster.

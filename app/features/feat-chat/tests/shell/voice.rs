@@ -60,6 +60,7 @@ fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
         let kinds = vec![DeltaKind::VoiceRosterChanged {
             roster: vec![row].into(),
             resyncs: 0,
+            joins: 0,
         }];
         let group = DeltaGroup::new(session(), Rev(rev), kinds);
         vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
@@ -339,6 +340,7 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: std::sync::Arc::from(vec![row]),
                         resyncs: 0,
+                        joins: 0,
                     }],
                 ),
                 cx,

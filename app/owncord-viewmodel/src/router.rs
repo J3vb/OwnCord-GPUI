@@ -836,10 +836,14 @@ impl ViewModels {
         let mut chat = false;
         for delta in &group.deltas {
             match &delta.kind {
-                DeltaKind::VoiceRosterChanged { roster, resyncs } => {
+                DeltaKind::VoiceRosterChanged {
+                    roster,
+                    resyncs,
+                    joins,
+                } => {
                     let known = self.rosters.entry(session).or_default();
                     known.set(session, Arc::clone(roster));
-                    known.set_resyncs(*resyncs);
+                    known.set_counts(*resyncs, *joins);
                     voice = true;
                     // Who is in a DM's call is part of what the DM shows.
                     calls = true;
@@ -1244,7 +1248,7 @@ impl ViewModels {
     /// the call, from the call's session roster.
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
-        let (others, resyncs) = self
+        let others = self
             .voice
             .read(cx)
             .view()
@@ -1255,7 +1259,7 @@ impl ViewModels {
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
+            if v.set_moderation(moderation) | v.set_others(others) {
                 cx.notify();
             }
         });
