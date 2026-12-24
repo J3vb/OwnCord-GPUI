@@ -682,9 +682,12 @@ fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) 
     .detach();
 }
 
+/// How long after the start the link handler is looked at.
+const REGISTER_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Serves later launches (design note section 2) and, in release builds,
-/// registers this binary as the `owncord-next://` handler. Runs inside the
-/// runtime's context.
+/// registers this binary as the `owncord-next://` handler a little later.
+/// Runs inside the runtime's context.
 fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx: &mut App) {
     match lock.serve(os::instance_handler(events)) {
         Ok(server) => {
@@ -701,6 +704,9 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
     if let Ok(exe) = std::env::current_exe() {
         tokio::task::spawn_blocking(os::repair_login_entry);
         tokio::spawn(async move {
+            // The desktop's tool for it is a slow script: not beside the
+            // first window.
+            tokio::time::sleep(REGISTER_AFTER).await;
             match os::register_link_handler(&exe).await {
                 Ok(r) => tracing::debug!(?r, "link handler registration"),
                 Err(e) => tracing::warn!(error = %e, "could not register the link handler"),
