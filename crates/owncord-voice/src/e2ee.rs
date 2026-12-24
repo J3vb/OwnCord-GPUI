@@ -47,8 +47,8 @@ pub const KEY_SWITCH_DELAY: Duration = Duration::from_secs(2);
 pub const FIRST_OFFER_WAIT: Duration = Duration::from_secs(10);
 /// The second wait; when it ends without a key the call fails closed.
 pub const RETRY_OFFER_WAIT: Duration = Duration::from_secs(5);
-/// After a resume, how long a member waits for its key to be confirmed by a
-/// fresh offer before it announces once more.
+/// After a resume, or after somebody with the key left, how long a member
+/// waits for a fresh offer before it announces once more.
 pub const RESUME_CONFIRM_WAIT: Duration = Duration::from_secs(5);
 /// Offers sent per [`OFFER_WINDOW`], under the server's 64 per second.
 pub const OFFER_BUDGET: usize = 60;
@@ -151,8 +151,12 @@ pub enum Action {
     SendWith(KeySlot),
     /// Drop every key from the key provider.
     ClearKeys,
-    /// The first room key of this join is in place: media may flow.
+    /// A room key is in place, the first of this join or the one missed
+    /// since [`Action::Unsecured`]: media may flow.
     Secured,
+    /// Somebody who has the key left and no new one came: nothing is sent
+    /// until it does.
+    Unsecured,
     /// A peer's standing changed.
     Peer(PeerSecurity),
     /// A peer that had a standing left; it has none until it is checked
@@ -196,6 +200,17 @@ struct Wait {
     retried: bool,
 }
 
+/// A member's wait for an offer after the key `serial`.
+#[derive(Clone, Copy)]
+struct Confirm {
+    due: Instant,
+    serial: u64,
+    /// Somebody who has the key left: without a new one, sending stops.
+    left: bool,
+    /// This wait follows an announce that asked for the key again.
+    asked: bool,
+}
+
 struct Join {
     ephemeral: EphemeralKey,
     announce: OutboundSignal,
@@ -218,7 +233,7 @@ struct Join {
     /// The last rotation as this holder; a next one waits for the switch.
     rotated_at: Option<Instant>,
     wait: Option<Wait>,
-    confirm: Option<(Instant, u64)>,
+    confirm: Option<Confirm>,
     stale_at: Option<Instant>,
     secured: bool,
 }
@@ -284,7 +299,7 @@ impl<K: KeySource> E2eeMachine<K> {
             j.rotation_due,
             j.slots.switch_due(),
             j.wait.map(|w| w.due),
-            j.confirm.map(|(due, _)| due),
+            j.confirm.map(|c| c.due),
             j.stale_at.filter(|_| j.role == KeyRole::Member),
             pacing,
         ]
@@ -450,7 +465,14 @@ impl<K: KeySource> E2eeMachine<K> {
                 }
             }
         } else if let Some(room) = &j.room {
-            j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
+            let serial = room.serial;
+            let left = j.confirm.is_some_and(|c| c.left && c.serial == serial);
+            j.confirm = Some(Confirm {
+                due: now + RESUME_CONFIRM_WAIT,
+                serial,
+                left,
+                asked: left,
+            });
         }
     }
 
@@ -521,11 +543,18 @@ impl<K: KeySource> E2eeMachine<K> {
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
             KeyRole::Member if keyed_peer_left => {
-                // A check already waiting for this key keeps its time.
-                if let Some(room) = &j.room
-                    && j.confirm.is_none_or(|(_, serial)| serial != room.serial)
-                {
-                    j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
+                if let Some(room) = &j.room {
+                    // A check already waiting for this key keeps its time.
+                    let waiting = j.confirm.filter(|c| c.serial == room.serial);
+                    j.confirm = Some(Confirm {
+                        left: true,
+                        ..waiting.unwrap_or(Confirm {
+                            due: now + RESUME_CONFIRM_WAIT,
+                            serial: room.serial,
+                            left: true,
+                            asked: false,
+                        })
+                    });
                 }
             }
             KeyRole::Member | KeyRole::Holder => {}
@@ -711,8 +740,13 @@ impl<K: KeySource> E2eeMachine<K> {
     fn install(&mut self, now: Instant, key: RoomKey, placement: Placement, out: &mut Vec<Action>) {
         let Some(j) = self.join.as_mut() else { return };
         j.serial += 1;
+        // Before there is a key to send with, a new one is used at once.
+        let used = Placement {
+            stage: placement.stage && j.secured,
+            ..placement
+        };
         j.slots
-            .install(now, FrameKey(key.frame_key_material()), placement, out);
+            .install(now, FrameKey(key.frame_key_material()), used, out);
         j.room = Some(Room {
             key,
             placement,
@@ -794,13 +828,18 @@ impl<K: KeySource> E2eeMachine<K> {
     fn tick(&mut self, now: Instant, out: &mut Vec<Action>) {
         let Some(j) = self.join.as_mut() else { return };
         j.slots.tick(now, out);
-        if let Some((due, serial)) = j.confirm
-            && due <= now
+        if let Some(wait) = j.confirm
+            && wait.due <= now
         {
             j.confirm = None;
             let unconfirmed = j.role == KeyRole::Member
-                && j.room.as_ref().is_some_and(|room| room.serial == serial);
+                && j.room
+                    .as_ref()
+                    .is_some_and(|room| room.serial == wait.serial);
             if unconfirmed {
+                if wait.left {
+                    self.key_missed(now, wait, out);
+                }
                 self.send_announce(out);
             }
         }
@@ -833,6 +872,27 @@ impl<K: KeySource> E2eeMachine<K> {
         {
             self.rotate(now, out);
         }
+    }
+
+    /// No new key came after somebody with the current one left. The second
+    /// time sending stops; this client goes on asking.
+    fn key_missed(&mut self, now: Instant, wait: Confirm, out: &mut Vec<Action>) {
+        let Some(j) = self.join.as_mut() else { return };
+        let next = if wait.asked {
+            if std::mem::take(&mut j.secured) {
+                out.push(Action::Unsecured);
+            }
+            FIRST_OFFER_WAIT
+        } else {
+            RETRY_OFFER_WAIT
+        };
+        j.confirm = Some(Confirm {
+            due: now + next,
+            asked: true,
+            ..wait
+        });
+        // This asks as well.
+        j.stale_at = Some(now + KEY_STALE_AFTER);
     }
 
     // ── Offers sent (e2eeOffer.ts sendOfferPaced, distributeRoomKey) ────────

@@ -1335,6 +1335,8 @@ fn a_member_asks_again_when_a_new_key_does_not_come() {
     let out = c.m.handle(now + RESUME_CONFIRM_WAIT, Input::Tick);
     assert_eq!(announces(&out).len(), 1, "no key after a leave");
 
+    let now = now + RESUME_CONFIRM_WAIT;
+    c.m.handle(now, offer(1, &key));
     let out = c.m.handle(now + KEY_STALE_AFTER, Input::Tick);
     assert_eq!(announces(&out).len(), 1, "no periodic key");
     assert_eq!(c.m.next_deadline(), Some(now + KEY_STALE_AFTER * 2));
@@ -1342,6 +1344,67 @@ fn a_member_asks_again_when_a_new_key_does_not_come() {
     c.m.handle(later, offer(2, &RoomKey::generate().unwrap()));
     let out = c.m.handle(now + KEY_STALE_AFTER * 2, Input::Tick);
     assert!(announces(&out).is_empty(), "the new key restarts the wait");
+}
+
+/// The person who left still has the old key, so it is not sent with for
+/// longer than the two waits.
+#[test]
+fn a_member_without_a_new_key_after_a_leave_stops_sending() {
+    let unsecured = |out: &[Action]| out.iter().any(|a| matches!(a, Action::Unsecured));
+    let secured = |out: &[Action]| out.iter().any(|a| matches!(a, Action::Secured));
+    let (mut c, own) = joined_member(2, &[1, 2, 3]);
+    let holder = FakePeer::new(1);
+    for p in [&holder, &FakePeer::new(3)] {
+        c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+    }
+    let offer = |epoch, slot, stage| {
+        let key = RoomKey::generate().unwrap();
+        let placement = Placement { slot, stage };
+        Input::Offer(holder.offer(uid(2), &own, &key, epoch, OfferVersion::V3, placement))
+    };
+    let mut now = t0();
+    c.m.handle(now, offer(1, KeySlot::Zero, false));
+    c.m.handle(now, Input::PeerLeft(uid(3)));
+    now += RESUME_CONFIRM_WAIT;
+    let out = c.m.handle(now, Input::Tick);
+    assert!(announces(&out).len() == 1 && !unsecured(&out));
+    now += RETRY_OFFER_WAIT;
+    let out = c.m.handle(now, Input::Tick);
+    assert!(announces(&out).len() == 1 && unsecured(&out));
+    assert!(!c.m.is_secured());
+    // It goes on asking, and says so once. A resume changes nothing.
+    now += FIRST_OFFER_WAIT;
+    let out = c.m.handle(now, Input::Tick);
+    assert!(announces(&out).len() == 1 && !unsecured(&out));
+    c.m.handle(now, Input::Resumed);
+    assert!(!c.m.is_secured());
+
+    // The new key is sent with at once, not after the old one.
+    let out = c.m.handle(now, offer(2, KeySlot::One, true));
+    assert!(secured(&out));
+    assert!(matches!(set_keys(&out)[..], [(KeySlot::One, _, true)]));
+    let out = c.m.handle(now + FIRST_OFFER_WAIT, Input::Tick);
+    assert!(announces(&out).is_empty() && !unsecured(&out));
+}
+
+/// Two leaves in a row, a resume between them: the time runs from the
+/// first.
+#[test]
+fn a_resume_does_not_restart_the_wait_after_a_leave() {
+    let (mut c, own) = joined_member(2, &[1, 2, 3, 4]);
+    let holder = FakePeer::new(1);
+    for p in [&holder, &FakePeer::new(3), &FakePeer::new(4)] {
+        c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+    }
+    let key = RoomKey::generate().unwrap();
+    let offer = holder.offer(uid(2), &own, &key, 1, OfferVersion::V3, Placement::LEGACY);
+    let now = t0();
+    c.m.handle(now, Input::Offer(offer));
+    c.m.handle(now, Input::PeerLeft(uid(3)));
+    c.m.handle(now, Input::Resumed);
+    c.m.handle(now, Input::PeerLeft(uid(4)));
+    let out = c.m.handle(now + RESUME_CONFIRM_WAIT, Input::Tick);
+    assert!(out.iter().any(|a| matches!(a, Action::Unsecured)));
 }
 
 // ── Key slots (e2eeWorker.test.ts) ──────────────────────────────────────────
@@ -1668,6 +1731,7 @@ impl Net {
         let mut keys = self.roster.iter().map(|id| {
             let n = &self.nodes[id];
             assert_eq!(n.failed, None, "{id:?} failed");
+            assert!(n.c.m.is_secured(), "{id:?} waits for a key");
             n.keys.sending().cloned().expect("a key")
         });
         let first = keys.next().unwrap();

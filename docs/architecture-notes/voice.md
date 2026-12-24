@@ -136,7 +136,7 @@ the engine's, as it needs state.
   exchange with no LiveKit, no async and no clock: the engine passes each
   `Input` with the current instant, carries out the returned `Action`s in
   order (`Send` a frame, `SetKey` / `SendWith` a slot, `ClearKeys`,
-  `Secured`, `Peer`, `Refused`, `Failed`) and sends `Input::Tick` at
+  `Secured`, `Unsecured`, `Peer`, `Refused`, `Failed`) and sends `Input::Tick` at
   `next_deadline()`.
 - `JoinStarted` makes a new ephemeral key and resets every per-call state;
   nothing received before it or after `Ended` is kept. A holder makes the
@@ -164,6 +164,9 @@ the engine's, as it needs state.
   that moment; who announced earlier gets it when the roster shows them.
 - `Resumed` announces again; a holder offers every peer again, a member
   announces once more if no offer confirms its key within 5 s.
+- After somebody with the key left, a member asks the same way after 5 s.
+  Another 5 s without an offer end its sending (`Unsecured`); it goes on
+  asking every 10 s, and the next key is used at once (`Secured`).
 - Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
   60 offer timestamps.
 
@@ -206,7 +209,10 @@ the engine's, as it needs state.
   key the call holds; keys that changed while the join ran are put in
   again before `Connected { secured: true }`. A key the SDK refuses, or a
   machine `Failed`, ends the call: `Error(E2ee(..))`, then
-  `Disconnected(ConnectionLost)`.
+  `Disconnected(ConnectionLost)`. On `Unsecured` the call stays up without
+  sending: `MediaRoom::hold` closes the gate of every own track, and
+  `Connected { secured: false }` shows the state of a call that waits for
+  its first key, until `Secured`.
 - Rooms: one per join, behind the crate's `RoomConnector`/`MediaRoom`
   traits (the LiveKit one in `room/livekit.rs`, a scripted one in the
   tests). Joins (bounded at 20 s) and closes (2 s) run as futures in the

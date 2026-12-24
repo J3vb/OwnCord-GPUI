@@ -243,6 +243,8 @@ struct Publications {
     /// Tracks their owner ended. One ended while the SDK was publishing it
     /// again comes back, and ends once it has.
     withdrawn: HashSet<String>,
+    /// No track may, for now.
+    held: bool,
 }
 
 impl Checked {
@@ -259,12 +261,17 @@ impl Checked {
     fn contains(&self, track: &str, publish: Option<u64>) -> bool {
         let all = self.all();
         publish.is_some()
+            && !all.held
             && all.checked.get(track).copied() == publish
             && !all.withdrawn.contains(track)
     }
 
     fn withdraw(&self, track: String) {
         self.all().withdrawn.insert(track);
+    }
+
+    fn hold(&self, hold: bool) {
+        self.all().held = hold;
     }
 
     fn is_withdrawn(&self, track: &str) -> bool {
@@ -726,6 +733,10 @@ impl MediaRoom for LiveKitRoom {
         use_slot(&self.room, &self.provider, slot);
     }
 
+    fn hold(&self, hold: bool) {
+        self.checked.hold(hold);
+    }
+
     fn publish_microphone(
         &self,
         bitrate: Option<u32>,
@@ -986,6 +997,11 @@ mod tests {
         checked.add("mic".into(), 3);
         assert!(checked.contains("mic", Some(3)));
         assert!(checked.contains("camera", Some(2)));
+        // No key to send with, then there is.
+        checked.hold(true);
+        assert!(!checked.contains("mic", Some(3)));
+        checked.hold(false);
+        assert!(checked.contains("mic", Some(3)));
     }
 
     #[test]

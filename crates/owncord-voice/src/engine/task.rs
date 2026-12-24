@@ -215,6 +215,12 @@ impl LiveRoom {
         }
     }
 
+    fn hold(&self, hold: bool) {
+        if let Some(r) = &self.0 {
+            r.hold(hold);
+        }
+    }
+
     fn is_open(&self) -> bool {
         self.0.is_some()
     }
@@ -352,7 +358,7 @@ impl Call {
     /// This client's speaking ring now.
     fn ring_state(&self) -> Option<bool> {
         self.verdict
-            .map(|v| v && !self.mic_muted() && !self.listen_only)
+            .map(|v| v && self.secured && !self.mic_muted() && !self.listen_only)
     }
 
     fn slot_keys(&self) -> Vec<SlotKey> {
@@ -876,8 +882,12 @@ impl EngineTask {
                 }
                 Action::ClearKeys => call.keys = [None, None],
                 Action::Secured => {
-                    call.secured = true;
+                    self.set_secured(true).await;
                     self.join_if_due();
+                }
+                Action::Unsecured => {
+                    tracing::warn!(target: "owncord_voice", "no new key after somebody left: nothing is sent");
+                    self.set_secured(false).await;
                 }
                 Action::Peer(peer) => self.emit(owner, VoiceOutputKind::Peer(peer)).await,
                 Action::PeerGone(user) => {
@@ -889,6 +899,27 @@ impl EngineTask {
                 Action::Failed(why) => return self.fail_closed(why).await,
             }
         }
+    }
+
+    /// Notes whether the call has a key to send with. A live room sends this
+    /// client's media only while it does.
+    async fn set_secured(&mut self, secured: bool) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.secured = secured;
+        let owner = call.owner;
+        if let Media::Live {
+            room, restoring, ..
+        } = &call.media
+        {
+            room.hold(!secured);
+            if restoring.is_none() {
+                self.state(owner, EngineState::Connected { secured }).await;
+            }
+        }
+        self.publish_if_due(false);
+        self.ring(false).await;
     }
 
     async fn fail_closed(&mut self, why: E2eeFailure) {
@@ -1055,6 +1086,9 @@ impl EngineTask {
             }
         }
         room.send_with(call.send);
+        if !call.secured {
+            room.hold(true);
+        }
         call.media = Media::Live {
             id,
             room,

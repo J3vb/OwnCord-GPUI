@@ -253,6 +253,10 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// later.
     fn send_with(&self, slot: KeySlot);
 
+    /// Sends none of this client's media while `hold` is set, also of tracks
+    /// published later. The publications stay.
+    fn hold(&self, hold: bool);
+
     /// Publishes a microphone track, sent with `bitrate` bit/s when the
     /// server gave one. The future sets the send key slot on
     /// the track's new sender right after the publish returns and checks

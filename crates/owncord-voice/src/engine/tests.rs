@@ -65,6 +65,11 @@ enum Log {
         room: u64,
         slot: KeySlot,
     },
+    /// This client's media is held back, or no longer.
+    Hold {
+        room: u64,
+        hold: bool,
+    },
     Close {
         room: u64,
     },
@@ -352,6 +357,13 @@ impl MediaRoom for FakeRoom {
         self.script.push(Log::SendWith {
             room: self.room,
             slot,
+        });
+    }
+
+    fn hold(&self, hold: bool) {
+        self.script.push(Log::Hold {
+            room: self.room,
+            hold,
         });
     }
 
@@ -911,7 +923,11 @@ struct Holder {
 
 impl Holder {
     fn new() -> Self {
-        let m = E2eeMachine::new(&test_security(uid(1)), Vec::new(), SystemKeys).unwrap();
+        Self::at(1)
+    }
+
+    fn at(user: i64) -> Self {
+        let m = E2eeMachine::new(&test_security(uid(user)), Vec::new(), SystemKeys).unwrap();
         let mut h = Self {
             m,
             frames: Vec::new(),
@@ -1050,6 +1066,71 @@ mod flows {
             ]
         );
         assert!(h.script.log().is_empty(), "no room before a key");
+    }
+
+    /// Somebody who has the key left and the holder's new key does not come:
+    /// nothing is sent until it does, and the call does not say secured.
+    #[tokio::test(start_paused = true)]
+    async fn a_member_that_misses_the_new_key_holds_its_media_until_it_comes() {
+        use crate::e2ee::{RESUME_CONFIRM_WAIT, RETRY_OFFER_WAIT};
+        let mut h = Harness::new();
+        let a = owner(1);
+        let mut holder = Holder::new();
+        h.start(a, KeyRole::Member);
+        assert_eq!(h.next(a).await.0, "connecting");
+        let mine = announce_of(ME, &h.next(a).await.1);
+        let all = [1, ME, 3];
+        holder.handle(Input::Roster(all.map(uid).to_vec()));
+        holder.handle(Input::Announce(mine.clone()));
+        let mut third = Holder::at(3).announce();
+        third.user = uid(3);
+        let mut events = vec![
+            VoiceInboundEvent::Roster {
+                channel: a.channel,
+                participants: all.map(participant).to_vec(),
+            },
+            VoiceInboundEvent::Announce(holder.announce()),
+            VoiceInboundEvent::Announce(third),
+        ];
+        events.extend(
+            holder
+                .take_offers()
+                .into_iter()
+                .map(VoiceInboundEvent::Offer),
+        );
+        for event in events {
+            h.submit(signal(a, event));
+        }
+        assert_eq!(
+            h.outputs(a).await,
+            ["peer:1:FirstSight", "peer:3:FirstSight", "connected:true"]
+        );
+
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Left {
+                channel: a.channel,
+                user: uid(3),
+            },
+        ));
+        h.settle().await;
+        tokio::time::advance(RESUME_CONFIRM_WAIT).await;
+        h.settle().await;
+        let held = |hold| Log::Hold { room: 1, hold };
+        assert!(!h.script.log().contains(&held(true)), "it asked again");
+        tokio::time::advance(RETRY_OFFER_WAIT).await;
+        h.settle().await;
+        assert_eq!(h.script.log().last(), Some(&held(true)));
+        let seen = h.outputs(a).await;
+        assert!(seen.contains(&"connected:false".to_owned()), "{seen:?}");
+
+        holder.handle(Input::Announce(mine));
+        for o in holder.take_offers() {
+            h.submit(signal(a, VoiceInboundEvent::Offer(o)));
+        }
+        assert_eq!(h.outputs(a).await, ["connected:true"]);
+        assert_eq!(h.script.log().last(), Some(&held(false)));
+        h.engine.close().await;
     }
 
     #[tokio::test(start_paused = true)]
