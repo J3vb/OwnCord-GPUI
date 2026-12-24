@@ -18,6 +18,8 @@ pub enum OwnMic {
     NoMicrophone,
     /// Muted by the user.
     Muted,
+    /// It could not be sent to the call, and is tried again.
+    NotSent,
     /// Closed until the push-to-talk key goes down.
     WaitsForKey,
     /// The user's to speak with.
@@ -68,6 +70,8 @@ impl VoiceCall {
             OwnMic::NoMicrophone
         } else if self.controls.muted() {
             OwnMic::Muted
+        } else if self.media().is_some_and(|m| m.mic_not_sent) {
+            OwnMic::NotSent
         } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
             OwnMic::WaitsForKey
         } else {

@@ -41,8 +41,9 @@ pub struct VoiceButtons {
 
 /// The buttons for `voice`, as the current client's user bar: a
 /// moderator's mute or deafen, the AFK channel, a missing right and a missing
-/// microphone show the button off and disabled, and say why; a microphone
-/// that waits for the push-to-talk key says that.
+/// microphone show the button off and disabled, and say why; one that cannot
+/// be sent for now looks off and says so, and a microphone that waits for the
+/// push-to-talk key says that.
 pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
     let (controls, moderation, own) = (voice.controls(), voice.moderation(), voice.own_mic());
     let mic = VoiceButton {
@@ -58,6 +59,7 @@ pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
             OwnMic::NotAllowed => Key::MicNotAllowed,
             OwnMic::NoMicrophone => Key::MicListenOnly,
             OwnMic::Muted => Key::Unmute,
+            OwnMic::NotSent => Key::VoiceMicNotSent,
             OwnMic::WaitsForKey => Key::MicWaitsForKey,
             OwnMic::Open => Key::Mute,
         },
@@ -196,7 +198,15 @@ mod tests {
         };
         assert_eq!(mic_closed(&held(without)), Some(Key::MicListenOnly));
 
-        let mut call = held(CallMedia::default());
+        let not_sent = CallMedia {
+            mic_not_sent: true,
+            ..CallMedia::default()
+        };
+        let mut call = held(not_sent);
+        assert_eq!(mic_closed(&call), Some(Key::VoiceMicNotSent));
+        let mic = voice_buttons(&call).mic;
+        assert_eq!((mic.icon, mic.disabled), (IconName::MicOff, false));
+
         let _ = call.controls_mut().toggle_mute(Moderation::default());
         assert_eq!(mic_closed(&call), Some(Key::MicLevelMuted));
         for (muted, deafened, want) in [
