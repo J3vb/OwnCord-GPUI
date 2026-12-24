@@ -2,26 +2,102 @@
 
 use std::sync::Arc;
 
-use owncord_proto::UserId;
-use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceStateRow};
+use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceRosterFrame, VoiceStateRow};
+use owncord_proto::{ChannelId, UserId};
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::time::Instant;
 
 use super::{Task, VOICE_PARKED, VoiceSignal, bump};
 
+fn place(row: &VoiceStateRow) -> (UserId, ChannelId) {
+    (row.user_id, row.channel_id)
+}
+
 impl Task {
-    /// Before `row` is applied: another user it moves out of a channel has
-    /// left that one, which the call held there has to hear.
-    pub(super) fn voice_left_behind(&mut self, row: &VoiceStateRow) {
-        let user = row.user_id;
-        if self.domain.me().is_some_and(|me| me.id == user) {
-            return;
+    /// A `voice_state`: what the roster and the call make of it.
+    pub(super) fn voice_state(&mut self, row: VoiceStateRow) {
+        if self.domain.apply_voice_state(&row) {
+            self.roster_changed();
         }
-        if let Some(channel) = self
-            .domain
-            .voice_channel_of(user)
-            .filter(|channel| *channel != row.channel_id)
-        {
+        self.actions.voice_state_shown(&row);
+        self.voice(VoiceSignal::State(row));
+    }
+
+    /// `voice_roster`: states, then keys, then watch sets (protocol.md). The
+    /// server lists who is in a channel only between the token and the
+    /// configuration of a join (`due`); any other list of states is not
+    /// read. After a resume it sends the keys and the watch sets alone.
+    pub(super) fn voice_roster(&mut self, r: VoiceRosterFrame, due: Option<(ChannelId, Instant)>) {
+        let due = due.filter(|(channel, _)| *channel == r.channel_id);
+        let quiet = due.is_some_and(|(_, until)| Instant::now() < until);
+        let mut changed = false;
+        for s in r.states {
+            if due.is_none() || s.channel_id != r.channel_id {
+                bump(&self.counters.voice_frames_refused);
+                continue;
+            }
+            changed |= if quiet {
+                self.domain.list_voice_state(&s)
+            } else {
+                self.domain.apply_voice_state(&s)
+            };
+            self.voice(VoiceSignal::State(s));
+        }
+        if changed {
+            self.roster_changed();
+        }
+        for a in r.keys {
+            self.voice_announce(a);
+        }
+        for w in r.watching {
+            self.domain.apply_voice_watching(w);
+        }
+        self.signal_watching();
+    }
+
+    /// Runs after every frame: signals each way in which the roster differs
+    /// from what the signals so far said. A call hears of everyone who comes
+    /// or goes, whatever kind of frame it was that changed the roster.
+    pub(super) fn signal_roster(&mut self) {
+        let gone: Vec<(UserId, ChannelId)> = (self.voice_told.iter())
+            .filter(|(user, _)| self.domain.voice_channel_of(**user).is_none())
+            .map(|(user, channel)| (*user, *channel))
+            .collect();
+        for (user, channel) in gone {
             self.voice(VoiceSignal::Left { channel, user });
+        }
+        let came: Vec<VoiceStateRow> = (self.domain.voice_rows())
+            .filter(|row| self.voice_told.get(&row.user_id) != Some(&row.channel_id))
+            .cloned()
+            .collect();
+        for row in came {
+            self.voice(VoiceSignal::State(row));
+        }
+    }
+
+    /// Notes who is in which channel once `sig` was heard. Another user it
+    /// moves out of a channel has left that one, which the call held there
+    /// has to hear first.
+    fn note_told(&mut self, sig: &VoiceSignal) {
+        match sig {
+            VoiceSignal::State(row) => {
+                let (user, now) = place(row);
+                let old = self.voice_told.insert(user, now);
+                if let Some(channel) = old.filter(|old| *old != now)
+                    && self.domain.me().is_none_or(|me| me.id != user)
+                {
+                    self.pass_voice(VoiceSignal::Left { channel, user });
+                }
+            }
+            VoiceSignal::Left { channel, user } => {
+                if self.voice_told.get(user) == Some(channel) {
+                    self.voice_told.remove(user);
+                }
+            }
+            VoiceSignal::Ready { roster, .. } => {
+                self.voice_told = roster.iter().map(place).collect();
+            }
+            _ => {}
         }
     }
 
@@ -60,6 +136,11 @@ impl Task {
         if self.stop.is_cancelled() {
             return;
         }
+        self.note_told(&sig);
+        self.pass_voice(sig);
+    }
+
+    fn pass_voice(&mut self, sig: VoiceSignal) {
         self.flush_voice();
         if self.voice_backlog() {
             self.park_voice(sig);
@@ -102,6 +183,7 @@ impl Task {
         }
         if self.voice_resync_owed {
             let roster = self.domain.voice_roster();
+            let told = roster.iter().map(place).collect();
             let announces = self.domain.voice_keys();
             let watching = self.domain.voice_watching();
             let lost = self.voice_lost;
@@ -114,6 +196,7 @@ impl Task {
                 Ok(()) => {
                     self.voice_resync_owed = false;
                     self.voice_lost = false;
+                    self.voice_told = told;
                 }
                 Err(TrySendError::Full(_)) => return,
                 Err(TrySendError::Closed(_)) => {

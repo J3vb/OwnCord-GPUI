@@ -1390,7 +1390,12 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     without a local call sets `ElsewhereOnAccount`, never a leave.
   - The server ending the call ends `HeldHere` without a `voice_leave`: a
     `voice_leave` broadcast for the user in the held channel (one that
-    belongs to an earlier stay in it is ignored).
+    belongs to an earlier stay in it is ignored). The user's own
+    `voice_state` for another channel, with no join outstanding and not
+    within 5 s of a resume, ends it as a call moved to another device.
+  - Core reads who is in a channel from a `voice_roster` only between the
+    `voice_token` and the `voice_config` of a join; after a resume the frame
+    brings keys and watch sets.
   - A drop the server did not wait for (D-255; it keeps a call 15 s) is no
     end: a `ready` roster without the user, or their own `voice_leave`
     replayed within 5 s of a resume or while the media room is lost too, is
@@ -1468,7 +1473,9 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - Roster events reach the machine in order through `VoiceInbound`: the roster
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
-  never missed across a reconnect.
+  never missed across a reconnect. After every frame core also compares its
+  roster with what it signalled so far and signals the difference, so the
+  machine and the screen always have the same people in the call.
 - A peer's announce without its own `identity_public_key` reaches the engine
   with the member's published key (the protocol's verify rule), and again
   when that key changes; a key the announce carries is never replaced
@@ -1481,6 +1488,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The staged-switch timer (about 2 s) and the rotation timer belong to the join
   attempt and die with it. Invariant (tested): every join attempt uses a new
   ephemeral key, so a late offer meant for a previous call cannot decrypt.
+  A member whose holder sends no new key after somebody left asks with a new
+  one as well.
 - Interop: golden vectors per PR; live calls against the current client
   (`tests/interop`, D-58) on path-filtered PRs and nightly, and as a required
   manual check for voice PRs.

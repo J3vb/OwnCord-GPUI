@@ -13,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::e2ee::EncryptionType;
+use crate::e2ee::{manager::ReceiverCryptor, EncryptionType};
 pub use crate::utils::take_cell::TakeCell;
 use bmrng::unbounded::UnboundedRequestReceiver;
 use futures_util::StreamExt;
@@ -1245,8 +1245,8 @@ impl RoomSession {
             EngineEvent::ParticipantReconcile { seen_identities } => {
                 self.reconcile_absent_participants(seen_identities.into_iter())
             }
-            EngineEvent::MediaTrack { track, stream, transceiver } => {
-                self.handle_media_track(track, stream, transceiver)
+            EngineEvent::MediaTrack { track, stream, transceiver, cryptor } => {
+                self.handle_media_track(track, stream, transceiver, cryptor)
             }
             EngineEvent::RoomUpdate { room } => self.handle_room_update(room),
             EngineEvent::RoomMoved { moved } => self.handle_room_moved(moved),
@@ -1568,6 +1568,7 @@ impl RoomSession {
         track: MediaStreamTrack,
         stream: MediaStream,
         transceiver: RtpTransceiver,
+        cryptor: Option<ReceiverCryptor>,
     ) {
         let stream_id = stream.id();
         let lk_stream_id = unpack_stream_id(&stream_id);
@@ -1635,16 +1636,13 @@ impl RoomSession {
             .cloned();
 
         if let Some(remote_participant) = remote_participant {
-            let identity = remote_participant.identity();
-            let (e2ee_manager, sid) = (self.e2ee_manager.clone(), track_id.clone());
-            e2ee_manager.on_media_track(identity.clone(), sid.clone(), transceiver.receiver());
+            // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+            // With one peer connection for both ways a track can come without its cryptor.
+            let cryptor = cryptor.or_else(|| self.e2ee_manager.on_receiver(transceiver.receiver()));
             tokio::spawn(async move {
-                if !remote_participant
-                    .add_subscribed_media_track(track_id, track, transceiver)
-                    .await
-                {
-                    e2ee_manager.remove_frame_cryptor(identity, sid);
-                }
+                remote_participant
+                    .add_subscribed_media_track(track_id, track, transceiver, cryptor)
+                    .await;
             });
         } else {
             // The server should send participant updates before sending a new offer, this should
@@ -2466,7 +2464,7 @@ impl RoomSession {
                     track: track.clone(),
                     publication: publication.clone(),
                 };
-                e2ee_manager.on_track_subscribed(track, publication, participant);
+                e2ee_manager.on_track_subscribed(track, publication, participant.identity());
                 dispatcher.dispatch(&event);
             }
         });

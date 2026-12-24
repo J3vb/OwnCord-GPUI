@@ -109,6 +109,8 @@ struct Join {
     /// Somebody who has the key in `room` left: a holder makes a new one, a
     /// member stops sending when none comes.
     left: bool,
+    /// `ephemeral` was made after that, so only an answer to it opens.
+    asked_anew: bool,
     epoch: Epoch,
     slots: Slots,
     queue: VecDeque<Queued>,
@@ -269,19 +271,9 @@ impl<K: KeySource> E2eeMachine<K> {
         if self.join.take().is_some() {
             out.push(Action::ClearKeys);
         }
-        let Ok(ephemeral) = self.keys.ephemeral() else {
-            return self.fail(E2eeFailure::NoRoomKey, out);
-        };
-        let Ok(signature) = self.identity.sign_announce(self.me, ephemeral.public()) else {
-            return self.fail(E2eeFailure::BadFormat, out);
-        };
-        let announce = OutboundSignal::Announce {
-            public_key: Arc::from(ephemeral.public().to_base64()),
-            signature: Arc::from(signature.to_base64()),
-            identity_public_key: Arc::from(self.identity.public().to_base64()),
-            video_decode: self.video_decode.clone(),
-            key_slots: true,
-            bound_offers: true,
+        let (ephemeral, announce) = match self.new_announce() {
+            Ok(made) => made,
+            Err(why) => return self.fail(why, out),
         };
         self.join = Some(Join {
             ephemeral,
@@ -297,6 +289,7 @@ impl<K: KeySource> E2eeMachine<K> {
             room: None,
             serial: 0,
             left: false,
+            asked_anew: false,
             epoch: Epoch::ZERO,
             slots: Slots::new(),
             queue: VecDeque::new(),
@@ -326,6 +319,24 @@ impl<K: KeySource> E2eeMachine<K> {
                 });
             });
         }
+    }
+
+    /// A new ephemeral key and the announce of it.
+    fn new_announce(&mut self) -> Result<(EphemeralKey, OutboundSignal), E2eeFailure> {
+        let ephemeral = self.keys.ephemeral().map_err(|_| E2eeFailure::NoRoomKey)?;
+        let signature = self
+            .identity
+            .sign_announce(self.me, ephemeral.public())
+            .map_err(|_| E2eeFailure::BadFormat)?;
+        let announce = OutboundSignal::Announce {
+            public_key: Arc::from(ephemeral.public().to_base64()),
+            signature: Arc::from(signature.to_base64()),
+            identity_public_key: Arc::from(self.identity.public().to_base64()),
+            video_decode: self.video_decode.clone(),
+            key_slots: true,
+            bound_offers: true,
+        };
+        Ok((ephemeral, announce))
     }
 
     fn send_announce(&mut self, out: &mut Vec<Action>) {
@@ -416,7 +427,10 @@ impl<K: KeySource> E2eeMachine<K> {
     fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
-        j.left |= keyed_peer_left;
+        if keyed_peer_left {
+            j.left = true;
+            j.asked_anew = false;
+        }
         match j.role {
             KeyRole::Member if j.snapshot_seen && lowest_id(j, me) == me => {
                 j.role = KeyRole::Holder;
@@ -573,6 +587,12 @@ impl<K: KeySource> E2eeMachine<K> {
             return;
         }
         peer.high_water = Some(opened.epoch);
+        // After a leave the key this member has counts again only when the
+        // holder says so now: an offer of it may be from before the leave.
+        let has_it = |room: &Room| digest(&room.key) == digest(&opened.room_key);
+        if j.left && !j.asked_anew && j.room.as_ref().is_some_and(has_it) {
+            return;
+        }
         let placement = if j.room.is_none() {
             Placement {
                 slot: opened.placement.slot,
@@ -745,10 +765,18 @@ impl<K: KeySource> E2eeMachine<K> {
         }
     }
 
-    /// No new key came after somebody with the current one left. The second
-    /// time sending stops; this client goes on asking.
+    /// No new key came after somebody with the current one left. This client
+    /// asks for it with a new ephemeral key, which no earlier offer opens
+    /// with. The second time sending stops; it goes on asking.
     fn key_missed(&mut self, now: Instant, wait: Confirm, out: &mut Vec<Action>) {
+        let made = (self.join.as_ref().is_some_and(|j| !j.asked_anew))
+            .then(|| self.new_announce().ok())
+            .flatten();
         let Some(j) = self.join.as_mut() else { return };
+        if let Some((ephemeral, announce)) = made {
+            (j.ephemeral, j.announce) = (ephemeral, announce);
+            j.asked_anew = true;
+        }
         let next = if wait.asked {
             if std::mem::take(&mut j.secured) {
                 out.push(Action::Unsecured);

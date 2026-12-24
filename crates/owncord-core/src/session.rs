@@ -7,7 +7,7 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::time::Duration;
@@ -287,7 +287,13 @@ struct AttemptCtx {
     replayed: bool,
     /// The newest voice frame applied on this attempt, per user.
     voice_seqs: HashMap<UserId, u64>,
+    /// The channel of the last `voice_token` until its `voice_config`: who
+    /// is there comes in between, and until this moment is no news.
+    roster_due: Option<(ChannelId, Instant)>,
 }
+
+/// How long after its `voice_token` a join waits for who is in the channel.
+const ROSTER_WAIT: Duration = Duration::from_secs(10);
 
 /// The shortest and the longest a server's `Retry-After` holds the next
 /// dial.
@@ -320,6 +326,8 @@ struct Task {
     alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// Who is in which voice channel, as the signals so far tell it.
+    voice_told: BTreeMap<UserId, ChannelId>,
     /// The app's last word on whether the user is away from the PC.
     user_away: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
@@ -528,6 +536,7 @@ impl Task {
             alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
+            voice_told: BTreeMap::new(),
             user_away: false,
             voice_lost: false,
             voice_resync_after: false,

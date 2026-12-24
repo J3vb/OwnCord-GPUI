@@ -164,9 +164,11 @@ the engine's, as it needs state.
   that moment; who announced earlier gets it when the roster shows them.
 - `Resumed` announces again; a holder offers every peer again, a member
   announces once more if no offer confirms its key within 5 s.
-- After somebody with the key left, a member asks the same way after 5 s.
-  Another 5 s without an offer end its sending (`Unsecured`); it goes on
-  asking every 10 s, and the next key is used at once (`Secured`). The time
+- After somebody with the key left, a member asks after 5 s, with a new
+  ephemeral key. Another 5 s without an offer end its sending
+  (`Unsecured`); it goes on asking every 10 s, and the next key is used at
+  once (`Secured`). A new key ends the wait at once; the key the member has
+  already ends it only when it comes for that new ephemeral key. The time
   runs from the first leave: a resume does not move it. A holder that stands
   down with a key still to make for a leave waits the same way.
 - Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
@@ -478,7 +480,10 @@ the engine's, as it needs state.
   `MediaEvent::TrackRefused`. A played track is `MediaEvent::TrackPlayed`.
   The SDK's frame cryptor states (`RoomEvent::E2eeStateChanged`) arrive as
   `RoomSignal::E2ee`, are logged when they report a failure, and reach the
-  audio side as `MediaEvent::E2eeState`. `AudioIo::media_event` does nothing
+  audio side as `MediaEvent::E2eeState`, from the subscription of the track
+  on. The cryptor itself is there before the track's first packet (D-501), so
+  what a jitter buffer holds until its reader starts was decrypted too.
+  `AudioIo::media_event` does nothing
   by default; `SystemAudio` ignores it. Neither signal is a call output or
   changes the call: they are diagnostics for tests and, later, a stats view.
 - A track that ends (`TrackUnsubscribed`) has its reader aborted and its
@@ -665,8 +670,9 @@ the engine's, as it needs state.
   member shows as "Unknown member". The member list's speaker icon reads
   the same tree.
 - The view looks only at the newest roster of a batch, so the change also
-  counts who came live into the user's channel (`joins`): one who is gone
-  again by then is still heard as a join.
+  counts who came into each channel (`RosterCounts::joins_in`): one who is
+  gone again by then is still heard as a join, and so is one who came while
+  the connection was away. Who was there when the user joined does not count.
 - Rosters are kept per session in the view model: the tree lists the
   roster of the session it shows (none: nobody), and the call's moderation
   comes from the call's own session.

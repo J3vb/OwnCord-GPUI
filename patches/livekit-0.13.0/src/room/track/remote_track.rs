@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,7 +20,7 @@ use libwebrtc::{prelude::*, stats::RtcStats};
 use livekit_protocol as proto;
 
 use super::{track_dispatch, TrackInner};
-use crate::prelude::*;
+use crate::{e2ee::manager::ReceiverCryptor, prelude::*};
 
 #[derive(Clone, Debug)]
 pub enum RemoteTrack {
@@ -29,6 +30,13 @@ pub enum RemoteTrack {
 
 impl RemoteTrack {
     track_dispatch!([Audio, Video]);
+
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    enum_dispatch!(
+        [Audio, Video];
+        pub(crate) fn cryptor(self: &Self) -> Option<ReceiverCryptor>;
+        pub(crate) fn set_cryptor(self: &Self, cryptor: Option<ReceiverCryptor>) -> ();
+    );
 
     #[inline]
     pub fn rtc_track(&self) -> MediaStreamTrack {

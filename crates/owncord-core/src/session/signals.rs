@@ -110,9 +110,10 @@ pub enum VoiceSignal {
         /// Initial E2EE role.
         key_holder: bool,
     },
-    /// `voice_state`.
+    /// `voice_state`, or whatever else put somebody in a voice channel.
     State(VoiceStateRow),
-    /// `voice_leave` broadcast.
+    /// `voice_leave` broadcast, or whatever else took somebody out of a
+    /// voice channel: the signals always add up to the roster on the screen.
     Left {
         /// The channel.
         channel: ChannelId,

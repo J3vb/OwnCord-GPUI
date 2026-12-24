@@ -50,10 +50,9 @@ use crate::{
     options::TrackPublishOptions,
     prelude::TrackKind,
     room::{
-        e2ee::manager::E2eeManager,
+        e2ee::manager::{E2eeManager, ReceiverCryptor},
         participant::{configure_sender, prepare_publish},
-        publication,
-        DisconnectReason,
+        publication, DisconnectReason,
     },
     rtc_engine::{
         lk_runtime::LkRuntime,
@@ -202,6 +201,8 @@ pub enum SessionEvent {
         track: MediaStreamTrack,
         stream: MediaStream,
         transceiver: RtpTransceiver,
+        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+        cryptor: Option<ReceiverCryptor>,
     },
     SpeakersChanged {
         speakers: Vec<proto::SpeakerInfo>,
@@ -689,9 +690,9 @@ impl RtcSession {
         };
 
         // Forward events received inside the signaling thread to our rtc channel
-        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone());
+        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone(), e2ee_manager.clone());
         if let Some(ref mut sub_pc) = subscriber_pc {
-            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone());
+            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone(), e2ee_manager.clone());
         }
         rtc_events::forward_dc_events(&mut lossy_dc, DataPacketKind::Lossy, rtc_emitter.clone());
         rtc_events::forward_dc_events(&mut reliable_dc, DataPacketKind::Reliable, rtc_emitter);
@@ -1272,7 +1273,12 @@ impl SessionInner {
                     key.0,
                     key.1
                 );
-                let _ = self.emitter.send(SessionEvent::MediaTrack { stream, track, transceiver });
+                let _ = self.emitter.send(SessionEvent::MediaTrack {
+                    stream,
+                    track,
+                    transceiver,
+                    cryptor: None,
+                });
             }
         }
     }
@@ -1629,9 +1635,8 @@ impl SessionInner {
             proto::signal_response::Message::Trickle(trickle) => {
                 let target = trickle.target();
                 let ice_candidate = {
-                    let json =
-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
-                            .map_err(|err| not_readable("ice candidate", err))?;
+                    let json = serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
+                        .map_err(|err| not_readable("ice candidate", err))?;
                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
                         .map_err(|err| not_readable("ice candidate", err))?
                 };
@@ -1695,7 +1700,8 @@ impl SessionInner {
                 let mut pending_tracks = self.pending_tracks.lock();
                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
                     let track = publish_res.track.filter(|t| publication::sid_of(t).is_some());
-                    let track = track.ok_or_else(|| not_readable("published track", publish_res.cid));
+                    let track =
+                        track.ok_or_else(|| not_readable("published track", publish_res.cid));
                     let _ = tx.send(track);
                 }
             }
@@ -1888,7 +1894,7 @@ impl SessionInner {
                     }))
                     .await;
             }
-            RtcEvent::Track { mut streams, track, transceiver, target: _ } => {
+            RtcEvent::Track { mut streams, track, transceiver, cryptor, target: _ } => {
                 if !streams.is_empty() {
                     let stream = streams.remove(0);
                     let mid = transceiver.mid().unwrap_or_default();
@@ -1899,6 +1905,7 @@ impl SessionInner {
                             stream,
                             track,
                             transceiver,
+                            cryptor,
                         });
                     }
                 }

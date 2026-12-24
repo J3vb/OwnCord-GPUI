@@ -2255,15 +2255,23 @@ async fn a_members_new_identity_key_is_signalled_with_their_announce() {
     h.finish().await;
 }
 
-/// `voice_roster` is applied as every state, every key, then every watch set;
-/// a key for a
-/// member of the roster is signalled after that member's state.
+/// The `voice_roster` of a join is applied as every state, every key, then
+/// every watch set; a key for a member of the roster is signalled after that
+/// member's state.
 #[tokio::test(start_paused = true)]
 async fn a_voice_roster_frame_signals_states_keys_then_watch_sets() {
     let mut h = Harness::mem(server());
     h.connected().await;
     while h.voice.try_recv().is_ok() {}
-    h.server.inject(&voice_state(ME, 10));
+    h.handle
+        .command(SessionCommand::VoiceJoin {
+            request: owncord_core::new_request_id(),
+            channel: ch(10),
+            user_initiated: true,
+            password: None,
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
     h.server.inject(
         &json!({"type": "voice_roster", "payload": {
             "channel_id": 10,
@@ -2278,19 +2286,23 @@ async fn a_voice_roster_frame_signals_states_keys_then_watch_sets() {
         .to_string(),
     );
     let mut got = Vec::new();
-    while got.len() < 4 {
+    while got.len() < 5 {
         let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
             .await
             .expect("a voice signal")
             .unwrap();
         got.push(match sig {
+            VoiceSignal::Token { .. } => "token".to_owned(),
             VoiceSignal::State(r) => format!("state {}", r.user_id.get()),
             VoiceSignal::Announce(a) => format!("key {}", a.user_id.get()),
             VoiceSignal::Watching(w) => format!("watching {}", watched(&w)),
             other => format!("{other:?}"),
         });
     }
-    assert_eq!(got, vec!["state 7", "state 2", "key 2", "watching 2:[5]"]);
+    assert_eq!(
+        got,
+        ["token", "state 7", "state 2", "key 2", "watching 2:[5]"]
+    );
     h.finish().await;
 }
 
