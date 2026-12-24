@@ -2,6 +2,7 @@
 
 mod camera;
 mod camera_switch;
+mod engine_panic;
 mod share_change;
 mod share_minimised;
 mod share_pointer;
@@ -1564,7 +1565,7 @@ mod flows {
         let (a, b) = (owner(1), owner(2));
         h.start(a, KeyRole::Holder);
         h.settle().await;
-        let _slow = h.script.hold_close();
+        let slow = h.script.hold_close();
         h.start(b, KeyRole::Holder);
         h.settle().await;
         assert!(!h.script.log().contains(&Log::Close { room: 1 }));
@@ -1573,6 +1574,8 @@ mod flows {
             owner: b,
             muted: true,
         });
+        h.settle().await;
+        slow.send(()).unwrap();
         h.settle().await;
         assert!(h.script.log().contains(&Log::Close { room: 1 }));
         h.engine.close().await;

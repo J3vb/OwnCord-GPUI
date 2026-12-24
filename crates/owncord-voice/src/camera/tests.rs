@@ -7,6 +7,7 @@ use livekit::webrtc::prelude::{VideoBuffer, VideoFrame};
 use tokio::sync::mpsc;
 
 use super::fake::{COLOURS, FakeCameras};
+use super::system::infos;
 use super::*;
 
 fn size(width: u32, height: u32) -> PictureSize {
@@ -172,6 +173,7 @@ fn both_kinds_of_colour_planes_come_out_alike() {
         y: &y,
         y_stride: 6,
         chroma,
+        full_range: false,
     };
     let planar = Chroma::Planar {
         u: &u,
@@ -228,4 +230,30 @@ fn the_list_tells_cameras_apart_and_leaves_infrared_sensors_out() {
         listed(vec![device("d", laptop, true)]),
         [is("d", laptop, true)]
     );
+}
+
+/// Black and white of a JPEG camera are those of video for the others, and
+/// grey stays without a colour.
+#[test]
+fn a_picture_in_full_range_is_made_to_the_range_of_video() {
+    let taken = |y: u8, uv: [u8; 2], full_range| {
+        let frame = CameraFrame {
+            width: 2,
+            height: 2,
+            y: &[y; 4],
+            y_stride: 2,
+            chroma: Chroma::Interleaved {
+                uv: &uv,
+                uv_stride: 2,
+            },
+            full_range,
+        };
+        let picture = i420(&frame, size(1280, 720)).unwrap();
+        let (y, u, v) = picture.data();
+        (y[0], [u[0], v[0]])
+    };
+    assert_eq!(taken(0, [128, 128], true), (16, [128, 128]));
+    assert_eq!(taken(255, [0, 255], true), (235, [16, 240]));
+    assert_eq!(taken(128, [128, 128], true), (126, [128, 128]));
+    assert_eq!(taken(235, [16, 240], false), (235, [16, 240]));
 }

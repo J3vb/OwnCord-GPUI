@@ -9,7 +9,7 @@ mod sounds;
 pub(super) use camera::OPEN_LIMIT;
 
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,6 +57,10 @@ pub(crate) const STABLE_AFTER: Duration = Duration::from_secs(30);
 /// and a bound on how long the others see a user who is not there (the
 /// current client's `livekitReconnect.ts`).
 pub(crate) const REJOIN_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// How long the engine waits after a failure of its own before it goes on: a
+/// fault that shows at every turn keeps neither the PC nor the log busy.
+pub(super) const FAILURE_PAUSE: Duration = Duration::from_secs(1);
 
 /// Rejoins at a short distance before the slow ones.
 const FAST_REJOINS: u32 = 5;
@@ -434,6 +438,8 @@ pub(super) struct EngineTask {
     audio: Arc<dyn AudioIo>,
     stop: CancellationToken,
     call: Option<Call>,
+    /// Whose call started last. It may have ended.
+    last: Option<VoiceOwner>,
     /// Joins and closes in flight.
     work: JoinSet<Done>,
     /// Where rooms are not closed yet (joins of ended calls that still run
@@ -481,6 +487,7 @@ impl EngineTask {
             audio,
             stop,
             call: None,
+            last: None,
             work: JoinSet::new(),
             closing: Vec::new(),
             next_room: 0,
@@ -495,6 +502,38 @@ impl EngineTask {
     }
 
     pub(super) async fn run(mut self, mut inbox: mpsc::Receiver<VoiceDirective>) {
+        // A panic ends the call and not the engine: the next join works.
+        while AssertUnwindSafe(self.turns(&mut inbox))
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            self.recover().await;
+        }
+        inbox.close();
+        self.shutdown().await;
+    }
+
+    /// Ends the call that a panic broke, with an error.
+    async fn recover(&mut self) {
+        tracing::error!(target: "owncord_voice", "the voice engine failed, the call ends");
+        // The same fault may show again, or have come up in one of these.
+        let ended = catch_unwind(AssertUnwindSafe(|| self.end())).is_ok();
+        if !ended && catch_unwind(AssertUnwindSafe(|| self.audio.end_call())).is_err() {
+            tracing::error!(target: "owncord_voice", "the sound of the call did not end");
+        }
+        if let Some(owner) = self.last {
+            self.failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
+                .await;
+        }
+        tokio::select! {
+            () = self.stop.cancelled() => {}
+            () = tokio::time::sleep(FAILURE_PAUSE) => {}
+        }
+    }
+
+    /// Does what comes, until the engine stops.
+    async fn turns(&mut self, inbox: &mut mpsc::Receiver<VoiceDirective>) {
         while !self.stop.is_cancelled() {
             let deadline = self.deadline();
             tokio::select! {
@@ -534,8 +573,6 @@ impl EngineTask {
             self.camera().await;
             self.share_sounds().await;
         }
-        inbox.close();
-        self.shutdown().await;
     }
 
     // ── Outputs ─────────────────────────────────────────────────────────────
@@ -708,6 +745,7 @@ impl EngineTask {
             self.emit(old, VoiceOutputKind::Error(VoiceError::Superseded))
                 .await;
         }
+        self.last = Some(owner);
         self.select(devices);
         self.state(owner, EngineState::Connecting).await;
         let url = self
