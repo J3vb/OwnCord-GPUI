@@ -127,7 +127,12 @@ diff -ruN a/gpui-base-1.0.0/src/reveal_tab_focus.rs b/gpui-base-1.0.0/src/reveal
 diff -ruN a/gpui-base-1.0.0/src/scrollbar.rs b/gpui-base-1.0.0/src/scrollbar.rs
 --- a/gpui-base-1.0.0/src/scrollbar.rs
 +++ b/gpui-base-1.0.0/src/scrollbar.rs
-@@ -1427,7 +1427,8 @@
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI (see patches/README.md): a bar that is always there sets no timer to hide.
+ use std::{cell::Cell, ops::Deref, panic::Location, rc::Rc};
+ 
+ use std::time::Duration;
+@@ -1427,7 +1428,8 @@
              window.request_animation_frame();
          }
  

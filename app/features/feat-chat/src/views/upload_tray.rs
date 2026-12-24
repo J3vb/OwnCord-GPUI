@@ -17,10 +17,10 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, DragMoveEvent,
-    ElementId, Entity, ExternalPaths, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    WeakEntity, Window, canvas, div, img, px, relative,
+    ElementId, Entity, ExternalPaths, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement as _,
+    IntoElement, MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
 use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{

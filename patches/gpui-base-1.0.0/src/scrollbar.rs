@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a bar that is always there sets no timer to hide.
 use std::{cell::Cell, ops::Deref, panic::Location, rc::Rc};
 
 use std::time::Duration;

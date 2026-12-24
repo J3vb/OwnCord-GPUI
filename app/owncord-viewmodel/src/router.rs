@@ -4,6 +4,7 @@
 
 mod ended;
 mod music;
+mod own_name;
 
 pub use ended::ENDED_COVER;
 
@@ -44,7 +45,7 @@ use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::rights::{Right, Rights};
 use crate::room_info::{RoomInfo, room_info};
-use crate::server_list::{ServerEntry, ServerList};
+use crate::server_list::ServerList;
 use crate::sidebar_pins::SidebarPins;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
@@ -708,14 +709,6 @@ impl ViewModels {
         } else {
             self.rest.get(&session).map(|r| &r.members)
         }
-    }
-
-    /// What the signed-in user of `server` is called there now: the name in
-    /// its member list, or the one from the sign-in until that list comes.
-    pub fn own_name(&self, server: &ServerEntry, cx: &App) -> Option<Arc<str>> {
-        let member = (server.session.zip(server.user))
-            .and_then(|(session, me)| self.members_of(session, cx)?.member(me));
-        member.map_or_else(|| server.user_name.clone(), |m| Some(m.name.clone()))
     }
 
     /// The picture of the member `user` of `session`, as the server names
