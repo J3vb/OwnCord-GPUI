@@ -1,6 +1,6 @@
 //! The list of keyboard shortcuts that Ctrl+/ opens over the server's screen
 //! (UI-142), and Ctrl+, that opens the settings. The rows are the ones of
-//! the Keybinds page ([`GROUPS`](crate::keybinds::GROUPS)), with the voice
+//! the Keybinds page ([`crate::keybinds::GROUPS`]), with the voice
 //! keys as they are set now. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/navigation/ShortcutsOverlay.ts`.
 

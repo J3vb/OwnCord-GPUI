@@ -325,6 +325,15 @@ mod tests {
         assert!(SealedFiles::chosen(&paths).is_some());
     }
 
+    /// What an earlier build sealed still opens (D-553).
+    #[test]
+    fn the_saved_format_stays() {
+        let saved = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saved");
+        let files = SealedFiles::chosen(&AppPaths::from_root(&saved)).unwrap();
+        let read = files.get("token:7@chat.example.org").unwrap().unwrap();
+        assert_eq!(read.expose_secret(), "tok-1");
+    }
+
     /// Edge case: a file moved to another account's name, a changed one and
     /// a lost key open nothing, and a new secret can still be kept.
     #[tokio::test]

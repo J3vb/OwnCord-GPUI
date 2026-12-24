@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "servers": { "chat.example:8443": [{ "user": 42, "percent": 150, "muted": true }] }
+}

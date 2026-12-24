@@ -697,6 +697,7 @@ const PROXY_CHILD: &str = "OWNCORD_BROKER_PROXY_CHILD";
 /// variables set; environment variables are process-wide, so setting them
 /// here would race every other test (and `set_var` is unsafe).
 #[tokio::test]
+// ast-grep-ignore: ignored-test (see above)
 #[ignore = "run by proxy_variables_are_ignored in a child process"]
 async fn proxy_child() {
     let Ok(mode) = std::env::var(PROXY_CHILD) else {

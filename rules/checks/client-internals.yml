@@ -1,0 +1,15 @@
+id: client-internals
+language: rust
+severity: error
+message: This part of the client is for the app crate, which wires it up.
+files: ["app/**"]
+ignores: ["app/owncord-app/**"]
+rule:
+  kind: identifier
+  regex: ^(persistence|event_log|diagnostics|import|server_icons|voice)$
+  any:
+    - inside: { kind: scoped_identifier, has: { field: path, regex: ^owncord_client$ } }
+    - inside: { kind: scoped_use_list, has: { field: path, regex: ^owncord_client$ } }
+    - inside:
+        kind: use_list
+        inside: { kind: scoped_use_list, has: { field: path, regex: ^owncord_client$ } }

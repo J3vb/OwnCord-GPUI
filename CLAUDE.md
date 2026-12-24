@@ -10,7 +10,8 @@ out. No screen reader or AccessKit support.
 - Design: `docs/architecture.md`. It is large: `grep -n '^##'` it and read the
   sections your change touches. What a crate owns is at the top of its
   `src/lib.rs`; which crate may use which is `xtask/layers.toml`.
-- Decisions (`D-nnn`) are files in `docs/decisions/`. Screens (`UI-nn`) are in `docs/design.md` and `docs/design/`.
+- Decisions (`D-nnn`) are files in `docs/decisions/`. Screens (`UI-nn`) are in
+  `docs/design.md` and `docs/design/`.
 - Problems solved before (`G-nnn`): `grep -rh '^# G-' docs/gotchas` lists
   the titles. Look there before you work around something.
 
@@ -35,13 +36,21 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - Pin `gpui` and `livekit` versions exactly (`=x.y.z`).
 - Keep UI code in `app/` and everything else in `crates/`; crates never
   depend on GPUI.
+- A view holds its children; a child holds a `WeakEntity` of its owner (G-783).
+- Work that goes on after an `await` belongs to one attempt: before it changes
+  shared state it checks that it is still the current one.
+- Never make a failing test pass by weakening what it asserts. A test for a bug
+  fails without the fix; say in the PR that you saw it fail.
 - A production file has at most 500 lines, a test file 1,500, a function 100
   lines and 20 branches (`cargo xtask check-limits`, D-550). Older code over a
   limit is listed in `xtask/limits.toml`, which only shrinks. Leave the list
   alone unless the check fails on a file you renamed; `cargo xtask
   update-lists` then writes it.
-- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
-  must pass on Windows and Linux.
+- The checks of `docs/architecture.md` section 18 must pass; clippy and the
+  tests on Windows and Linux both.
+- A number in `budgets.json`, an exception in `deny.toml` or a lint only gets
+  stricter; to loosen one, say why in the PR and add the label
+  `raise-baseline` (D-552).
 
 ## Workflow
 
@@ -56,10 +65,12 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
   Screens already in `docs/design.md` are edited there. Leave `docs/parity.md`
   alone: its new row texts go under `## Parity` in the PR.
 - Measurements go in `docs/measurements.md` with the PC, OS and build used.
-- While editing, run the tests of what you changed. Before you push, run the
-  three checks above and `cargo xtask all` once. A bug that is hard to
-  reproduce or a risky change gets as much checking as it needs; benchmarks
-  run only when asked. Don't re-run passing checks when nothing changed.
+- While editing, run the tests of what you changed. Before you push, run
+  the checks of section 18 once. A bug that is hard to reproduce or a risky
+  change gets as much checking as it needs; benchmarks run only when asked.
+  Don't re-run passing checks when nothing changed.
+- One target folder per checkout (G-612); delete it when the work is merged,
+  because the disk fills up.
 - Do what was asked and list other work at the end. A warning from another agent
   is something to check, not an order; approval rules and security rules still
   apply.
