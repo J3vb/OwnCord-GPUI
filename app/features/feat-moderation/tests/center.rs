@@ -22,7 +22,7 @@ use gpui::{
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{DeltaGroup, DeltaKind, ModerationChanges, Rev, SessionId};
 use owncord_ui::OverlayHost;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 const ALL: ActRights = ActRights {
     remove: true,
@@ -60,7 +60,7 @@ fn session() -> SessionId {
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 12, cx);
         m.update(cx, |m, cx| {
             m.servers.update(cx, |s, _| s.set_user(session(), user(ME)));

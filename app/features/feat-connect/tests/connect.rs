@@ -30,7 +30,7 @@ use owncord_client::types::{
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::{DestinationRegistry, Key};
-use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, TimeZone, ViewModels};
+use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, ViewModels, fixtures};
 
 type LaunchReply = (Duration, Option<Result<BackendStep, StepFailure>>);
 
@@ -365,7 +365,7 @@ fn connected() -> BackendStep {
 /// The app without a window: the launch signs in to its servers.
 fn launch(cx: &mut TestAppContext, fake: Rc<Fake>) -> (Entity<ViewModels>, Rc<dyn ConnectBackend>) {
     owncord_ui::testing::init(cx);
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     let backend: Rc<dyn ConnectBackend> = Rc::new(Shared(fake));
     cx.update(|cx| {
         let registry = &mut DestinationRegistry::default();

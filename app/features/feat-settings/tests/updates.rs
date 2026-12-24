@@ -25,7 +25,7 @@ use owncord_client::SettingsStore;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::updater::{Offer, Package, UpdateError, Verdict, Version};
 use owncord_services::updates::{Progress, Updates, init_updates};
-use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 const PAGE: &str = "https://github.com/J3vb/OwnCord-GPUI/releases/tag/v1.1.0";
 
@@ -164,7 +164,7 @@ fn the_card_downloads_and_says_what_went_wrong(cx: &mut TestAppContext) {
 fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     let store = Arc::new(SettingsStore::new());
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     let saved = Rc::new(Cell::new(false));
     let open = |cx: &mut TestAppContext| {
         let (s, m, saved) = (Arc::clone(&store), models.clone(), Rc::clone(&saved));
@@ -238,7 +238,7 @@ fn started(
     version: &'static str,
 ) -> (Entity<ViewModels>, VisualTestContext) {
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 12, cx);
         m
     });

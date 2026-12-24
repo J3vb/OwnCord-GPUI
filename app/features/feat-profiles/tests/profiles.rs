@@ -26,7 +26,7 @@ use owncord_client::types::{
 };
 use owncord_services::{HidePanel, Person, open_profile, person_menu, profile_panel};
 use owncord_ui::{Key, MenuItem, OverlayHost, Text};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 const READ_TAKES: Duration = Duration::from_millis(200);
 const SAVE_PAUSE: Duration = Duration::from_secs(1);
@@ -177,7 +177,7 @@ impl Bench {
         let fake = Rc::new(Fake::default());
         let actions = Rc::new(Actions(Rc::clone(&fake)));
         let (models, profiles) = cx.update(|cx| {
-            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let m = fixtures::models(cx);
             fixtures::load(&m, session(), 2, cx);
             let p = feat_profiles::start(m.clone(), actions, cx);
             (m, p)

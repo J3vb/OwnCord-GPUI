@@ -8,12 +8,11 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, IntoElement, Render, TestAppContext, Window, div};
+use gpui::{App, Context, IntoElement, Render, TestAppContext, Window, div};
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::images::{
     BoxFuture, ExternalFailure, ImageFailure, ImageSource, ImageState, MediaFetch, MediaReply,
@@ -21,7 +20,7 @@ use owncord_client::images::{
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_services::Pictures;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::fixtures;
 
 /// A 1 x 1 PNG.
 const PNG: &[u8] = &[
@@ -115,7 +114,7 @@ fn settled(cx: &mut TestAppContext) -> ImageState<Arc<gpui::RenderImage>> {
 fn a_reconnect_fetches_a_picture_that_did_not_arrive(cx: &mut TestAppContext) {
     let server = start(cx);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         owncord_services::follow_reconnects(&m, cx);
         m
     });
@@ -158,7 +157,7 @@ impl Render for Shows {
 fn a_channel_the_user_left_takes_its_pictures_along(cx: &mut TestAppContext) {
     start(cx);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         owncord_services::forget_left_pictures(&m, cx);
         m
     });

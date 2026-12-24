@@ -21,7 +21,7 @@ use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow, SessionId};
-use owncord_viewmodel::{Right, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{Right, ViewModels, fixtures};
 
 struct Around(Arc<FakeMembers>);
 
@@ -62,7 +62,7 @@ struct Screen {
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 12, cx);
         m.update(cx, |m, cx| {
             m.servers.update(cx, |s, _| s.set_user(session(), user(2)));

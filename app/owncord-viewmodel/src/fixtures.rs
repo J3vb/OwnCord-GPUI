@@ -2,10 +2,12 @@
 //! (feature `fixtures`): a channel tree with categories and voice channels,
 //! members, voice participants and a short conversation.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Entity};
+use gpui::{App, AppContext as _, Entity};
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use owncord_client::types::{
     CategoryId, CategoryRow, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, MemberRow,
     NotificationLevel, PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus, VoiceRoom,
@@ -241,4 +243,9 @@ pub fn set_rooms(models: &Entity<ViewModels>, session: SessionId, seconds: i64, 
     ];
     let group = DeltaGroup::new(session, Rev(103), kinds);
     models.update(cx, |m, cx| m.apply_group(group, cx));
+}
+
+/// Empty view models in UTC, for a test or a measurement that fills them.
+pub fn models(cx: &mut App) -> Entity<ViewModels> {
+    cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})))
 }

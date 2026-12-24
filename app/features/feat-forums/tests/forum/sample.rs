@@ -21,7 +21,7 @@ use owncord_client::types::{
 };
 use owncord_client::uploads::PostFiles;
 use owncord_ui::OverlayHost;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -240,7 +240,7 @@ impl Forum {
     pub fn closed(cx: &mut TestAppContext, window: Size<Pixels>) -> Self {
         owncord_ui::testing::init(cx);
         let models = cx.update(|cx| {
-            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let m = fixtures::models(cx);
             fixtures::load(&m, session(), 5, cx);
             m
         });

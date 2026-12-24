@@ -18,13 +18,13 @@ use std::time::Duration;
 use common::members::FakeMembers;
 use common::standing::FakeStanding;
 use feat_moderation::{MemberActions, NoticeActions, Notices, StandingActions};
-use gpui::{App, AppContext as _, Entity, Task, TestAppContext, VisualTestContext, px, size};
+use gpui::{App, Entity, Task, TestAppContext, VisualTestContext, px, size};
 use owncord_client::account::BoxFuture;
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{DeltaGroup, DeltaKind, JoinAlarm, ModerationChanges, Rev, SessionId};
-use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 struct Servers {
     standing: HashMap<SessionId, Arc<FakeStanding>>,
@@ -81,7 +81,7 @@ fn warning(id: i64, more: &str) -> String {
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 2, cx);
         m.update(cx, |m, cx| {
             m.servers.update(cx, |s, _| {

@@ -17,7 +17,7 @@ use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_ui::OverlayHost;
 use owncord_ui::chrome::SHELL_CONTEXT;
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 /// The server's screen: something with the focus in it, and its dialogs.
 struct Screen {
@@ -63,7 +63,7 @@ fn open(
     cx.update(feat_settings::actions::bind_keys);
     let fake = Rc::new(fake());
     let models = cx.update(|cx| {
-        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let models = fixtures::models(cx);
         fixtures::load(&models, session(), 12, cx);
         models
     });

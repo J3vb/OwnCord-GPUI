@@ -12,7 +12,7 @@ fn rig(cx: &mut TestAppContext, rows: usize) -> Rig {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), rows, cx);
         m
     });

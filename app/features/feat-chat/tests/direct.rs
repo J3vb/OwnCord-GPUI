@@ -21,7 +21,7 @@ use owncord_client::types::{
     ChannelId, DmRequestId, MessageAction, MessageId, PresenceChange, ReplyTo, SessionId, UserId,
     WindowKey,
 };
-use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
+use owncord_viewmodel::{ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
 struct Sent(
@@ -333,7 +333,7 @@ fn open_rows(
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 12, cx);
         // The DM list a ready brings: its first list only sets the tabs'
         // baseline, so nothing opens by itself.

@@ -1825,7 +1825,7 @@ mod tests {
     fn the_day_moves_on_when_the_window_becomes_active(cx: &mut TestAppContext) {
         owncord_ui::testing::init(cx);
         let models = cx.update(|cx| {
-            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let m = fixtures::models(cx);
             fixtures::load(&m, SessionId::new(3).unwrap(), 4, cx);
             m
         });

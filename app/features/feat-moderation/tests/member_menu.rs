@@ -23,7 +23,7 @@ use owncord_client::types::{
     UserId, UserStatus,
 };
 use owncord_ui::OverlayHost;
-use owncord_viewmodel::{Right, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{Right, ViewModels, fixtures};
 
 struct Around(Arc<FakeMembers>);
 
@@ -60,7 +60,7 @@ fn session() -> SessionId {
 /// helper's role, user 3 another moderator, user 4 the owner and user 5 a
 /// member.
 fn models(rights: &[Right], timed_out: bool, cx: &mut App) -> Entity<ViewModels> {
-    let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+    let m = fixtures::models(cx);
     fixtures::load(&m, session(), 1, cx);
     let roles: Vec<_> = (ROLES.iter())
         .map(|(id, name, position)| {

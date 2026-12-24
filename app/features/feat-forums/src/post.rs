@@ -105,12 +105,12 @@ pub(crate) fn replies_text(replies: u32) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+
     use std::sync::Arc;
 
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, UserId};
-    use owncord_viewmodel::{TimeZone, fixtures};
+    use owncord_viewmodel::fixtures;
 
     use super::*;
 
@@ -120,7 +120,7 @@ mod tests {
         let session = SessionId::new(1).unwrap();
         let author = UserId::new(2).unwrap();
         cx.update(|cx| {
-            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let models = fixtures::models(cx);
             fixtures::load(&models, session, 1, cx);
             let post = serde_json::from_value(serde_json::json!({
                 "id": 50, "parent_id": 2, "name": "Dark mode", "starter_message_id": null,
