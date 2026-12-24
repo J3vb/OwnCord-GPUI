@@ -88,6 +88,20 @@ fn the_search_finds_by_any_name(cx: &mut TestAppContext) {
     assert_eq!(recent(&mut r).len(), 3);
 }
 
+/// While streaming, an invite as the last message does not name its server.
+#[gpui::test]
+fn an_invite_as_last_message_hides_its_server_while_streaming(cx: &mut TestAppContext) {
+    let invite = "owncord://invite/abc?host=chat.example.org";
+    let rows = vec![fixtures::dm(DM, "ann", 2, invite)];
+    let mut r = open_rows(cx, size(px(1280.), px(720.)), rows);
+    r.click("direct-button");
+    let line =
+        |r: &mut Rig| (r.shell).read_with(&r.vcx, |s, cx| s.dock().read(cx).chat_previews(cx));
+    assert_eq!(line(&mut r), ["Join chat.example.org"]);
+    r.vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    assert_eq!(line(&mut r), ["Join with an invite"]);
+}
+
 /// Pinned conversations come first in the order they were pinned; the menu
 /// asks the server and the list moves with its answer only.
 #[gpui::test]

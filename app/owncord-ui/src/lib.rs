@@ -64,7 +64,8 @@ pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
-    OnAction, Resolve, RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
+    OnAction, Resolve, RichAction, RichTextView, invite_text, is_jumbo, link_to_open, one_line,
+    selected_in,
 };
 pub use row_focus::{RowFocus, RowHandle, focus_ring, pressable};
 pub use server_icon::{ServerIcon, ServerPictures};

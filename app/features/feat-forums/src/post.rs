@@ -114,6 +114,32 @@ mod tests {
 
     use super::*;
 
+    /// While streaming, an invite that opens a post does not name its server.
+    #[gpui::test]
+    fn an_invite_in_a_preview_hides_its_server_while_streaming(cx: &mut TestAppContext) {
+        let session = SessionId::new(1).unwrap();
+        let line = |cx: &mut App| {
+            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            fixtures::load(&models, session, 1, cx);
+            let post = serde_json::from_value(serde_json::json!({
+                "id": 50, "parent_id": 2, "name": "Come", "starter_message_id": null,
+                "owner_id": 2, "archived": false, "locked": false,
+                "auto_archive_minutes": 1440, "message_count": 1,
+                "created_at": "2026-12-20T08:00:00Z", "last_message_at": null,
+                "post": {"tag_ids": [], "first_message": {
+                    "id": 5, "author_id": 2, "deleted": false, "has_attachments": false,
+                    "preview": "owncord://invite/abc?host=chat.example"
+                }}
+            }));
+            let post = ThreadRow::from_wire(&post.unwrap(), None);
+            let names = Names::of(models.read(cx), cx);
+            PostText::of(&post, session, None, &names, &models, cx).preview
+        };
+        assert_eq!(cx.update(line), "Join chat.example");
+        cx.update(|cx| owncord_ui::streamer::set(true, cx));
+        assert_eq!(cx.update(line), "Join with an invite");
+    }
+
     /// A post is shown with its author's own picture, once they have one.
     #[gpui::test]
     fn a_post_has_the_picture_of_its_author(cx: &mut TestAppContext) {

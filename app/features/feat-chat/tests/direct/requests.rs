@@ -145,6 +145,20 @@ fn the_tab_shows_its_count_and_the_rows(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-tab-requests-count") && !r.drawn("dm-requests"));
 }
 
+/// While streaming, an invite in a held message does not name its server.
+#[gpui::test]
+fn an_invite_hides_its_server_while_streaming(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let invite = "owncord://invite/abc?host=chat.example.org";
+    let held = fixtures::request(1, HELD + 1, 21, "sender1", Some(invite));
+    r.set_requests(vec![held]);
+    r.open_requests();
+    let line = |r: &mut Rig| r.rows().remove(0).preview;
+    assert_eq!(line(&mut r), "Join chat.example.org");
+    r.vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    assert_eq!(line(&mut r), "Join with an invite");
+}
+
 /// Accept and Ignore go at once; Delete and Block ask first, and Cancel
 /// sends nothing. Each calls its own decision for its own request (the
 /// second row's, so a wrong row would show).

@@ -790,6 +790,7 @@ fn starter_view(
                 times: m.times.read(cx),
                 now: now_unix(),
                 emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+                streaming: owncord_ui::streamer::on(cx),
                 soonest: Cell::default(),
             };
             let text = RichTextView::new(

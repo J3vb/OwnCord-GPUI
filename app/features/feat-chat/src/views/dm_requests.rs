@@ -157,7 +157,8 @@ impl DirectDock {
 
     /// The request rows of `session`, newest first, with their UI state.
     pub(super) fn request_lines(&self, session: SessionId, now: i64, cx: &App) -> Vec<RequestLine> {
-        let rows = self.models.read(cx).requests.read(cx).rows(session);
+        let m = self.models.read(cx);
+        let rows = m.requests.read(cx).rows(session);
         let ui = (self.requests_ui.session == Some(session)).then_some(&self.requests_ui);
         rows.iter()
             .map(|r| {
@@ -176,7 +177,8 @@ impl DirectDock {
                     name,
                     handle,
                     time: at.and_then(|at| ago_text(at, now)),
-                    preview: r.preview.as_ref().map(super::dm_data::held_line),
+                    preview: (r.preview.as_ref())
+                        .map(|held| super::dm_data::held_line(m, held, now, cx)),
                     busy: state.and_then(|s| s.busy),
                     error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
                 }

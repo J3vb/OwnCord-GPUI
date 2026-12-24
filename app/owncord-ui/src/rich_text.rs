@@ -69,19 +69,30 @@ pub trait Resolve {
     fn username(&self, _id: UserId) -> Option<SharedString> {
         None
     }
+    /// Whether the user streams, so no server's address may show. One that
+    /// does not know hides it.
+    fn streaming(&self) -> bool {
+        true
+    }
     /// What a pasted invite for the server `host` reads as.
     fn invite(&self, host: Option<&LinkHost>) -> SharedString {
-        match host {
-            Some(host) => Text::new(Key::InviteJoinServer)
-                .arg("server", host.as_str().to_owned())
-                .resolve(),
-            None => Text::new(Key::InviteJoin).resolve(),
-        }
+        invite_text(host.filter(|_| !self.streaming()))
     }
     /// The server emoji `:shortcode:` names; `None` when it names none, or
     /// its picture will not load, and the text shows as typed.
     fn custom_emoji(&self, _shortcode: &str) -> Option<EmojiPicture> {
         None
+    }
+}
+
+/// What a pasted invite for the server `host` reads as, or one whose server
+/// is not known or must not show.
+pub fn invite_text(host: Option<&LinkHost>) -> SharedString {
+    match host {
+        Some(host) => Text::new(Key::InviteJoinServer)
+            .arg("server", host.as_str().to_owned())
+            .resolve(),
+        None => Text::new(Key::InviteJoin).resolve(),
     }
 }
 
@@ -1382,6 +1393,9 @@ mod tests {
     struct Members;
 
     impl Resolve for Members {
+        fn streaming(&self) -> bool {
+            false
+        }
         fn user(&self, id: UserId) -> Option<SharedString> {
             (id.get() == 1).then(|| "Owl".into())
         }
@@ -1499,6 +1513,10 @@ mod tests {
         };
         assert_eq!(invite.code.as_str(), "abc123");
         assert_eq!(shown("owncord://invite/abc123").0, "Join with an invite");
+        // Who draws it without saying that nobody streams names no server.
+        let rich = owncord_text::parse("owncord://invite/ABC123?host=chat.example");
+        let line = one_line(&rich, &NoResolve);
+        assert_eq!(line, "Join with an invite");
         let odd = format!("owncord://invite/abc123?host={}", "a".repeat(600));
         assert!(matches!(shown(&odd), (text, None) if text == odd));
     }

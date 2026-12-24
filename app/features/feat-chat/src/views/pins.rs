@@ -353,6 +353,7 @@ fn card(
         times: shell.models.read(cx).times.read(cx),
         now: now_unix(),
         emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+        streaming: owncord_ui::streamer::on(cx),
         soonest: std::cell::Cell::default(),
     };
     let text = RichTextView::new(

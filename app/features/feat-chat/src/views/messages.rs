@@ -586,6 +586,7 @@ fn message(
             times: ctx.models.read(cx).times.read(cx),
             now: now_unix(),
             emoji: Some((cx, side)),
+            streaming: owncord_ui::streamer::on(cx),
             soonest: Cell::default(),
         };
         let view =
