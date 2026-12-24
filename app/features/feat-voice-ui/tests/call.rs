@@ -8,6 +8,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "call/keyboard.rs"]
+mod keyboard;
 #[path = "call/mini.rs"]
 mod mini;
 #[path = "call/music.rs"]

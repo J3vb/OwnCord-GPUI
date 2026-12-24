@@ -2,13 +2,13 @@
 
 Question: do Chinese and Japanese IMEs compose and commit in a gpui-kit text
 input on Windows, Linux X11 (IBus, Fcitx5) and Linux Wayland? This decides the
-spike (`docs/spike-plan.md`, pass mark "IME"; `docs/architecture.md` section 14).
+spike (`docs/history/spike-plan.md`, pass mark "IME"; `docs/architecture.md` section 14).
 
 Pins: `gpui =0.3.0`, `gpui_platform =0.3.0`, `gpui-kit =1.0.0` (default features
 off). The probe is its own Cargo package, not part of any workspace. Linux
 X11 (IBus, Fcitx5) and Wayland (Fcitx5 under sway) also run headless and
 automated, see [Automated headless run](#automated-headless-run-linux); results
-in `docs/spike-results.md` (section "IME probe"). Windows, GNOME and KDE
+in `docs/history/ime-probe.md`. Windows, GNOME and KDE
 still need a human.
 
 ## What the window shows
@@ -35,7 +35,7 @@ Prebuilt: GitHub Actions, workflow "Probes", artifact `ime-probe-ubuntu-24.04`
 `chmod +x` the file. Needs a GPU driver with Vulkan.
 
 From source (current stable Rust; older toolchains fail, see G-043 in
-`docs/gotchas.md`):
+`docs/gotchas/`):
 
 ```
 cd probes/ime
@@ -154,7 +154,7 @@ throwaway user (Mozc refuses root, G-081). The "Probes" workflow runs it as job
 `ime-headless` and uploads the folder as artifact `ime-headless-linux`. What it
 cannot check: Wayland with IBus (needs GNOME Shell, G-087) and the candidate
 popup on Wayland (G-088). Problems met while building it: G-080 to G-090 in
-`docs/gotchas.md`.
+`docs/gotchas/`.
 
 ## Report back
 

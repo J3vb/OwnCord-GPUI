@@ -9,9 +9,6 @@
 //! The only crate allowed `unsafe` and OS API crates; every `unsafe` block
 //! carries a `// SAFETY:` comment.
 //!
-//! Not here yet: sealed-file key storage, process hardening, native crash
-//! records, media-session enumeration and realtime thread limits.
-//!
 //! Never: No policy or domain logic; each adapter is a small trait
 //! implementation per OS.
 //!

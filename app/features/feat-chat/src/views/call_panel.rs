@@ -518,8 +518,10 @@ fn call_button(
         Look::Accept => (c.call_fill(), c.call_fill_hover(), c.on_fill),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill),
     };
-    div()
-        .id(id)
+    owncord_ui::pressable(div().id(id), cx)
+        // Where a press does nothing Tab goes on, but one that was just
+        // pressed keeps the keyboard.
+        .tab_stop(!matches!(look, Look::Off | Look::Running))
         .debug_selector(move || id.into())
         .flex_none()
         .size(px(size))
