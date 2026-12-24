@@ -235,12 +235,16 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
     match check_link(&link.target, link.form, trusted) {
         None => LinkOpen::Refused,
         Some(check) if check.confirm => {
-            let text = (link.form == LinkForm::Masked).then(|| label(rich, ix));
-            let other = text.as_ref().is_some_and(|text| {
-                let plain: String = text.chars().filter(|c| !is_hidden(*c)).collect();
+            let masked = link.form == LinkForm::Masked;
+            let other = masked && {
+                let mut plain = label(rich, ix, None);
+                plain.retain(|c| !is_hidden(c));
                 names_other_site(&plain, &check.host)
+            };
+            let says = masked.then(|| {
+                let hidden = Text::new(Key::SpoilerHidden).resolve();
+                label(rich, ix, Some(&hidden)).replace(is_bidi_control, "")
             });
-            let says = text.map(|text| text.replace(is_bidi_control, ""));
             let doubt = check.doubt.or(other.then_some(LinkDoubt::OtherSite));
             LinkOpen::Confirm(Box::new(Leaving {
                 link: check,
@@ -257,8 +261,8 @@ fn is_hidden(c: char) -> bool {
     is_bidi_control(c) || is_zero_width(c)
 }
 
-/// The text of link `ix`, on one line.
-fn label(rich: &RichText, ix: u32) -> String {
+/// The text of link `ix`, on one line; `hidden` stands for each spoiler in it.
+fn label(rich: &RichText, ix: u32, hidden: Option<&str>) -> String {
     let within = |mut link: Option<u32>| {
         while let Some(at) = link.filter(|at| *at != ix) {
             link = usize::try_from(at)
@@ -267,8 +271,16 @@ fn label(rich: &RichText, ix: u32) -> String {
         }
         link.is_some()
     };
-    let runs = rich.runs().iter().filter(|r| within(r.link));
-    let text: String = runs.map(|r| rich.run_text(r)).collect();
+    let mut text = String::new();
+    let mut spoiler = None;
+    for run in rich.runs().iter().filter(|r| within(r.link)) {
+        match hidden.filter(|_| run.spoiler.is_some()) {
+            Some(hidden) if spoiler != run.spoiler => text.push_str(hidden),
+            Some(_) => {}
+            None => text.push_str(rich.run_text(run)),
+        }
+        spoiler = run.spoiler;
+    }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1321,6 +1333,16 @@ mod tests {
         assert_eq!(
             ask("[\u{202e}moc.knab](https://a.example/)"),
             Some((Some("moc.knab".to_owned()), None))
+        );
+        // What a spoiler hides stays hidden, and still counts as a name.
+        let hidden = Text::new(Key::SpoilerHidden).resolve();
+        assert_eq!(
+            ask("[who ||**the** butler|| did it](https://a.example/)"),
+            Some((Some(format!("who {hidden} did it")), None))
+        );
+        assert_eq!(
+            ask("[||bank.com||](https://a.example/)"),
+            Some((Some(hidden.to_string()), Some(LinkDoubt::OtherSite)))
         );
         assert_eq!(
             ask("https://me@a.example/"),
