@@ -26,7 +26,7 @@ use super::call_panel::CallPanel;
 use super::conversation::Conversation;
 use super::dm_bar::width_probe;
 use super::dm_data::{
-    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit,
+    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_H, PANEL_W, chat_line, tab_right, tabs_fit,
 };
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -237,7 +237,7 @@ impl DirectDock {
             chat_search,
             people_search,
             people_filter: super::dm_people::PeopleFilter::Online,
-            people: super::dm_people::PeopleList::default(),
+            people: super::dm_people::PeopleList::new(cx),
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             tabs_focus: cx.focus_handle().tab_stop(true),
@@ -710,9 +710,12 @@ impl Render for DirectDock {
         let small = (1. ..DIRECT_W).contains(&self.width.get());
         let state = (direct_open, small);
         let button = session.map(|_| self.direct_button(state, unread, waiting, ringing, cx));
-        let panel = session
-            .filter(|_| direct_open)
-            .map(|session| self.panel(session, now, waiting, bottom, window, cx));
+        let panel = session.filter(|_| direct_open).map(|session| {
+            // A low or zoomed window has less room than the panel's height.
+            let height = self.popup_room(0., window, cx).h.min(PANEL_H);
+            let place = (bottom, px(height));
+            self.panel(session, now, waiting, place, window, cx)
+        });
         if let Some(right) = popup_right {
             self.popup_max = self.popup_room(right, window, cx);
         }

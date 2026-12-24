@@ -7,6 +7,7 @@ mod button_ring;
 mod menu_entries;
 mod menu_head;
 mod menu_mark;
+mod short_placeholder;
 mod slider_line;
 
 use std::borrow::Cow;
@@ -616,20 +617,24 @@ pub struct ComposerEditor {
     state: Entity<TextareaState>,
     /// Read-only ([`Self::set_locked`]).
     locked: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The whole placeholder; the field has as much of it as fits.
+    placeholder: Rc<std::cell::RefCell<SharedString>>,
 }
 
 impl ComposerEditor {
     /// An empty composer with `placeholder`.
     pub fn new(placeholder: Text, window: &mut Window, cx: &mut App) -> Self {
+        let words = placeholder.resolve();
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, COMPOSER_MAX_ROWS)
                 .submit_on_enter(true)
-                .placeholder(placeholder.resolve())
+                .placeholder(words.clone())
         });
         Self {
             state,
             locked: std::rc::Rc::default(),
+            placeholder: Rc::new(words.into()),
         }
     }
 
@@ -642,14 +647,16 @@ impl ComposerEditor {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
+        let words = placeholder.resolve();
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(min_rows, max_rows)
-                .placeholder(placeholder.resolve())
+                .placeholder(words.clone())
         });
         Self {
             state,
             locked: std::rc::Rc::default(),
+            placeholder: Rc::new(words.into()),
         }
     }
 
@@ -762,18 +769,6 @@ impl ComposerEditor {
             gpui::EntityInputHandler::replace_text_in_range(s, Some(range), &w.with, window, cx);
             s.set_selected_range(w.select, cx);
         });
-    }
-
-    /// Replaces the placeholder.
-    pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |s, cx| {
-            s.set_placeholder(placeholder.resolve(), window, cx)
-        });
-    }
-
-    /// The placeholder shown while the field is empty.
-    pub fn placeholder(&self, cx: &App) -> SharedString {
-        self.state.read(cx).presentation().placeholder().clone()
     }
 
     /// Moves keyboard focus here.
@@ -905,6 +900,7 @@ impl ComposerEditor {
                 }
             })
             .child(field)
+            .child(short_placeholder::fit(self))
     }
 
     /// The element of a field made with [`Self::area`].

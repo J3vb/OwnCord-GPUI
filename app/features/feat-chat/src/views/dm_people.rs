@@ -3,12 +3,13 @@
 //! search box. A row opens or creates the DM; the phone calls the person and
 //! "Join" joins the voice channel they are in.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_services::{Spot, avatar_picture};
@@ -16,7 +17,7 @@ use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, barred_list};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Stops, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 
 use super::direct::DirectDock;
@@ -60,6 +61,16 @@ impl PeopleFilter {
         }
     }
 
+    /// What an empty list says.
+    fn nobody(self) -> Key {
+        match self {
+            Self::Online => Key::DmPeopleNoneOnline,
+            Self::All => Key::DmPeopleNone,
+            Self::Voice => Key::DmPeopleNoneInVoice,
+            Self::Playing => Key::DmPeopleNonePlaying,
+        }
+    }
+
     fn takes(self, p: &Person) -> bool {
         match self {
             Self::Online => !matches!(p.status, UserStatus::Offline | UserStatus::Invisible),
@@ -75,8 +86,8 @@ impl PeopleFilter {
 struct Voice {
     channel: ChannelId,
     name: SharedString,
-    /// The viewer is in it too.
-    with_me: bool,
+    /// The viewer can go there now: they are not in it, and it takes them.
+    join: bool,
 }
 
 /// One person as the tab lists them.
@@ -271,7 +282,7 @@ impl DirectDock {
             p.voice.is_none().then(status)
         });
         let dock = cx.entity().downgrade();
-        let join = p.voice.as_ref().filter(|v| !v.with_me).map(|v| {
+        let join = p.voice.as_ref().filter(|v| v.join).map(|v| {
             let (dock, channel) = (dock.clone(), v.channel);
             div()
                 .debug_selector(move || format!("dm-person-join-{i}"))
@@ -295,7 +306,7 @@ impl DirectDock {
             .and_then(|(s, a)| avatar_picture(s, a, Spot("dm-person", user.get())));
         // By person: the rows move while somebody comes or goes.
         let id = SharedString::from(format!("dm-person-{user}"));
-        play_on_hover(owncord_ui::pressable(div().id(id), cx), &picture)
+        play_on_hover(self.people.keys.row(&user, div().id(id), cx), &picture)
             .debug_selector(move || format!("dm-person-{i}"))
             .flex_none()
             .min_h(px(52.))
@@ -357,13 +368,75 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// The tab's body: chips, search box and rows.
-    pub(super) fn people_body(&self, session: SessionId, cx: &mut Context<Self>) -> AnyElement {
+    /// What an empty list says: nobody was found, nobody fits the chip, or
+    /// the list is still to come.
+    fn no_people(&self, query: &str, cx: &App) -> AnyElement {
         let t = *Theme::of(cx);
-        let c = t.colors;
+        let m = self.models.read(cx);
+        let members = m.shown_members().read(cx);
+        // A list that came has the viewer at least.
+        let came =
+            members.session() == m.navigator.read(cx).session() && !members.members().is_empty();
+        if !came && super::placeholders::members_to_come(m, cx) {
+            return super::placeholders::member_rows(cx).into_any_element();
+        }
+        let words = if !came {
+            Key::MembersNotLoaded
+        } else if query.trim().is_empty() {
+            self.people_filter.nobody()
+        } else {
+            Key::MembersSearchEmpty
+        };
+        div()
+            .debug_selector(|| "dm-people-empty".into())
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(t.space.s4)
+            .text_size(t.text.md)
+            .text_color(t.colors.text_muted)
+            .child(Text::new(words).resolve())
+            .into_any_element()
+    }
+
+    /// The rows in view, one stop for Tab.
+    fn people_list(&self, rows: Rc<Vec<Person>>, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let people = gpui::list(
+            self.people.rows.list(),
+            cx.processor(move |this, i: usize, _, cx| {
+                let row = rows.get(i).map(|p| {
+                    let keys = this.people.keys.clone();
+                    keys.parts(&p.user, || this.person_row(i, p, cx))
+                });
+                div().w_full().children(row).into_any_element()
+            }),
+        )
+        .px(t.space.s2)
+        .pb(t.space.s2);
+        let people = barred_list(people, &self.people.rows.list(), Bar::List)
+            .id("dm-people-list")
+            .flex_1()
+            .min_h_0();
+        self.people.keys.area(people).into_any_element()
+    }
+
+    /// The tab's body: chips, search box and rows.
+    pub(super) fn people_body(
+        &self,
+        session: SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *Theme::of(cx);
         let Listed { counts, rows } = self.people_listed(session, cx);
-        let list = &self.people.rows;
+        let PeopleList {
+            rows: list, keys, ..
+        } = &self.people;
         list.sync(rows.iter().map(|p| p.user).collect());
+        let stops: Stops<UserId> = rows.iter().enumerate().map(|(i, p)| (p.user, i)).collect();
+        keys.begin(&stops, &list.list(), window, cx);
         let chips = PeopleFilter::ALL.into_iter().zip(counts);
         let chips: Vec<_> = chips.map(|(f, n)| self.chip(f, n, cx)).collect();
         let empty = rows.is_empty();
@@ -388,36 +461,10 @@ impl DirectDock {
                         ),
                     ),
             )
-            .map(|d| {
-                if empty {
-                    d.child(
-                        div()
-                            .debug_selector(|| "dm-people-empty".into())
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(t.text.md)
-                            .text_color(c.text_muted)
-                            .child(Text::new(Key::DmPeopleEmpty).resolve()),
-                    )
-                } else {
-                    let people = gpui::list(
-                        list.list(),
-                        cx.processor(move |this, i: usize, _, cx| {
-                            let row = rows.get(i).map(|p| this.person_row(i, p, cx));
-                            div().w_full().children(row).into_any_element()
-                        }),
-                    )
-                    .px(t.space.s2)
-                    .pb(t.space.s2);
-                    d.child(
-                        barred_list(people, &list.list(), Bar::List)
-                            .id("dm-people-list")
-                            .flex_1()
-                            .min_h_0(),
-                    )
-                }
+            .child(if empty {
+                self.no_people(&self.people_search.value(cx), cx)
+            } else {
+                self.people_list(rows, cx)
             })
             .into_any_element()
     }
@@ -448,7 +495,7 @@ mod tests {
         otter.voice = Some(Voice {
             channel: ChannelId::new(9).unwrap(),
             name: "Lounge".into(),
-            with_me: false,
+            join: true,
         });
         vec![
             person(2, "Fox", UserStatus::Online),

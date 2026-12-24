@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
@@ -1019,7 +1019,7 @@ pub(super) fn follow(
         RichAction::User(user) => {
             let session = models.read(cx).navigator.read(cx).session();
             if let Some(session) = session {
-                let at = Bounds::new(window.mouse_position(), gpui::Size::default());
+                let at = owncord_ui::pressed_at(window);
                 open_profile(Person { session, user }, at, window, cx);
             }
         }

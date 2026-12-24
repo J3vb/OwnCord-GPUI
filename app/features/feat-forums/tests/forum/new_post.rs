@@ -66,6 +66,9 @@ fn what_is_missing_is_said(cx: &mut TestAppContext) {
     assert_eq!(f.error(), "", "writing it takes the line away");
     f.vcx.simulate_keystrokes("enter");
     assert_eq!(f.error(), "Pick at least one tag.");
+    f.press("space");
+    assert_eq!(f.error(), "", "the keyboard is on the first tag");
+    f.click("new-post-tag-1");
     f.click("new-post-tag-2");
     f.click("new-post-submit");
     assert_eq!(f.error(), "Write a message or attach a file.");

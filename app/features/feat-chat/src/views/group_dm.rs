@@ -17,18 +17,23 @@ use gpui::{
 };
 use owncord_client::DmError;
 use owncord_client::types::{ChannelId, PicturePlace, SessionId, UserId, UserStatus};
-use owncord_services::{Spot, avatar_picture, change_picture, remove_picture};
+use owncord_services::{
+    Person, Spot, avatar_picture, change_picture, opens_profile, remove_picture,
+};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind};
+use owncord_ui::{
+    ButtonKind, ConfirmDialog, Key, RowFocus, Text, Theme, Toast, ToastKind, opens_person,
+};
 use owncord_viewmodel::ViewModels;
 
 use panel_buttons::{add_button, member_actions};
 
 mod panel_buttons;
 
+use super::dm_person_menu::member_menu;
 use super::group_dialogs::{AddPeopleDialog, RenameDialog};
 use super::panels::member_line;
 use super::shell::ServerShell;
@@ -583,8 +588,8 @@ impl ServerShell {
 }
 
 /// The menu of a DM's tab and its row in the Direct panel's Chats list: for
-/// a group Rename Group, its icon and Leave Group, for a 1:1 DM Close DM. The current
-/// client's other entries come with their features.
+/// a group Rename Group, its icon and Leave Group, for a 1:1 DM what there is
+/// to do with that person and Close DM.
 pub(crate) fn dm_menu_items(
     models: &Entity<ViewModels>,
     shell: &WeakEntity<ServerShell>,
@@ -598,8 +603,8 @@ pub(crate) fn dm_menu_items(
     let Some(entry) = m.direct.read(cx).entry(session, channel) else {
         return Vec::new();
     };
-    let source = shell.read_with(cx, |s, _| s.menu_source(session));
-    let shared = source.map(|s| s.dm(channel, cx)).unwrap_or_default();
+    let source = shell.read_with(cx, |s, _| s.menu_source(session)).ok();
+    let shared = source.as_ref().map(|s| s.dm(channel, cx));
     let rest = if entry.row.is_group {
         let (rename, leave) = (shell.clone(), shell.clone());
         let mut items = vec![MenuItem::new(
@@ -618,14 +623,18 @@ pub(crate) fn dm_menu_items(
         items
     } else {
         let close = shell.clone();
-        vec![
+        let mut items = (source.as_ref().zip(entry.row.peers.first()))
+            .map(|(s, peer)| s.partner(peer.id, cx))
+            .unwrap_or_default();
+        items.push(
             MenuItem::new(Text::new(Key::DmCloseDm), move |_, cx| {
                 drop(close.update(cx, |s, cx| s.close_dm(channel, cx)));
             })
             .danger(),
-        ]
+        );
+        items
     };
-    shared.into_iter().chain(rest).collect()
+    shared.into_iter().flatten().chain(rest).collect()
 }
 
 /// Change Group Icon and, with one, Remove Group Icon: any member may, on a server that
@@ -666,18 +675,28 @@ impl super::direct::DirectDock {
 // ---- the member panel ----------------------------------------------------
 
 /// The right panel while the main pane shows a group DM: its members (the
-/// viewer first, a crown on the owner, presence) and Add People. The owner
-/// gets a menu on every other member (right click or the "…" button).
-pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> AnyElement {
+/// viewer first, a crown on the owner, presence) and Add People. A press on
+/// one opens their profile and a right click their menu, which has the
+/// owner's actions too; those are also under the "…" button.
+pub(crate) fn group_panel(
+    view: &GroupView,
+    keys: &RowFocus,
+    cx: &mut Context<ServerShell>,
+) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let me = cx.entity().downgrade();
+    keys.begin();
     let rows: Vec<AnyElement> = view
         .members
         .iter()
         .enumerate()
         .map(|(i, m)| {
             let user = m.user;
+            let person = Person {
+                session: view.session,
+                user,
+            };
             let label = if m.me {
                 Text::new(Key::GroupSelf)
                     .arg("name", m.name.clone())
@@ -690,8 +709,9 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                 .avatar
                 .as_deref()
                 .and_then(|a| avatar_picture(view.session, a, Spot("group-member", user.get())));
-            let row = play_on_hover(div().id(("group-member", i)), &picture)
+            let member = play_on_hover(div().id(("group-member", i)), &picture)
                 .debug_selector(move || format!("group-member-{}", user.get()))
+                .map(|d| opens_person(d, opens_profile(person)))
                 .mx(t.space.s2)
                 .px(t.space.s2)
                 .py(px(6.))
@@ -747,26 +767,23 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                         }),
                 )
                 .children(actions);
-            if view.can_manage && !m.me {
-                let shell = me.clone();
-                context_menu(row, move |cx| {
-                    shell
-                        .upgrade()
-                        .map(|s| s.read(cx).group_member_menu(&shell, user, cx))
-                        .unwrap_or_default()
-                })
-                .into_any_element()
-            } else {
-                row.into_any_element()
-            }
+            let row = keys.row(("group-member", user.get().unsigned_abs()), cx);
+            let shell = me.clone();
+            context_menu(row.on(member, cx), move |cx| {
+                let owner = (shell.upgrade())
+                    .map(|s| s.read(cx).group_member_menu(&shell, user, cx))
+                    .unwrap_or_default();
+                member_menu(person, owner, cx)
+            })
+            .into_any_element()
         })
         .collect();
+    keys.end(None);
     let add = view.can_add.then(|| add_button(&me));
     div()
         .id("member-list")
         .debug_selector(|| "member-list".into())
-        .w(t.layout.member_list_width)
-        .flex_none()
+        .size_full()
         .rounded(t.radius.lg)
         .bg(c.bg_secondary)
         .border_1()
@@ -798,7 +815,12 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                 .children(add),
         )
         .children(rows)
-        .with_bar(Bar::List)
+        .on_key_down(cx.listener(|s, ev, window, cx| {
+            if s.member_rows.group.on_key(ev, window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .with_bar_of(keys.scroll(), Bar::List)
         .into_any_element()
 }
 

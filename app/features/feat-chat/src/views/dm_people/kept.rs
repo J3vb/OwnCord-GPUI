@@ -7,22 +7,31 @@ use std::rc::Rc;
 
 use gpui::{App, SharedString};
 use owncord_client::types::{SessionId, UserId};
-use owncord_ui::VirtualRows;
+use owncord_ui::{ListFocus, VirtualRows};
 use owncord_viewmodel::ViewModels;
 
 use super::super::direct::DirectDock;
 use super::{PeopleFilter, Person, Voice, count, people, shown};
 
 /// The tab's rows in the dock.
-#[derive(Default)]
 pub(in super::super) struct PeopleList {
     pub(super) rows: VirtualRows<UserId>,
+    pub(super) keys: ListFocus<UserId>,
     kept: RefCell<Option<Kept>>,
     /// Times everybody was gone through (tests).
     reads: Cell<usize>,
 }
 
 impl PeopleList {
+    pub(in super::super) fn new(cx: &App) -> Self {
+        Self {
+            rows: VirtualRows::new(),
+            keys: ListFocus::new(cx),
+            kept: RefCell::default(),
+            reads: Cell::default(),
+        }
+    }
+
     /// The members changed.
     pub(in super::super) fn forget(&self) {
         self.kept.take();
@@ -59,7 +68,7 @@ impl Around {
             let voice = Voice {
                 channel: id,
                 name: SharedString::from(name.to_string()),
-                with_me: mine == Some(id),
+                join: mine != Some(id) && m.may_join_member(session, user, id, cx),
             };
             Some((user, voice))
         };

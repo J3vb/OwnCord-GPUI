@@ -82,8 +82,17 @@ pub(super) fn reopen(
     models: &Entity<ViewModels>,
     size: Size<Pixels>,
 ) -> (Entity<ServerShell>, VisualTestContext) {
-    let m = models.clone();
-    let chat = Chat(Rc::new(Sent::default()));
+    reopen_with(cx, models, size, &Rc::new(Sent::default()))
+}
+
+/// [`reopen`], which asks `sent`.
+pub(super) fn reopen_with(
+    cx: &mut TestAppContext,
+    models: &Entity<ViewModels>,
+    size: Size<Pixels>,
+    sent: &Rc<Sent>,
+) -> (Entity<ServerShell>, VisualTestContext) {
+    let (m, chat) = (models.clone(), Chat(Rc::clone(sent)));
     let (shell, _, vcx) = owncord_ui::testing::open_window(cx, size, move |w, cx| {
         cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
     });

@@ -9,7 +9,7 @@ use gpui::{InteractiveElement as _, Styled as _};
 use super::*;
 
 #[derive(Default)]
-struct Opened {
+pub(super) struct Opened {
     cards: RefCell<Vec<(Person, Bounds<Pixels>)>>,
     /// Whose panel was asked for last, and what hides it.
     panel: RefCell<Option<(Person, HidePanel)>>,
@@ -58,21 +58,21 @@ impl People for FakePeople {
     }
 }
 
-fn someone(n: i64) -> Person {
+pub(super) fn someone(n: i64) -> Person {
     Person {
         session: session(),
         user: UserId::new(n).unwrap(),
     }
 }
 
-fn watched(vcx: &mut VisualTestContext) -> Rc<Opened> {
+pub(super) fn watched(vcx: &mut VisualTestContext) -> Rc<Opened> {
     let opened = Rc::new(Opened::default());
     let people = Rc::new(FakePeople(Rc::clone(&opened)));
     vcx.update(|_, cx| init_people(people, cx));
     opened
 }
 
-fn last(opened: &Opened) -> Option<(Person, Bounds<Pixels>)> {
+pub(super) fn last(opened: &Opened) -> Option<(Person, Bounds<Pixels>)> {
     opened.cards.borrow_mut().pop()
 }
 
@@ -224,4 +224,33 @@ fn a_mention_lands_in_the_message_box(cx: &mut TestAppContext) {
     assert!(!can(&mut vcx, someone(2)), "read only");
     mention(&mut vcx);
     assert_eq!(composer_text(&shell, &mut vcx), "");
+}
+
+/// A mention pressed by the keyboard opens the profile at its words, and one
+/// pressed by the mouse at the pointer.
+#[gpui::test]
+fn a_mention_opens_the_profile_where_it_was_pressed(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let opened = watched(&mut vcx);
+    let mut row = (*fixtures::messages_with(1, &["ask <@2>"])[0]).clone();
+    row.key = owncord_client::types::MessageKey::Server(MessageId::new(900).unwrap());
+    append(&models, &mut vcx, 70, Arc::new(row));
+    let mouse = point(px(4.), px(4.));
+    vcx.simulate_mouse_move(mouse, None, gpui::Modifiers::none());
+    // The newest message, then what it has to press.
+    row_keys::press(&mut vcx, "shift-tab");
+    let found = (0..12).any(|_| {
+        row_keys::press(&mut vcx, "tab enter");
+        !opened.cards.borrow().is_empty()
+    });
+    assert!(found, "Tab reaches the mention");
+    let (person, beside) = last(&opened).unwrap();
+    assert_eq!(person, someone(2));
+    assert!(!beside.contains(&mouse) && beside.size.width > px(0.));
+
+    // Those are the words of the mention.
+    let at = beside.center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(last(&opened).unwrap().1.origin, at);
 }

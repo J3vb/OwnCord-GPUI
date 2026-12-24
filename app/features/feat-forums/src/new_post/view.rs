@@ -87,12 +87,13 @@ impl NewPostDialog {
         };
         let picked = self.picked(cx);
         let full = picked.len() >= MAX_POST_TAGS;
-        let chips: Vec<AnyElement> = (board.tags.iter())
-            .map(|tag: &ForumTag| {
+        let chips: Vec<AnyElement> = (board.tags.iter().enumerate())
+            .map(|(at, tag): (usize, &ForumTag)| {
                 let (id, on) = (tag.id, picked.contains(&tag.id));
                 let name = format!("new-post-tag-{}", id.get());
                 let off = full && !on;
                 tag_chip(&t, name, tag, on, off)
+                    .when(at == 0, |d| d.track_focus(&self.first_tag))
                     .when(!off, |d| {
                         d.on_click(cx.listener(move |d, _, _, cx| d.toggle(id, cx)))
                     })

@@ -34,7 +34,6 @@ struct Shown<'a> {
         &'a Entity<DirectDock>,
     ),
     editing: Option<&'a Editing>,
-    polls: &'a PollCards,
     picked: Option<&'a Picked>,
     member_rows: &'a MemberRows,
     rooms: &'a Rooms,
@@ -49,7 +48,7 @@ impl ServerShell {
         #[rustfmt::skip]
         let Self {
             chat, open, today, waved, all_threads, message_box, thread_panel, dock,
-            editing, polls, picked, member_rows, rooms, in_air, contents,
+            editing, picked, member_rows, rooms, in_air, contents,
             // Asked beside them.
             call: _, models: _,
             // Shared with the rows; whoever changes the names measures the
@@ -85,7 +84,6 @@ impl ServerShell {
             all_threads,
             boxes: (message_box, thread_panel, dock),
             editing: editing.as_ref(),
-            polls,
             picked: picked.as_ref(),
             member_rows,
             rooms,
@@ -161,7 +159,7 @@ impl ServerShell {
             s.editing
                 .map(|e| (e.row.key, e.list.entity_id(), e.error.clone())),
             s.picked.map(Picked::shown),
-            (s.waved.clone(), s.polls.1),
+            (s.waved.clone(), cx.try_global::<PollCards>().map(|p| p.1)),
             (self.timed_out(cx), s.chat.developer_mode()),
         )
     }

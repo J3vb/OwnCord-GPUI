@@ -19,8 +19,8 @@ use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, DragMoveEvent,
     ElementId, Entity, ExternalPaths, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement as _,
     IntoElement, MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, WeakEntity, Window, canvas, div, img, px, relative,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
 use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
@@ -209,7 +209,10 @@ pub struct UploadTray {
     /// The box's own placeholder, or why it is locked; with files an open box
     /// says what Enter does.
     placeholder: Text,
-    had_files: bool,
+    /// How many files there were.
+    had_files: usize,
+    /// Where the tiles are: what is added comes into view.
+    tiles: ScrollHandle,
     /// The policy the files were last held against.
     policy: Option<UploadPolicy>,
     zone: Entity<DropZone>,
@@ -261,7 +264,7 @@ impl UploadTray {
         }
         if let Some(desk) = UploadDesk::get(cx) {
             subs.push(cx.observe_in(&desk.board, window, |this, _, window, cx| {
-                this.follow_placeholder(window, cx);
+                this.follow_files(window, cx);
                 cx.notify();
             }));
         }
@@ -286,7 +289,8 @@ impl UploadTray {
             buttons: Place::default(),
             was_ready: false,
             placeholder: Text::new(Key::ComposerPlaceholder),
-            had_files: false,
+            had_files: 0,
+            tiles: ScrollHandle::new(),
             policy: None,
             zone: cx.new(|_| DropZone {
                 tray: me,
@@ -314,6 +318,9 @@ impl UploadTray {
         if self.at.map(|k| k.session) != at.map(|k| k.session) {
             self.policy = None;
         }
+        if self.at != at {
+            self.tiles = ScrollHandle::new();
+        }
         self.at = at;
         self.voice.update(cx, |v, cx| v.show(at, cx));
         self.hold_policy(cx);
@@ -334,7 +341,7 @@ impl UploadTray {
     }
 
     fn place(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = if self.had_files && !self.locked() {
+        let text = if self.had_files > 0 && !self.locked() {
             Text::new(Key::ComposerWithFiles)
         } else {
             self.placeholder.clone()
@@ -343,10 +350,19 @@ impl UploadTray {
     }
 
     fn follow_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has = !self.files(cx).is_empty();
-        if has != self.had_files {
-            self.had_files = has;
+        let (now, had) = (self.files(cx).len(), self.had_files);
+        self.had_files = now;
+        if (now > 0) != (had > 0) {
             self.place(window, cx);
+        }
+    }
+
+    /// The files changed: the last of what was added is in view.
+    fn follow_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had = self.had_files;
+        self.follow_placeholder(window, cx);
+        if self.had_files > had {
+            self.tiles.scroll_to_item(self.had_files - 1);
         }
     }
 
@@ -738,7 +754,7 @@ impl UploadTray {
         for (ix, file) in files.iter().enumerate() {
             out = out.child(self.tile(at, desk, ix, file, gate, cx));
         }
-        Some(out.with_bar(Bar::List).into_any_element())
+        Some(out.with_bar_of(&self.tiles, Bar::List).into_any_element())
     }
 
     fn tile(
