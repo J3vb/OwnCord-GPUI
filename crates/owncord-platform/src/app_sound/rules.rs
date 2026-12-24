@@ -17,7 +17,9 @@ const MOST_PARENTS: usize = 64;
 pub(super) type Parents = HashMap<u32, u32>;
 
 /// This process and what it started, and the processes it comes from. The
-/// sound of either would bring the call back to those in it.
+/// sound of either would bring the call back to those in it. The desktop
+/// shell counts as one it comes from: it started most of what runs, also
+/// when an update or a restart started this app.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Family {
     pub(super) own: HashSet<u32>,
@@ -26,10 +28,17 @@ pub(super) struct Family {
 
 impl Family {
     /// `created` gives when a process was made.
-    pub(super) fn of(me: u32, parents: &Parents, created: impl Fn(u32) -> Option<u64>) -> Self {
+    pub(super) fn of(
+        me: u32,
+        shell: Option<u32>,
+        parents: &Parents,
+        created: impl Fn(u32) -> Option<u64>,
+    ) -> Self {
+        let mut before = before(me, parents, &created);
+        before.extend(shell);
         Self {
             own: started_by(me, parents, &created),
-            before: before(me, parents, &created),
+            before,
         }
     }
 
@@ -275,7 +284,7 @@ mod tests {
     fn the_family_is_what_this_process_started_and_comes_from() {
         // 1 > 2 > 7 (this one) > 8 > 9; 20 is a stranger.
         let parents = Parents::from([(2, 1), (7, 2), (8, 7), (9, 8), (20, 1), (1, 0)]);
-        let family = Family::of(7, &parents, unknown);
+        let family = Family::of(7, None, &parents, unknown);
         assert_eq!(family.own, HashSet::from([7, 8, 9]));
         assert_eq!(family.before, HashSet::from([1, 2]));
         for process in [1, 2, 7, 8, 9] {
@@ -291,20 +300,34 @@ mod tests {
     fn a_number_that_was_used_again_is_no_parent() {
         // 3 is younger than 7, which names it as its parent.
         let parents = Parents::from([(7, 3), (3, 1), (5, 7)]);
-        let family = Family::of(7, &parents, born(&[(7, 10), (3, 20), (5, 5), (1, 1)]));
+        let family = Family::of(7, None, &parents, born(&[(7, 10), (3, 20), (5, 5), (1, 1)]));
         assert_eq!(family.before, HashSet::new());
         // 5 is older than 7, so 7 did not start it.
         assert_eq!(family.own, HashSet::from([7]));
         // With one age unknown both count.
-        let family = Family::of(7, &parents, born(&[(7, 10)]));
+        let family = Family::of(7, None, &parents, born(&[(7, 10)]));
         assert_eq!(family.before, HashSet::from([3, 1]));
         assert_eq!(family.own, HashSet::from([7, 5]));
+    }
+
+    /// Edge case: an installer started this app and ended, so nothing leads
+    /// back to the shell (1), which also started a music player (20).
+    #[test]
+    fn the_shell_is_refused_whoever_started_this_app() {
+        let parents = Parents::from([(7, 3), (1, 0), (20, 1), (21, 20)]);
+        let family = Family::of(7, Some(1), &parents, unknown);
+        assert_eq!(family.check(1, &parents), Err(SoundProblem::Failed));
+        assert_eq!(family.check(20, &parents), Ok(20));
+        assert_eq!(family.own, HashSet::from([7]));
+        // A desktop without a shell refuses nothing more.
+        let family = Family::of(7, None, &parents, unknown);
+        assert_eq!(family.check(1, &parents), Ok(1));
     }
 
     #[test]
     fn a_circle_of_parents_ends() {
         let parents = Parents::from([(7, 3), (3, 4), (4, 3), (9, 9), (8, 7), (7, 8)]);
-        let family = Family::of(7, &parents, unknown);
+        let family = Family::of(7, None, &parents, unknown);
         assert_eq!(family.own, HashSet::from([7, 8]));
         assert!(family.before.len() <= 2);
     }
