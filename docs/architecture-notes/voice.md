@@ -235,10 +235,13 @@ the engine's, as it needs state.
   is awaited side by side (about 2 s at most, inside the 3 s shutdown
   budget of section 3.6); a room that finishes joining then is closed at
   once. A room stays with the engine until its close has finished, so a
-  close cut short (the task unwound with it in flight) starts again on
+  close cut short (the task was dropped with it in flight) starts again on
   the runtime. Dropping the engine stops the task the same way without waiting
-  for it. A joined room that is dropped without being closed (the task
-  panicked) starts its own close on the runtime.
+  for it. A joined room that is dropped without being closed (a panic in the
+  middle of a step) starts its own close on the runtime.
+- A panic in the task ends the call with `Error(Connect)` and
+  `Disconnected(ConnectionLost)`, so the client leaves it as it does a lost
+  one. The task goes on with its settings, and the next join works.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
   inside `publish_track`, starting at key index 0 (G-057). The room sets
   the send slot on every own cryptor on `LocalTrackPublished`, which

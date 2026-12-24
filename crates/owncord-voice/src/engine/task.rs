@@ -9,7 +9,7 @@ mod sounds;
 pub(super) use camera::OPEN_LIMIT;
 
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -434,6 +434,8 @@ pub(super) struct EngineTask {
     audio: Arc<dyn AudioIo>,
     stop: CancellationToken,
     call: Option<Call>,
+    /// Whose call started last. It may have ended.
+    last: Option<VoiceOwner>,
     /// Joins and closes in flight.
     work: JoinSet<Done>,
     /// Where rooms are not closed yet (joins of ended calls that still run
@@ -481,6 +483,7 @@ impl EngineTask {
             audio,
             stop,
             call: None,
+            last: None,
             work: JoinSet::new(),
             closing: Vec::new(),
             next_room: 0,
@@ -495,6 +498,34 @@ impl EngineTask {
     }
 
     pub(super) async fn run(mut self, mut inbox: mpsc::Receiver<VoiceDirective>) {
+        // A panic ends the call and not the engine: the next join works.
+        while AssertUnwindSafe(self.turns(&mut inbox))
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            self.recover().await;
+        }
+        inbox.close();
+        self.shutdown().await;
+    }
+
+    /// Ends the call that a panic broke, with an error.
+    async fn recover(&mut self) {
+        tracing::error!(target: "owncord_voice", "the voice engine failed, the call ends");
+        // The same fault may show again, or have come up in one of these.
+        let ended = catch_unwind(AssertUnwindSafe(|| self.end())).is_ok();
+        if !ended && catch_unwind(AssertUnwindSafe(|| self.audio.end_call())).is_err() {
+            tracing::error!(target: "owncord_voice", "the sound of the call did not end");
+        }
+        if let Some(owner) = self.last {
+            self.failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
+                .await;
+        }
+    }
+
+    /// Does what comes, until the engine stops.
+    async fn turns(&mut self, inbox: &mut mpsc::Receiver<VoiceDirective>) {
         while !self.stop.is_cancelled() {
             let deadline = self.deadline();
             tokio::select! {
@@ -534,8 +565,6 @@ impl EngineTask {
             self.camera().await;
             self.share_sounds().await;
         }
-        inbox.close();
-        self.shutdown().await;
     }
 
     // ── Outputs ─────────────────────────────────────────────────────────────
@@ -708,6 +737,7 @@ impl EngineTask {
             self.emit(old, VoiceOutputKind::Error(VoiceError::Superseded))
                 .await;
         }
+        self.last = Some(owner);
         self.select(devices);
         self.state(owner, EngineState::Connecting).await;
         let url = self
