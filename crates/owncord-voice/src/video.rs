@@ -5,6 +5,7 @@ mod convert;
 mod formats;
 mod painter;
 
+pub(crate) use convert::fits;
 pub(crate) use formats::{Encoders, decodable, encoders};
 pub(crate) use painter::{Painter, TrackFrames};
 

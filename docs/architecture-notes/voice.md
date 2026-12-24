@@ -294,6 +294,8 @@ the engine's, as it needs state.
   frame) into the track's newest-frame slot; the `oc-video` thread, started
   with the first track, makes the pictures and parks when no view is ready.
   The engine's close stops and joins it.
+- The first frame that is too large to draw ends its track. That source is
+  not asked for again in this room (`too_large` in `room/video.rs`).
 - A paused track drops its frames: the SDK turns what still comes from a
   switched-off track black (G-642). One its sender switched off (muted)
   makes its views wait.

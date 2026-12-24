@@ -1,13 +1,14 @@
 //! Remote cameras and screens of a LiveKit room: which ones are received,
 //! in what size, and their decoded frames.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::future::ready;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use livekit::e2ee::EncryptionType;
 use livekit::prelude::{
     RemoteParticipant, RemoteTrackPublication, RemoteVideoTrack, TrackDimension, TrackKind,
@@ -19,7 +20,7 @@ use tokio::task::AbortHandle;
 
 use super::identity_user;
 use super::livekit::{Subscription, classify_subscription};
-use crate::video::Frame;
+use crate::video::{Frame, fits};
 
 /// Decoded frames of one remote track; only the newest waits.
 pub(crate) type FrameStream = Pin<Box<dyn Stream<Item = Frame> + Send + 'static>>;
@@ -142,6 +143,9 @@ struct Receiving {
     /// The newest publication of each source. A sender with more than one
     /// (it changes its video format) is received once.
     published: HashMap<VideoSource, RemoteTrackPublication>,
+    /// Sources that sent a frame too large to draw: nothing more is received
+    /// of them in this room.
+    too_large: HashSet<VideoSource>,
     /// Sends the settings once more.
     settle: Option<AbortHandle>,
 }
@@ -156,7 +160,8 @@ impl Drop for Receiving {
 
 impl Receiving {
     fn wants(&self, source: VideoSource) -> Option<Option<PictureSize>> {
-        self.wanted.get(&source).copied()
+        let size = self.wanted.get(&source).copied();
+        size.filter(|_| !self.too_large.contains(&source))
     }
 
     fn is_newest(&self, source: VideoSource, publication: &RemoteTrackPublication) -> bool {
@@ -250,8 +255,29 @@ impl VideoReceiver {
             sid: Arc::from(publication.sid().to_string()),
             source,
             muted: publication.is_muted(),
-            frames: Box::pin(NativeVideoStream::new(track.rtc_track())),
+            frames: Box::pin(until_too_large(
+                NativeVideoStream::new(track.rtc_track()),
+                self.refuse(source, publication),
+            )),
         })
+    }
+
+    /// Stops receiving `source` for good, when called.
+    fn refuse(
+        &self,
+        source: VideoSource,
+        publication: &RemoteTrackPublication,
+    ) -> impl FnOnce() + Send + 'static {
+        let state = Arc::downgrade(&self.0);
+        let publication = publication.clone();
+        move || {
+            tracing::warn!(target: "owncord_voice", "a remote video is too large: no longer received");
+            if let Some(state) = state.upgrade() {
+                let mut receiving = state.lock().unwrap_or_else(PoisonError::into_inner);
+                receiving.too_large.insert(source);
+            }
+            give_up(&publication);
+        }
     }
 
     /// Sends what every track is set to once more when nothing changed for a
@@ -271,6 +297,21 @@ impl VideoReceiver {
             old.abort();
         }
     }
+}
+
+/// `frames` up to the first that is too large to draw; `refuse` runs then.
+fn until_too_large(
+    frames: impl Stream<Item = Frame> + Send + 'static,
+    refuse: impl FnOnce() + Send + 'static,
+) -> impl Stream<Item = Frame> + Send + 'static {
+    let mut refuse = Some(refuse);
+    frames.take_while(move |frame| {
+        let fits = fits(frame);
+        if !fits && let Some(refuse) = refuse.take() {
+            refuse();
+        }
+        ready(fits)
+    })
 }
 
 /// Stops receiving a publication for good (G-643).
@@ -319,8 +360,52 @@ fn apply(wanted: Option<Option<PictureSize>>, publication: &RemoteTrackPublicati
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
+    use owncord_proto::UserId;
+
     use super::*;
+
+    fn frame(width: u32, height: u32) -> Frame {
+        let buffer = I420Buffer::new(width, height);
+        VideoFrame {
+            rotation: VideoRotation::VideoRotation0,
+            timestamp_us: 0,
+            frame_metadata: None,
+            buffer: Box::new(buffer),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_frame_that_is_too_large_ends_a_track() {
+        let refused = Arc::new(AtomicU32::new(0));
+        let count = refused.clone();
+        let frames = [frame(64, 48), frame(9_000, 9_000), frame(64, 48)];
+        let drawn = until_too_large(futures_util::stream::iter(frames), move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(drawn.count().await, 1);
+        assert_eq!(refused.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_source_that_was_too_large_is_not_asked_for_again() {
+        let source = VideoSource {
+            user: UserId::new(5).unwrap(),
+            kind: VideoKind::Screen,
+        };
+        let mut receiving = Receiving::default();
+        receiving.wanted.insert(source, None);
+        assert_eq!(receiving.wants(source), Some(None));
+        receiving.too_large.insert(source);
+        assert_eq!(receiving.wants(source), None);
+    }
 
     #[test]
     fn only_a_wanted_and_encrypted_source_is_received() {
