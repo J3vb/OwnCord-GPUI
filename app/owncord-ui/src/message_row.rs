@@ -732,7 +732,11 @@ impl RenderOnce for ReplyLine {
                 line.child(Avatar::new(author.0.clone(), px(16.)).picture(picture))
                     .child(
                         div()
+                            .debug_selector(|| "reply-author".into())
+                            // A long name leaves room for the quoted text.
                             .flex_none()
+                            .max_w(relative(0.5))
+                            .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.text_normal)
                             .child(author.0),

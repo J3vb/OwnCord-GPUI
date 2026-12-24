@@ -1437,6 +1437,8 @@ mod search_start;
 mod shortcuts;
 #[path = "shell/slash.rs"]
 mod slash;
+#[path = "shell/small_windows.rs"]
+mod small_windows;
 #[path = "shell/stickers.rs"]
 mod stickers;
 #[path = "shell/thread_list.rs"]

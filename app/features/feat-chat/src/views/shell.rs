@@ -1572,14 +1572,14 @@ impl Render for ServerShell {
                         )
                     })
                     .when(search_in_layout, |d| {
-                        d.child(super::search_panel::search_panel(self, cx))
+                        d.child(super::search_panel::search_panel(self, window, cx))
                     })
                     .when(searching && !search_in_layout, |d| {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "search-overlay".into())
                                 .right(t.space.s2)
-                                .child(super::search_panel::search_panel(self, cx)),
+                                .child(super::search_panel::search_panel(self, window, cx)),
                         )
                     })
                     .when(self.members_overlay, |d| {

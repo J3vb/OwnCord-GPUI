@@ -981,17 +981,15 @@ impl Render for ImageViewer {
             Target::Attachment(_) => None,
         };
         let author = UserText::new(self.author.to_string()).0;
-        let top = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h(px(TOP))
-            .px(t.space.s4)
+        // What a narrow window has no room for is cut off before Close.
+        let tools = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap(t.space.s2)
-            .bg(c.bg_tertiary)
             .child(Avatar::new(author.clone(), px(32.)).picture(self.picture.clone()))
             .child(
                 div()
@@ -1019,6 +1017,9 @@ impl Render for ImageViewer {
             .when_some(save_failed, |d, why| {
                 d.child(
                     div()
+                        .debug_selector(|| "image-viewer-save-failed".into())
+                        .min_w_0()
+                        .truncate()
                         .text_size(t.text.xs)
                         .text_color(c.text_danger)
                         .child(why.resolve()),
@@ -1029,12 +1030,18 @@ impl Render for ImageViewer {
                 d.child(
                     div()
                         .debug_selector(|| "image-viewer-full-failed".into())
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(t.space.s2)
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(Text::new(Key::ViewerFullFailed).resolve())
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(Text::new(Key::ViewerFullFailed).resolve()),
+                        )
                         .when(retry_helps, |d| {
                             d.child(
                                 div().debug_selector(|| "image-viewer-retry".into()).child(
@@ -1090,7 +1097,19 @@ impl Render for ImageViewer {
             .child(div().mx(t.space.s1).w(px(1.)).h(px(24.)).bg(c.border))
             .children(copy)
             .child(save)
-            .children(open)
+            .children(open);
+        let top = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TOP))
+            .px(t.space.s4)
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .bg(c.bg_tertiary)
+            .child(tools)
             .child(tool(
                 "image-viewer-close",
                 IconName::X,

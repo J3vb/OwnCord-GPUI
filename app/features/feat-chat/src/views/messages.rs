@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
@@ -1279,10 +1279,16 @@ fn channel_heading(
             })
             .into_any_element(),
         div()
+            .id("main-title")
             .debug_selector(|| "main-title".into())
+            // The topic gives way first.
+            .flex_none()
+            .max_w(relative(if topic.is_some() { 0.6 } else { 0.9 }))
+            .truncate()
             .font_weight(FontWeight::BOLD)
             .text_size(t.text.lg)
             .text_color(c.header_primary)
+            .tooltip(owncord_ui::kit::tooltip(name.clone()))
             .child(name)
             .into_any_element(),
     ];

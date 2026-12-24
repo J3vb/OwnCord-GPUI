@@ -80,29 +80,48 @@ pub(crate) fn blocks(
         // window) and keeps its shape; tiles are placed in fractions of it.
         // Its width is set, not the column's (G-454).
         let mut block = div()
+            .debug_selector(move || format!("pictures-{row}-{b}"))
             .relative()
             .w(px(mosaic.width))
             .max_w(relative(1.))
             .aspect_ratio(mosaic.width / mosaic.height.max(1.0))
             .rounded(Theme::of(cx).radius.md)
             .overflow_hidden();
+        let mut least = (0., 0.);
         for (t, tile) in mosaic.tiles.iter().enumerate() {
             let Some((n, (a, size))) = next.next() else {
                 break;
             };
             let id = (row, b, t);
             if let Some(reveal) = cover(n, a) {
+                least = COVER_LEAST;
                 block = block.child(covered(tile, &mosaic, id, reveal, cx));
                 continue;
             }
-            block = block.child(picture(
+            let (el, failed) = picture(
                 session, a, *size, previews, tile, &mosaic, scale, id, &opener, window, cx,
-            ));
+            );
+            if failed {
+                least = FAILED_LEAST;
+            }
+            block = block.child(el);
+        }
+        // The words of a small or thin picture need more room than it has.
+        if mosaic.tiles.len() == 1 && (mosaic.width < least.0 || mosaic.height < least.1) {
+            block = block
+                .w(px(mosaic.width.max(least.0)))
+                .h(px(mosaic.height.max(least.1)));
+            block.style().aspect_ratio = None;
         }
         out = out.child(block);
     }
     Some(out.into_any_element())
 }
+
+/// The least width and height of a picture's box while it holds the cover of
+/// a spoiler, and while it says that the picture failed.
+const COVER_LEAST: (f32, f32) = (100., 40.);
+const FAILED_LEAST: (f32, f32) = (240., 120.);
 
 /// The box a tile's picture is decoded for, in physical pixels: the tile,
 /// or for a cropped tile the picture scaled to cover it.
@@ -193,6 +212,7 @@ pub(super) fn spoiler_cover(el: Stateful<Div>, reveal: Reveal, cx: &App) -> AnyE
         .into_any_element()
 }
 
+/// The picture of a tile, and whether it failed.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 fn picture(
     session: SessionId,
@@ -206,7 +226,7 @@ fn picture(
     opener: &Opener,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> (AnyElement, bool) {
     let size = decode_box(size, tile, mosaic.cover, scale);
     let thumb = media_layout::takes_preview(a, previews, size);
     let id = a.id.clone();
@@ -217,6 +237,7 @@ fn picture(
         }
         state => state,
     };
+    let failed = matches!(state, ImageState::Failed(_));
     let playable = Pictures::animation(session, ImageSource::attachment(&a.id, thumb), size, cx);
     let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let fit = if mosaic.cover {
@@ -224,7 +245,7 @@ fn picture(
     } else {
         ObjectFit::Contain
     };
-    picture_box(
+    let el = picture_box(
         place(tile, mosaic),
         state,
         fit,
@@ -240,7 +261,8 @@ fn picture(
             name: Some(shown_file_name(&a.filename).into()),
         },
         cx,
-    )
+    );
+    (el, failed)
 }
 
 /// What a picture's box shows for `state`: the picture, a box with an image

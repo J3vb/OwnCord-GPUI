@@ -336,7 +336,6 @@ fn sentence(
     // Sized to its text, so a link sits where its words are.
     div()
         .relative()
-        .flex()
         .min_w_0()
         .debug_selector(move || format!("kind-row-pins-{ix}"))
         .child(
@@ -442,9 +441,10 @@ pub(crate) fn kind_row(
         .text_color(c.text_muted)
         .child(div().flex_none().child(lead))
         .child(
+            // No flex row: its text would keep to one line.
             div()
+                .debug_selector(move || format!("kind-text-{ix}"))
                 .min_w_0()
-                .flex()
                 .text_size(t.text.md)
                 .text_color(text)
                 .child(sentence(ix, line, opens, window, cx)),

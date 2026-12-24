@@ -456,6 +456,38 @@ mod tests {
         });
     }
 
+    /// A mention of the reader in Light, role mentions and the bar over a
+    /// spoiler stand out from the message.
+    #[gpui::test]
+    fn what_is_marked_in_a_message_can_be_seen(cx: &mut gpui::TestAppContext) {
+        use crate::rich_text::{Chip, chip_colors, spoiler_bar};
+        crate::testing::init(cx);
+        cx.update(|cx| {
+            for name in NAMES {
+                Theme::install(ThemeTokens::by_name(name).unwrap(), cx);
+                let k = Theme::of(cx).colors;
+                let chat = rgb8(k.bg_primary);
+                let over = |ground: [f64; 3], color: Hsla| mix(ground, rgb8(color), color.a.into());
+                let bar = |on| ratio(over(chat, spoiler_bar(on, &k)), chat);
+                assert!(bar(false) > 1.5 && bar(true) > bar(false) + 0.5, "{name}");
+                for raw in [0x992d22, 0xf1c40f, 0x2ecc71] {
+                    let color = Some(c(raw));
+                    let role = Chip::Role { me: false, color };
+                    let (ink, ground) = chip_colors(role, k.text_normal, cx);
+                    let on = over(chat, ground.unwrap());
+                    assert!(ratio(rgb8(ink), on) > 4.2, "{name} {raw:06x}");
+                }
+                if name == "light" {
+                    let me = Chip::Mention { me: true };
+                    let (ink, ground) = chip_colors(me, k.text_normal, cx);
+                    let row = mix(chat, rgb8(k.yellow), MENTION_TINT);
+                    let on = over(row, ground.unwrap());
+                    assert!(ratio(rgb8(ink), on) >= TEXT_MIN);
+                }
+            }
+        });
+    }
+
     #[gpui::test]
     fn name_colours_follow_the_switch_and_the_theme(cx: &mut gpui::TestAppContext) {
         crate::testing::init(cx);

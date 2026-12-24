@@ -677,7 +677,11 @@ fn tag_of(hit: &SearchHit, index: usize) -> Option<AuthorTag> {
 }
 
 /// The results panel (UI-32).
-pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
+pub(crate) fn search_panel(
+    shell: &ServerShell,
+    window: &Window,
+    cx: &mut Context<ServerShell>,
+) -> AnyElement {
     let Some(panel) = shell.search_panel.as_ref() else {
         return div().into_any_element();
     };
@@ -855,7 +859,8 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
         .debug_selector(|| "search-panel".into())
         .track_focus(&focus)
         .on_key_down(cx.listener(ServerShell::panel_key))
-        .w(px(PANEL_WIDTH))
+        // No wider than a small window has room for.
+        .w(px(PANEL_WIDTH).min(window.viewport_size().width - t.space.s2 * 2.))
         .flex_none()
         .flex()
         .flex_col()
@@ -1062,6 +1067,7 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
+            let color = Theme::name_color(color, cx);
             let picture = hit_picture(hit, panel.session, &names);
             let when = hit_time(hit, &tz).map(|l| {
                 time_text(

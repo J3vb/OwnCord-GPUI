@@ -42,7 +42,7 @@ use owncord_viewmodel::emoji_catalog::count_emoji;
 
 use crate::fonts::MONO_FONT;
 use crate::text::{Key, Text, UserText};
-use crate::theme::Theme;
+use crate::theme::{Colors, Theme};
 
 /// What the renderer looks up. Every method answers from the live stores;
 /// `None` means "does not resolve" and the run shows its fallback.
@@ -727,6 +727,13 @@ pub fn selected_in(order: u64, window: &mut Window, cx: &mut App) -> Option<Stri
     crate::selectable::selected_in(&blocks, window, cx)
 }
 
+/// How much of the text's colour the ground of code, the bar over a closed
+/// spoiler and that bar under the mouse have. The colours of the theme's
+/// surfaces are too near the chat's, in Midnight the same.
+const CODE_GROUND: f32 = 0.1;
+const SPOILER_BAR: f32 = 0.24;
+const SPOILER_HOVER: f32 = 0.4;
+
 /// How long a code block's button says "Copied!".
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
@@ -823,7 +830,8 @@ fn quoted(
 fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let base = t.text.lg;
+    // As large as the text around it: the compact look has smaller text.
+    let base = window.text_style().font_size.to_pixels(window.rem_size());
     match &b.kind {
         BlockKind::Heading(level) => {
             let scale = match level {
@@ -933,7 +941,7 @@ fn code_block(
                     std::sync::Arc::new(ctx.id.clone()),
                     format!("code-body-{ix}").into(),
                 ))
-                .bg(c.bg_tertiary)
+                .bg(c.text_normal.opacity(CODE_GROUND))
                 .border_1()
                 .border_color(c.border)
                 .rounded(t.radius.md)
@@ -1004,12 +1012,56 @@ fn code_block(
         .into_any_element()
 }
 
+/// The colours of the words and the ground of `chip` in a text of the colour
+/// `normal`.
+pub(crate) fn chip_colors(chip: Chip, normal: Hsla, cx: &App) -> (Hsla, Option<Hsla>) {
+    let c = Theme::of(cx).colors;
+    match chip {
+        Chip::Mention { me: true } => (c.text_warning, Some(c.yellow.opacity(0.28))),
+        Chip::Mention { me: false } => (c.text_link, Some(c.accent.opacity(0.3))),
+        Chip::Channel => (c.text_link, Some(c.accent.opacity(0.26))),
+        Chip::MessageLink | Chip::Invite => (c.text_link, Some(c.accent.opacity(0.18))),
+        Chip::Role { me, color } => {
+            let color = Theme::name_color(color, cx);
+            let role = color.unwrap_or(if me { c.text_warning } else { c.text_link });
+            let ground = if me {
+                c.yellow.opacity(0.28)
+            } else {
+                color.unwrap_or(c.accent).opacity(0.25)
+            };
+            (mix(role, c.text_normal, 0.65), Some(ground))
+        }
+        Chip::Timestamp => (normal, Some(c.modifier_hover)),
+        Chip::Edited => (c.text_muted, None),
+    }
+}
+
+/// The bar over a closed spoiler, lighter while the mouse is on it.
+pub(crate) fn spoiler_bar(hovered: bool, c: &Colors) -> Hsla {
+    let share = if hovered { SPOILER_HOVER } else { SPOILER_BAR };
+    c.text_normal.opacity(share)
+}
+
 /// A block's text as styled runs, with its clickable spans.
 fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let style = window.text_style();
     let normal = ctx.color.unwrap_or(c.text_normal);
+    let id = ElementId::NamedChild(
+        std::sync::Arc::new(ctx.id.clone()),
+        format!("text-{ix}").into(),
+    );
+    // The closed spoilers, and the one the mouse is on.
+    let closed: Vec<(Range<usize>, u32)> = b
+        .spans
+        .iter()
+        .filter_map(|s| Some((s.range.clone(), s.spoiler?)))
+        .filter(|(_, id)| !ctx.revealed.contains(id))
+        .collect();
+    let hover =
+        (!closed.is_empty()).then(|| window.use_keyed_state(id.clone(), cx, |_, _| None::<u32>));
+    let hovered = hover.as_ref().and_then(|h| *h.read(cx));
     let runs: Vec<TextRun> = b
         .spans
         .iter()
@@ -1026,29 +1078,15 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             if s.style.contains(Style::CODE) {
                 font.family = MONO_FONT.into();
             }
+            if s.chip == Some(Chip::Mention { me: true }) {
+                font.weight = FontWeight::SEMIBOLD;
+            }
             let (mut color, mut background) = match s.chip {
-                Some(Chip::Mention { me: true }) => {
-                    font.weight = FontWeight::SEMIBOLD;
-                    (c.yellow, Some(c.yellow.opacity(0.28)))
-                }
-                Some(Chip::Mention { me: false }) => (c.text_link, Some(c.accent.opacity(0.3))),
-                Some(Chip::Channel) => (c.text_link, Some(c.accent.opacity(0.26))),
-                Some(Chip::MessageLink | Chip::Invite) => {
-                    (c.text_link, Some(c.accent.opacity(0.18)))
-                }
-                Some(Chip::Role { me, color }) => {
-                    let role = color.unwrap_or(if me { c.yellow } else { c.text_link });
-                    let bg = if me {
-                        c.yellow.opacity(0.28)
-                    } else {
-                        color.unwrap_or(c.accent).opacity(0.25)
-                    };
-                    (mix(role, c.text_normal, 0.65), Some(bg))
-                }
-                Some(Chip::Timestamp) => (normal, Some(c.modifier_hover)),
-                Some(Chip::Edited) => (c.text_muted, None),
+                Some(chip) => chip_colors(chip, normal, cx),
                 None if s.link => (c.text_link, None),
-                None if s.style.contains(Style::CODE) => (normal, Some(c.bg_tertiary)),
+                None if s.style.contains(Style::CODE) => {
+                    (normal, Some(c.text_normal.opacity(CODE_GROUND)))
+                }
                 None => (normal, None),
             };
             if let Some(id) = s.spoiler {
@@ -1056,7 +1094,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                     background = Some(c.text_normal.opacity(0.1));
                 } else {
                     color = gpui::transparent_black();
-                    background = Some(c.bg_tertiary);
+                    background = Some(spoiler_bar(hovered == Some(id), &c));
                 }
             }
             TextRun {
@@ -1098,10 +1136,6 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         return ctx.finish(ix, b, layout, text, titles, cx);
     };
     let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
-    let id = ElementId::NamedChild(
-        std::sync::Arc::new(ctx.id.clone()),
-        format!("text-{ix}").into(),
-    );
     let mut layers: Vec<AnyElement> = emoji.into_iter().collect();
     if ctx.stops {
         let (ranges, actions): (Vec<_>, Vec<_>) = whole_links(&clickable).into_iter().unzip();
@@ -1123,6 +1157,19 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             on_action(a.clone(), window, cx);
         }
     });
+    let text = match hover {
+        None => text,
+        Some(hover) => text.on_hover(move |at, _, _, cx| {
+            let on = at.and_then(|at| closed.iter().find(|(range, _)| range.contains(&at)));
+            let on = on.map(|(_, id)| *id);
+            if *hover.read(cx) != on {
+                hover.update(cx, |h, cx| {
+                    *h = on;
+                    cx.notify();
+                });
+            }
+        }),
+    };
     let Some((on_press, targets)) = press else {
         return ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx);
     };
