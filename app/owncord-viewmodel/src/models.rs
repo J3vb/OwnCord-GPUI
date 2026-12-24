@@ -51,7 +51,7 @@ mod shown;
 
 pub use audience::Audience;
 pub use ended::ENDED_COVER;
-pub use pump::{AccumulatorSource, start_pump};
+pub use pump::start_pump;
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].

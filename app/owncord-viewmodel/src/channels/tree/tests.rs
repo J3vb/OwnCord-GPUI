@@ -255,11 +255,13 @@ fn deltas_replace_remove_and_end() {
     };
     assert!(t.set_voice(HashMap::from([(v, vec![mira])])));
     assert_eq!(t.voice_participants(v).len(), 1);
-    assert!(t.voice_users().contains(&UserId::new(3).unwrap()));
-    assert!(!t.voice_users().contains(&UserId::new(4).unwrap()));
+    assert_eq!(
+        t.voice_places(),
+        HashMap::from([(UserId::new(3).unwrap(), v)])
+    );
     assert!(t.apply(&d(DeltaKind::ChannelRemoved { channel: v })));
     assert!(t.voice_participants(v).is_empty());
-    assert!(t.voice_users().is_empty());
+    assert!(t.voice_places().is_empty());
     // Another session's removal does not touch this tree.
     let other = Delta {
         session_id: SessionId::new(2).unwrap(),

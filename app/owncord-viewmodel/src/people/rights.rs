@@ -19,8 +19,6 @@ impl Right {
     pub const KICK_MEMBERS: Self = Self(0x0004_0000);
     /// Ban and unban.
     pub const BAN_MEMBERS: Self = Self(0x0008_0000);
-    /// Mute and deafen others in voice.
-    pub const MUTE_MEMBERS: Self = Self(0x0010_0000);
     /// Ping `@everyone`, `@here` and any role.
     pub const MENTION_EVERYONE: Self = Self(0x0020_0000);
     /// The Moderation Center: reports, notes, warnings, timeouts.

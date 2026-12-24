@@ -119,9 +119,9 @@ where
 }
 
 /// One sign-in to a (server, account): a process-wide generation counter
-/// (section 3.4). Every delta, request result, mailbox key and voice output
-/// carries it; anything tagged with a session that is no longer live is
-/// dropped. Minted only by the client's session registry.
+/// (section 3.4). Every delta, request result and voice output carries it;
+/// anything tagged with a session that is no longer live is dropped. Minted
+/// only by the client's session registry.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(NonZeroU64);
 

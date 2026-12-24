@@ -14,7 +14,7 @@ use super::ViewModels;
 /// [`SharedAccumulator`] seen through the bridge's [`PumpSource`] (a
 /// newtype: both the trait and the type come from other crates).
 #[derive(Debug, Clone)]
-pub struct AccumulatorSource(pub Arc<SharedAccumulator>);
+struct AccumulatorSource(Arc<SharedAccumulator>);
 
 impl PumpSource for AccumulatorSource {
     type Group = DeltaGroup;

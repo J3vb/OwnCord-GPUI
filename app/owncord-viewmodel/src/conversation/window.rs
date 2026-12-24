@@ -12,7 +12,7 @@
 //! changed in place is a [`ListChange::Changed`], never a one-row splice:
 //! a splice over the list's scroll anchor would move the reader (G-220).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -35,7 +35,7 @@ use grouping::{groups_with, new_day};
 mod changes;
 
 /// Rows closer than this (and by the same author) form one group.
-pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
+const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
 
 /// How a list view must update after changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,14 +394,6 @@ impl MessageWindow {
         }
         true
     }
-}
-
-/// Index of rows by key, for tests and callers that look rows up.
-pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
-    rows.iter()
-        .enumerate()
-        .map(|(i, r)| (r.row.key, i))
-        .collect()
 }
 
 #[cfg(test)]

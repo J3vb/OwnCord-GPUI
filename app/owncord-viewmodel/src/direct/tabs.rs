@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use owncord_client::types::ChannelId;
 
 /// More tabs than this are dropped from the end: the oldest go first.
-pub const MAX_OPEN_TABS: usize = 20;
+const MAX_OPEN_TABS: usize = 20;
 
 /// One session's open tabs and the DM list they were last checked against.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -25,12 +25,6 @@ pub struct DmTabs {
 }
 
 impl DmTabs {
-    /// No tabs, no list seen.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The open tabs, newest first.
     pub fn ids(&self) -> &[ChannelId] {
         &self.ids
@@ -39,12 +33,6 @@ impl DmTabs {
     /// Whether `channel` has a tab.
     pub fn contains(&self, channel: ChannelId) -> bool {
         self.ids.contains(&channel)
-    }
-
-    /// The tabs that fit in `fit` places and the ones behind the "+N"
-    /// button, both in tab order.
-    pub fn split(&self, fit: usize) -> (&[ChannelId], &[ChannelId]) {
-        self.ids.split_at(fit.min(self.ids.len()))
     }
 
     /// Gives `channel` a tab; a tab already open keeps its place. Returns
@@ -151,7 +139,7 @@ mod tests {
 
     #[test]
     fn open_keeps_a_place_promote_moves_and_the_oldest_drop() {
-        let mut t = DmTabs::new();
+        let mut t = DmTabs::default();
         assert!(t.open(c(1)));
         assert!(t.open(c(2)));
         assert!(!t.open(c(1)), "an open tab keeps its place");
@@ -165,8 +153,6 @@ mod tests {
         assert_eq!(t.ids().len(), MAX_OPEN_TABS);
         assert_eq!(t.ids()[0], c(39));
         assert!(!t.contains(c(1)), "the oldest went first");
-        let (shown, hidden) = t.split(3);
-        assert_eq!((shown.len(), hidden.len()), (3, MAX_OPEN_TABS - 3));
         assert!(t.close(&[c(39), c(5)]));
         assert!(!t.close(&[c(5)]));
         assert_eq!(t.ids()[0], c(38));
@@ -177,7 +163,7 @@ mod tests {
     /// loses its tab.
     #[test]
     fn a_rise_after_the_first_list_opens_a_tab_and_a_gone_dm_closes_one() {
-        let mut t = DmTabs::new();
+        let mut t = DmTabs::default();
         assert!(
             !t.observe(&[(c(1), 3), (c(2), 0)]),
             "sign-in counts open nothing"
@@ -200,7 +186,7 @@ mod tests {
     /// waits for its next message.
     #[test]
     fn an_empty_baseline_opens_nothing_for_a_new_dm() {
-        let mut t = DmTabs::new();
+        let mut t = DmTabs::default();
         assert!(!t.observe(&[]));
         assert!(!t.observe(&[(c(7), 1)]));
         assert!(t.ids().is_empty());
@@ -210,7 +196,7 @@ mod tests {
 
     #[test]
     fn saved_tabs_come_back_behind_new_ones_and_only_for_listed_dms() {
-        let mut t = DmTabs::new();
+        let mut t = DmTabs::default();
         t.open(c(9));
         assert!(!t.restored());
         assert!(t.restore(&[c(1), c(9), c(2)]) && t.restored());
@@ -221,7 +207,7 @@ mod tests {
         assert_eq!(t.ids(), [c(9), c(1)]);
 
         // The list was there first.
-        let mut t = DmTabs::new();
+        let mut t = DmTabs::default();
         t.observe(&[(c(1), 0)]);
         assert!(t.restore(&[c(1), c(2)]));
         assert_eq!(t.ids(), [c(1)]);

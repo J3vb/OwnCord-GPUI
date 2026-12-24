@@ -57,7 +57,6 @@ the root fires even if the shutdown future is dropped.
 | Reducer -> UI | `SharedAccumulator` (merge table) | session task | `EventPump` | never blocks; per-window overflow becomes a `WindowSnapshot` |
 | Fate of a message with files (`Delivery`) | 2 | session task | the message's task in `Uploads` | `try_send`, never full: after a `Lapsed` the next one needs a new release or is the end; dropped with the session |
 | `Uploads` changes | `watch` | upload and message tasks | UI, message tasks | latest wins: a counter that says "look again" |
-| Media-rate signals | `Mailbox` slot | engine side | foreground | overwrite |
 
 ## Locks
 
@@ -66,8 +65,6 @@ the root fires even if the shutdown future is dropped.
 | `SharedAccumulator::inner` | `std::sync::Mutex` | pending groups, merge bookkeeping, ended and gated sessions | one push or one swap; `wake` runs after release |
 | `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the resync owed for refused call signals (`resync`), directives the engine refused (`pending`), the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
 | `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session, sets the barrier and counts itself in `Inner::teardowns` in one section |
-| `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
-| Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
 | `Uploads::sessions` | `std::sync::Mutex` | per session: the files of drafts and of messages on their way | one change, including the `try_send` that tells the session about it, so a message is released once |
 | `Watchdog` | `sync_channel(1)` | disarm signal | n/a |
 
@@ -159,9 +156,6 @@ lock, and so does `Uploads`.
   (`ClientTimings::barrier`, 5 s) and then returns `BarrierPending`; the UI
   shows "Signing out" and tries again, up to `MAX_SIGN_OUT_WAITS` (6) times
   in a row, then abandons the pending sign-in and shows the form.
-- **Mailbox.** Producer: store, then set dirty, wake on a clear-to-set
-  change. Consumer: clear dirty, then take. The last value of a burst is
-  always delivered (loom model in `app/owncord-bridge/src/mailbox.rs`).
 - **Shutdown.** `Quit::request` closes the windows and arms the watchdog,
   then the steps run in order on the runtime. The client step gets one 3 s
   budget: teardowns cut at 2 s (a sign-out already running is waited for
