@@ -7,8 +7,9 @@
 //! What it shows is that of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/messaging/{ChannelMediaGallery,channelMediaView}.ts`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -294,6 +295,14 @@ impl MediaWindow {
         all.map(|m| (m.user, m.name.to_string().into())).collect()
     }
 
+    /// What `user` is called now; `None` for somebody who left.
+    fn name_of(&self, user: UserId, cx: &App) -> Option<SharedString> {
+        let members = self.models.read(cx).shown_members().read(cx);
+        let here = members.session() == Some(self.session);
+        let member = members.member(user).filter(|_| here)?;
+        Some(Arc::clone(&member.name).into())
+    }
+
     /// The title with the channel, and the close button.
     fn heading(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
@@ -417,10 +426,7 @@ impl MediaWindow {
         let c = t.colors;
         let query = self.pages.query();
         let me = cx.weak_entity();
-        let name = query.from.map(|from| {
-            let mut people = self.people(cx).into_iter();
-            people.find(|(id, _)| *id == from).map(|(_, name)| name)
-        });
+        let name = query.from.map(|from| self.name_of(from, cx));
         let shown = match name {
             Some(name) => UserText::new(name.unwrap_or_default()),
             None => UserText::new(Text::new(Key::MediaAnyone).resolve()),
@@ -619,8 +625,7 @@ impl MediaWindow {
             Some(&MediaRow::Items(from, to)) => {
                 let items = self.pages.items().get(from..to).unwrap_or_default();
                 if self.pages.query().kind == MediaKind::Files {
-                    let names = self.names_of(items, cx);
-                    let files = items.iter().map(|i| self.file(i, &names, cx));
+                    let files = items.iter().map(|i| self.file(i, cx));
                     return row.children(files).into_any_element();
                 }
                 let missing = self.columns.saturating_sub(items.len());
@@ -634,14 +639,6 @@ impl MediaWindow {
             }
             None => row.into_any_element(),
         }
-    }
-
-    /// The names of now of who posted `items`.
-    fn names_of(&self, items: &[ChannelMediaItem], cx: &App) -> HashMap<UserId, SharedString> {
-        let wanted: HashSet<_> = items.iter().map(|i| i.user.id).collect();
-        let mut people = self.people(cx);
-        people.retain(|(id, _)| wanted.contains(id));
-        people.into_iter().collect()
     }
 
     /// A picture, or a box with the name of a video.
@@ -719,17 +716,12 @@ impl MediaWindow {
     }
 
     /// One file: its kind, name, size, who posted it and when.
-    fn file(
-        &self,
-        item: &ChannelMediaItem,
-        names: &HashMap<UserId, SharedString>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn file(&self, item: &ChannelMediaItem, cx: &Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &item.attachment;
         let m = self.models.read(cx);
-        let who = names.get(&item.user.id).cloned();
+        let who = self.name_of(item.user.id, cx);
         let who = UserText::new(who.unwrap_or_else(|| item.user.username.clone().into())).0;
         let mut meta = format!("{} \u{b7} {who}", files::size_text(a.size));
         if let Some(date) = server_date(&item.timestamp, m.times.read(cx), m.tz()) {
