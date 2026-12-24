@@ -601,7 +601,9 @@ the engine's, as it needs state.
   `<config>/peer_volumes.json` (D-252): at most 1,024 per server, the least
   recently set evicted first, and a volume back at 100 % is forgotten. A
   file that cannot be read is left as it is and everyone plays at 100 %. The
-  import from the current client adds the people not set here (D-395). Right after
+  import from the current client adds the people not set here (D-395). How loud
+  somebody's music plays is saved in the same file, in a list of its own; the
+  volume of a shared screen's sound lasts until the app ends. Right after
   each `Connect`, a first join or any rejoin, the orchestrator submits
   `SetMuted`, `SetDeafened` and one `SetPeerVolumes` with every saved volume
   for that call, under the same lock, so they reach the engine in order behind
