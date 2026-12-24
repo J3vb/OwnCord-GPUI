@@ -304,7 +304,7 @@ fn sentence(ix: usize, line: KindLine, opens: Opens, cx: &App) -> AnyElement {
         .chain(line.pins_link.zip(opens.pins))
         .collect();
     if links.is_empty() {
-        return line.text.into_any_element();
+        return div().min_w_0().child(line.text).into_any_element();
     }
     links.sort_by_key(|(range, _)| range.start);
     let color = Theme::of(cx).colors.text_link;
@@ -326,12 +326,14 @@ fn sentence(ix: usize, line: KindLine, opens: Opens, cx: &App) -> AnyElement {
         .min_w_0()
         .debug_selector(move || format!("kind-row-pins-{ix}"))
         .child(
-            InteractiveText::new(ElementId::NamedInteger("kind-text".into(), ix as u64), text)
-                .on_click(ranges, move |at, window, cx| {
-                    if let Some(open) = opens.get(at) {
-                        open(window, cx);
-                    }
-                }),
+            div().min_w_0().child(
+                InteractiveText::new(ElementId::NamedInteger("kind-text".into(), ix as u64), text)
+                    .on_click(ranges, move |at, window, cx| {
+                        if let Some(open) = opens.get(at) {
+                            open(window, cx);
+                        }
+                    }),
+            ),
         )
         .into_any_element()
 }
@@ -431,6 +433,7 @@ pub(crate) fn kind_row(
         .child(div().flex_none().child(lead))
         .child(
             div()
+                .debug_selector(move || format!("kind-row-text-{ix}"))
                 .min_w_0()
                 .flex()
                 .text_size(t.text.md)
@@ -439,7 +442,13 @@ pub(crate) fn kind_row(
         )
         .children(button)
         .child(div().flex_1())
-        .child(div().flex_none().text_size(t.text.xs).child(time));
+        .child(
+            div()
+                .debug_selector(move || format!("kind-row-time-{ix}"))
+                .flex_none()
+                .text_size(t.text.xs)
+                .child(time),
+        );
     under_dividers(row, day, new_line, look, t)
 }
 
