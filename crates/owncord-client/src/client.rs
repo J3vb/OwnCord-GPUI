@@ -998,6 +998,12 @@ impl ClientHandle {
         reg.sign_ins.values().any(|l| l.key == key)
     }
 
+    /// Whether `user` has a live sign-in at the saved server `key`.
+    pub(crate) fn is_signed_in_as(&self, key: &str, user: UserId) -> bool {
+        let reg = lock(&self.inner.registry);
+        (reg.sign_ins.values()).any(|l| l.user == Some(user) && l.key == key)
+    }
+
     /// How many sign-ins are live (tests).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]

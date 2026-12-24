@@ -16,8 +16,8 @@ mod notices;
 pub mod web_storage;
 
 pub use documents::{
-    games, identity_pins, import_state, layout, notify_choices, peer_volumes, pins, profiles,
-    settings, snapshot, themes, trusted_sites, unsent, update_state,
+    games, identity_pins, import_state, layout, leftovers, notify_choices, peer_volumes, pins,
+    profiles, settings, snapshot, themes, trusted_sites, unsent, update_state,
 };
 pub use files::{atomic, blobs, document, logs, part_file, paths, theme_pictures, writer};
 
@@ -45,6 +45,7 @@ pub use layout::{
     MAX_LAYOUT_SERVERS, MAX_LAYOUT_STICKERS, MAX_LAYOUT_TABS, MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE,
     ServerLayout, TabFolder, TabPlace, WindowPlace,
 };
+pub use leftovers::{LeftoverEntry, MAX_LEFTOVERS};
 pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
 pub use notices::third_party_notices;
 pub use notify_choices::{

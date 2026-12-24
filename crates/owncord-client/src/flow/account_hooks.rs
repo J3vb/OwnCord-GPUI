@@ -13,6 +13,7 @@ use super::SignIns;
 use super::sign_ins::Live;
 use crate::account::{AccountHooks, BoxFuture};
 use crate::client::TeardownKind;
+use crate::leftovers::Parts;
 use crate::profiles::ProfileError;
 
 /// The hooks of one signed-in account; they know it by its server and user,
@@ -52,11 +53,14 @@ impl Hooks {
         if saved && self.remembered() {
             return;
         }
-        flow.drop_password(key, user).await;
+        let profiles = &self.sign_ins.profiles;
         if self.remembered() {
             tracing::warn!("the new password was not saved: this PC asks for it next time");
-            report(self.sign_ins.profiles.set_login(key, None, false));
+            report(profiles.set_login(key, None, false));
+        } else {
+            profiles.leave(key, user, Parts::LOGIN);
         }
+        self.sign_ins.remove_left(vec![(key.clone(), user)]).await;
     }
 
     async fn leave(&self) {
@@ -71,6 +75,8 @@ impl Hooks {
         // The app goes to the sign-in screen, which says so.
         sign_ins.deleted.store(true, Ordering::SeqCst);
         if let Some(user) = account.user {
+            // Noted first, also when its server is not in the list any more.
+            sign_ins.profiles.leave(&account.key, user, Parts::ALL);
             report(sign_ins.profiles.drop_account(&account.key, user));
         }
         sign_ins
@@ -78,12 +84,14 @@ impl Hooks {
             .teardown(self.session, TeardownKind::Forget)
             .await;
         // The session may have ended by itself while the server deleted the
-        // account; then the teardown found nothing to remove.
-        if let Some(user) = account.user {
-            let flow = sign_ins.flow().await;
-            if !flow.forget_accounts(&account.key, &[user]).await {
-                tracing::warn!("a deleted account's keychain entries were not all deleted");
-            }
+        // account; then the teardown found nothing to remove. What does not
+        // go now is tried again later.
+        if let Some(user) = account.user
+            && !sign_ins
+                .remove_left(vec![(account.key.clone(), user)])
+                .await
+        {
+            tracing::warn!("a deleted account's keychain entries were not all deleted");
         }
     }
 }

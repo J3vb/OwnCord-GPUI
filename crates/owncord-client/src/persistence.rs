@@ -39,7 +39,7 @@ use crate::import::{ImportState, ImportStateSink};
 use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
-use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
+use crate::profiles::{ProfileSink, ProfileStore};
 use crate::settings::{SettingsSink, SettingsStore};
 use crate::themes::{ThemePictures, ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
@@ -132,8 +132,8 @@ impl GamesSink for DocSink<GamesFile> {
 }
 
 impl ProfileSink for DocSink<ProfileFile> {
-    fn profiles_changed(&self, servers: &[SavedServer]) {
-        self.changed(ProfileStore::to_file(servers));
+    fn profiles_changed(&self, file: ProfileFile) {
+        self.changed(file);
     }
 }
 

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::{DocFile, Document, Migration};
 use crate::error::{PersistError, file_name};
+use crate::leftovers::{self, LeftoverEntry};
 
 /// Most saved servers.
 pub const MAX_PROFILES: usize = 64;
@@ -37,9 +38,9 @@ pub struct ProfileEntry {
     /// their keychain entries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<i64>,
-    /// Accounts whose sign-in a log out could not remove from the keychain:
-    /// tried again at the next start.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Accounts a log out left something of, as a file from before
+    /// [`ProfileFile::leftovers`] says it. Read, never written.
+    #[serde(default, skip_serializing)]
     pub unremoved: Vec<i64>,
     /// The account whose password the keychain remembers for this server
     /// (Remember password), if any. The password itself is never here.
@@ -90,11 +91,15 @@ pub struct ProfileFile {
     /// The servers, first shown first.
     #[serde(default)]
     pub servers: Vec<ProfileEntry>,
+    /// What is still to be removed from this PC, the oldest first. Its
+    /// servers may have left the list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leftovers: Vec<LeftoverEntry>,
 }
 
 impl Document for ProfileFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["servers"];
+    const KEYS: &'static [&'static str] = &["servers", "leftovers"];
 
     fn migrations() -> &'static [Migration] {
         &[]
@@ -102,11 +107,11 @@ impl Document for ProfileFile {
 }
 
 impl ProfileFile {
-    /// Whether the list is within the entry and length caps, with unique,
-    /// non-empty keys.
+    /// Whether both lists are within the entry and length caps, the servers
+    /// with unique, non-empty keys.
     #[must_use]
     pub fn within_bounds(&self) -> bool {
-        if self.servers.len() > MAX_PROFILES {
+        if self.servers.len() > MAX_PROFILES || !leftovers::within_bounds(&self.leftovers) {
             return false;
         }
         let mut keys = std::collections::BTreeSet::new();
@@ -152,7 +157,7 @@ mod tests {
             username: "alice".into(),
             last_connected: Some(1_700_000_000),
             accounts: vec![7],
-            unremoved: vec![8],
+            unremoved: Vec::new(),
             remembered: Some(7),
             auto_login: true,
             external_content: Some("ask".into()),
@@ -170,12 +175,39 @@ mod tests {
         std::fs::write(&file, r#"{"version":1,"servers":[],"later":true}"#).unwrap();
         let mut doc = ProfileFile::load(&file).unwrap();
         doc.value.servers.push(entry("chat.example.org"));
+        let left = LeftoverEntry {
+            key: "gone.example.org".into(),
+            user: 8,
+            login: true,
+            ..LeftoverEntry::default()
+        };
+        doc.value.leftovers.push(left.clone());
         doc.save().unwrap();
-        let again = ProfileFile::load(&file).unwrap();
+        let mut again = ProfileFile::load(&file).unwrap();
         assert_eq!(again.value.servers, vec![entry("chat.example.org")]);
+        assert_eq!(again.value.leftovers, vec![left]);
         let raw = std::fs::read_to_string(&file).unwrap();
         assert!(raw.contains("\"later\""), "unknown keys are kept");
         assert!(owncord_platform::is_owner_only(&file).unwrap());
+        again.value.leftovers.clear();
+        again.save().unwrap();
+        let raw = std::fs::read_to_string(&file).unwrap();
+        assert!(!raw.contains("leftovers"), "nothing is left");
+    }
+
+    /// The marks of an older version are read and not written again.
+    #[test]
+    fn the_marks_of_an_older_file_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("profiles.json");
+        let body = r#"{"version":1,"servers":[{"key":"a","address":"a","unremoved":[7]}]}"#;
+        std::fs::write(&file, body).unwrap();
+        let doc = ProfileFile::load(&file).unwrap();
+        assert_eq!(doc.value.servers[0].unremoved, [7]);
+        assert!(doc.value.leftovers.is_empty());
+        doc.save().unwrap();
+        let again = ProfileFile::load(&file).unwrap();
+        assert!(again.value.servers[0].unremoved.is_empty());
     }
 
     #[test]
@@ -203,8 +235,22 @@ mod tests {
         let file = dir.path().join("profiles.json");
         let twice = ProfileFile {
             servers: vec![entry("a"), entry("a")],
+            ..ProfileFile::default()
         };
         assert!(!twice.within_bounds());
+        let left = |key: &str, n| ProfileFile {
+            leftovers: vec![
+                LeftoverEntry {
+                    key: key.into(),
+                    ..LeftoverEntry::default()
+                };
+                n
+            ],
+            ..ProfileFile::default()
+        };
+        assert!(left("a", leftovers::MAX_LEFTOVERS).within_bounds());
+        assert!(!left("a", leftovers::MAX_LEFTOVERS + 1).within_bounds());
+        assert!(!left("", 1).within_bounds());
         let long = "n".repeat(MAX_PROFILE_FIELD_BYTES + 1);
         let body =
             format!(r#"{{"version":1,"servers":[{{"key":"a","address":"a","name":"{long}"}}]}}"#);

@@ -15,7 +15,6 @@ fn saved(key: &str, name: &str) -> SavedServer {
         username: String::new(),
         last_connected: None,
         accounts: Vec::new(),
-        unremoved: Vec::new(),
         remembered: None,
         auto_login: false,
         external_content: None,

@@ -36,6 +36,7 @@ pub mod import;
 pub mod invites;
 pub mod last_run;
 pub mod layout;
+pub mod leftovers;
 pub mod logs;
 pub mod member_actions;
 pub mod moderation;
@@ -89,6 +90,7 @@ pub use flow::{
     StepResult, Target, connect_then_remember, profile_key,
 };
 pub use layout::{LayoutFile, LayoutSink};
+pub use leftovers::{Leftover, Parts};
 pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, MAX_NOTE_CHARS, OutboxError, ProfileChanges, SendTicket};
 pub use owncord_persist::AppPaths;

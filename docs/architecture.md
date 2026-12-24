@@ -1105,7 +1105,12 @@ Requirements with stable IDs; PRs and tests cite them.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the
   server session and caches for that (server, account). Sign-out keeps the
   identity key, so signing in again keeps the voice identity others have
-  pinned; forget removes it too.
+  pinned; forget removes it too. What is to go is noted in `profiles.json`
+  (`leftovers`: server key, account and which parts, at most 256, no secrets)
+  in the same write that takes the account or the server off the list, and
+  leaves that list only once the system keychain was asked and all of it is
+  gone; it is tried again at each start and after each sign-in. A sign-in takes
+  back what it uses.
 - **KEY-7** Dropped: the Linux app stays visible to the crash recorder (D-500).
 - **KEY-8** Keychain calls run on the blocking pool with a 10 s timeout, show a
   "waiting for keyring" state when slow, and are never on the B1 critical path
@@ -1703,7 +1708,7 @@ golden screenshots document each accepted option.
 | --- | --- | --- | --- |
 | Tokens, remembered passwords, identity private keys, outbox sealing keys | OS keychain, service `com.owncord.native` | keychain entries | OS; read-back verified |
 | Settings (global, per server, per account, per channel), window state, keybinds | `<config>/settings.json` | versioned JSON | owner-only; no secrets |
-| Server profiles | `<config>/profiles.json` | versioned JSON | owner-only |
+| Server profiles, and what removed ones left (KEY-6) | `<config>/profiles.json` | versioned JSON | owner-only |
 | The user's own themes, and which one is on | `<config>/themes.json` | versioned JSON | owner-only; colours only (D-352) |
 | The games the user added, hid or renamed, and the ones seen on this computer | `<config>/games.json` | versioned JSON | owner-only; never sent, a server gets the one name shown |
 | Background pictures of those themes | `<data>/themes/<id>.jpg` | JPEG, made by the app | owner-only; what no theme names is deleted |

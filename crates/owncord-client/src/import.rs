@@ -890,7 +890,6 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
         username: username.to_owned(),
         last_connected,
         accounts: Vec::new(),
-        unremoved: Vec::new(),
         remembered: None,
         auto_login: false,
         external_content: None,
