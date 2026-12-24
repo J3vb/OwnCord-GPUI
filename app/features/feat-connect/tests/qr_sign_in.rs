@@ -251,7 +251,7 @@ fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
 /// The code names the server: nobody who watches a stream can scan it.
 #[gpui::test]
 fn the_code_is_covered_in_streamer_mode(cx: &mut TestAppContext) {
-    let mut s = Screen::start(cx, [code()]);
+    let mut s = Screen::start(cx, [code(), Err(FailureKind::NotApproved.into())]);
     s.wait(1);
     let card = s.vcx.debug_bounds("qr-card").unwrap();
     s.vcx.update(|_, cx| streamer::set(true, cx));
@@ -262,6 +262,8 @@ fn the_code_is_covered_in_streamer_mode(cx: &mut TestAppContext) {
     s.vcx.update(|_, cx| streamer::set(false, cx));
     s.vcx.run_until_parked();
     assert!(s.drawn("qr-card") && !s.drawn("qr-covered"));
+    s.wait(1);
+    assert!(s.on_form());
 }
 
 /// A code nobody scans gives way to the next, a few times.
