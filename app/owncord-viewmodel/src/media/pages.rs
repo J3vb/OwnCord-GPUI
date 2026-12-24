@@ -14,8 +14,8 @@ use owncord_client::channel_media::{
 };
 use owncord_client::types::UserId;
 
-use crate::sign_ins::parse_server_time;
 use crate::time::local_time;
+use crate::time::server::parse_server_time;
 
 /// How the last read went.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

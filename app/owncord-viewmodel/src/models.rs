@@ -35,7 +35,7 @@ use crate::people::members::MemberList;
 use crate::people::moderation::ModerationSignals;
 use crate::servers::layout::Layout;
 use crate::servers::list::ServerList;
-use crate::time_formats::TimeFormats;
+use crate::time::formats::TimeFormats;
 
 mod apply;
 mod call;

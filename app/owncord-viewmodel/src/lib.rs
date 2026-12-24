@@ -15,6 +15,7 @@
 mod call;
 mod channels;
 mod conversation;
+mod device_label;
 mod direct;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
@@ -25,9 +26,7 @@ pub mod navigator;
 mod people;
 pub mod search;
 mod servers;
-pub mod sign_ins;
 pub mod time;
-pub mod time_formats;
 
 pub use call::chimes as voice_sounds;
 pub use call::link as call_link;
@@ -77,6 +76,7 @@ pub use conversation::visit::{OpenAt, UnreadBar, Visit};
 pub use conversation::window::{
     GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow, index_by_key,
 };
+pub use device_label::{DeviceLabel, device_label};
 pub use direct::messages::{DirectMessages, DmEntry, title_of};
 pub use direct::requests::DmRequests;
 pub use direct::tabs::{DmTabs, MAX_OPEN_TABS};
@@ -106,12 +106,12 @@ pub use servers::settings_tab::{SettingsGroup, SettingsTab};
 pub use servers::tab_order::{
     FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged,
 };
-pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
+pub use time::formats::{ClockCycle, DateOrder, TimeFormats};
+pub use time::server::{parse_server_time, server_date, server_time_label};
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
     relative, today, until_next_day, until_tomorrow,
 };
-pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
 
 pub use call::channel::{
     ModerationState, VoiceChannelInfo, VoiceModeration, can_drag, session_timer,

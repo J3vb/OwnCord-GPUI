@@ -1,11 +1,14 @@
 //! The time zone, the calendar day and relative times. How a date or a clock
-//! time is written is `time_formats`.
+//! time is written is `formats`.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
+
+pub(crate) mod formats;
+pub(crate) mod server;
 
 /// A message time, split so the UI layer words it.
 #[derive(Debug, Clone, PartialEq, Eq)]
