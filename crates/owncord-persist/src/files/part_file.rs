@@ -2,12 +2,20 @@
 //! to the chosen path, renamed over it only once every piece is on disk, so
 //! a download that fails part way leaves the folder as it was.
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
-use crate::error::{PersistError, io_err};
+use crate::error::PersistError;
+
+/// What errors call the file. Its own name is the user's, or somebody
+/// else's, and errors go into the log.
+const NAME: &str = "a saved file";
+
+fn io_err(source: io::Error) -> PersistError {
+    crate::error::io_err(Path::new(NAME))(source)
+}
 
 /// A partly written file; dropping it without [`PartFile::commit`] deletes
 /// what was written.
@@ -35,7 +43,7 @@ impl PartFile {
             .prefix(".owncord-")
             .suffix(".part")
             .tempfile_in(dir)
-            .map_err(io_err(target))?;
+            .map_err(io_err)?;
         Ok(Self {
             temp,
             target: target.to_path_buf(),
@@ -49,7 +57,7 @@ impl PartFile {
     ///
     /// [`PersistError::Io`], for example a full disk.
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), PersistError> {
-        self.temp.write_all(bytes).map_err(io_err(&self.target))?;
+        self.temp.write_all(bytes).map_err(io_err)?;
         self.written = self
             .written
             .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -69,16 +77,13 @@ impl PartFile {
     ///
     /// [`PersistError::Io`]; the partial file is removed on failure.
     pub fn commit(self) -> Result<(), PersistError> {
-        let target = self.target;
-        self.temp.as_file().sync_all().map_err(io_err(&target))?;
+        self.temp.as_file().sync_all().map_err(io_err)?;
         // A folder that cannot keep the mark still takes the file.
         if let Err(e) = owncord_platform::mark_downloaded(self.temp.path()) {
             tracing::debug!(error = %e, "the download mark was not written");
         }
-        self.temp
-            .persist(&target)
-            .map_err(|e| io_err(&target)(e.error))?;
-        Ok(())
+        let renamed = self.temp.persist(&self.target);
+        renamed.map(drop).map_err(|e| io_err(e.error))
     }
 }
 
@@ -139,6 +144,19 @@ mod tests {
         part.commit().unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The name of what somebody sent does not go into the log, nor where
+    /// the user saves.
+    #[test]
+    fn an_error_names_neither_the_file_nor_the_folder() {
+        let d = dir("error").join("gone");
+        let error = PartFile::create(&d.join("scan-passport.pdf")).unwrap_err();
+        let text = format!("{error} {error:?}");
+        assert!(text.contains("a saved file"), "{text}");
+        assert!(!text.contains("passport"), "{text}");
+        assert!(!text.contains("oc-part"), "{text}");
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
     }
 
     #[test]
