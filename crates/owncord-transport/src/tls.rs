@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
 use owncord_parse::pins::{
@@ -26,6 +26,7 @@ use crate::addr::ServerKey;
 use crate::error::TransportError;
 use crate::provider::crypto_provider;
 use crate::vouch::Vouches;
+use crate::web_pki::web_pki_verifier;
 
 /// Most entries per pin map, matching the persisted file's cap.
 const MAX_PIN_ENTRIES: usize = 4096;
@@ -466,19 +467,6 @@ pub(crate) fn test_pending(key: &ServerKey) -> PendingCert {
         fingerprint: fingerprint_hex(b"test"),
         previous: None,
     }
-}
-
-fn web_pki_verifier() -> Option<Arc<WebPkiServerVerifier>> {
-    static VERIFIER: OnceLock<Option<Arc<WebPkiServerVerifier>>> = OnceLock::new();
-    VERIFIER
-        .get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
-                .build()
-                .ok()
-        })
-        .clone()
 }
 
 /// Accepts exactly the pinned certificate for one server (or a public-CA

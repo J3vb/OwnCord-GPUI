@@ -26,6 +26,7 @@ mod tls;
 mod updates;
 mod upload;
 mod vouch;
+mod web_pki;
 mod ws;
 
 pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey, typed_address};
