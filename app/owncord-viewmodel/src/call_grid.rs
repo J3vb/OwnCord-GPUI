@@ -9,6 +9,7 @@
 //! while a video shows, and as cards when none does. Pure: no GPUI.
 
 mod ended;
+mod windows;
 
 pub use ended::StreamEnded;
 
@@ -181,8 +182,9 @@ pub struct CallGrid {
     popped: HashSet<VideoSource>,
     /// The whole call is in a window of its own.
     out: bool,
-    /// Counts the asks to bring that window to the front.
-    raised: u64,
+    /// Counts the asks to bring a window to the front, and which was asked
+    /// last: a video's, or that of the whole call.
+    raised: (u64, Option<VideoSource>),
     /// The shape of each picture.
     shapes: HashMap<VideoSource, f32>,
     choices: CallViewChoices,
@@ -421,53 +423,6 @@ impl CallGrid {
             self.let_go_of(source);
         }
         true
-    }
-
-    /// Whether `source` plays in a window of its own.
-    pub fn popped(&self, source: VideoSource) -> bool {
-        self.popped.contains(&source)
-    }
-
-    /// The videos in windows of their own.
-    pub fn pop_outs(&self) -> impl Iterator<Item = VideoSource> {
-        self.popped.iter().copied()
-    }
-
-    /// Moves `source` to a window of its own, or back into the call. One
-    /// that waited for a click plays there. Whether that changed anything.
-    pub fn pop_out(&mut self, source: VideoSource, out: bool) -> bool {
-        if !self.videos.contains(&source) || self.popped(source) == out {
-            return false;
-        }
-        if out {
-            self.play(source, true);
-            self.focus.take_if(|f| f.on == source);
-            self.popped.insert(source)
-        } else {
-            self.popped.remove(&source)
-        }
-    }
-
-    /// Whether the whole call is in a window of its own.
-    pub fn out(&self) -> bool {
-        self.out
-    }
-
-    /// How often that window was asked to the front.
-    pub fn raised(&self) -> u64 {
-        self.raised
-    }
-
-    /// Asks the call's own window to the front.
-    pub fn raise(&mut self) {
-        self.raised += 1;
-    }
-
-    /// Moves the whole call to a window of its own, or back. Whether that
-    /// changed anything.
-    pub(crate) fn set_out(&mut self, out: bool) -> bool {
-        let out = out && self.place.is_some();
-        std::mem::replace(&mut self.out, out) != out
     }
 
     /// The users whose shared screen is watched, by id: the server's list.

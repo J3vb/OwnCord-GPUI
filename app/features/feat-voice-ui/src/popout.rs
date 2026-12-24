@@ -118,6 +118,7 @@ struct PopOuts {
     actions: Rc<dyn CallActions>,
     own: Own,
     windows: HashMap<Of, Slot>,
+    /// The asks to bring a window to the front that were answered.
     raised: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -176,9 +177,10 @@ impl PopOuts {
                 self.open(of, cx);
             }
         }
-        let raised = self.models.read(cx).call_grid.read(cx).raised();
+        let (raised, which) = self.models.read(cx).call_grid.read(cx).raised();
+        let of = which.map_or(Of::Call, Of::Video);
         if std::mem::replace(&mut self.raised, raised) != raised
-            && let Some(Some(window)) = self.windows.get(&Of::Call).copied()
+            && let Some(Some(window)) = self.windows.get(&of).copied()
         {
             cx.defer(move |cx| {
                 window.update(cx, |_, w, _| w.activate_window()).ok();

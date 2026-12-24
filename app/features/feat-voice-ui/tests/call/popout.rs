@@ -80,6 +80,29 @@ fn a_video_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
     assert!(!c.grid(|g| g.popped(camera(2))));
 }
 
+/// A click on somebody whose video plays in a window of its own brings that
+/// window to the front, and what is on the stage stays there.
+#[gpui::test]
+fn a_click_on_a_person_finds_their_window(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let mut out = c.pop_out_fox();
+    let front = |w: &mut VisualTestContext| w.update(|w, _| w.is_window_active());
+    c.vcx.update(|w, cx| {
+        w.activate_window();
+        let grid = c.models.read(cx).call_grid.clone();
+        grid.update(cx, |g, _| g.set_stage(Some(camera(4))));
+    });
+    c.vcx.run_until_parked();
+    assert!(!front(&mut out));
+    c.vcx.update(|_, cx| {
+        let fox = UserId::new(2).unwrap();
+        c.models.update(cx, |m, cx| m.show_person(fox, cx));
+    });
+    c.vcx.run_until_parked();
+    assert!(front(&mut out));
+    assert_eq!(c.grid(|g| g.stage()), Some(camera(4)));
+}
+
 /// A second window does not hide the first, and the place of one that closed
 /// is used again.
 #[gpui::test]
