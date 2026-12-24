@@ -371,7 +371,7 @@ impl Navigator {
         if self.main != (Route::Channel { session, channel }) {
             return false;
         }
-        self.channel_removed(session, channel, GonePlace::Channel);
+        self.channel_removed(session, channel, GonePlace::Channel, false);
         self.gone = None;
         if let Some(to) = to {
             self.open_channel(session, to);
@@ -387,13 +387,15 @@ impl Navigator {
 
     /// `channel` of `session` is gone (deleted, or no longer visible): the
     /// main pane leaves it for the server view, and a DM tab of it closes.
-    /// When it was open and the user did not close it, [`Self::take_gone`]
-    /// answers `what` next. Returns whether anything changed.
+    /// When it was open, or the user was in its call (`in_call`), and they
+    /// did not close it, [`Self::take_gone`] answers `what` next. Returns
+    /// whether anything changed.
     pub fn channel_removed(
         &mut self,
         session: SessionId,
         channel: ChannelId,
         what: GonePlace,
+        in_call: bool,
     ) -> bool {
         let own = self.end_closing(session, channel);
         if let Some(recent) = self.recent.get_mut(&session) {
@@ -403,8 +405,9 @@ impl Navigator {
             self.last_main.remove(&session);
         }
         let shown = self.session() == Some(session);
-        let mut changed = false;
-        if shown && !own && [self.main_channel(), self.open_dm].contains(&Some(channel)) {
+        let open = shown && [self.main_channel(), self.open_dm].contains(&Some(channel));
+        let mut changed = !own && (open || in_call);
+        if changed {
             self.gone = Some(what);
         }
         if shown && self.main_channel() == Some(channel) {
