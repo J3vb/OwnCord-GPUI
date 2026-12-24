@@ -518,12 +518,13 @@ mod tests {
 
     /// What the app keeps that has no row of its own: set where it is used.
     const NO_ROW: &[&str] = &[
-        // The call view's own toggles and the width of its chat.
+        // The call view's own toggles, and what the user drags in a call.
         registry::CALL_PEOPLE,
         registry::CALL_SELF_CAMERA,
         registry::CALL_STRIP,
         registry::CALL_CHAT,
         registry::CALL_CHAT_WIDTH,
+        registry::DM_CALL_HEIGHT,
         // The user bar's mute and deafen, and what the keys need to know.
         registry::KEYS_BOUND,
         registry::SELF_MUTED,

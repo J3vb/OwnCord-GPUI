@@ -138,6 +138,9 @@ pub enum ScreenShareProblem {
     NotAllowed,
     /// This system cannot capture its screen.
     Unsupported,
+    /// On Linux: GStreamer has no part that reads PipeWire, which is a
+    /// package of its own.
+    NoPipeWirePart,
     /// The window was closed or the screen unplugged.
     Gone,
     /// The user picked nothing in the desktop's dialog.

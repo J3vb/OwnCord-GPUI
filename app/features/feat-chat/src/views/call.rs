@@ -32,8 +32,8 @@ const CHAT_BELOW: f32 = 0.42;
 pub type BuildView = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 /// Builds the volumes of what one person shares.
 pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> AnyView>;
-/// Keeps the chat's width in pixels.
-pub type KeepWidth = Rc<dyn Fn(u32, &mut App)>;
+/// Keeps a length in pixels.
+pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
 /// Builds a small piece of a view, each time it is drawn.
 pub type Piece = Rc<dyn Fn() -> AnyElement>;
 /// A button's handler.
@@ -68,7 +68,10 @@ pub struct CallParts {
     /// nothing while they share no sound in the user's call.
     pub volumes: BuildVolumes,
     /// The user dragged the chat to another width.
-    pub keep_width: KeepWidth,
+    pub keep_width: KeepLength,
+    /// The user dragged the panel of a DM's call to another height; 0 is its
+    /// own again.
+    pub keep_dm_height: KeepLength,
 }
 
 /// The built parts of one shell.

@@ -11,6 +11,7 @@ use x11rb::rust_connection::{ConnectionError, ReplyError, RustConnection};
 
 use super::noted;
 use crate::screen::listing::{Facts, shareable};
+use crate::screen::rules::meet;
 use crate::screen::{ScreenProblem, Size, Source, SourceId};
 
 mod capture;
@@ -286,6 +287,29 @@ pub(super) fn sources() -> Result<Vec<Source>, ScreenProblem> {
     let mut sources: Vec<_> = screens.collect();
     sources.extend(server.windows()?);
     Ok(sources)
+}
+
+/// Whether any of `window` is on the screen `monitor`; `None` without either
+/// of them.
+pub(super) fn window_is_on(window: Window, monitor: u64) -> Option<bool> {
+    let server = Server::open().ok()?;
+    let monitors = server.monitors().ok()?;
+    let screen = monitors.iter().find(|m| u64::from(m.name) == monitor)?;
+    let size = server.x.get_geometry(window).ok()?.reply().ok()?;
+    let at = server
+        .x
+        .translate_coordinates(window, server.root, 0, 0)
+        .ok()?
+        .reply()
+        .ok()?;
+    let area = |x: i16, y: i16, width: u16, height: u16| {
+        let (left, top) = (i32::from(x), i32::from(y));
+        [left, top, left + i32::from(width), top + i32::from(height)]
+    };
+    Some(meet(
+        area(at.dst_x, at.dst_y, size.width, size.height),
+        area(screen.x, screen.y, screen.width, screen.height),
+    ))
 }
 
 #[cfg(test)]

@@ -52,12 +52,21 @@ pub(super) fn source() -> SourceId {
 /// Whether the pictures could be read, before the user is asked.
 fn readable() -> Result<(), ScreenProblem> {
     crate::gst::start().map_err(noted("GStreamer", ScreenProblem::Unsupported))?;
+    parts(|name| gst::ElementFactory::find(name).is_some())
+}
+
+/// Whether GStreamer `has` every part that reads the pictures. The one for
+/// PipeWire is a package of its own on every system, and often missing.
+fn parts(has: impl Fn(&str) -> bool) -> Result<(), ScreenProblem> {
     let parts = ["pipewiresrc", "videoconvert", "capsfilter", "appsink"];
-    if let Some(name) = (parts.iter()).find(|n| gst::ElementFactory::find(n).is_none()) {
-        tracing::info!(target: "owncord_platform", name, "a part of GStreamer is missing");
-        return Err(ScreenProblem::Unsupported);
-    }
-    Ok(())
+    let Some(name) = parts.into_iter().find(|name| !has(name)) else {
+        return Ok(());
+    };
+    tracing::info!(target: "owncord_platform", name, "a part of GStreamer is missing");
+    Err(match name {
+        "pipewiresrc" => ScreenProblem::NoPipeWirePart,
+        _ => ScreenProblem::Unsupported,
+    })
 }
 
 /// [`readable`] on a thread of its own, as the first start can take long.
@@ -480,5 +489,22 @@ impl Pictures for Playing<'_> {
 
     fn from(&self) -> &'static str {
         "PipeWire"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only one of them can be helped with a package.
+    #[test]
+    fn a_missing_part_and_a_missing_portal_are_told_apart() {
+        assert_eq!(parts(|_| true), Ok(()));
+        let without = |part: &'static str| parts(move |name| name != part);
+        assert_eq!(without("pipewiresrc"), Err(ScreenProblem::NoPipeWirePart));
+        assert_eq!(without("videoconvert"), Err(ScreenProblem::Unsupported));
+        let name = "org.freedesktop.portal.ScreenCast".try_into().unwrap();
+        let no_portal = ashpd::Error::PortalNotFound(name);
+        assert_eq!(problem(&no_portal), ScreenProblem::Unsupported);
     }
 }

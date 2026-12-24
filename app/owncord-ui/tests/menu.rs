@@ -15,7 +15,7 @@ use gpui::{
     ParentElement as _, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
     Styled as _, TestAppContext, Window, div, point, px, size,
 };
-use owncord_ui::kit::{MenuItem, context_menu};
+use owncord_ui::kit::{IconName, MenuItem, context_menu};
 use owncord_ui::text::UserText;
 
 const ITEMS: usize = 14;
@@ -139,4 +139,34 @@ fn a_menu_stays_open_when_its_row_moves(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("down enter");
     vcx.run_until_parked();
     assert_eq!(picked.get(), 2);
+}
+
+/// One entry with an icon that is on, or off.
+struct Choice(bool);
+
+impl Render for Choice {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let on = self.0;
+        context_menu(div().id("page").size_full(), move |_| {
+            let entry = MenuItem::user(UserText::new("Mute"), |_, _| {});
+            vec![entry.icon(IconName::BellOff).checked(on)]
+        })
+    }
+}
+
+/// An entry with an icon still shows that it is on.
+#[gpui::test]
+fn a_checked_entry_with_an_icon_shows_its_check(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    for on in [true, false] {
+        let window = size(px(400.), px(240.));
+        let (_, _, mut vcx) =
+            owncord_ui::testing::open_window(cx, window, move |_, cx| cx.new(|_| Choice(on)));
+        vcx.run_until_parked();
+        let at = point(px(40.), px(40.));
+        vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("menu-check").is_some(), on);
+    }
 }

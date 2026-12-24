@@ -8,13 +8,15 @@ use feat_chat::{CallParts, ChatActions as _};
 use feat_voice_ui::{CallActions, EachPreview};
 use gpui::KeyDownEvent;
 use gpui::{App, Entity, RenderImage, Task, Window};
-use owncord_client::platform::native_window;
+use owncord_bridge::spawn_tokio;
+use owncord_client::platform::{DISPLAY_NAME, DisplayOn, native_window, window_is_on};
 use owncord_client::types::{
     DeviceInfo, DeviceKind, PeerVolume, PictureSize, ScreenShare, ScreenShareProblem, ScreenSource,
     SessionId, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundSource,
     SoundTarget, UserId, VideoViews,
 };
 use owncord_client::{ClientHandle, PeerSound, SettingsStore};
+use owncord_ui::{Key, Text};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::chat::ClientChat;
@@ -188,6 +190,25 @@ impl CallActions for ClientCall {
         }
     }
 
+    fn window_is_on(&self, window: &Window, screen: ScreenSource, cx: &mut App) -> Task<bool> {
+        let Some(window) = native(window) else {
+            return Task::ready(false);
+        };
+        (cx.background_executor()).spawn(async move { window_is_on(window, screen) })
+    }
+
+    fn keep_display_on(&self, cx: &mut App) -> Task<()> {
+        let reason = Text::new(Key::CallShowsPictures).resolve();
+        let asked = spawn_tokio(
+            cx,
+            async move { DisplayOn::ask(DISPLAY_NAME, &reason).await },
+        );
+        cx.spawn(async move |_| {
+            let _hold = asked.await;
+            std::future::pending::<()>().await;
+        })
+    }
+
     fn start_move(&self, window: &Window) {
         // GPUI starts no window move on Windows.
         #[cfg(windows)]
@@ -221,5 +242,6 @@ pub fn parts(
         mini: ui.mini,
         volumes: ui.volumes,
         keep_width: ui.keep_width,
+        keep_dm_height: ui.keep_dm_height,
     }
 }

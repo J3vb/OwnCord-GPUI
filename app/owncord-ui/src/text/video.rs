@@ -9,6 +9,8 @@ keys! {
     CameraBusy = "Another app is using the camera";
     /// Why there is no camera.
     CameraUnsupported = "Parts your system needs for the camera are not installed";
+    /// Why there is no camera, on Linux.
+    CameraUnsupportedLinux = "Camera support is missing. Install gstreamer1.0-plugins-good (Ubuntu/Debian), gstreamer1-plugins-good (Fedora) or gst-plugins-base and gst-plugins-good (Arch), then restart OwnCord.";
     /// Why there is no camera.
     CameraStopped = "The camera was unplugged or stopped";
     /// Why there is no camera.

@@ -23,7 +23,7 @@ use super::{
 };
 use crate::CallActions;
 use crate::focus::Back;
-use crate::surface::{Surface, open};
+use crate::surface::{Surface, open_source};
 
 /// The card.
 pub struct ShareCard {
@@ -88,11 +88,10 @@ impl ShareCard {
             .zip(me)
             .map(|(session, user)| {
                 let kind = VideoKind::Screen;
-                let view = self
-                    .actions
-                    .videos()
-                    .open(session, VideoSource { user, kind });
-                let surface = open(view, window, cx);
+                let source = VideoSource { user, kind };
+                let view = self.actions.videos().open(session, source);
+                let own = (&self.actions, self.shares.clone());
+                let surface = open_source(view, source, &self.models, own, window, cx);
                 let corners = Theme::of(cx).radius.md;
                 surface.update(cx, |s, _| s.set_corners(corners));
                 let changed = cx.observe(&surface, |_, _, cx| cx.notify());

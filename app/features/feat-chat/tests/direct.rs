@@ -564,6 +564,39 @@ fn a_running_call_can_be_joined_from_its_row(cx: &mut TestAppContext) {
     assert_eq!(r.bounds("kind-row-0").size.height, live.size.height);
 }
 
+/// A long sentence wraps in the popup, beside its time.
+#[gpui::test]
+fn a_call_that_ended_stays_beside_its_time(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        CallLog, ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev, Timestamp,
+    };
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::Call, GroupEvent::default());
+    let mut row = (*row).clone();
+    row.call = Some(Arc::new(CallLog {
+        started_at: Timestamp("2026-12-22T10:00:00Z".into()),
+        ended_at: Some(Timestamp("2026-12-22T10:01:00Z".into())),
+        participants: vec![UserId::new(1).unwrap(), UserId::new(2).unwrap()],
+    }));
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(2),
+        vec![DeltaKind::MessagesAppended {
+            window: WindowKey(ch(DM)),
+            rows: vec![Arc::new(row)],
+        }],
+    ));
+    let line = r.bounds("kind-row-0");
+    let (text, time) = (r.bounds("kind-row-text-0"), r.bounds("kind-row-time-0"));
+    assert!(text.right() <= time.left(), "{text:?} {time:?}");
+    assert!(time.right() <= line.right(), "{time:?} {line:?}");
+    assert!(text.size.height > px(30.), "two lines: {text:?}");
+}
+
 #[gpui::test]
 fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
     use std::sync::Arc;

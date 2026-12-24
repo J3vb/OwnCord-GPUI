@@ -569,6 +569,56 @@ fn the_popup_fits_ring_again(cx: &mut TestAppContext) {
     assert_eq!(*r.chat.rings.borrow(), [(DM + 1, false)]);
 }
 
+/// Nor does it move when somebody starts or stops to speak.
+#[gpui::test]
+fn a_speaker_does_not_move_the_row(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.nav(|n| {
+        n.open_dm_popup(ChannelId::new(DM).unwrap());
+    });
+    r.in_call(DM, &[2]);
+    let quiet = r.vcx.debug_bounds("call-row").unwrap();
+    let title = r.vcx.debug_bounds("call-row-title").unwrap();
+    r.with(|m, cx| {
+        let mut status = m.read(cx).voice.read(cx).status().clone();
+        if let CallStatus::Held { media, .. } = &mut status {
+            media.speaking = [UserId::new(2).unwrap()].into();
+        }
+        let now = std::time::Instant::now();
+        m.update(cx, |m, cx| m.set_call_status(status, now, cx));
+    });
+    let above = r.vcx.debug_bounds("call-row-title").unwrap();
+    assert!(above.top() < title.top(), "a second line: {above:?}");
+    assert_eq!(r.vcx.debug_bounds("call-row"), Some(quiet));
+}
+
+/// A group's popup shows one face beside why nobody came, so that the words
+/// fit.
+#[gpui::test]
+fn the_popup_has_room_for_why_nobody_came(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    let group = ChannelId::new(DM + 1).unwrap();
+    r.nav(|n| {
+        n.open_dm_popup(group);
+    });
+    r.in_call(DM + 1, &[]);
+    let until = r.vcx.executor().now() + Duration::from_secs(30);
+    for phase in [RingPhase::Ringing { until }, RingPhase::Declined] {
+        let calls = CallsView {
+            outgoing: Some(OutgoingCall {
+                channel: group,
+                phase,
+                pending: [UserId::new(2).unwrap(), UserId::new(3).unwrap()].into(),
+            }),
+            ..CallsView::default()
+        };
+        r.with(|m, cx| fixtures::set_calls(m, sid(1), calls, cx));
+        let title = r.vcx.debug_bounds("call-row-title").unwrap();
+        assert!(title.size.width >= px(70.), "{title:?}");
+        assert!(!r.shown("call-face-3"));
+    }
+}
+
 /// The members of a group who are not in the call show too, and can be rung.
 #[gpui::test]
 fn a_group_shows_who_is_missing(cx: &mut TestAppContext) {

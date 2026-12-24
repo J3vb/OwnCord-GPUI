@@ -8,19 +8,23 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Corners, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
-    RenderImage, Styled as _, Subscription, Task, Window, canvas, div, point,
+    App, AppContext as _, AsyncWindowContext, Bounds, Context, Corners, Entity, EventEmitter,
+    FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Render, RenderImage, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::images::picture_frame;
-use owncord_client::types::{Arrived, PictureSize, VideoState, VideoView};
+use owncord_client::types::{Arrived, PictureSize, VideoKind, VideoSource, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
 
+use self::own_screen::OwnScreen;
 use crate::stream_info::StreamChip;
 use crate::zoom::{Zoom, Zooming};
+use crate::{CallActions, ScreenShares};
 
+pub(crate) mod awake;
 mod in_step;
+mod own_screen;
 
 /// The most pictures' pixels per point of the screen: more is not seen.
 const MAX_SCALE: f32 = 2.0;
@@ -69,11 +73,15 @@ pub struct Surface {
     state: VideoState,
     /// Not on the screen, whatever is drawn.
     hidden: bool,
+    /// It asks for pictures: it was drawn, and nothing hid it since.
+    asks: Cell<bool>,
     /// Since when it has a picture that was not drawn.
     undrawn: Cell<Option<Instant>>,
     corners: Pixels,
     /// How it is zoomed; `None` where that is not possible.
     pub(crate) zooming: Option<Zooming>,
+    /// It shows the user's own shared screen.
+    own_screen: Option<OwnScreen>,
     quality: Option<Quality>,
     /// Says that over the picture (UI-183).
     chip: Option<Entity<StreamChip>>,
@@ -93,17 +101,20 @@ impl Surface {
         let pictures = cx.spawn_in(window, async move |this, cx| {
             loop {
                 source.changed().await;
-                let wait = this
-                    .update(cx, |_, cx| in_step::wait(cx))
+                let rest = this
+                    .update_in(cx, |s, window, cx| {
+                        s.own_screen.as_mut().map(|own| own.wait(window, cx))
+                    })
                     .unwrap_or_default();
-                if !wait.is_zero() {
-                    cx.background_executor().timer(wait).await;
-                }
+                pause(rest.unwrap_or_default(), cx).await;
+                let wait = this.update(cx, |_, cx| in_step::wait(cx));
+                pause(wait.unwrap_or_default(), cx).await;
                 let gone = this.update_in(cx, |s, window, cx| s.refresh(window, cx));
                 if gone.is_err() {
                     // The window closed; whoever still holds the surface
                     // gets no more pictures and keeps no camera on.
                     source.show(None);
+                    this.update(cx, |s, _| s.asks.set(false)).ok();
                     return;
                 }
             }
@@ -113,7 +124,7 @@ impl Surface {
                 if window.is_visible() {
                     cx.notify();
                 } else {
-                    this.view.show(None);
+                    this.ask_no_more();
                 }
             }),
             cx.on_release(|this, cx| {
@@ -128,9 +139,11 @@ impl Surface {
             image: None,
             shape: None,
             hidden: false,
+            asks: Cell::new(false),
             undrawn: Cell::new(None),
             corners: px(0.),
             zooming: None,
+            own_screen: None,
             quality: None,
             chip: None,
             _counting: None,
@@ -149,13 +162,24 @@ impl Surface {
         self.image.is_some()
     }
 
+    /// Whether it shows its source to the user now.
+    fn on_screen(&self) -> bool {
+        self.asks.get() && self.image.is_some()
+    }
+
+    /// It gets no pictures until it is drawn again.
+    fn ask_no_more(&self) {
+        self.asks.set(false);
+        self.view.show(None);
+    }
+
     /// Whether it is on the screen; one that is not gets no pictures.
     pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.hidden, hidden) == hidden {
             return;
         }
         if hidden {
-            self.view.show(None);
+            self.ask_no_more();
             if let Some(chip) = &self.chip {
                 chip.update(cx, |c, cx| c.set_open(false, cx));
             }
@@ -235,14 +259,19 @@ impl Surface {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         if self.undrawn.get().is_some_and(|at| now - at > UNSEEN) {
-            self.view.show(None);
+            self.ask_no_more();
             cx.emit(Unseen);
         }
         let state = self.view.state();
         let mut changed = std::mem::replace(&mut self.state, state) != state;
         if let Some(picture) = self.view.take() {
             let shape = Shape(picture.size.width, picture.size.height);
-            if let Some(frame) = picture_frame(picture) {
+            let same = self.own_screen.as_mut().is_some_and(|own| {
+                own.took(now);
+                let drawn = self.image.as_ref().and_then(|i| i.as_bytes(0));
+                self.shape == Some(shape) && drawn.is_some_and(|d| d == picture.bgra)
+            });
+            if !same && let Some(frame) = picture_frame(picture) {
                 self.put(Some(Arc::new(RenderImage::new(vec![frame]))), window);
                 self.undrawn.set(self.undrawn.get().or(Some(now)));
                 changed = true;
@@ -278,11 +307,18 @@ impl Surface {
             z.bounds.set(bounds);
             z.zoom().scale()
         });
+        self.asks.set(true);
         let scale = scale.min(MAX_SCALE) * zoom.unwrap_or(1.);
         self.view.show(Some(PictureSize {
             width: pixels(bounds.size.width, scale),
             height: pixels(bounds.size.height, scale),
         }));
+    }
+}
+
+async fn pause(time: Duration, cx: &AsyncWindowContext) {
+    if !time.is_zero() {
+        cx.background_executor().timer(time).await;
     }
 }
 
@@ -382,8 +418,38 @@ pub fn open_own(
     surface
 }
 
+/// Opens a surface over `view` of what somebody sends into the call.
+pub(crate) fn open_in_call(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
+    let surface = open(view, window, cx);
+    awake::watch(&surface, cx);
+    surface
+}
+
+/// Opens a surface over `view` of `source` in the call, which may be the
+/// user's own.
+pub(crate) fn open_source(
+    view: VideoView,
+    source: VideoSource,
+    models: &Entity<ViewModels>,
+    (actions, shares): (&Rc<dyn CallActions>, WeakEntity<ScreenShares>),
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Surface> {
+    let surface = open_in_call(view, window, cx);
+    let grid = models.read(cx).call_grid.clone();
+    if grid.read(cx).own(source) {
+        surface.update(cx, |s, cx| match source.kind {
+            VideoKind::Screen => {
+                s.own_screen = Some(OwnScreen::new(Rc::clone(actions), shares));
+            }
+            _ => s.follow_mirror(&grid, cx),
+        });
+    }
+    surface
+}
+
 /// Opens a surface over `view`.
-pub fn open(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
+fn open(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
     cx.new(|cx| Surface::new(view, window, cx))
 }
 

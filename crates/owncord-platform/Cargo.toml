@@ -30,10 +30,10 @@ futures-util.workspace = true
 # runtime backend (G-263).
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "ayatana"] }
 # The GlobalShortcuts portal, and X11 for the keyboard (shell/global_keys/) and for
-# keeping a window over the others (shell/window/linux.rs); GPUI brings both at
-# these versions.
+# keeping a window over the others (shell/window/linux.rs) and the display on
+# (shell/display_on/linux.rs); GPUI brings both at these versions.
 ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "global_shortcuts", "screencast"] }
-x11rb = { version = "=0.13.2", default-features = false, features = ["composite", "damage", "randr", "res", "shm", "xfixes", "xinput"] }
+x11rb = { version = "=0.13.2", default-features = false, features = ["composite", "damage", "randr", "res", "screensaver", "shm", "xfixes", "xinput"] }
 # Cameras (capture/camera/linux.rs, D-282) and what PipeWire gives of shared screens
 # (capture/screen/linux/portal.rs): the system's GStreamer.
 gstreamer = "=0.25.4"
@@ -70,6 +70,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Pipes",
+    "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_System_RemoteDesktop",
     "Win32_UI_WindowsAndMessaging",

@@ -14,6 +14,7 @@ pub use owncord_desktop::{
     TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
 use owncord_platform::autostart::{self, LoginEntry};
+pub use owncord_platform::display_on::DisplayOn;
 pub use owncord_platform::global_keys;
 pub use owncord_platform::idle::system_idle;
 pub use owncord_platform::instance::{
@@ -32,6 +33,17 @@ pub use owncord_platform::taskbar::NativeWindow;
 pub use owncord_platform::window as native_window;
 pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkCert, LinkHost};
 use owncord_transport::{AddrPolicy, ServerAddr, ServerKey};
+use owncord_voice_api::ScreenSource;
+
+/// Whether any of `window` is on the shared `screen`; no for a shared window,
+/// and where the system does not say (Wayland). Asks the system: call it off
+/// the UI thread.
+pub fn window_is_on(window: NativeWindow, screen: ScreenSource) -> bool {
+    match screen {
+        ScreenSource::Screen { monitor } => owncord_platform::screen::window_is_on(window, monitor),
+        _ => false,
+    }
+}
 
 /// The app id everywhere (section 13).
 pub const APP_ID: &str = "com.owncord.native";

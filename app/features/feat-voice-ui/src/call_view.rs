@@ -21,7 +21,7 @@ use crate::music::Music;
 use crate::popout::{Press, on_tab};
 use crate::preview::{CameraPreview, PreviewPlace};
 use crate::share::{AboveButtons, ScreenShares};
-use crate::surface::{Shape, Surface, open, open_own};
+use crate::surface::{Shape, Surface, open_source};
 use crate::tile::tile_id;
 use crate::volume::Volume;
 use crate::watching::say_ended;
@@ -202,12 +202,8 @@ impl CallView {
                     continue;
                 }
                 let view = self.actions.videos().open(session, source);
-                let grid = self.models.read(cx).call_grid.read(cx);
-                let surface = if grid.own(source) && source.kind == VideoKind::Camera {
-                    open_own(view, &self.models, window, cx)
-                } else {
-                    open(view, window, cx)
-                };
+                let own = (&self.actions, self.shares.downgrade());
+                let surface = open_source(view, source, &self.models, own, window, cx);
                 let corners = Theme::of(cx).radius.md;
                 let screen = source.kind == VideoKind::Screen;
                 surface.update(cx, |s, cx| {

@@ -28,7 +28,9 @@ use windows::core::{BOOL, Error, PCWSTR, factory};
 use crate::com::{Com, pointer, process_of, size, written};
 
 use super::listing::{Facts, shareable};
+use super::rules::meet;
 use super::{Link, Request, ScreenProblem, Sink, Size, Source, SourceId};
+use crate::taskbar::NativeWindow;
 
 mod capture;
 mod duplication;
@@ -240,6 +242,26 @@ fn monitor_of(source: SourceId) -> Option<HMONITOR> {
         }
         SourceId::Portal { .. } => None,
     }
+}
+
+/// Whether any of `window` is on the screen `monitor`.
+pub(super) fn window_is_on(window: NativeWindow, monitor: u64) -> bool {
+    let NativeWindow::Win32(window) = window;
+    let window = HWND(std::ptr::with_exposed_provenance_mut(
+        window.cast_unsigned(),
+    ));
+    let screen = monitor_of(SourceId::Screen { monitor });
+    let mut info = MONITORINFO {
+        cbSize: size::<MONITORINFO>(),
+        ..MONITORINFO::default()
+    };
+    let mut rect = RECT::default();
+    // SAFETY: the structure says its size; a dead screen is refused.
+    let known = screen.is_some_and(|s| unsafe { GetMonitorInfoW(s, &raw mut info) }.as_bool());
+    // SAFETY: `rect` is valid for the call; a dead window is refused.
+    let placed = unsafe { GetWindowRect(window, &raw mut rect) }.is_ok();
+    let area = |r: RECT| [r.left, r.top, r.right, r.bottom];
+    known && placed && meet(area(rect), area(info.rcMonitor))
 }
 
 /// Whether the source is a window that its app hid. One that is minimised or

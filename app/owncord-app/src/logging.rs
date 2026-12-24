@@ -11,13 +11,14 @@
 //! Settings > Diagnostics & logs, and to a terminal when one shows the error
 //! output. The file and the terminal sit behind a non-blocking, lossy writer
 //! so a slow one never blocks a caller. The least serious level taken
-//! follows `logs.min_level`, unless `OWNCORD_LOG` is set.
+//! follows `logs.min_level`, unless `OWNCORD_LOG` is set. A media line that
+//! comes again and again is written once a minute.
 
 use std::fmt::{self as text, Debug, Write as _};
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::App;
 use owncord_client::logs::{
@@ -40,6 +41,10 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::reload;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Registry, fmt};
+
+use self::repeats::Repeats;
+
+mod repeats;
 
 /// Environment variable with the `tracing` filter directive.
 pub const LOG_ENV: &str = "OWNCORD_LOG";
@@ -200,12 +205,13 @@ where
     fmt::layer()
         .with_ansi(false)
         .with_writer(writer)
-        .event_format(Lines)
+        .event_format(Lines::default())
 }
 
 /// The format of the file and the terminal: the time, the level, where it
 /// is from and the text, always on one line (LOG-4).
-struct Lines;
+#[derive(Default)]
+struct Lines(Repeats);
 
 impl<S, N> FormatEvent<S, N> for Lines
 where
@@ -220,14 +226,29 @@ where
     ) -> text::Result {
         let bridged = event.normalized_metadata();
         let meta = bridged.as_ref().unwrap_or_else(|| event.metadata());
+        let Some(line) = self.0.line(meta, LineText::of(event), Instant::now()) else {
+            return Ok(());
+        };
         Now.format_time(&mut out)?;
         let (level, target) = (meta.level(), meta.target());
-        writeln!(out, " {level:>5} {target}: {}", LineText::of(event))
+        writeln!(out, " {level:>5} {target}: {line}")
     }
 }
 
 /// Keeps each line for the settings page.
-struct Kept(Arc<LogRing>);
+struct Kept {
+    lines: Arc<LogRing>,
+    repeats: Repeats,
+}
+
+impl Kept {
+    fn new(lines: &Arc<LogRing>) -> Self {
+        Self {
+            lines: Arc::clone(lines),
+            repeats: Repeats::default(),
+        }
+    }
+}
 
 /// Writes an event as `message name=value ...`.
 #[derive(Default)]
@@ -260,10 +281,14 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
         let bridged = event.normalized_metadata();
         let meta = bridged.as_ref().unwrap_or_else(|| event.metadata());
+        let line = (self.repeats).line(meta, LineText::of(event), Instant::now());
+        let Some(line) = line else {
+            return;
+        };
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        self.0.push(LogLine {
+        self.lines.push(LogLine {
             at_ms: i64::try_from(at.as_millis()).unwrap_or(i64::MAX),
             level: match *meta.level() {
                 tracing::Level::ERROR => LogLevel::Error,
@@ -272,7 +297,7 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
                 _ => LogLevel::Debug,
             },
             part: part_of(meta.target()).into(),
-            text: LineText::of(event).into(),
+            text: line.into(),
         });
     }
 }
@@ -420,7 +445,7 @@ pub fn init(
     let terminal = io::stderr()
         .is_terminal()
         .then(|| behind(builder("oc-log-term").finish(io::stderr())));
-    let sinks = Kept(Arc::clone(&kept)).and_then(file).and_then(terminal);
+    let sinks = Kept::new(&kept).and_then(file).and_then(terminal);
     tracing_subscriber::registry()
         .with(sinks.with_filter(filter))
         .try_init()
@@ -585,6 +610,37 @@ mod tests {
         assert!(out.contains("media debug"), "{out}");
     }
 
+    /// As without IPv6 every two seconds, or for each frame that cannot be
+    /// decrypted.
+    #[test]
+    fn a_media_line_that_comes_again_and_again_leaves_room_for_the_rest() {
+        let kept = Arc::new(LogRing::default());
+        let file = Capture::default();
+        let subscriber =
+            tracing_subscriber::registry().with(Kept::new(&kept).and_then(lines_to(file.clone())));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "owncord_core", "ours");
+            for n in 0..10_000 {
+                tracing::warn!(target: "libwebrtc", "Socket creation failed: Address family not supported");
+                if n == 5_000 {
+                    tracing::warn!(target: "libwebrtc", "another line");
+                    tracing::warn!(target: "owncord_core", "ours");
+                }
+            }
+        });
+        let expected = [
+            "ours",
+            "Socket creation failed: Address family not supported",
+            "another line",
+            "ours",
+        ];
+        let kept = kept.lines();
+        assert_eq!(kept.iter().map(|l| &*l.text).collect::<Vec<_>>(), expected);
+        let file = file.text();
+        let written = file.lines().map(|l| l.split_once(": ").unwrap().1);
+        assert_eq!(written.collect::<Vec<_>>(), expected);
+    }
+
     // Edge case: an unset, empty or invalid directive never panics; empty
     // falls back to the default, invalid is reported for the caller to fall
     // back.
@@ -628,8 +684,7 @@ mod tests {
             level: Some(level),
             file: None,
         };
-        let subscriber =
-            tracing_subscriber::registry().with(Kept(Arc::clone(&kept)).with_filter(filter));
+        let subscriber = tracing_subscriber::registry().with(Kept::new(&kept).with_filter(filter));
         let emit = || {
             tracing::debug!(target: "owncord_client::images::store", "ours");
             tracing::debug!(target: "naga", "theirs");
