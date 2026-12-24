@@ -1098,7 +1098,8 @@ impl ServerShell {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);
             }
-            self.composer.set_placeholder(reason, window, cx);
+            self.tray
+                .update(cx, |t, cx| t.set_placeholder(reason, window, cx));
             return;
         }
         let Some(channel) = self.open_channel() else {

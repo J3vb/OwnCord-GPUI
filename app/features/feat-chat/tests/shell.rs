@@ -1401,6 +1401,8 @@ mod post_tags;
 mod posting;
 #[path = "shell/recording.rs"]
 mod recording;
+#[path = "shell/refused.rs"]
+mod refused;
 #[path = "shell/reopen.rs"]
 mod reopen;
 #[path = "shell/search.rs"]

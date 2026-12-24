@@ -19,7 +19,7 @@ use owncord_client::types::{
     PendingCert, PresenceChange, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest,
     SecretString, SessionId, TrustedKey, UserId, WindowKey,
 };
-use owncord_client::{DmError, PeerSound, SavedServer};
+use owncord_client::{DmError, OutboxError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -48,6 +48,15 @@ pub enum SendRejected {
     Full,
     /// The outbox refused it for another reason.
     Refused,
+}
+
+impl From<OutboxError> for SendRejected {
+    fn from(why: OutboxError) -> Self {
+        match why {
+            OutboxError::Full => Self::Full,
+            _ => Self::Refused,
+        }
+    }
 }
 
 /// A change to a DM that the group screens ask for (UI-12, D-133). Every one

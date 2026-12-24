@@ -224,8 +224,10 @@ fn no_recording_where_it_could_not_be_sent(cx: &mut TestAppContext) {
     let refused = "This server doesn't accept voice messages in this format (.ogg)";
     assert_eq!(r.error().as_deref(), Some(refused));
     r.permission(2, false);
-    click(&mut r.vcx, "voice-record");
-    assert!(r.error().is_some());
+    assert!(!r.drawn("voice-record"), "a recording is a file");
+    r.permission(3, true);
+    r.policy(4, |p| p.max_upload_bytes = 0);
+    assert!(!r.drawn("voice-record"));
     assert_eq!(mic.0.lock().unwrap().opened, 0);
 }
 

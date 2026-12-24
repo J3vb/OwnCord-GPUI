@@ -131,18 +131,17 @@ impl MessageBox {
                     ac.list = None;
                 } else {
                     ac.dismissed = None;
-                    let pick = ac
-                        .list
-                        .as_ref()
-                        .filter(|l| {
-                            l.token.start == token.start && l.token.trigger == token.trigger
-                        })
-                        .map_or(0, |l| l.pick.min(items.len() - 1));
+                    // Another word has other rows: back to its best one.
+                    let same = ac.list.as_ref().filter(|l| l.token == token);
+                    let pick = same.map(|l| l.pick.min(items.len() - 1));
                     let scroll = ac.list.take().map(|l| l.scroll).unwrap_or_default();
+                    if pick.is_none() {
+                        scroll.scroll_to_item(0);
+                    }
                     ac.list = Some(OpenList {
                         token,
                         items,
-                        pick,
+                        pick: pick.unwrap_or(0),
                         scroll,
                     });
                 }

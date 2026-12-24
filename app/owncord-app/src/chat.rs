@@ -19,8 +19,8 @@ use owncord_client::types::{
     TrustedKey, UserId, WindowKey, WsErrorCode,
 };
 use owncord_client::{
-    ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
-    SendTicket, SettingGroup,
+    ClientError, ClientHandle, DmError, IdentityError, PeerSound, SavedServer, SendTicket,
+    SettingGroup,
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
@@ -261,10 +261,7 @@ fn answer(sent: Result<SendTicket, ClientError>, cx: &mut App) -> Result<SendAns
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "the outbox did not take the message");
-                Err(match e {
-                    OutboxError::Full => SendRejected::Full,
-                    _ => SendRejected::Refused,
-                })
+                Err(e.into())
             }
             Err(_) => Err(SendRejected::NoSession),
         }

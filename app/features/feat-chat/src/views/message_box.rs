@@ -112,6 +112,16 @@ impl MessageBox {
             }
         });
         let ring = cx.new(|cx| ComposerRing::new(models.clone(), cx));
+        // The line over the box counts down with the ring.
+        let mut counted = false;
+        cx.observe(&ring, move |_, ring, cx| {
+            let counts = ring.read(cx).counts_down();
+            if counts || counted {
+                cx.notify();
+            }
+            counted = counts;
+        })
+        .detach();
         cx.on_release(Self::stash).detach();
         Self {
             models,
@@ -417,26 +427,20 @@ impl MessageBox {
             ping: r.ping,
         });
         let typed = self.draft(cx);
-        let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
+        let files = tray.update(cx, |t, cx| t.send(&text, reply, cx));
         let sent = match (files, reply) {
-            (FileSend::Sent, _) => Ok(None),
-            (FileSend::Kept, _) => return false,
+            (FileSend::Sent(answer), _) => Ok(answer),
+            (FileSend::Kept(None), _) => return false,
+            (FileSend::Kept(Some(why)), _) => Err(why),
             (FileSend::NoFiles, _) if nothing => return false,
-            (FileSend::NoFiles, Some(to)) => self
-                .chat
-                .send_reply(session, channel, text, to, cx)
-                .map(Some),
-            (FileSend::NoFiles, None) => {
-                self.chat.send_message(session, channel, text, cx).map(Some)
-            }
+            (FileSend::NoFiles, Some(to)) => self.chat.send_reply(session, channel, text, to, cx),
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
         };
         let answer = match sent {
             Ok(answer) => answer,
-            Err(why) => return self.refused(why, cx),
+            Err(why) => return self.refused(why, !nothing, cx),
         };
-        if let Some(answer) = answer {
-            self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
-        }
+        self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
         self.composer.set_value("", window, cx);
         self.ring.update(cx, ComposerRing::cleared);
         self.autocomplete.picks.clear();
@@ -514,8 +518,8 @@ impl MessageBox {
     }
 
     /// The client did not take a message: the ring says why.
-    fn refused(&self, why: SendRejected, cx: &mut Context<Self>) -> bool {
-        self.ring.update(cx, |r, cx| r.refuse(why, cx));
+    fn refused(&self, why: SendRejected, has_text: bool, cx: &mut Context<Self>) -> bool {
+        self.ring.update(cx, |r, cx| r.refuse(why, has_text, cx));
         cx.notify();
         false
     }
@@ -617,6 +621,13 @@ impl MessageBox {
         // The ring counts what is typed again.
         self.measure(cx);
         if !may {
+            // What was picked is not kept anywhere: say that it did not go.
+            self.ring.update(cx, |r, cx| {
+                if r.is_slow(cx) {
+                    r.hold_back(cx);
+                }
+            });
+            cx.notify();
             return false;
         }
         let reply = self.draft(cx).reply;
@@ -632,7 +643,7 @@ impl MessageBox {
                 self.cancel_reply(cx);
                 true
             }
-            Err(why) => self.refused(why, cx),
+            Err(why) => self.refused(why, false, cx),
         }
     }
 
@@ -660,6 +671,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) {
         let here = self.at == Some((at.session, at.channel));
+        let has_text = !draft.text.trim().is_empty();
         let drafts = self.models.read(cx).drafts.clone();
         let since = if here {
             self.composer.end_composition(window, cx);
@@ -715,7 +727,7 @@ impl MessageBox {
             // Deferred: the composer reports the text just put back as a
             // change, which would clear the line.
             let ring = self.ring.clone();
-            cx.defer(move |cx| ring.update(cx, |r, cx| r.refuse(why, cx)));
+            cx.defer(move |cx| ring.update(cx, |r, cx| r.refuse(why, has_text, cx)));
             cx.notify();
         } else {
             self.chat

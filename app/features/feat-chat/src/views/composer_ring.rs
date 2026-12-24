@@ -40,6 +40,11 @@ enum Refusal {
     NeedsText(SlashCommand),
     /// The client did not take it.
     Rejected(SendRejected),
+    /// The client did not take a message without text: a sticker, a GIF or
+    /// files.
+    NoText,
+    /// Slow mode still held back a sticker or a GIF, which is not kept.
+    Slow,
 }
 
 /// The ring of one message box.
@@ -157,11 +162,26 @@ impl ComposerRing {
         self.refused.is_none() && self.slow(Instant::now(), cx).is_none()
     }
 
-    /// The client did not take the text, which stays in the box: the line
-    /// over the box says why.
-    pub(crate) fn refuse(&mut self, why: SendRejected, cx: &mut Context<Self>) {
-        self.refused = Some(Refusal::Rejected(why));
+    /// The client did not take a message, with a text that stays in the box
+    /// or without one: the line over the box says why.
+    pub(crate) fn refuse(&mut self, why: SendRejected, has_text: bool, cx: &mut Context<Self>) {
+        self.refused = Some(match why {
+            SendRejected::Refused if !has_text => Refusal::NoText,
+            why => Refusal::Rejected(why),
+        });
         cx.notify();
+    }
+
+    /// Slow mode held back a sticker or a GIF: the line over the box counts
+    /// down until the next one may go.
+    pub(crate) fn hold_back(&mut self, cx: &mut Context<Self>) {
+        self.refused = Some(Refusal::Slow);
+        cx.notify();
+    }
+
+    /// Whether the line over the box counts down.
+    pub(crate) fn counts_down(&self) -> bool {
+        self.refused == Some(Refusal::Slow)
     }
 
     /// A command was sent without the text it needs.
@@ -214,15 +234,10 @@ impl ComposerRing {
         self.refused == Some(Refusal::TooLong)
     }
 
-    /// The line over the box after Enter on a text that did not go.
-    /// `as_file` stands on it when the text is too long.
-    pub(crate) fn bar(
-        &self,
-        me: &Entity<Self>,
-        as_file: Option<AnyElement>,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        let (name, sign, text) = match self.refused? {
+    /// Why nothing went out: the name of the line over the box, its icon and
+    /// its text.
+    fn refusal(&self, cx: &App) -> Option<(&'static str, IconName, Text)> {
+        Some(match self.refused? {
             Refusal::TooLong => (
                 "composer-too-long",
                 IconName::FileText,
@@ -253,7 +268,39 @@ impl ComposerRing {
                 IconName::CircleAlert,
                 Text::new(Key::ComposerNotSent),
             ),
-        };
+            Refusal::NoText => (
+                "composer-refused",
+                IconName::CircleAlert,
+                Text::new(Key::ComposerNotSentNoText),
+            ),
+            Refusal::Slow => {
+                let now = Instant::now();
+                let (left, _) = self.slow(now, cx)?;
+                (
+                    "composer-refused",
+                    IconName::CircleAlert,
+                    Text::new(Key::ComposerSlowModeWait)
+                        .arg("seconds", seconds_left(now + left, now).to_string()),
+                )
+            }
+        })
+    }
+
+    /// What the line over the box says (tests).
+    pub fn refusal_text(&self, cx: &App) -> Option<String> {
+        self.refusal(cx)
+            .map(|(_, _, text)| text.resolve().to_string())
+    }
+
+    /// The line over the box after Enter on a text that did not go, or a pick
+    /// that did not. `as_file` stands on it when the text is too long.
+    pub(crate) fn bar(
+        &self,
+        me: &Entity<Self>,
+        as_file: Option<AnyElement>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (name, sign, text) = self.refusal(cx)?;
         let me = me.clone();
         let t = *Theme::of(cx);
         let c = t.colors;
@@ -263,8 +310,9 @@ impl ComposerRing {
                 .flex()
                 .items_center()
                 .gap(t.space.s2)
-                .h(px(36.))
+                .min_h(px(36.))
                 .px(t.space.s3)
+                .py(t.space.s1)
                 .rounded_t(t.radius.lg)
                 .border_1()
                 .border_b_0()
@@ -272,8 +320,9 @@ impl ComposerRing {
                 .bg(c.red.opacity(0.16))
                 .text_size(t.text.sm)
                 .text_color(c.text_normal)
-                .child(icon(sign).text_color(c.red))
-                .child(div().flex_1().min_w_0().truncate().child(text.resolve()))
+                .child(icon(sign).flex_none().text_color(c.red))
+                // Wraps: the end of the line says what to do.
+                .child(div().flex_1().min_w_0().child(text.resolve()))
                 .children(as_file.filter(|_| self.is_too_long()))
                 .child(
                     div()
@@ -315,6 +364,9 @@ impl Render for ComposerRing {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         let shown = self.shown(now, cx);
+        if self.counts_down() && self.slow(now, cx).is_none() {
+            self.refused = None;
+        }
         self.tick = None;
         let (fill, label, tone, hint) = match shown {
             None => return div().into_any_element(),

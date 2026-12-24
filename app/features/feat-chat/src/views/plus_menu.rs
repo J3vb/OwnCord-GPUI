@@ -22,6 +22,9 @@ use super::upload_tray::{Gate, UploadTray};
 impl UploadTray {
     /// The rows that can be used now, from the top.
     fn plus_rows(&self, gate: &Gate, cx: &Context<Self>) -> Vec<MenuItem> {
+        if self.locked() {
+            return Vec::new();
+        }
         let me = cx.entity().downgrade();
         let upload = (UploadDesk::get(cx).is_some() && gate.refused.is_none()).then(|| {
             MenuItem::new(Text::new(Key::PlusUpload), move |_, cx| {
@@ -29,7 +32,7 @@ impl UploadTray {
             })
             .icon(IconName::Upload)
         });
-        let stickers = (ChatBar::get(cx).stickers && !self.composer.is_locked()).then(|| {
+        let stickers = ChatBar::get(cx).stickers.then(|| {
             MenuItem::new(
                 Text::new(Key::PlusSticker),
                 Self::open_tab(PickerTab::Stickers, cx),
@@ -51,7 +54,7 @@ impl UploadTray {
 
     /// The button of this box, `None` where nothing can go into a message.
     pub(super) fn plus_button(&self, gate: &Gate, cx: &Context<Self>) -> Option<AnyElement> {
-        let refused = gate.refused.filter(|_| UploadDesk::get(cx).is_some());
+        let refused = (gate.refused).filter(|_| !self.locked() && UploadDesk::get(cx).is_some());
         button(self.name("plus"), self.plus_rows(gate, cx), refused, cx)
     }
 }

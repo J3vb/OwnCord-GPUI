@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::task::{Poll, Waker};
 
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Point};
+use owncord_client::OutboxError;
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{
     Attachment, ClientMessageId, DeltaGroup, DeltaKind, FailReason, MessageKey, MessageRow, Rev,
@@ -31,6 +32,8 @@ pub(super) struct State {
     sent: Vec<(DraftKey, String, usize)>,
     /// The outbox does not take the next message.
     pub(super) reject: bool,
+    /// The client has too much waiting to ask it.
+    pub(super) busy: bool,
     /// What the views asked for messages on their way.
     asked: Vec<&'static str>,
     /// Voice messages sent: where, how long, the message replied to.
@@ -66,7 +69,7 @@ impl Fake {
         vcx.run_until_parked();
     }
 
-    fn names(&self, channel: i64) -> Vec<String> {
+    pub(super) fn names(&self, channel: i64) -> Vec<String> {
         self.0
             .lock()
             .unwrap()
@@ -77,7 +80,7 @@ impl Fake {
             .collect()
     }
 
-    fn sent(&self) -> Vec<(ChannelId, String, usize)> {
+    pub(super) fn sent(&self) -> Vec<(ChannelId, String, usize)> {
         let s = self.0.lock().unwrap();
         s.sent
             .iter()
@@ -191,7 +194,7 @@ impl UploadActions for Fake {
         at: DraftKey,
         text: String,
         _: Option<ReplyTo>,
-    ) -> Result<BoxFuture<'static, bool>, SendRefusal> {
+    ) -> Result<BoxFuture<'static, Result<(), OutboxError>>, SendRefusal> {
         let files = self.draft(at);
         if files.is_empty() {
             return Err(SendRefusal::NoFiles);
@@ -202,15 +205,18 @@ impl UploadActions for Fake {
         {
             return Err(SendRefusal::FailedFile);
         }
+        if self.with(|s| s.busy) {
+            return Err(SendRefusal::Busy);
+        }
         let taken = self.with(|s| {
             if s.reject {
-                return false;
+                return Err(OutboxError::Full);
             }
             s.sent.push((at, text, files.len()));
             for f in s.files.iter_mut().filter(|f| f.0 == at) {
                 f.1 = Some(message());
             }
-            true
+            Ok(())
         });
         Ok(Box::pin(std::future::ready(taken)))
     }
@@ -258,7 +264,7 @@ fn message() -> ClientMessageId {
 
 pub(super) struct Rig {
     pub(super) shell: Entity<ServerShell>,
-    models: Entity<ViewModels>,
+    pub(super) models: Entity<ViewModels>,
     pub(super) up: Fake,
     sent: Rc<Sent>,
     pub(super) vcx: VisualTestContext,
@@ -334,7 +340,7 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
-    fn drag_over(&mut self, at: Point<Pixels>, paths: &[&str]) {
+    pub(super) fn drag_over(&mut self, at: Point<Pixels>, paths: &[&str]) {
         self.drag(FileDropEvent::Entered {
             position: at,
             paths: external(paths),
@@ -342,7 +348,7 @@ impl Rig {
         self.drag(FileDropEvent::Pending { position: at });
     }
 
-    fn drop_on(&mut self, name: &'static str, paths: &[&str]) {
+    pub(super) fn drop_on(&mut self, name: &'static str, paths: &[&str]) {
         let at = bounds(&mut self.vcx, name).center();
         self.drag_over(at, paths);
         self.drag(FileDropEvent::Submit { position: at });

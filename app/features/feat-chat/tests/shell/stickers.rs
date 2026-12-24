@@ -8,7 +8,7 @@ use owncord_client::types::{DeltaKind, StickerRow};
 use super::*;
 
 /// The server's stickers become `list`: (id, name, emoji).
-fn set(
+pub(super) fn set(
     models: &Entity<ViewModels>,
     vcx: &mut VisualTestContext,
     rev: u64,

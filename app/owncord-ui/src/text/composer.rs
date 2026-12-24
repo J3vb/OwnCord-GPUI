@@ -192,6 +192,10 @@ keys! {
     ComposerOutboxFull = "Too many unsent messages. Retry or delete the failed ones first.";
     /// Under the message box: the message was refused.
     ComposerNotSent = "The message could not be sent. Your text is still here.";
+    /// Over the message box: a sticker, a GIF or files without text were refused.
+    ComposerNotSentNoText = "The message could not be sent. Try again.";
+    /// Over the message box: slow mode held back a sticker or a GIF.
+    ComposerSlowModeWait = "Slow mode: wait {seconds}s before sending again";
     /// "Message {channel}": a voice channel's chat.
     ComposerPlaceholderVoice = "Message {channel}";
     /// The "+" of a message box.

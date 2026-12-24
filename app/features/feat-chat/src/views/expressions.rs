@@ -83,6 +83,7 @@ pub struct Expressions {
     /// The tab row, whose arrow keys change the tab.
     row: FocusHandle,
     _gifs_off: Option<Subscription>,
+    _locked: Option<Subscription>,
 }
 
 impl Expressions {
@@ -99,6 +100,17 @@ impl Expressions {
             // A server that says it offers no GIFs says so in the tab, which
             // is gone the next time.
             let off = GifDesk::get(cx).map(|d| cx.observe(&d.saved, |_, _, cx| cx.notify()));
+            // Its box was locked meanwhile: nothing may be put in it.
+            let locked = field.message_box.upgrade().map(|b| {
+                cx.observe_in(&b, window, |this: &mut Self, _, window, cx| {
+                    if this.field.composer.is_locked() {
+                        let shell = this.shell.clone();
+                        window.defer(cx, move |window, cx| {
+                            drop(shell.update(cx, |s, cx| s.close_reaction_picker(window, cx)));
+                        });
+                    }
+                })
+            });
             let mut popup = Self {
                 shell,
                 models,
@@ -111,6 +123,7 @@ impl Expressions {
                 focus: cx.focus_handle(),
                 row: cx.focus_handle().tab_stop(true),
                 _gifs_off: off,
+                _locked: locked,
             };
             popup.show(tab, window, cx);
             popup
