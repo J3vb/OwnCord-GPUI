@@ -1916,10 +1916,18 @@ impl VoiceOrchestrator {
         // A join supersedes a rejoin any session still expected, and the
         // join another one still waits for (whose token is then stray).
         let mut leave_on_refusal = false;
+        let held = st.held;
         for (id, s) in &mut st.sessions {
             s.server_left = None;
-            let replaced = s.outstanding.take();
-            leave_on_refusal |= *id == session && replaced.is_some_and(|o| o.leave_on_refusal);
+            let Some(replaced) = s.outstanding.take() else {
+                continue;
+            };
+            if *id == session {
+                leave_on_refusal = replaced.leave_on_refusal;
+            } else if held.is_none_or(|o| o.session_id != *id) {
+                // That server may have made it already.
+                Self::queue_leave(s, None, None);
+            }
         }
         if why != JoinWhy::Lost {
             st.lost_call = None;
@@ -2026,14 +2034,13 @@ impl VoiceOrchestrator {
     /// written, when one was sent.
     pub fn leave(&self, session: SessionId) -> Option<oneshot::Receiver<LeaveOutcome>> {
         let mut st = self.lock();
-        let lost = st.forget_lost_call(session);
-        let gave_up = lost
-            | (st.sessions.get_mut(&session))
-                .and_then(|s| {
-                    s.server_left = None;
-                    s.outstanding.take()
-                })
-                .is_some();
+        let mut gave_up = (st.sessions.get_mut(&session))
+            .and_then(|s| {
+                s.server_left = None;
+                s.outstanding.take()
+            })
+            .is_some();
+        gave_up |= st.forget_lost_call(session);
         let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             let (tx, rx) = oneshot::channel();
             let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, Some(tx));

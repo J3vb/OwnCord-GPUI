@@ -474,3 +474,30 @@ async fn a_drop_before_the_leave_of_a_cut_join_ends_no_call() {
     assert_eq!((s.on_server(), s.notices()), (Some(10), vec![]));
     s.h.shutdown().await;
 }
+
+/// A join of the lost call is out when something else ends or replaces it:
+/// that server may have made it, so it is left there.
+#[tokio::test(start_paused = true)]
+async fn a_join_that_is_given_up_is_left() {
+    for ended in ["kicked", "elsewhere"] {
+        let s = Setup::trying().await;
+        let before = s.sent("voice_leave");
+        if ended == "kicked" {
+            let why = json!({"channel_id": 10, "reason": "disconnected_by_moderator"});
+            let frame = json!({"type": "voice_disconnected", "payload": why});
+            s.server.inject_to(A, &frame.to_string());
+        } else {
+            let other = FakeServer::new();
+            other.add_account(A, 7, "me");
+            let conn = MemConnector::new(other.clone());
+            let second = sign_in(&s.h, "two", &other, &conn, &s.clock).await;
+            s.h.join_voice(second, ch(11)).unwrap();
+            until("held there", || s.connects() == 2).await;
+        }
+        until("left", || s.sent("voice_leave") == before + 1).await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert_eq!((s.sent("voice_leave"), s.on_server()), (before + 1, None));
+        assert_eq!(s.sent("voice_join"), 2);
+        s.h.shutdown().await;
+    }
+}
