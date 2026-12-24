@@ -13,6 +13,7 @@ use owncord_persist::{
 use serde_json::Value;
 
 use super::server_key;
+use crate::layout::FoundLayout;
 
 /// The order of the tabs and their folders, a JSON list.
 const TABS_KEY: &str = "owncord:server-rail-layout";
@@ -23,17 +24,6 @@ const HIDE_MUTED_KEY: &str = "owncord:settings:hideMutedChannels";
 const COLORS: [&str; 6] = [
     "#5865f2", "#3ba55d", "#faa61a", "#ed4245", "#eb459e", "#747f8d",
 ];
-
-/// What was arranged there. Servers are named by our key.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FoundLayout {
-    /// The order of the server tabs and their folders.
-    pub tabs: Vec<TabPlace>,
-    /// The sidebar leaves out the channels the user muted.
-    pub hide_muted: bool,
-    /// The folded groups per server, by the ids the sidebar gives them here.
-    pub folded: BTreeMap<String, BTreeSet<String>>,
-}
 
 pub(super) fn read(prefs: &BTreeMap<String, String>) -> FoundLayout {
     FoundLayout {

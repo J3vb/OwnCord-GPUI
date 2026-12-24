@@ -12,8 +12,9 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use owncord_client::import::FoundLayout;
-use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace};
+use owncord_client::layout::{
+    FoundLayout, LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace,
+};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channel_tree::GroupKey;

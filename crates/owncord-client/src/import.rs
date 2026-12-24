@@ -33,6 +33,7 @@ use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr
 use serde_json::{Map, Value};
 
 use crate::games::{self, GameStore};
+use crate::layout::FoundLayout;
 use crate::notify_choices::{self, NotifyChoices};
 use crate::peer_volumes::{self, PeerVolumeStore};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
@@ -44,7 +45,6 @@ use crate::trusted_sites::{self, TrustedSites};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
 
 pub use drafts::FoundDrafts;
-pub use layout::FoundLayout;
 
 /// The current client's settings file; saved servers are under
 /// [`PROFILES_KEY`].
