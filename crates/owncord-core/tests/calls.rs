@@ -625,3 +625,27 @@ async fn the_end_of_a_session_reaches_a_busy_call() {
     assert_eq!(told, Ok(true));
     h.finish().await;
 }
+
+/// The user goes on with their call on another device: the room still has
+/// them, alone, and the calling tone ends here.
+#[tokio::test(start_paused = true)]
+async fn a_ring_ends_when_another_device_takes_the_call() {
+    let server = FakeServer::new();
+    let _alice = device(&server, "alice", ALICE, "alice");
+    let dm = server.add_dm(ALICE, 0);
+    let mut h = Harness::connected(&server).await;
+    member(&server, ALICE, "online");
+    h.sit(dm).await;
+    let ring = h.act(CallAction::Ring { channel: ch(dm) });
+    h.until("calling", |h| h.phase().is_some()).await;
+    for (channel, over) in [(VOICE, false), (dm, true)] {
+        let moved = json!({"channel_id": channel, "reason": "moved_to_other_device"});
+        let frame = json!({"type": "voice_disconnected", "payload": moved});
+        server.inject_to(TOKEN, &frame.to_string());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(h.phase().is_none(), over, "{channel}");
+    }
+    assert!(h.voice_row(ME).is_some_and(|v| v.channel_id == ch(dm)));
+    drop(ring);
+    h.finish().await;
+}

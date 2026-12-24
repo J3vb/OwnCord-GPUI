@@ -713,6 +713,7 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
+                self.call_taken(d.channel_id);
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
                     end: d.end(),
