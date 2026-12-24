@@ -216,6 +216,7 @@ async fn receive(signals: &mut mpsc::Receiver<RoomSignal>) -> Arrives {
 /// cannot be resumed. The media server knows nothing of what was asked for in
 /// the old one.
 #[tokio::test(flavor = "multi_thread")]
+// ast-grep-ignore: ignored-test (`interop.yml` runs it, with a media server)
 #[ignore = "needs OWNCORD_LIVEKIT_BIN"]
 async fn everybody_is_heard_and_seen_again_after_a_full_reconnect() {
     let policy = AddrPolicy {

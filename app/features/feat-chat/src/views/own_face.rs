@@ -6,9 +6,9 @@
 //! to the shell to draw themselves again (G-781).
 
 use gpui::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::CallStatus;
 use owncord_services::{Spot, member_picture};
@@ -30,7 +30,12 @@ pub(crate) struct OwnFace {
 }
 
 impl OwnFace {
-    pub(crate) fn new(
+    pub(super) fn of(models: &Entity<ViewModels>, cx: &mut Context<ServerShell>) -> Entity<Self> {
+        let shell = cx.entity().downgrade();
+        cx.new(|cx| Self::new(shell, models, cx))
+    }
+
+    fn new(
         shell: WeakEntity<ServerShell>,
         models: &Entity<ViewModels>,
         cx: &mut Context<Self>,

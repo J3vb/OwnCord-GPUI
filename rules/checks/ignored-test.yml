@@ -1,0 +1,10 @@
+id: ignored-test
+language: rust
+severity: error
+message: An ignored test tests nothing. Fix it, or delete it and say why in the pull request.
+files: ["app/**", "crates/**", "tests/**", "xtask/**"]
+# Run by scripts/realserver.sh.
+ignores: ["crates/owncord-realserver-tests/**"]
+rule:
+  kind: attribute_item
+  regex: ^#\[(ignore\b|cfg_attr\(.*\bignore\b)

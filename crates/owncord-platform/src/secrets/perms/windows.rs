@@ -143,7 +143,7 @@ pub(super) fn restrict_to_owner(path: &Path) -> io::Result<()> {
     let access = EXPLICIT_ACCESS_W {
         // Specific rights, not GENERIC_ALL: an inheritable generic ACE on a
         // directory is split by Windows into a mapped effective ACE plus an
-        // inherit-only generic ACE (G-069); specific rights stay one ACE.
+        // inherit-only generic ACE (G-085); specific rights stay one ACE.
         grfAccessPermissions: FILE_ALL_ACCESS,
         grfAccessMode: SET_ACCESS,
         grfInheritance: if meta.is_dir() {

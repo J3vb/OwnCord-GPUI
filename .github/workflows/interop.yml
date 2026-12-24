@@ -15,8 +15,8 @@ name: Voice interop
 
 on:
   schedule:
-    # 03:17 UTC, after the nightly workflow.
-    - cron: "17 3 * * *"
+    # 21:17 UTC, an hour after the nightly workflow.
+    - cron: "17 21 * * *"
   workflow_dispatch:
     inputs:
       owncord_ref:
@@ -24,6 +24,11 @@ on:
         required: false
         default: ""
   workflow_call:
+    inputs:
+      build_only:
+        description: Only compile, to fill main's build cache
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -38,34 +43,57 @@ env:
   RUST_BACKTRACE: short
 
 jobs:
-  plan:
-    name: Plan
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      # The `dev` row is the early warning of the nightly: never on a PR.
-      - id: matrix
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          rows='{"os":"ubuntu-24.04","owncord":"pin"},{"os":"windows-2025","owncord":"pin"}'
-          if [ "$EVENT" != pull_request ]; then
-            rows="$rows"',{"os":"ubuntu-24.04","owncord":"dev"}'
-          fi
-          echo "matrix=[$rows]" >> "$GITHUB_OUTPUT"
-
-  interop:
-    name: Interop, OwnCord ${{ matrix.owncord }} (${{ matrix.os }})
-    needs: plan
+  # Apart from the job below: that one runs npm packages, so it neither fills
+  # nor reads a build cache.
+  peer:
+    name: Build the peer (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          packages: voice
+          webrtc: "true"
+          cache: "true"
+      # Release: the audio callbacks and the tone generator keep real time
+      # with margin on a shared runner.
+      - name: Build the interop peer
+        run: cargo build --locked --release -p owncord-interop-tests --bin interop_peer
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir peer
+          cp target/release/interop_peer peer/ 2>/dev/null || cp target/release/interop_peer.exe peer/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-peer-${{ matrix.os }}
+          path: peer
+          if-no-files-found: error
+          # "Re-run failed jobs" needs it later.
+          retention-days: 7
+
+  interop:
+    name: Interop, OwnCord ${{ matrix.owncord }} (${{ matrix.os }})
+    needs: peer
+    if: ${{ !inputs.build_only }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        owncord: [pin]
+        # The `dev` row is the early warning of the nightly: never on a PR.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"ubuntu-24.04","owncord":"dev"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: read
     defaults:
@@ -97,41 +125,31 @@ jobs:
           ref: ${{ steps.owncord.outputs.commit }}
           path: owncord
           persist-credentials: false
-      # owncord-voice links LiveKit: its C++ glue needs the glib headers, its
-      # audio devices (cpal) the ALSA headers (G-215, G-216).
-      - name: Linux packages (libwebrtc)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libglib2.0-dev libasound2-dev pkg-config
-      # The prebuilt libwebrtc pinned by SHA-256, and clang >= 21 on Linux;
-      # sets LK_CUSTOM_WEBRTC for later steps.
-      - name: libwebrtc toolchain
-        run: bash scripts/webrtc-toolchain.sh
-      - name: Install the pinned toolchain
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/setup
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          packages: voice
+          rust: "false"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: interop-peer-${{ matrix.os }}
+          path: peer
+      # No caches here either: saved for every pull request, they were 0.9 GB
+      # each time.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: owncord/Server/go.mod
-          cache-dependency-path: owncord/Server/go.sum
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: owncord/Client/package-lock.json
-      # Release: the audio callbacks and the tone generator keep real time
-      # with margin on a shared runner.
-      - name: Build the interop peer
-        run: cargo build --locked --release -p owncord-interop-tests --bin interop_peer
+          package-manager-cache: false
       - name: Run the interop
         env:
           GOTOOLCHAIN: auto
         run: |
-          peer=target/release/interop_peer
+          peer=peer/interop_peer
           if [ -f "$peer.exe" ]; then peer="$peer.exe"; fi
+          chmod +x "$peer"
           tests/interop/harness/run.sh owncord "$peer"
       # With the livekit-server that the run above installed.
       - name: Run the room against a real media server

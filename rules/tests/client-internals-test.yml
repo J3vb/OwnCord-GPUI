@@ -1,0 +1,8 @@
+id: client-internals
+valid:
+  - "use owncord_client::types::UserId;"
+  - "let voice = other::voice::f();"
+invalid:
+  - "use owncord_client::persistence::Writer;"
+  - "use owncord_client::{types, voice};"
+  - "owncord_client::import::run();"

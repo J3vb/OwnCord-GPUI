@@ -44,7 +44,7 @@ pub enum ConnectionState {
         /// Why the last dial failed; `None` while none did since the
         /// connection was lost.
         why: Option<Unreached>,
-        /// Whether [`SessionCommand::NetworkUp`] (Retry now) dials at once:
+        /// Whether [`NetworkUp`](super::SessionCommand::NetworkUp) (Retry now) dials at once:
         /// `false` while waiting out an announced server restart.
         can_retry_now: bool,
     },

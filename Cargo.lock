@@ -2493,7 +2493,6 @@ name = "feat-connect"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-ui",
  "owncord-viewmodel",
@@ -2504,7 +2503,6 @@ name = "feat-forums"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -2531,7 +2529,6 @@ name = "feat-profiles"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -2557,7 +2554,6 @@ name = "feat-voice-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -7040,7 +7036,6 @@ version = "0.1.0"
 dependencies = [
  "fastrand",
  "jiff 1.1.1",
- "owncord-crypto",
  "owncord-persist",
  "owncord-proto",
  "owncord-testserver",
@@ -7166,7 +7161,6 @@ dependencies = [
 name = "owncord-proto"
 version = "0.1.0"
 dependencies = [
- "proptest",
  "secrecy",
  "serde",
  "serde_json",
@@ -7218,7 +7212,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -7267,7 +7260,6 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-kit",
- "owncord-bridge",
  "owncord-client",
  "owncord-text",
  "owncord-viewmodel",
@@ -12187,7 +12179,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "globset",
  "proc-macro2",
+ "regex",
  "serde",
  "serde_json",
  "syn 3.0.10",

@@ -11,7 +11,8 @@ use super::{Kind, Over};
 const HEADER: &str = "\
 # What is over the limits of `cargo xtask check-limits`, each with a ceiling
 # of its own. The list only shrinks: split a file or function that grows.
-# Written by `cargo xtask update-lists`, which never raises a number.
+# Written by `cargo xtask update-lists`, which never raises a number. After a
+# merge conflict keep either side and run it.
 ";
 
 /// A file, or one number of a function: its crate and name.
@@ -117,6 +118,13 @@ pub fn problems(over: &BTreeMap<Key, Over>, list: &List) -> Vec<String> {
         .collect()
 }
 
+/// The rows of files and functions that are no longer over a limit, or no
+/// longer there.
+pub fn gone(over: &BTreeMap<Key, Over>, list: &List) -> Vec<String> {
+    let rows = list.0.keys().filter(|key| !over.contains_key(key));
+    rows.map(Key::to_string).collect()
+}
+
 /// How many rows allow more than the tree needs.
 pub fn spare(over: &BTreeMap<Key, Over>, list: &List) -> usize {
     let needed = List::of(over);
@@ -128,8 +136,9 @@ pub fn spare(over: &BTreeMap<Key, Over>, list: &List) -> usize {
 
 /// The rows that make `new` looser than `old`. A row that is on both may not
 /// rise. A new row, for a file that moved or half of one that was split, may
-/// not cost more than what came off the list in the same change.
-pub fn looser(old: &List, new: &List) -> Vec<String> {
+/// not cost more than what came off the list in the same change. Only rows of
+/// a place it `touched` pay: what earlier work made shorter is not its to spend.
+pub fn looser(old: &List, new: &List, touched: impl Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = new
         .0
         .iter()
@@ -142,7 +151,7 @@ pub fn looser(old: &List, new: &List) -> Vec<String> {
         let excess = |list: &List| -> usize {
             list.0
                 .iter()
-                .filter(|(k, _)| k.kind == *kind)
+                .filter(|(k, _)| k.kind == *kind && touched(&k.place))
                 .map(|(k, ceiling)| ceiling.saturating_sub(k.kind.limit()))
                 .sum()
         };
@@ -235,11 +244,20 @@ mod tests {
     fn a_new_row_is_paid_for_by_the_same_change() {
         let old = list(&[("a.rs", 2000), ("b.rs", 900)]);
         let split = list(&[("a/one.rs", 900), ("a/two.rs", 1100), ("b.rs", 900)]);
-        assert!(looser(&old, &split).is_empty());
+        assert!(looser(&old, &split, |_| true).is_empty());
         let grown = list(&[("a.rs", 1000), ("b.rs", 950)]);
-        assert_eq!(looser(&old, &grown).len(), 1);
+        assert_eq!(looser(&old, &grown, |_| true).len(), 1);
         let added = list(&[("a.rs", 2000), ("b.rs", 900), ("c.rs", 550)]);
-        assert_eq!(looser(&old, &added).len(), 1);
+        assert_eq!(looser(&old, &added, |_| true).len(), 1);
+    }
+
+    // Edge case: another change already made `b.rs` shorter and left the row.
+    #[test]
+    fn a_new_row_is_not_paid_for_by_earlier_work() {
+        let old = list(&[("a.rs", 2000), ("b.rs", 900)]);
+        let new = list(&[("a.rs", 2000), ("c.rs", 900)]);
+        assert!(looser(&old, &new, |_| true).is_empty());
+        assert_eq!(looser(&old, &new, |place| place == "c.rs").len(), 1);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use super::encoder::{Encoder, Input, Want, vendor_id};
 use super::gpu::Gpu;
 use super::*;
 use crate::media_foundation::Started as Running;
+use crate::screen::rules::fit;
 use crate::screen::{Encoded, Event, Method, Output, Picture, Pixels, Shape, Share};
 use std::time::{Duration, Instant};
 
@@ -173,7 +174,7 @@ fn a_screen_comes_as_pictures_without_an_encoder() {
     match &events[..] {
         [Told::Started(started), Told::Picture(size)] => {
             assert_eq!(started, size);
-            assert!(size.width <= 1280 && size.height <= 720, "{size:?}");
+            assert_eq!(*size, fit(screen.size, request.shape.max));
         }
         // No capture here at all.
         [Told::Ended(ScreenProblem::Unsupported | ScreenProblem::Failed)] => {}

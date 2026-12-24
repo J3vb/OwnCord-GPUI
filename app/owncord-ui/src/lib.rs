@@ -85,6 +85,3 @@ pub fn init(cx: &mut gpui::App) {
     overlay::bind_keys(cx);
     toast::init(cx);
 }
-
-// Imported so that the declared layer edge counts as used.
-use owncord_bridge as _;
