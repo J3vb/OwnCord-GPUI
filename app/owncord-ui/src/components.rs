@@ -430,7 +430,7 @@ impl RenderOnce for ChannelRowView {
                         .bg(c.accent),
                 )
             })
-            .child(rows::channel_name(self.name, self.after_name, &t))
+            .child(rows::channel_name(self.name, self.after_name, t))
             .children(self.trailing)
             .when(self.mentions > 0, |d| {
                 d.child(mention_pill(self.mentions, cx))
@@ -620,7 +620,7 @@ impl RenderOnce for VoiceParticipantRow {
             })
             .when_some(self.focus, |d, focus| focus.on(d, cx))
             .child(avatar)
-            .child(rows::person_name(self.name, self.line, &t))
+            .child(rows::person_name(self.name, self.line, t))
             .children(self.marks.into_iter().enumerate().map(|(n, m)| {
                 div()
                     .id(("participant-mark", n))
