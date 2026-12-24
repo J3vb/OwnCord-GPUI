@@ -8,17 +8,18 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "common/chat_window.rs"]
+mod chat_window;
 mod common;
 
 use std::rc::Rc;
 
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
-use owncord_app::shell::AppShell;
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use owncord_client::types::{
     CallAction, ChannelId, ConnectionState, DeltaGroup, DeltaKind, Rev, SessionId, UserId,
 };
 use owncord_services::{Person, people_chat};
-use owncord_ui::{DestinationRegistry, MenuItem};
+use owncord_ui::MenuItem;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 const LOUNGE: i64 = 10;
@@ -48,14 +49,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
         fixtures::set_rooms(&m, sid(), 65, cx);
         m
     });
-    let mut registry = DestinationRegistry::new();
-    cx.update(|cx| feat_chat::register(&mut registry, models.clone(), chat.clone(), None, cx));
-    let (m, registry) = (models.clone(), Rc::new(registry));
-    let (_, _, vcx) =
-        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
-            cx.new(|cx| AppShell::new(m, registry, w, cx))
-        });
-    vcx.run_until_parked();
+    let vcx = chat_window::open(&models, chat.clone(), cx);
     Rig { models, chat, vcx }
 }
 
@@ -107,28 +101,32 @@ fn labels(items: &[MenuItem]) -> Vec<&str> {
 fn a_person_in_voice_is_moderated_from_their_menu(cx: &mut TestAppContext) {
     let mut rig = open(cx);
     let items = rig.items(FOX);
-    let all = ["Server mute", "Server deafen", "Disconnect"];
-    assert_eq!(labels(&items), all);
-    for label in all {
-        rig.pick(&items, label);
-    }
     let (channel, user) = (ChannelId::new(LOUNGE).unwrap(), user(FOX));
-    assert_eq!(
-        rig.chat.voice.take(),
-        [
+    let (muted, deafened) = (true, true);
+    let acts = [
+        (
+            "Server mute",
             CallAction::Mute {
                 channel,
                 user,
-                muted: true
+                muted,
             },
+        ),
+        (
+            "Server deafen",
             CallAction::Deafen {
                 channel,
                 user,
-                deafened: true
+                deafened,
             },
-            CallAction::Disconnect { user },
-        ]
-    );
+        ),
+        ("Disconnect", CallAction::Disconnect { user }),
+    ];
+    assert_eq!(labels(&items), acts.each_ref().map(|(label, _)| *label));
+    for (label, act) in acts {
+        rig.pick(&items, label);
+        assert_eq!(rig.chat.voice.take(), [act]);
+    }
     assert!(rig.items(1).is_empty(), "the user, who is in Lounge too");
     assert!(rig.items(4).is_empty(), "in no voice channel");
     let elsewhere = SessionId::new(9).unwrap();
