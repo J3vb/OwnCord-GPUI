@@ -27,6 +27,10 @@ use crate::theme::{Theme, ThemeTokens};
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
 pub use gpui_kit::base::{FocusTrapElement, Root};
+pub use menu_wrap::MenuWrap;
+
+mod menu_slider;
+mod menu_wrap;
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
@@ -1205,9 +1209,6 @@ impl IntoElement for Button {
 /// A menu entry's handler.
 pub type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Runs a menu entry's handler in a way of its own ([`MenuItem::through`]).
-pub type MenuWrap = Rc<dyn Fn(&MenuHandler, &mut Window, &mut App)>;
-
 /// One entry of a menu.
 #[derive(Clone)]
 pub struct MenuItem {
@@ -1238,6 +1239,7 @@ struct ServerRow {
 enum EntryKind {
     Action(MenuHandler),
     Submenu(Vec<MenuItem>),
+    Slider(menu_slider::MenuSlider),
     /// What the menu is about, above the entries: its kind ("CHANNEL"), with
     /// the name in the label.
     Header(SharedString),
@@ -1306,35 +1308,6 @@ impl MenuItem {
     /// A line between groups of entries.
     pub fn separator() -> Self {
         Self::labelled(SharedString::default(), EntryKind::Separator)
-    }
-
-    /// Runs `first` before the entry's own action, and before those of the
-    /// entries it opens.
-    #[must_use]
-    pub fn after(self, first: &MenuHandler) -> Self {
-        let first = Rc::clone(first);
-        let wrap: MenuWrap = Rc::new(move |run, window, cx| {
-            first(window, cx);
-            run(window, cx);
-        });
-        self.through(&wrap)
-    }
-
-    /// Lets `by` run the entry's own action, and those of the entries it
-    /// opens.
-    #[must_use]
-    pub fn through(mut self, by: &MenuWrap) -> Self {
-        self.kind = match self.kind {
-            EntryKind::Action(run) => {
-                let by = Rc::clone(by);
-                EntryKind::Action(Rc::new(move |window, cx| by(&run, window, cx)))
-            }
-            EntryKind::Submenu(items) => {
-                EntryKind::Submenu(items.into_iter().map(|i| i.through(by)).collect())
-            }
-            kind => kind,
-        };
-        self
     }
 
     /// Draws the entry in the danger colour (remove, delete).
@@ -1649,6 +1622,7 @@ fn fill_menu(
         let label = item.label.clone();
         menu = match &item.kind {
             EntryKind::Separator => menu.separator(),
+            EntryKind::Slider(s) => menu.item(s.entry(label, item.icon, icons, window, cx)),
             EntryKind::Header(kind) => {
                 let kind = kind.clone();
                 let row = PopupMenuItem::element(move |_, cx| {
@@ -1690,6 +1664,7 @@ fn fill_menu(
             }
         };
     }
+    menu_slider::slider_keys(items, window, cx);
     menu_keys(items, window, cx);
     remember_menu(cx);
     menu

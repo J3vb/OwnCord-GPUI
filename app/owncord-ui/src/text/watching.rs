@@ -30,6 +30,14 @@ keys! {
     VolumeMusic = "Music volume";
     /// The same for the sound of their screen.
     VolumeStream = "Stream volume";
+    /// In the menu of a tile or a person: how loud `{name}` speaks here.
+    TileVoiceOf = "{name}'s voice";
+    /// Mutes `{name}` on this device.
+    TileMuteForMe = "Mute {name} for me";
+    /// Mutes the sound of a shared screen on this device.
+    TileMuteStream = "Mute stream";
+    /// Ends that.
+    TileUnmuteStream = "Unmute stream";
     /// Ends the mini player: the call shows again.
     MiniReturn = "Return to stream";
     /// Shows the whole picture again.

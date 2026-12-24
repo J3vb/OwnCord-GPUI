@@ -150,6 +150,13 @@ impl Music {
         }
     }
 
+    pub(crate) fn set_muted(&self, of: SoundSource, muted: bool, cx: &mut Context<Self>) {
+        if let Some((session, _)) = self.place {
+            self.actions.set_sound_muted(session, of, muted, cx);
+            cx.notify();
+        }
+    }
+
     /// The music button is pressed: what is shared stops, or the picker
     /// opens in `window`.
     pub fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -32,6 +32,8 @@ mod small;
 mod stream_info;
 #[path = "call/unseen.rs"]
 mod unseen;
+#[path = "call/volumes.rs"]
+mod volumes;
 #[path = "call/watching.rs"]
 mod watching;
 #[path = "call/why_off.rs"]
@@ -49,16 +51,15 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, Size, Styled as _, Task, TestAppContext,
     VisualTestContext, Window, div, point, px, size,
 };
-use owncord_client::SettingValue;
-use owncord_client::SettingsStore;
 use owncord_client::settings::registry;
 use owncord_client::test_support::{FakePictures, video_channel};
 use owncord_client::types::{
     CallMedia, CallStatus, CameraProblem, CameraState, ChannelId, DeviceId, DeviceInfo, DeviceKind,
-    EngineState, JoinAttempt, PictureSize, RequestId, ScreenShare, ScreenShareProblem,
+    EngineState, JoinAttempt, PeerVolume, PictureSize, RequestId, ScreenShare, ScreenShareProblem,
     ScreenShareState, ScreenSource, SessionId, ShareableScreen, SoundApp, SoundAppId,
     SoundShareProblem, SoundSource, UserId, VideoKind, VideoSource, VideoViews, VoiceOwner,
 };
+use owncord_client::{PeerSound, SettingValue, SettingsStore};
 use owncord_viewmodel::{CallGrid, TimeZone, ViewModels, VoiceControl, fixtures};
 
 const HD: PictureSize = PictureSize {
@@ -88,6 +89,7 @@ struct Fake {
     asked: Rc<RefCell<Vec<Asked>>>,
     screens: share::Screens,
     music: music::Apps,
+    voices: volumes::Voices,
 }
 
 impl CallActions for Fake {
@@ -132,6 +134,18 @@ impl CallActions for Fake {
     }
     fn set_sound_volume(&self, _: SessionId, of: SoundSource, percent: u16, _: &mut App) {
         self.music.set_volume_of(of, percent);
+    }
+    fn set_sound_muted(&self, _: SessionId, of: SoundSource, muted: bool, _: &mut App) {
+        self.music.set_volume_of(of, if muted { 0 } else { 100 });
+    }
+    fn peer_sound(&self, _: SessionId, user: UserId, _: &App) -> PeerSound {
+        self.voices.of(user)
+    }
+    fn set_peer_volume(&self, _: SessionId, user: UserId, percent: u16, _: &mut App) {
+        self.voices.set(user, PeerVolume::new(percent).into());
+    }
+    fn set_peer_muted(&self, _: SessionId, user: UserId, muted: bool, _: &mut App) {
+        self.voices.set(user, self.voices.of(user).mute(muted));
     }
     fn videos(&self) -> VideoViews {
         self.views.clone()
@@ -234,6 +248,7 @@ struct Call {
     asked: Rc<RefCell<Vec<Asked>>>,
     screens: share::Screens,
     music: music::Apps,
+    voices: volumes::Voices,
     pictures: FakePictures,
     vcx: VisualTestContext,
 }
@@ -278,12 +293,14 @@ impl Call {
         let store = Arc::new(SettingsStore::new());
         let asked = Rc::new(RefCell::new(Vec::new()));
         let (screens, music) = (share::Screens::default(), music::Apps::default());
+        let voices = volumes::Voices::default();
         let fake = Fake {
             views,
             store: Arc::clone(&store),
             asked: Rc::clone(&asked),
             screens: screens.clone(),
             music: music.clone(),
+            voices: voices.clone(),
         };
         let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
         cx.update(|cx| {
@@ -316,6 +333,7 @@ impl Call {
             asked,
             screens,
             music,
+            voices,
             pictures,
             vcx,
         };
