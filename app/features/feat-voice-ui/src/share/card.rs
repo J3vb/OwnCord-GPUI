@@ -219,7 +219,7 @@ impl Render for ShareCard {
             choice.mode,
             {
                 let set = set.clone();
-                move |mode, cx| set(choice.with_mode(mode), cx)
+                move |mode, cx| set(choice.running_in(mode), cx)
             },
             cx,
         );

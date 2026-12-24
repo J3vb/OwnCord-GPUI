@@ -159,12 +159,12 @@ fn a_window_is_picked_and_goes_live_as_chosen(cx: &mut TestAppContext) {
     c.click("share-tab-windows");
     c.click("share-source-1");
     c.click("share-source-0");
-    // Smooth motion brings its own size and rate; one is changed after it.
+    // Smooth motion brings its own rate; the quality is changed after it.
     c.click("share-mode-1");
-    c.click("share-quality-2");
+    c.click("share-quality-3");
     c.click("share-sound");
     c.click("share-go");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::Source, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
     assert!(!c.shown("share-picker"));
 }
@@ -187,7 +187,7 @@ fn the_desktops_own_dialog_takes_the_place_of_the_picker(cx: &mut TestAppContext
     c.click("call-screen");
     assert!(c.shown("share-card") && !c.shown("share-card-name"));
     c.click("share-card-mode-1");
-    let motion = share(ask(5), ShareMode::Motion, ShareQuality::Medium, 60);
+    let motion = share(ask(5), ShareMode::Motion, ShareQuality::High, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
     c.click("share-card-sound");
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
@@ -441,7 +441,7 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     c.click("share-preview-toggle");
     assert!(!c.shown("share-preview"));
     c.click("share-card-mode-1");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::Medium, 60);
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
 
     // Another window goes on in the same way.
