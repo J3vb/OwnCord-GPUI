@@ -1378,7 +1378,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     followed after 1 s by one join without `user_initiated`. When a
     `voice_state` in that second shows the user in a call on another device,
     the call is there now and no join follows. A refusal of that join, or a
-    `voice_disconnected`, ends the call and tells the user.
+    `voice_disconnected`, ends the call and tells the user. After more than
+    5 min without the server, time asleep included, the call is over instead
+    (D-515).
   - A `voice_moved` rejoins the
     new channel with one ordinary `voice_join`, also when it answers the
     session's outstanding join (a join-to-create hub is answered with

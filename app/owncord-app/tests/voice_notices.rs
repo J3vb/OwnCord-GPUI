@@ -155,6 +155,16 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
             Some((Info, "Your call goes on on another device")),
         ),
         (
+            VoiceNotice::EndedWhileAway {
+                session: session(1),
+                channel: channel(LOUNGE),
+            },
+            Some((
+                Info,
+                "You left the voice channel because you were offline for more than 5 minutes",
+            )),
+        ),
+        (
             failed(VoiceError::Connect, false),
             Some((Error, "Failed to join voice \u{2014} connection error")),
         ),

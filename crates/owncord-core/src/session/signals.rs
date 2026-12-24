@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use owncord_proto::payloads::{
     VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
@@ -84,6 +85,9 @@ pub enum VoiceSignal {
         /// Every entry of the roster was read. When not, a call held here
         /// that it does not list may still be the server's.
         complete: bool,
+        /// How long the server was not heard before this, by the wall clock:
+        /// time asleep counts.
+        away: Duration,
     },
     /// The socket is authenticated again (after `ready` when there was a
     /// full resync, otherwise after `auth_ok`).
@@ -94,6 +98,8 @@ pub enum VoiceSignal {
         /// announcement: a call held here rejoins with one ordinary
         /// `voice_join`.
         after_restart: bool,
+        /// As in [`VoiceSignal::Ready`].
+        away: Duration,
     },
     /// `voice_token`.
     Token {
@@ -208,17 +214,24 @@ impl std::fmt::Debug for VoiceSignal {
                 roster,
                 after_restart,
                 complete,
+                away,
             } => f
                 .debug_struct("Ready")
                 .field("me", me)
                 .field("roster", &roster.len())
                 .field("after_restart", after_restart)
                 .field("complete", complete)
+                .field("away", away)
                 .finish(),
-            Self::Resumed { me, after_restart } => f
+            Self::Resumed {
+                me,
+                after_restart,
+                away,
+            } => f
                 .debug_struct("Resumed")
                 .field("me", me)
                 .field("after_restart", after_restart)
+                .field("away", away)
                 .finish(),
             Self::Token {
                 channel,

@@ -1,0 +1,197 @@
+//! What becomes of a call when the connection to its server goes: how long an
+//! absence is joined again. The session reaches the fake server in memory
+//! under paused tokio time (G-120).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
+use owncord_core::{ConnectionState, SessionConfig};
+use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_voice_api::{
+    CallOwnership, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
+};
+use secrecy::SecretString;
+use serde_json::json;
+use tokio::time::Instant;
+
+const A: &str = "device-a";
+
+fn ch(id: i64) -> ChannelId {
+    ChannelId::new(id).unwrap()
+}
+
+/// This device, the fake server, and the PC's wall clock.
+struct Setup {
+    server: FakeServer,
+    _client: Client,
+    h: ClientHandle,
+    engine: Arc<FakeVoiceEngine>,
+    clock: ManualClock,
+    sid: SessionId,
+}
+
+impl Setup {
+    /// Signed in, in no call.
+    async fn new() -> Self {
+        let server = FakeServer::new();
+        server.add_account(A, 7, "me");
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        let clock = ManualClock::new(1_800_000_000_000);
+        let sid = sign_in(&h, &server, &clock).await;
+        Self {
+            server,
+            _client: client,
+            h,
+            engine,
+            clock,
+            sid,
+        }
+    }
+
+    /// In a call in channel 10.
+    async fn held() -> Self {
+        let s = Self::new().await;
+        s.h.join_voice(s.sid, ch(10)).unwrap();
+        until("held", || s.held_in() == Some(ch(10))).await;
+        s
+    }
+
+    fn held_in(&self) -> Option<ChannelId> {
+        match self.h.ownership(self.sid) {
+            CallOwnership::HeldHere(o) => Some(o.channel),
+            _ => None,
+        }
+    }
+
+    fn sent(&self, kind: &str) -> usize {
+        self.server.client_frames_of(A, kind).len()
+    }
+
+    /// How often the engine was told to join a room.
+    fn connects(&self) -> usize {
+        let connect = |d: &VoiceDirective| matches!(d, VoiceDirective::Connect { .. });
+        self.engine
+            .directives()
+            .iter()
+            .filter(|d| connect(d))
+            .count()
+    }
+
+    fn idle(&self) -> bool {
+        *self.h.call_status().borrow() == CallStatus::Idle
+    }
+
+    fn notices(&self) -> Vec<VoiceNotice> {
+        let mut rx = self.h.take_voice_notices().unwrap();
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+}
+
+async fn sign_in(h: &ClientHandle, server: &FakeServer, clock: &ManualClock) -> SessionId {
+    let params = ConnectParams {
+        profile: format!("fake/{A}"),
+        token: SecretString::from(A),
+        connector: Arc::new(MemConnector::new(server.clone())),
+        history: server.history(),
+        dms: server.dms(),
+        assets: server.assets(),
+        warm: None,
+        search: server.search(),
+        uploads: server.uploads(),
+        profile_source: server.profile(),
+        privacy_source: server.privacy(),
+        channels_source: server.channel_routes(),
+        config: SessionConfig::default(),
+        clock: Arc::new(clock.clone()),
+        identity_public_key: None,
+        first_sign_in: false,
+        leave_owed: false,
+        account: None,
+        server: None,
+        media: None,
+    };
+    let sid = h.connect(params).await.unwrap();
+    let state = h.connection_state(sid).unwrap();
+    until("connected", || {
+        matches!(*state.borrow(), ConnectionState::Connected { .. })
+    })
+    .await;
+    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
+        .unwrap();
+    sid
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(120);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// The PC slept for a night in a call. Awake again it stays out of the
+/// channel and says so, whether the server sends its whole state or replays
+/// what was missed, and also when a frame from before the night is read only
+/// now.
+#[tokio::test(start_paused = true)]
+async fn a_call_does_not_come_back_by_itself_after_a_night() {
+    for (full, late_frame) in [(true, false), (false, false), (true, true)] {
+        let s = Setup::held().await;
+        s.server.script(|x| x.force_full = full);
+        s.clock.jump(8 * 60 * 60 * 1000);
+        if late_frame {
+            let row = json!({"channel_id": 10, "user_id": 2, "username": "fox"});
+            s.server.broadcast("voice_state", row);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        s.server.freeze_all();
+        s.server
+            .broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        until("ended", || s.idle()).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(s.server.auth_count(), 2);
+        assert_eq!(s.sent("voice_join"), 1);
+        assert_eq!(s.connects(), 1);
+        assert!(s.idle());
+        assert_eq!(s.h.ownership(s.sid), CallOwnership::None);
+        assert_eq!(
+            s.notices(),
+            [VoiceNotice::EndedWhileAway {
+                session: s.sid,
+                channel: ch(10),
+            }]
+        );
+        s.h.shutdown().await;
+    }
+}
+
+/// A minute asleep is a drop like any other: the call is joined again.
+#[tokio::test(start_paused = true)]
+async fn a_call_comes_back_after_a_minute_asleep() {
+    let s = Setup::held().await;
+    s.server.script(|x| x.force_full = true);
+    s.clock.jump(60 * 1000);
+    s.server.freeze_all();
+    until("joined again", || {
+        s.sent("voice_join") == 2 && s.held_in() == Some(ch(10))
+    })
+    .await;
+    assert_eq!(s.notices(), []);
+    s.h.shutdown().await;
+}

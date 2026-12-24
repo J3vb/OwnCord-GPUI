@@ -2190,6 +2190,7 @@ async fn call_security_must_match_the_session() {
         VoiceSignal::Resumed {
             me: uid(7),
             after_restart: false,
+            away: Duration::ZERO,
         },
     );
     assert!(matches!(
@@ -2226,6 +2227,7 @@ async fn security_for_another_user_is_dropped_with_its_join() {
         VoiceSignal::Resumed {
             me: uid(9),
             after_restart: false,
+            away: Duration::ZERO,
         },
     );
     server.release_voice_tokens();
@@ -2489,6 +2491,7 @@ async fn a_ready_before_the_asked_resync_keeps_it_lossy() {
             roster,
             after_restart: false,
             complete: true,
+            away: Duration::ZERO,
         },
     );
     until("the asked resync is lossy", || {
@@ -2619,6 +2622,7 @@ async fn kept_directives_collapse_per_call() {
             VoiceSignal::Resumed {
                 me: uid(7),
                 after_restart: false,
+                away: Duration::ZERO,
             },
         );
     }
@@ -3650,6 +3654,7 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
             roster: vec![own_row(false, false)],
             after_restart: false,
             complete: true,
+            away: Duration::ZERO,
         },
     );
     until("restated", || {
@@ -3664,6 +3669,7 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
             roster: vec![own_row(true, false)],
             after_restart: false,
             complete: true,
+            away: Duration::ZERO,
         },
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -3681,6 +3687,7 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
             roster: vec![own_row(true, true)],
             after_restart: false,
             complete: true,
+            away: Duration::ZERO,
         },
     );
     h.set_voice_deafened(false);
@@ -3702,6 +3709,7 @@ async fn an_incomplete_roster_does_not_end_the_call() {
         roster: Vec::new(),
         after_restart: false,
         complete,
+        away: Duration::ZERO,
     };
     h.voice().on_signal(sid, ready(false));
     assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));

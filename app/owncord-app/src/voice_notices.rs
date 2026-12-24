@@ -66,7 +66,12 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
         return;
     }
     if let Some((kind, text)) = message(notice, models, cx) {
-        Toast::new(kind, text).show(cx);
+        let mut toast = Toast::new(kind, text);
+        if matches!(notice, VoiceNotice::EndedWhileAway { .. }) {
+            // The same: the PC may only just have woken up.
+            toast = toast.sticky();
+        }
+        toast.show(cx);
     }
 }
 
@@ -100,6 +105,7 @@ fn message(
             ..
         } => (Info, Text::new(Key::VoiceElsewhere)),
         VoiceNotice::Disconnected { .. } => (Error, Text::new(Key::VoiceKicked)),
+        VoiceNotice::EndedWhileAway { .. } => (Info, Text::new(Key::VoiceEndedAway)),
         VoiceNotice::Failed {
             error,
             was_connected,

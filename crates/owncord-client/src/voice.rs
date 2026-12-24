@@ -33,7 +33,8 @@
 //! - a call the server let go because the connection was away too long (a
 //!   `ready` roster without the user, or their `voice_leave` replayed to a
 //!   resumed socket or met while the room is lost) is joined again with one
-//!   ordinary `voice_join`, which the server refuses after a kick or move;
+//!   ordinary `voice_join`, which the server refuses after a kick or move.
+//!   After an absence of more than [`REJOIN_WITHIN`] the call is over;
 //! - an engine that gives a call up (the room, or its encryption) ends it
 //!   here too, with a `voice_leave`;
 //! - after a `server_restart` drop, or a `voice_moved`, a call held here
@@ -257,6 +258,14 @@ pub enum VoiceNotice {
         /// The account's call goes on, on another device.
         moved_to_other_device: bool,
     },
+    /// The call ended because the server was not heard for longer than
+    /// [`REJOIN_WITHIN`]: this client does not join it again by itself.
+    EndedWhileAway {
+        /// The call's session.
+        session: SessionId,
+        /// The call's channel.
+        channel: ChannelId,
+    },
     /// The call held here could not be joined or kept, and was left.
     Failed {
         /// The call's session.
@@ -347,6 +356,10 @@ const LEAVE_ECHO_WAIT: Duration = Duration::from_secs(10);
 /// again: what else happened to it (moved to another device, a kick) follows
 /// its `voice_leave` on the same socket.
 pub const LOST_SETTLE: Duration = Duration::from_secs(1);
+/// The longest absence after which a call lost with the connection is joined
+/// again. Longer than the engine's own tries (D-256), and the user may have
+/// left the PC: a microphone must not open again without them (D-515).
+pub const REJOIN_WITHIN: Duration = Duration::from_secs(5 * 60);
 /// Stays remembered per session at most.
 const MAX_STAYS: usize = 8;
 
@@ -1991,6 +2004,27 @@ impl VoiceOrchestrator {
         }
     }
 
+    /// The connection is back after `away`. Returns the held call `held`,
+    /// unless that was too long: then it is over. The `voice_leave` is for a
+    /// server that still lists this client; the others ignore it.
+    fn keep_after(
+        &self,
+        st: &mut State,
+        held: Option<VoiceOwner>,
+        away: Duration,
+    ) -> Option<VoiceOwner> {
+        let owner = held?;
+        if away <= REJOIN_WITHIN {
+            return Some(owner);
+        }
+        self.notify_user(VoiceNotice::EndedWhileAway {
+            session: owner.session_id,
+            channel: owner.channel,
+        });
+        let _ = self.end_held(st, owner, DisconnectReason::ConnectionLost, None);
+        None
+    }
+
     /// The held call is over here: tells the engine.
     fn drop_call(&self, st: &mut State, owner: VoiceOwner, reason: DisconnectReason) {
         st.held = None;
@@ -2404,7 +2438,9 @@ impl VoiceOrchestrator {
                 roster,
                 after_restart,
                 complete,
+                away,
             } => {
+                let held_here = self.keep_after(st, held_here, away);
                 if let Some(s) = st.sessions.get_mut(&session) {
                     s.server_left = None;
                     // A new socket: no older `voice_leave` comes any more.
@@ -2499,7 +2535,12 @@ impl VoiceOrchestrator {
                     self.counters.unheld_e2ee.fetch_add(1, Ordering::Relaxed);
                 }
             },
-            VoiceSignal::Resumed { me, after_restart } => {
+            VoiceSignal::Resumed {
+                me,
+                after_restart,
+                away,
+            } => {
+                let held_here = self.keep_after(st, held_here, away);
                 if let Some(s) = st.sessions.get_mut(&session) {
                     s.resumed_at = Some(Instant::now());
                     if s.set_me(me) {

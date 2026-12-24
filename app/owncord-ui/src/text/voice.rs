@@ -58,6 +58,9 @@ keys! {
         "Your saved voice key is damaged. Remove this server and add it again to get a new one.";
     /// The server ended the call.
     VoiceKicked = "You were disconnected from voice";
+    /// The connection was away for too long, or the PC slept.
+    VoiceEndedAway =
+        "You left the voice channel because you were offline for more than 5 minutes";
     /// The call goes on on another device of the account.
     VoiceElsewhere = "Your call goes on on another device";
     /// Moved to `{channel}` for being idle.
