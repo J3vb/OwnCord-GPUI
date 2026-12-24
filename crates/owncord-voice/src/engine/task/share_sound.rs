@@ -183,7 +183,7 @@ impl EngineTask {
         let mut capture = share.run(&self.sounds, waits);
         let failed = match (&capture, &call.media) {
             (None, _) => None,
-            _ if !call.sounds_allowed => Some(SoundShareProblem::NotAllowed),
+            _ if !call.rights.sound => Some(SoundShareProblem::NotAllowed),
             (Some(CaptureState::Ended(why)), _) => Some(problem(*why)),
             (_, Media::Live { shares, .. }) if shares.0.of(sound).tries >= MAX_PUBLISH_TRIES => {
                 Some(SoundShareProblem::NotSent)

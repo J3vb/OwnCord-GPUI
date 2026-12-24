@@ -8,6 +8,9 @@ use owncord_viewmodel::CallViewChoices;
 
 use super::*;
 
+#[path = "call/buttons.rs"]
+mod buttons;
+
 struct Plain(&'static str);
 
 impl Render for Plain {

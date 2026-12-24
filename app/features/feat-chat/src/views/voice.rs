@@ -19,9 +19,9 @@ use gpui::{
 };
 use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
-pub use owncord_ui::voice::{PhaseTone, phase_text, tone_color};
+pub use owncord_ui::voice::{PhaseTone, extra_text, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{PanelPhase, ViewModels, VoicePanel, format_call_timer};
+use owncord_viewmodel::{CallExtra, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer};
 
 use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
@@ -32,7 +32,7 @@ type Shown = Option<(
     VoicePanel,
     Option<Arc<str>>,
     (CameraState, ScreenShareState, SoundShareState),
-    bool,
+    [Option<WhyOff>; 3],
 )>;
 
 /// The buttons and the bar of calls with video, from the feature that draws
@@ -87,7 +87,7 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
             },
             call.channel_name(),
             (call.camera(), call.screen(), call.music()),
-            call.held(),
+            CallExtra::ALL.map(|what| call.why_off(what)),
         )
     })
 }
@@ -381,10 +381,10 @@ fn panel_button(
 }
 
 /// The button that shares a screen or music: lit while that is shared,
-/// dimmed until the call is held.
+/// dimmed while it is `off`.
 fn share_button(
     (id, glyph, label): (&'static str, IconName, Key),
-    (on, held): (bool, bool),
+    (on, off): (bool, bool),
     press: super::call::Press,
     cx: &App,
 ) -> AnyElement {
@@ -397,15 +397,14 @@ fn share_button(
                 .hover(move |s| s.bg(c.accent).opacity(0.9))
         })
         .map(|d| {
-            // One that is on stops also while a lost call is joined again.
-            if held || on {
-                d.cursor_pointer()
-            } else {
+            if off {
                 d.opacity(0.4)
+            } else {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| press(window, cx))
             }
         })
         .tooltip(tooltip(Text::new(label).resolve()))
-        .on_click(move |_, window, cx| press(window, cx))
         .into_any_element()
 }
 
@@ -432,12 +431,9 @@ impl Render for VoicePanelView {
         if let Some(CallButtons { camera, arrow, .. }) = &self.calls {
             let press = Rc::clone(camera);
             let call = self.models.read(cx).voice.read(cx);
-            let (on, held) = (call.camera() != CameraState::Off, call.held());
-            let label = if on {
-                Key::CallCameraOff
-            } else {
-                Key::CallCameraOn
-            };
+            let on = call.camera() != CameraState::Off;
+            let off = call.why_off(CallExtra::Camera);
+            let label = extra_text(CallExtra::Camera, on, off);
             let (fill, ink) = if on {
                 (c.accent, c.on_accent)
             } else {
@@ -447,9 +443,11 @@ impl Render for VoicePanelView {
                 .border_0()
                 .bg(fill)
                 .text_color(ink)
-                .when(held, |d| d.cursor_pointer())
-                .tooltip(tooltip(Text::new(label).resolve()))
-                .on_click(move |_, window, cx| press(window, cx));
+                .when(off.is_none(), |d| {
+                    d.cursor_pointer()
+                        .on_click(move |_, window, cx| press(window, cx))
+                })
+                .tooltip(tooltip(Text::new(label).resolve()));
             buttons.push(
                 div()
                     .flex_1()
@@ -459,7 +457,7 @@ impl Render for VoicePanelView {
                     .rounded(t.radius.md)
                     .bg(fill)
                     .text_color(ink)
-                    .when(!held, |d| d.opacity(0.4))
+                    .when(off.is_some(), |d| d.opacity(0.4))
                     .child(button)
                     .child(div().w(px(1.)).h(px(18.)).bg(ink.opacity(0.3)))
                     .child(arrow())
@@ -469,14 +467,11 @@ impl Render for VoicePanelView {
         if let Some(press) = self.calls.as_ref().and_then(|c| c.screen.clone()) {
             let call = self.models.read(cx).voice.read(cx);
             let on = call.screen() != ScreenShareState::Off;
-            let label = if on {
-                Key::ShareButtonOn
-            } else {
-                Key::ShareButton
-            };
+            let off = call.why_off(CallExtra::Screen);
+            let label = extra_text(CallExtra::Screen, on, off);
             buttons.push(share_button(
                 ("voice-screen", IconName::Monitor, label),
-                (on, call.held()),
+                (on, off.is_some()),
                 press,
                 cx,
             ));
@@ -484,10 +479,11 @@ impl Render for VoicePanelView {
         if let Some(press) = self.calls.as_ref().map(|c| Rc::clone(&c.music)) {
             let call = self.models.read(cx).voice.read(cx);
             let on = call.music() != SoundShareState::Off;
-            let label = if on { Key::MusicStop } else { Key::MusicShare };
+            let off = call.why_off(CallExtra::Music);
+            let label = extra_text(CallExtra::Music, on, off);
             buttons.push(share_button(
                 ("voice-music", IconName::Music, label),
-                (on, call.held()),
+                (on, off.is_some()),
                 press,
                 cx,
             ));

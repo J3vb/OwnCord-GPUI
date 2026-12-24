@@ -18,9 +18,9 @@ use owncord_crypto::KeySlot;
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_voice_api::{
     CallSecurity, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    E2eeFailure, EngineState, KeyRole, OutboundSignal, SharedSound, VideoSource, VideoStage,
-    VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender,
-    VoiceOwner, VoiceToken,
+    E2eeFailure, EngineState, KeyRole, OutboundSignal, ShareRights, SharedSound, VideoSource,
+    VideoStage, VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOutputSender, VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
@@ -291,16 +291,12 @@ struct Call {
     lost_at: Option<Instant>,
     /// The media server takes no microphone from this user now.
     listen_only: bool,
-    /// It takes a camera.
-    camera_allowed: bool,
-    /// It takes a screen.
-    screen_allowed: bool,
+    /// What else it takes.
+    rights: ShareRights,
     video: CallVideo,
     camera: CallCamera,
     screen: CallScreen,
     sounds: CallSounds,
-    /// It takes shared sounds.
-    sounds_allowed: bool,
     shares: CallShares,
     /// What the server wants the microphone sent with, in bit/s.
     mic_bitrate: Option<u32>,
@@ -753,13 +749,11 @@ impl EngineTask {
             was_live: false,
             lost_at: None,
             listen_only: false,
-            camera_allowed: true,
-            screen_allowed: true,
+            rights: ShareRights::default(),
             video: CallVideo::new(security.me, encoders),
             camera: CallCamera::default(),
             screen: CallScreen::default(),
             sounds: CallSounds::default(),
-            sounds_allowed: true,
             shares: CallShares::default(),
             mic_bitrate: None,
             // Fail safe: nothing is captured or heard until the client
@@ -1272,9 +1266,16 @@ impl EngineTask {
         if self.is_live_room(id)
             && let Some(call) = self.call.as_mut()
         {
-            call.camera_allowed = rights.camera;
-            call.screen_allowed = rights.screen;
-            call.sounds_allowed = rights.shared_sound;
+            let now = ShareRights {
+                camera: rights.camera,
+                screen: rights.screen,
+                sound: rights.shared_sound,
+            };
+            let changed = std::mem::replace(&mut call.rights, now) != now;
+            let owner = call.owner;
+            if changed {
+                self.emit(owner, VoiceOutputKind::ShareRights(now)).await;
+            }
             self.mic_permission(id, rights.microphone).await;
         }
     }

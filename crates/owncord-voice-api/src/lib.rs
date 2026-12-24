@@ -30,6 +30,7 @@ mod engine;
 mod fake;
 #[cfg(any(test, feature = "test-support"))]
 mod fake_video;
+mod rights;
 mod types;
 mod video;
 
@@ -41,6 +42,7 @@ pub use engine::{
 pub use fake::{FakeVoiceEngine, MemoryPinBook, TEST_IDENTITY_PUBLIC, test_security};
 #[cfg(any(test, feature = "test-support"))]
 pub use fake_video::FakePictures;
+pub use rights::ShareRights;
 pub use types::{
     AppIcon, AudioProcessing, CallOwnership, CallSecurity, CameraProblem, CameraQuality,
     CameraState, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,

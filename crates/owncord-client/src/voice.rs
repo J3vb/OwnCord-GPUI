@@ -105,11 +105,11 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceReport, DeviceSelection,
-    DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole, OutboundSignal,
-    PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, ScreenShareProblem,
-    ScreenShareState, ScreenSource, SharedSound, SoundShareProblem, SoundShareState, SoundSource,
-    Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
+    CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceKind, DeviceReport,
+    DeviceSelection, DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole,
+    OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, ScreenShareProblem,
+    ScreenShareState, ScreenSource, ShareRights, SharedSound, SoundShareProblem, SoundShareState,
+    SoundSource, Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
     VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
@@ -162,6 +162,10 @@ pub struct CallMedia {
     /// The media server takes no microphone from this user now: they can
     /// only listen.
     pub listen_only: bool,
+    /// No microphone of this computer works.
+    pub no_microphone: bool,
+    /// What else the media server takes from this user now.
+    pub rights: ShareRights,
     /// How far everyone else's identity is trusted, once their announce was
     /// checked in this call.
     pub peers: Arc<BTreeMap<UserId, PeerSecurity>>,
@@ -222,6 +226,11 @@ impl CallMedia {
                 self.own_speaking = me.is_some_and(|me| users.contains(&me));
             }
             VoiceOutputKind::ListenOnly(on) => self.listen_only = *on,
+            VoiceOutputKind::Device(report) if report.kind == DeviceKind::AudioInput => {
+                self.no_microphone =
+                    matches!(report.status, DeviceStatus::Missing | DeviceStatus::Failed);
+            }
+            VoiceOutputKind::ShareRights(rights) => self.rights = *rights,
             VoiceOutputKind::Peer(peer) => {
                 Arc::make_mut(&mut self.peers).insert(peer.user, peer.clone());
             }

@@ -13,8 +13,8 @@ keys! {
     CameraStopped = "The camera was unplugged or stopped";
     /// Why there is no camera.
     CameraFailed = "The camera could not be opened";
-    /// Why there is no camera.
-    CameraNotAllowed = "You may not show your camera in this channel";
+    /// Why there is no camera; the camera button without the right.
+    CameraNotAllowed = "You don't have permission to use video here";
     /// Why there is no camera.
     CameraNotSent = "The camera could not be sent to the call";
     /// The camera picked during a call does not work.

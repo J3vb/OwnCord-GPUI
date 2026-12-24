@@ -24,8 +24,9 @@ use owncord_core::{ConnectionState, SessionConfig};
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{
-    CallOwnership, FakeVoiceEngine, PeerVolume, SharedSound, SoundShareProblem, SoundShareState,
-    SoundSource, SoundTarget, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    CallOwnership, DeviceKind, DeviceReport, DeviceStatus, EngineState, FakeVoiceEngine,
+    PeerVolume, ShareRights, SharedSound, SoundShareProblem, SoundShareState, SoundSource,
+    SoundTarget, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
     output_channel, test_security,
 };
 use secrecy::SecretString;
@@ -336,5 +337,49 @@ async fn shares_and_their_problems_are_shown() {
         notices.try_recv().unwrap(),
         VoiceNotice::SoundShare(music, gone)
     );
+    h.shutdown().await;
+}
+
+/// The status shows what may not or cannot be sent, over a lost room too;
+/// the next call starts without.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_cannot_send_is_shown() {
+    use DeviceStatus::{Failed, Missing, Switched, Working};
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let (sid, call) = held(&server, &h).await;
+    let status = h.call_status();
+    let now = || match &*status.borrow() {
+        CallStatus::Held { media, .. } => (media.listen_only, media.no_microphone, media.rights),
+        other => panic!("{other:?}"),
+    };
+    let all = ShareRights::default();
+    assert_eq!(now(), (false, false, all));
+
+    let rights = ShareRights {
+        camera: false,
+        ..all
+    };
+    emit(&engine, call, VoiceOutputKind::ShareRights(rights)).await;
+    emit(&engine, call, VoiceOutputKind::ListenOnly(true)).await;
+    for (kind, status, none) in [
+        (DeviceKind::AudioOutput, Missing, false),
+        (DeviceKind::AudioInput, Switched, false),
+        (DeviceKind::AudioInput, Failed, true),
+        (DeviceKind::AudioInput, Working, false),
+        (DeviceKind::AudioInput, Missing, true),
+    ] {
+        let report = DeviceReport { kind, status };
+        emit(&engine, call, VoiceOutputKind::Device(report)).await;
+        assert_eq!(now(), (true, none, rights), "{report:?}");
+    }
+    let lost = VoiceOutputKind::State(EngineState::Reconnecting);
+    emit(&engine, call, lost).await;
+    assert_eq!(now(), (true, true, rights));
+
+    h.join_voice(sid, ChannelId::new(11).unwrap()).unwrap();
+    until("the next call", || owner(&h, sid) != Some(call)).await;
+    assert_eq!(now(), (false, false, all));
     h.shutdown().await;
 }

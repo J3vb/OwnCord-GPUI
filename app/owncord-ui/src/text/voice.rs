@@ -15,6 +15,10 @@ keys! {
     MutedByModerator = "You were muted by a moderator";
     /// The mic button in the AFK channel.
     MicAfkLocked = "You can't speak in the AFK channel";
+    /// The mic button without the right to speak in the channel.
+    MicNotAllowed = "You don't have permission to speak here";
+    /// The mic button while no microphone works.
+    MicListenOnly = "Listening only \u{2014} no microphone access";
     /// The mic button while push-to-talk keeps the microphone closed.
     MicWaitsForKey = "Push to talk: hold your key to talk";
     /// The toast in a call whose push-to-talk has no key that can be seen.
