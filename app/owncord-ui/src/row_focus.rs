@@ -330,9 +330,9 @@ impl RowFocus {
 
     /// The nearest row on the side of `here` that `key` points to.
     fn beside(rows: &[Row], here: usize, key: &str) -> Option<usize> {
-        let from = rows.get(here)?.handle.at.get().center();
+        let from = rows.get(here)?.handle.at.bounds.get().center();
         let far = |row: &Row| {
-            let by = row.handle.at.get().center() - from;
+            let by = row.handle.at.bounds.get().center() - from;
             let (x, y) = (f32::from(by.x), f32::from(by.y));
             let (along, aside) = match key {
                 "left" => (-x, y),
