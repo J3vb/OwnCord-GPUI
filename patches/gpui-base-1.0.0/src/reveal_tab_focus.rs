@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `revealed`, for elements that are no control of the kit.
 //! Reveal keyboard focus using the same dispatch path as the key bindings.
 //! GPUI exposes a focus handle but not its layout bounds. The innermost
 //! control supplies those bounds, then scroll owners adjust them inside out.

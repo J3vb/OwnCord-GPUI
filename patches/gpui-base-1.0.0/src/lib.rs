@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `revealed`, for elements that are no control of the kit.
 //! Behavior and infrastructure foundations for GPUI applications.
 //!
 //! Primitives deliberately avoid presentation styles. Layout, positioning,
