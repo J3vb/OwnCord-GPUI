@@ -177,6 +177,8 @@ impl ClientChat {
         then: impl FnOnce(&Self, ChannelId, &mut App) + 'static,
         cx: &mut App,
     ) {
+        // It shows there, also for a person in the call's own window.
+        crate::window::main::bring_forward(cx);
         let chat = self.clone();
         let client = self.0.clone();
         let models = self.2.clone();

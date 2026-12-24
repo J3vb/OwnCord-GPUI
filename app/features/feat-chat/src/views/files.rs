@@ -8,15 +8,12 @@
 //! the card of any other marked file says so (D-492). A voice message has a
 //! card of its own (`voice_message`).
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement as _,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, px, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
@@ -28,14 +25,16 @@ use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_tex
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
 use super::pictures::{Reveal, spoiler_cover};
+use super::press_bar::press_bar;
 use super::voice_message;
-use owncord_services::clips::{ClipView, Clips};
+use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
 /// `cover` gives what reveals the n-th file while it is a covered spoiler.
 pub(crate) fn cards(
     session: SessionId,
+    place: Option<ClipPlace>,
     row: usize,
     attachments: &Arc<[Attachment]>,
     cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
@@ -51,9 +50,9 @@ pub(crate) fn cards(
     let mut out = div().flex().flex_col().gap(px(4.)).mt(px(4.));
     for (ix, a) in files.into_iter().enumerate() {
         out = out.child(if let Some(clip) = voice_clip(a) {
-            voice_message::card(session, a, &clip, (row, ix), cx)
+            voice_message::card((session, place), a, &clip, (row, ix), cx)
         } else if !is_video(a) {
-            card(session, a, (row, ix), cx)
+            card((session, place), a, (row, ix), cx)
         } else if let Some(reveal) = cover(ix, a) {
             covered_poster((row, ix), reveal, cx)
         } else {
@@ -63,7 +62,12 @@ pub(crate) fn cards(
     Some(out.into_any_element())
 }
 
-fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut App) -> AnyElement {
+fn card(
+    (session, place): (SessionId, Option<ClipPlace>),
+    a: &Attachment,
+    (row, ix): (usize, usize),
+    cx: &mut App,
+) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let state = Downloads::state(session, &a.id, cx);
@@ -123,7 +127,7 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
                 .loading(running)
                 .on_click(move |_, cx| Downloads::save(session, &on_button, cx)),
         );
-    let player = plays_inline(a).then(|| player(session, a, (row, ix), cx));
+    let player = plays_inline(a).then(|| player((session, place), a, (row, ix), cx));
     div()
         .debug_selector(move || format!("file-card-{row}-{ix}"))
         .w_full()
@@ -280,7 +284,7 @@ fn poster(
 
 /// The player row of an audio clip's card.
 fn player(
-    session: SessionId,
+    (session, place): (SessionId, Option<ClipPlace>),
     a: &Attachment,
     (row, ix): (usize, usize),
     cx: &mut App,
@@ -291,13 +295,13 @@ fn player(
     let muted = Clips::muted(cx);
     let id = |part: &str| ElementId::NamedInteger(format!("clip-{part}-{ix}").into(), row as u64);
     let (playing, fraction, time): (bool, f32, SharedString) = match &state {
-        ClipView::Active { head, length } => (
+        ClipView::Active { head, length } | ClipView::Loading(Some(Rest { head, length })) => (
             head.is_playing(),
             head.fraction(),
             format!("{} / {}", clip_time(head.position()), clip_time(*length)).into(),
         ),
         ClipView::Failed => (false, 0., Text::new(Key::ClipFailed).resolve()),
-        ClipView::Idle | ClipView::Loading => (false, 0., "0:00".into()),
+        ClipView::Idle | ClipView::Loading(None) => (false, 0., "0:00".into()),
     };
     let (play_icon, play_label) = if playing {
         (IconName::Pause, Key::ClipPause)
@@ -323,8 +327,8 @@ fn player(
         .rounded(t.radius.sm)
         .child(
             Button::icon(id("play"), play_icon, Text::new(play_label))
-                .loading(matches!(state, ClipView::Loading))
-                .on_click(move |_, cx| Clips::toggle(session, &on_play, cx)),
+                .loading(matches!(state, ClipView::Loading(_)))
+                .on_click(move |_, cx| Clips::toggle(session, &on_play, place, cx)),
         )
         .child(
             div()
@@ -369,13 +373,11 @@ fn volume_bar(at: (usize, usize), cx: &App) -> AnyElement {
     track("volume", Clips::volume(cx), at, Some(set), cx)
         .flex_none()
         .w(px(56.))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .into_any_element()
 }
 
 /// A thin bar filled up to `fraction`. A press on it, or a drag along it,
-/// calls `set` with the place, 0 to 1. Its bounds come from a canvas painted
-/// with it, since a press gives only the window position.
+/// calls `set` with the place, 0 to 1.
 fn track(
     name: &'static str,
     fraction: f32,
@@ -385,37 +387,16 @@ fn track(
 ) -> gpui::Stateful<gpui::Div> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-    let painted = Rc::clone(&bounds);
-    let set = set.map(|set| {
-        Rc::new(move |at: Point<Pixels>, cx: &mut App| {
-            let b = bounds.get();
-            if b.size.width > px(0.) {
-                set(((at.x - b.origin.x) / b.size.width).clamp(0., 1.), cx);
-            }
-        })
-    });
     div()
         .id(ElementId::NamedInteger(
             format!("clip-{name}-{ix}").into(),
             row as u64,
         ))
         .debug_selector(move || format!("clip-{name}-{row}-{ix}"))
+        .relative()
         .h(px(16.))
         .flex()
         .items_center()
-        .when_some(set, |d, set| {
-            let drag = Rc::clone(&set);
-            d.cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                    set(e.position, cx);
-                })
-                .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
-                    if e.dragging() {
-                        drag(e.position, cx);
-                    }
-                })
-        })
         .child(
             div()
                 .relative()
@@ -423,11 +404,6 @@ fn track(
                 .h(px(4.))
                 .rounded(px(2.))
                 .bg(c.bg_active)
-                .child(
-                    canvas(move |b, _, _| painted.set(b), |_, (), _, _| {})
-                        .absolute()
-                        .size_full(),
-                )
                 .child(
                     div()
                         .absolute()
@@ -439,4 +415,5 @@ fn track(
                         .bg(c.accent),
                 ),
         )
+        .when_some(set, |d, set| d.cursor_pointer().child(press_bar(set)))
 }

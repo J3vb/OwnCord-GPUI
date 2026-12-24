@@ -57,6 +57,34 @@ fn the_plus_makes_a_channel_in_its_category(cx: &mut TestAppContext) {
     assert_eq!(got, [want(ChannelKind::Text), want(ChannelKind::Voice)]);
 }
 
+/// In the smallest window the dialog is as wide as the window, its buttons
+/// show, and its last field can be scrolled to.
+#[gpui::test]
+fn the_dialog_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    categories(&models, &mut vcx, 70, LIST);
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    let header = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+    click(&mut vcx, "create-channel-cat:1");
+    vcx.simulate_resize(size(px(640.), px(480.)));
+    vcx.run_until_parked();
+    let dialog = bounds(&mut vcx, "create-channel");
+    assert_eq!((dialog.left(), dialog.right()), (px(0.), px(640.)));
+    assert!(dialog.top() >= px(0.) && dialog.bottom() <= px(480.));
+    let buttons = bounds(&mut vcx, "create-channel-confirm");
+    assert!(buttons.bottom() <= dialog.bottom());
+    assert!(bounds(&mut vcx, "channel-category").top() > buttons.top());
+    let over = bounds(&mut vcx, "channel-type-text").center();
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert!(bounds(&mut vcx, "channel-category").bottom() <= buttons.top());
+}
+
 /// A category that is deleted while the dialog is open is not asked for.
 #[gpui::test]
 fn a_deleted_category_leaves_the_new_channel(cx: &mut TestAppContext) {
@@ -120,4 +148,34 @@ fn deleting_a_channel_asks_first(cx: &mut TestAppContext) {
     click(&mut vcx, "delete-channel-confirm");
     let channel = ch(2);
     assert_eq!(sent.managed.take(), [ChannelOp::DeleteChannel { channel }]);
+}
+
+/// The preview of a server with many channels builds the rows in view, and the
+/// wheel gets to the new one.
+#[gpui::test]
+fn a_long_preview_builds_the_rows_in_view(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    super::long_lists::many_channels(&models, &mut vcx, 72);
+    let header = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+    click(&mut vcx, "create-channel-cat:1");
+    let rows = (100..400).filter(|n| shown(&mut vcx, format!("preview-channel-{n}").leak()));
+    let rows = rows.count();
+    assert!((3..30).contains(&rows), "{rows}");
+    let row = |vcx: &mut VisualTestContext, n| bounds(vcx, format!("preview-channel-{n}").leak());
+    let gap = row(&mut vcx, 101).top() - row(&mut vcx, 100).bottom();
+    assert_eq!(gap, px(1.), "as in the channel list");
+    let at = row(&mut vcx, 100).center();
+    for _ in 0..90 {
+        vcx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),
+            ..ScrollEvent::default()
+        });
+        vcx.run_until_parked();
+    }
+    assert!(!shown(&mut vcx, "preview-channel-100"));
+    assert!(shown(&mut vcx, "preview-channel-399"));
+    assert!(shown(&mut vcx, "channel-preview-new"));
 }

@@ -8,6 +8,9 @@
 //! arranged comes back when it ends; people without video sit in a strip
 //! while a video shows, and as cards when none does. Pure: no GPUI.
 
+mod audience;
+mod ended;
+
 use std::collections::{HashMap, HashSet};
 
 use std::sync::Arc;
@@ -15,6 +18,8 @@ use std::sync::Arc;
 use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource, VoiceWatching};
 
 use super::stage::{ASPECT_SLACK, WIDE};
+use ended::Ended;
+pub use ended::StreamEnded;
 
 use crate::call::tile_pack::TileSize;
 
@@ -97,6 +102,11 @@ pub struct CallGrid {
     pub(super) focus: Option<Focus>,
     /// Shared screens the user watches.
     watched: HashSet<UserId>,
+    /// Those of them that ended just now. They keep their place for a while,
+    /// so one that is shared again goes on.
+    ended: Vec<Ended>,
+    /// Counts these endings.
+    endings: u64,
     /// Whose music the user listens to.
     listening: Option<UserId>,
     /// Whose screens and music the others watch and hear.
@@ -120,6 +130,13 @@ fn default_size(kind: VideoKind) -> TileSize {
     match kind {
         VideoKind::Screen => TileSize::Large,
         _ => TileSize::Medium,
+    }
+}
+
+fn screen_of(user: UserId) -> VideoSource {
+    VideoSource {
+        user,
+        kind: VideoKind::Screen,
     }
 }
 
@@ -166,6 +183,7 @@ impl CallGrid {
                 // Its window goes along to another channel.
                 out: self.out && place.is_some(),
                 raised: self.raised,
+                endings: self.endings,
                 place,
                 choices: self.choices,
                 ..Self::default()
@@ -181,7 +199,7 @@ impl CallGrid {
                 return false;
             }
         }
-        self.people = people;
+        let before = std::mem::replace(&mut self.people, people);
         let videos: Vec<VideoSource> = self
             .people
             .iter()
@@ -192,26 +210,17 @@ impl CallGrid {
                 screen.into_iter().chain(camera)
             })
             .collect();
-        self.videos.retain(|v| videos.contains(v));
+        let shares = |user: UserId| videos.contains(&screen_of(user));
+        self.note_endings(before, shares);
+        let ended = &self.ended;
+        self.videos
+            .retain(|v| videos.contains(v) || ended.iter().any(|e| screen_of(e.who.user) == *v));
         for v in videos {
             if !self.videos.contains(&v) {
                 self.videos.push(v);
             }
         }
-        let here = |v: &VideoSource| self.videos.contains(v);
-        self.pinned.retain(here);
-        self.sizes.retain(|v, _| here(v));
-        self.shapes.retain(|v, _| here(v));
-        self.focus.take_if(|f| !here(&f.on));
-        self.popped.retain(here);
-        // A share is watched until it ends; the user's word on a camera
-        // counts until its owner leaves.
-        self.watched.retain(|u| {
-            here(&VideoSource {
-                user: *u,
-                kind: VideoKind::Screen,
-            })
-        });
+        self.forget_gone();
         let in_call = |u: &UserId| self.people.iter().any(|p| p.user == *u);
         self.stopped.retain(in_call);
         self.started.retain(in_call);
@@ -219,67 +228,9 @@ impl CallGrid {
         true
     }
 
-    /// Takes whose screens and music the others watch and hear. Whether that
-    /// changed.
-    pub fn set_others(&mut self, others: Arc<[VoiceWatching]>) -> bool {
-        let changed = self.others != others;
-        self.others = others;
-        changed
-    }
-
-    /// The others in the call of whom `does` says so, after the user when
-    /// `me`.
-    fn who(&self, me: bool, does: impl Fn(&VoiceWatching) -> bool) -> Vec<&CallPerson> {
-        let one = |p: &&CallPerson| {
-            if p.me {
-                return me;
-            }
-            self.others.iter().any(|w| w.user_id == p.user && does(w))
-        };
-        let mut who: Vec<_> = self.people.iter().filter(one).collect();
-        who.sort_by_key(|p| !p.me);
-        who
-    }
-
-    /// Who watches the screen `user` shares, the user first.
-    pub fn viewers(&self, user: UserId) -> Vec<&CallPerson> {
-        self.who(self.watched.contains(&user), |w| w.user_ids.contains(&user))
-    }
-
-    /// Who listens to the music `user` shares, the user first.
-    pub fn listeners(&self, user: UserId) -> Vec<&CallPerson> {
-        self.who(self.listening == Some(user), |w| w.music_id == Some(user))
-    }
-
-    /// Whose music the user listens to. They may have stopped sharing a
-    /// moment ago.
-    pub fn listening(&self) -> Option<UserId> {
-        self.listening
-    }
-
-    /// Whose music the user hears now.
-    pub fn hears(&self) -> Option<&CallPerson> {
-        self.person(self.listening?).filter(|p| p.music)
-    }
-
-    /// Listens to the music of `user`, or to nobody's. Whether that changed
-    /// anything.
-    pub fn listen(&mut self, user: Option<UserId>) -> bool {
-        if user.is_some_and(|u| !self.person(u).is_some_and(|p| p.music && !p.me)) {
-            return false;
-        }
-        std::mem::replace(&mut self.listening, user) != user
-    }
-
     /// Whether there is something to see or to listen to, beyond the people.
     pub fn anything_shared(&self) -> bool {
         self.videos().next().is_some() || self.music().next().is_some()
-    }
-
-    /// Whose music has a tile, in order.
-    pub(super) fn music(&self) -> impl Iterator<Item = UserId> {
-        let shares = |p: &&CallPerson| p.music && !p.me;
-        self.people.iter().filter(shares).map(|p| p.user)
     }
 
     /// The videos with a tile, in order: the user's own camera only when it
@@ -337,6 +288,7 @@ impl CallGrid {
         if !on {
             self.focus.take_if(|f| f.on == source);
             self.popped.remove(&source);
+            self.let_go_of(source);
         }
         true
     }

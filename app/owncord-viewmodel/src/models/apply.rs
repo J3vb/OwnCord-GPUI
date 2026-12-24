@@ -28,9 +28,11 @@ impl ViewModels {
         let mut names = false;
         let mut pins = false;
         let mut calls = false;
-        let mut emoji_set = false;
+        // The server's policies or emoji moved.
+        let mut rows = false;
         let mut sidebar = false;
         let mut chat = false;
+        let counted = self.activity.read(cx).unread_rev();
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster, resyncs } => {
@@ -104,30 +106,12 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::PoliciesChanged { policies } => {
-                    let cards = self.link_cards(session) != policies.link_cards;
-                    // Whether a channel takes messages follows the first two,
-                    // and whether it lists its threads the last.
-                    let held = self.policies(session);
-                    out.tree |= held.voice_text_chat != policies.voice_text_chat
-                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
-                        || held.threads != policies.threads;
-                    let followed = held.upload != policies.upload
-                        || held.shows_games() != policies.shows_games()
-                        || held.welcome != policies.welcome;
-                    let level = held.notification_default;
-                    chat |= held.voice_text_chat != policies.voice_text_chat;
-                    self.policies.insert(session, Arc::clone(policies));
+                    let moved = self.policies_changed(session, policies, cx);
+                    rows |= moved.rows;
+                    chat |= moved.chat;
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
-                    // The composers follow the upload policy, the shared game
-                    // whether the server shows one, the welcome bar its text.
-                    if followed {
-                        self.servers.update(cx, |_, cx| cx.notify());
-                    }
-                    if level != policies.notification_default {
-                        self.notify_levels.update(cx, |_, cx| cx.notify());
-                    }
                     // Embeds under messages follow the link-card switch.
-                    if cards && holds {
+                    if moved.cards && holds {
                         for (key, w) in &self.windows {
                             w.update(cx, |w, _| w.redraw_all());
                             if !touched.contains(key) {
@@ -138,7 +122,7 @@ impl ViewModels {
                 }
                 DeltaKind::EmojiChanged { emoji } => {
                     self.emoji.insert(session, Arc::clone(emoji));
-                    emoji_set = true;
+                    rows = true;
                     // A shortcode in a message or a reaction turns into its
                     // picture, or back into text.
                     for (key, w) in &self.windows {
@@ -150,7 +134,10 @@ impl ViewModels {
                 }
                 DeltaKind::StickersChanged { stickers } => {
                     self.stickers.insert(session, Arc::clone(stickers));
-                    self.servers.update(cx, |_, cx| cx.notify());
+                    self.servers.update(cx, |s, cx| {
+                        s.touch();
+                        cx.notify();
+                    });
                 }
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
@@ -273,8 +260,13 @@ impl ViewModels {
             self.refresh_call_grid(cx);
         }
         // The tree's observers index the names rows show, emoji included.
-        if out.tree || emoji_set {
-            self.shown_tree.update(cx, |_, cx| cx.notify());
+        if out.tree || rows {
+            self.shown_tree.update(cx, |t, cx| {
+                if rows {
+                    t.rows_changed();
+                }
+                cx.notify();
+            });
         }
         if out.members {
             self.shown_members.update(cx, |m, cx| {
@@ -291,14 +283,16 @@ impl ViewModels {
         if out.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
         }
-        if (out.dms || out.activity) && !out.ended {
+        // Typing and read pointers count nothing.
+        let counted = self.activity.read(cx).unread_rev() != counted;
+        if (out.dms || counted) && !out.ended {
             self.observe_dms(session, cx);
         }
         if out.activity {
             self.activity.update(cx, |_, cx| cx.notify());
         }
         // A channel's own default level may have changed with its row.
-        if (out.activity || names) && !out.ended {
+        if (counted || names) && !out.ended {
             self.refresh_unread(session, cx);
         }
         for key in &touched {

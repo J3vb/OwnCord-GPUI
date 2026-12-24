@@ -16,7 +16,7 @@ use owncord_app::alerts;
 use owncord_app::desktop::apply;
 use owncord_app::desktop::tray::{set_tray_present, tray_live, tray_menu, watch_unread};
 use owncord_app::desktop::tray_words;
-use owncord_app::window::main::{MainWindow, follow_settings, window_closed};
+use owncord_app::window::main::{MainWindow, read_settings_from, window_closed};
 use owncord_client::SettingsStore;
 use owncord_client::platform::{
     Notice, NoticeTag, Notifier, PlatformEvent, TrayCommand, TrayEntryKind,
@@ -143,7 +143,7 @@ fn the_first_close_to_the_tray_says_so_once(cx: &mut TestAppContext) {
         })
     };
     cx.update(|cx| {
-        follow_settings(Arc::new(SettingsStore::new()), cx);
+        read_settings_from(Arc::new(SettingsStore::new()), cx);
         set_tray_present(cx);
         alerts::install(notifier(false), cx);
     });

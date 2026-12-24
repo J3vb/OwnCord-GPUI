@@ -138,11 +138,11 @@ fn a_large_member_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
     assert!(first.first() == Some(&0) && first.len() < 40, "{first:?}");
 
     let at = bounds(&mut vcx, "member-rows").center();
-    // Rows are measured as they come into view, so the wheel goes in steps.
-    for _ in 0..8 {
+    // The second step is over rows that were never built.
+    for by in [-300., -2100.] {
         vcx.simulate_event(ScrollEvent {
             position: at,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-300.))),
+            delta: ScrollDelta::Pixels(point(px(0.), px(by))),
             ..Default::default()
         });
         vcx.run_until_parked();

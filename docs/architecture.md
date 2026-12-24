@@ -698,8 +698,10 @@ The view models are GPUI entities, one per domain slice. `ViewModels` in
 `app/owncord-viewmodel/src/models.rs` lists them; `models/apply.rs` routes each
 delta group to the ones it changes, which alone notify.
 
-Chatty signals live in their own small entities and are never fields of an
-entity the message list observes.
+Chatty signals live in their own small entities. Where one also holds quiet
+state, the sidebar, the member list and the messages follow a `Revision` of
+that state and not the entity: `ViewModels::audiences` says for each entity
+what each of the three follows (D-565).
 
 ### 4.8 Subscriptions and freshness
 
@@ -1221,7 +1223,8 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   window 500 rows per open conversation (2,000 while scrolling history); recent
   channel cache of 100 rows for 8 channels, stale-marked (4.8).
   `owncord_ui::MessageList` maps the window's `ListChange`s onto the
-  `ListState` (rows in place become remeasures, G-220), keeps the anchor by
+  `ListState` (rows in place become remeasures, G-220; a folded run is one
+  item, D-571), keeps the anchor by
   message key across a snapshot (to the next newer row when the anchored one
   is gone) and asks its owner for pages through `MessageListEvent`
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
@@ -1258,7 +1261,8 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   opens it; once open, the link or chip under it acts. Spoilers the reader
   opened are kept per message for the open window.
 - **Images.** `ImageStore`: request de-duplication, fetch limits (6 per server,
-  16 global), visibility-epoch cancellation, decode to display size,
+  16 global), what the last draw asked for first and nothing that no draw asks
+  for any more (D-575), decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
   (thumbnails 96 MB, avatars 16 MB, emoji 16 MB, global ceiling 160 MB, halved
   under memory pressure or when minimised).

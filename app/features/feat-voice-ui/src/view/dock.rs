@@ -19,6 +19,9 @@ use super::call_view::CallView;
 use crate::follow::{camera_on, set_choice};
 use crate::preview::camera_arrow;
 
+/// The height of the call's buttons with the space around them.
+pub(crate) const DOCK: f32 = 72.;
+
 /// How a button of the call bar looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
@@ -100,7 +103,7 @@ impl CallView {
         let camera = camera_on(&self.models, cx);
         let sharing = voice.screen() != ScreenShareState::Off;
         let playing = voice.music() != SoundShareState::Off;
-        let compact = self.compact();
+        let compact = self.compact(cx);
 
         let buttons = voice_buttons(voice);
         let mic_look = if buttons.mic.icon == IconName::MicOff {
@@ -212,12 +215,14 @@ impl CallView {
                     .gap(t.space.s2)
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .child(div().min_w_0().truncate().child(line))
+                    // The state of the call keeps its room for longer.
+                    .child(div().flex_shrink(20.).min_w_0().truncate().child(line))
                     .children(trouble.map(|phase| {
                         let (key, tone) = phase_text(phase);
                         div()
                             .debug_selector(|| "call-phase".into())
-                            .flex_none()
+                            .min_w_0()
+                            .truncate()
                             .text_color(tone_color(tone, cx))
                             .child(Text::new(key).resolve())
                     })),
@@ -261,7 +266,7 @@ impl CallView {
                     Key::CallCamera,
                     hint,
                     look,
-                    self.compact(),
+                    self.compact(cx),
                     cx,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -292,7 +297,7 @@ impl CallView {
             Key::CallScreen,
             hint,
             look,
-            self.compact(),
+            self.compact(cx),
             cx,
         )
         .when(!held && !on, |d| d.opacity(0.5))
@@ -316,7 +321,7 @@ impl CallView {
             Key::CallMusic,
             hint,
             look,
-            self.compact(),
+            self.compact(cx),
             cx,
         )
         .when(!held && !on, |d| d.opacity(0.5))

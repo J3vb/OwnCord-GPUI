@@ -5,8 +5,9 @@
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Entity, EntityId, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_kit::base::FocusTrapElement as _;
 
@@ -63,7 +64,14 @@ pub fn modal(
         .items_center()
         .justify_center()
         .bg(t.colors.bg_overlay)
-        .child(body)
+        .child(
+            div()
+                .id(id)
+                .max_w_full()
+                .max_h_full()
+                .overflow_y_scroll()
+                .child(body),
+        )
         .focus_trap(id, focus)
         .into_any_element()
 }
@@ -80,10 +88,11 @@ pub fn popup(t: &ThemeTokens) -> gpui::Div {
         .shadow_lg()
 }
 
-/// The dialog's box, empty.
+/// The dialog's box, empty. A window narrower than it narrows it.
 pub fn card(t: &ThemeTokens) -> gpui::Div {
     div()
         .w(px(440.))
+        .max_w_full()
         .p(t.space.s6)
         .rounded(t.radius.lg)
         .bg(t.colors.bg_primary)
@@ -151,7 +160,23 @@ pub fn buttons_of(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let labels = (Text::new(Key::Cancel), kind, confirm);
-    row(t, id, labels, enabled, busy, on_cancel, on_confirm)
+    row(t, id, labels, (enabled, busy), None, on_cancel, on_confirm)
+}
+
+/// [`buttons`] of a question that opens with the keyboard on Cancel, through
+/// `cancel`.
+pub fn buttons_from_cancel(
+    t: &ThemeTokens,
+    id: &'static str,
+    confirm: Text,
+    (enabled, busy): (bool, bool),
+    cancel: &FocusHandle,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let labels = (Text::new(Key::Cancel), ButtonKind::Primary, confirm);
+    let state = (enabled, busy);
+    row(t, id, labels, state, Some(cancel), on_cancel, on_confirm)
 }
 
 /// [`buttons`] with a name of its own for the first one too, such as Done
@@ -166,15 +191,15 @@ pub fn named_buttons(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let labels = (cancel, ButtonKind::Primary, confirm);
-    row(t, id, labels, enabled, busy, on_cancel, on_confirm)
+    row(t, id, labels, (enabled, busy), None, on_cancel, on_confirm)
 }
 
 fn row(
     t: &ThemeTokens,
     id: &'static str,
     (cancel, kind, confirm): (Text, ButtonKind, Text),
-    enabled: bool,
-    busy: bool,
+    (enabled, busy): (bool, bool),
+    cancel_focus: Option<&FocusHandle>,
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
@@ -188,6 +213,7 @@ fn row(
         .child(
             div().debug_selector(move || cancel_sel.clone()).child(
                 Button::new(SharedString::from(cancel_id), ButtonKind::Secondary, cancel)
+                    .when_some(cancel_focus, Button::track_focus)
                     .on_click(on_cancel),
             ),
         )

@@ -2,9 +2,9 @@
 //! buttons while the pointer is on it.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, black,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, black, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{VideoKind, VideoSource, VideoState};
 use owncord_services::{Spot, avatar_picture};
@@ -15,7 +15,9 @@ use owncord_ui::{Button, Key, MenuSide, Text, Theme, UserText};
 use owncord_viewmodel::{CallPerson, TileKey};
 
 use super::call_view::CallView;
+use super::surface::Surface;
 use super::tile_menu::menu_of;
+use super::watching::ended_cover;
 
 /// A tile's id for elements and tests: "camera-3", "screen-3", "person-3".
 pub(crate) fn tile_id(key: TileKey) -> SharedString {
@@ -41,7 +43,7 @@ pub(crate) fn shown_name(person: Option<&CallPerson>) -> SharedString {
 /// crossed-out microphone on a person.
 pub(super) fn name_plate(
     person: Option<&CallPerson>,
-    screen: bool,
+    (screen, live): (bool, bool),
     cx: &App,
 ) -> impl IntoElement + use<> {
     let (muted, deafened) = person.map_or((false, false), |p| (p.muted, p.deafened));
@@ -53,7 +55,7 @@ pub(super) fn name_plate(
     plate(shown_name(person), cx)
         .left(px(6.))
         .bottom(px(6.))
-        .when(screen, |d| d.child(live_badge(cx)))
+        .when(live, |d| d.child(live_badge(cx)))
         .when_some(glyph, |d, glyph| {
             d.child(div().flex_none().child(icon(glyph).size(px(13.))))
         })
@@ -78,13 +80,13 @@ fn plate(name: SharedString, cx: &App) -> gpui::Div {
         .child(div().min_w_0().truncate().child(name))
 }
 
-/// The same for who shares a screen.
-pub(crate) fn screen_plate(name: SharedString, cx: &App) -> gpui::Div {
-    plate(name, cx).child(live_badge(cx))
+/// The same for who shares a screen, while it is `live`.
+pub(crate) fn screen_plate(name: SharedString, live: bool, cx: &App) -> gpui::Div {
+    plate(name, cx).when(live, |d| d.child(live_badge(cx)))
 }
 
 /// The words over a tile without a picture.
-fn tile_line(text: SharedString, cx: &App) -> gpui::Div {
+pub(crate) fn tile_line(text: SharedString, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
         .absolute()
@@ -112,44 +114,21 @@ impl CallView {
             }
         };
         let grid = self.grid(cx);
-        let person = grid.person(source.user).cloned();
+        let ended = grid.ended(source);
+        let person = grid.person(source.user).or(ended).cloned();
         let screen = source.kind == VideoKind::Screen;
+        let ended = ended.is_some();
+        let live = screen && !ended;
         let speaking = !screen && person.as_ref().is_some_and(|p| p.speaking);
         let full = self.full_screen() == Some(source);
         let id = tile_id(key);
         let selector = id.clone();
         let content: AnyElement = match self.surface(source) {
-            Some(surface) => {
-                let s = surface.read(cx);
-                let line = match s.state() {
-                    VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
-                    _ if s.has_picture() => None,
-                    _ if grid.own(source) => {
-                        let key = if screen {
-                            Key::ShareStarting
-                        } else {
-                            Key::CallCameraStarting
-                        };
-                        Some(Text::new(key).resolve())
-                    }
-                    _ => Some(SharedString::default()),
-                };
-                div()
-                    .size_full()
-                    .child(surface.clone())
-                    .children(line.map(|l| {
-                        if l.is_empty() {
-                            self.face(person.as_ref(), 48., cx).into_any_element()
-                        } else {
-                            tile_line(l, cx).into_any_element()
-                        }
-                    }))
-                    .into_any_element()
-            }
+            Some(surface) => self.picture(surface, source, person.as_ref(), cx),
             None if grid.popped(source) => self.popped(source, low, cx),
             None => self.poster(source, person.as_ref(), low, cx),
         };
-        let shown = self.controls_shown(key);
+        let shown = self.controls_shown(key) && !ended;
         let controls = shown.then(|| {
             div()
                 .absolute()
@@ -206,11 +185,48 @@ impl CallView {
             .child(content)
             // Over the whole screen the name goes with the buttons.
             .when(!full || self.controls_shown(key), |d| {
-                d.child(name_plate(person.as_ref(), screen, cx))
+                d.child(name_plate(person.as_ref(), (screen, live), cx))
             })
             .children(controls)
             .children(volume.flatten());
         context_menu(tile, move |cx| menu_of(&me, source, cx)).into_any_element()
+    }
+
+    /// The video that plays, or why there is no picture.
+    fn picture(
+        &self,
+        surface: &Entity<Surface>,
+        source: VideoSource,
+        person: Option<&CallPerson>,
+        cx: &App,
+    ) -> AnyElement {
+        let grid = self.grid(cx);
+        let s = surface.read(cx);
+        let line = match s.state() {
+            VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
+            _ if s.has_picture() => None,
+            _ if grid.own(source) => {
+                let key = if source.kind == VideoKind::Screen {
+                    Key::ShareStarting
+                } else {
+                    Key::CallCameraStarting
+                };
+                Some(Text::new(key).resolve())
+            }
+            _ => Some(SharedString::default()),
+        };
+        div()
+            .size_full()
+            .child(surface.clone())
+            .children(line.map(|l| {
+                if l.is_empty() {
+                    self.face(person, 48., cx).into_any_element()
+                } else {
+                    tile_line(l, cx).into_any_element()
+                }
+            }))
+            .children(ended_cover(grid, source, cx))
+            .into_any_element()
     }
 
     fn avatar(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> Avatar {

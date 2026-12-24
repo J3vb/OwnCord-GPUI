@@ -176,7 +176,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             crate::process::logging::follow(logs.clone(), &handle.settings(), cx),
             follow_event_switch(&handle.settings(), Arc::clone(&history), cx),
         ];
-        crate::window::main::follow_settings(handle.settings(), cx);
+        crate::window::main::read_settings_from(handle.settings(), cx);
         history.record(Event::Started {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,

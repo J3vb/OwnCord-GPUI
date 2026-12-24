@@ -17,6 +17,7 @@ pub(super) fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewMo
     let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
     let pictures = owncord_services::Pictures::session_ender(cx);
     let clips = owncord_services::Clips::session_ender(cx);
+    let recordings = owncord_services::recording_ender(cx);
     cx.new(|cx| {
         ViewModels::new(
             cx,
@@ -24,6 +25,7 @@ pub(super) fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewMo
             Rc::new(move |s| {
                 pictures(s);
                 clips(s);
+                recordings(s);
                 ack.ack_session_ended(s);
             }),
         )

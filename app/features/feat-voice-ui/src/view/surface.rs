@@ -19,6 +19,8 @@ use owncord_viewmodel::{CallGrid, ViewModels};
 
 use super::zoom::{Zoom, Zooming};
 
+mod in_step;
+
 /// The most pictures' pixels per point of the screen: more is not seen.
 const MAX_SCALE: f32 = 2.0;
 
@@ -88,6 +90,12 @@ impl Surface {
         let pictures = cx.spawn_in(window, async move |this, cx| {
             loop {
                 source.changed().await;
+                let wait = this
+                    .update(cx, |_, cx| in_step::wait(cx))
+                    .unwrap_or_default();
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
                 let gone = this.update_in(cx, |s, window, cx| s.refresh(window, cx));
                 if gone.is_err() {
                     // The window closed; whoever still holds the surface
@@ -301,7 +309,13 @@ impl Render for Surface {
         let map = self.zoom_map(window, cx);
         let painted = me.clone();
         let picture = canvas(
-            move |bounds, window, cx| me.read(cx).drawn(bounds, window.scale_factor()),
+            move |bounds, window, cx| {
+                // Windows draws one on another virtual desktop too. It is
+                // drawn again as soon as it can be seen.
+                if window.is_visible() {
+                    me.read(cx).drawn(bounds, window.scale_factor());
+                }
+            },
             move |bounds, (), window, cx| {
                 painted.update(cx, |s, cx| s.follow_drag(window, cx));
                 let Some((image, shape)) = image else {

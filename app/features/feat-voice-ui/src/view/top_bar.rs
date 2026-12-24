@@ -64,12 +64,19 @@ pub fn view_items(choices: CallViewChoices, actions: &Rc<dyn CallActions>) -> Ve
 
 /// Narrower than this the call's bars show icons only.
 const COMPACT: f32 = 480.;
+/// What the People button takes with its name and gap.
+const PEOPLE_BUTTON: f32 = 72.;
 
 impl CallView {
     /// Whether the bars have little room.
-    pub(super) fn compact(&self) -> bool {
+    pub(super) fn compact(&self, cx: &App) -> bool {
         let width = self.width();
-        width > 0. && width < COMPACT
+        let people = if self.strip_works(cx) {
+            PEOPLE_BUTTON
+        } else {
+            0.
+        };
+        width > 0. && width < COMPACT + people
     }
 
     /// Who is live on the left; Stage or Grid, Chat and View on the right.
@@ -78,7 +85,7 @@ impl CallView {
         let c = t.colors;
         let grid = self.grid(cx);
         let line = live_line(grid);
-        let compact = self.compact();
+        let compact = self.compact(cx);
         let video = grid.videos().next().is_some();
         let choices = grid.choices();
         let chat = grid
@@ -183,9 +190,12 @@ impl CallView {
         toggle(id, glyph, label, label, true, compact, cx)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let models = this.models.clone();
+                let (models, actions) = (this.models.clone(), Rc::clone(&this.actions));
                 // This view's window may close with it.
                 cx.defer(move |cx| {
+                    if windowed {
+                        actions.show_main_window(cx);
+                    }
                     models.update(cx, |m, cx| m.pop_out_call(!windowed, cx));
                 });
             }))
@@ -209,7 +219,7 @@ impl CallView {
 
     /// Stage or Grid: the one in use is marked.
     fn modes(&self, cx: &mut Context<Self>) -> AnyElement {
-        let compact = self.compact();
+        let compact = self.compact(cx);
         let grid = self.grid(cx);
         let staged = grid.stage().is_some();
         let candidate = grid.stage_candidate();

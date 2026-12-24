@@ -134,6 +134,10 @@ fn switch_of(sound: AppSound) -> SoundSwitch {
             SoundSwitch::MuteDeafen
         }
         AppSound::TalkOn | AppSound::TalkOff => SoundSwitch::Talk,
+        AppSound::StreamStart
+        | AppSound::StreamEnd
+        | AppSound::ViewerJoin
+        | AppSound::ViewerLeave => SoundSwitch::Stream,
         AppSound::ConnectionLost => SoundSwitch::Connection,
         AppSound::Ring => SoundSwitch::Ring,
         AppSound::Ringback | AppSound::CallEnded => SoundSwitch::Ringback,

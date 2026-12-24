@@ -11,53 +11,14 @@ use owncord_client::types::{
     voice_chat_on,
 };
 
-use super::ViewModels;
+use super::{ViewModels, ended};
 use crate::call::channel::{VoiceModeration, voice_moderation};
 use crate::call::controls::{Moderation, VoiceControl};
 use crate::call::dm_calls::DmCallView;
 use crate::call::grid::{CallPerson, CallViewChoices};
 use crate::call::room_info::{RoomInfo, room_info};
-use crate::people::members::MemberList;
 
 impl ViewModels {
-    /// Rebuilds the tree's voice participants from its session's roster,
-    /// the member names and who speaks in the held call; a session with no
-    /// roster has nobody in voice. Returns whether the tree changed (the
-    /// caller notifies).
-    pub(super) fn refresh_voice(&mut self, cx: &mut App) -> bool {
-        let Some(session) = self.shown_tree.read(cx).session() else {
-            return false;
-        };
-        let people = match self.rosters.get(&session) {
-            Some(roster) => {
-                let members = self.shown_members.read(cx);
-                let known = members.session() == Some(session);
-                let name = |u: UserId| {
-                    known
-                        .then(|| members.members().iter().find(|m| m.user == u))
-                        .flatten()
-                        .map(|m| Arc::clone(&m.name))
-                };
-                let speaking = self.voice.read(cx).speaking(session);
-                let mut people = roster.participants(name, &speaking);
-                let identity = self.voice.read(cx).identity(session);
-                let me = self.me(session, cx);
-                if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
-                    let playing = self.playing(session, cx);
-                    for p in here {
-                        p.music = playing.contains(&p.user);
-                        p.shield = identity.shield(p.user, me);
-                    }
-                }
-                people
-            }
-            None => HashMap::new(),
-        };
-        let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
-        self.shown_tree
-            .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
-    }
-
     /// Keeps `session`'s voice channel names and AFK channels for the panel.
     pub(super) fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
         let Some(tree) = self.tree_of(session, cx) else {
@@ -88,18 +49,19 @@ impl ViewModels {
     /// the call, from the call's session roster.
     pub(super) fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
-        let (others, resyncs) = self
-            .voice
-            .read(cx)
-            .view()
-            .place
+        let place = self.voice.read(cx).view().place;
+        let (me, (others, resyncs), sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
-                Some(self.rosters.get(&session)?.others(channel, me))
+                let roster = self.rosters.get(&session)?;
+                Some((me, roster.others(channel, me), roster.sharing(channel)))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
+            if v.set_moderation(moderation)
+                | v.set_others(others, resyncs)
+                | v.set_sharing(sharing, me)
+            {
                 cx.notify();
             }
         });
@@ -144,7 +106,7 @@ impl ViewModels {
     }
 
     /// Who shares music in the held call when it is `session`'s, the user too.
-    fn playing(&self, session: SessionId, cx: &App) -> Vec<UserId> {
+    pub(super) fn playing(&self, session: SessionId, cx: &App) -> Vec<UserId> {
         let voice = self.voice.read(cx);
         let mut playing = voice.music_sharers(session);
         if voice.music() == SoundShareState::On && voice.place().is_some_and(|p| p.0 == session) {
@@ -175,17 +137,17 @@ impl ViewModels {
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
-            let members = self.members_of(session, cx).map(MemberList::members);
-            let name = |u: UserId| members?.iter().find(|m| m.user == u);
+            let members = self.members_of(session, cx);
             let roster = self.rosters.get(&session);
             let rows = roster.map(|r| r.rows_in(channel)).unwrap_or_default();
             rows.into_iter()
                 .map(|r| {
                     let own = me == Some(r.user_id);
+                    let member = members.and_then(|l| l.member(r.user_id));
                     CallPerson {
                         user: r.user_id,
-                        name: name(r.user_id).map_or_else(|| Arc::from(""), |m| m.name.clone()),
-                        avatar: name(r.user_id).and_then(|m| m.row.avatar.clone()),
+                        name: member.map_or_else(|| Arc::from(""), |m| m.name.clone()),
+                        avatar: member.and_then(|m| m.row.avatar.clone()),
                         me: own,
                         speaking: speaking.contains(&r.user_id),
                         muted: if own {
@@ -207,11 +169,16 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
-        self.call_grid.update(cx, |g, cx| {
+        let ended = self.call_grid.update(cx, |g, cx| {
+            let before = g.endings();
             if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
+            before + 1..=g.endings()
         });
+        for number in ended {
+            ended::let_go(self.call_grid.downgrade(), number, cx);
+        }
         if was != place {
             self.follow_call(was, place, cx);
         }

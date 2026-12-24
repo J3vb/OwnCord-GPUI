@@ -12,8 +12,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{
@@ -35,11 +35,13 @@ use super::message_box::MessageBox;
 use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::{ChatResolve, physical};
+use super::rich::{ChatResolve, SeenNames, physical, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
+
+mod rows;
 
 /// The most height the starter's text takes above the replies.
 const STARTER_HEIGHT: gpui::Pixels = px(120.);
@@ -71,6 +73,8 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
+    /// The names its messages were last measured with.
+    names_seen: SeenNames,
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -133,6 +137,7 @@ impl ThreadPanel {
             m.shown_tree().clone(),
             m.times.clone(),
         );
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 // The connection came or went.
@@ -162,7 +167,7 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
             cx.observe_in(&times, window, |this, _, window, cx| {
-                this.names_moved(cx);
+                this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
         ];
@@ -186,6 +191,7 @@ impl ThreadPanel {
             open: None,
             today,
             names,
+            names_seen,
             drag: None,
             resize_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -218,6 +224,11 @@ impl ThreadPanel {
     /// Whether the panel itself has the focus.
     pub(super) fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
+    }
+
+    /// Whether the keyboard is anywhere in the panel.
+    pub(super) fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     /// The message box and list, while `channel` is the thread shown.
@@ -298,15 +309,6 @@ impl ThreadPanel {
                 }
             });
         }
-    }
-
-    /// Measures the rows again when a name they may show changed, or how
-    /// times are written.
-    fn names_moved(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            open.list.update(cx, MessageList::remeasure_all);
-        }
-        cx.notify();
     }
 
     /// Leaves the thread: its text becomes its draft, and an edit in it is
@@ -417,14 +419,15 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
-        if let Some(player) = owncord_services::Clips::player(cx) {
-            media.push(cx.observe(&player, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
+        media.extend(owncord_services::Clips::follow_rows(
+            &list,
+            (session, thread),
+            cx,
+        ));
         // A new list opens at the live edge.
         self.set_at_bottom(true, cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        media.extend(self.follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -441,7 +444,7 @@ impl ThreadPanel {
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
         self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
-        self.composer.focus(window, cx);
+        self.tray.update(cx, |t, cx| t.focus_box(window, cx));
         self.read_starter(cx);
     }
 
@@ -459,6 +462,7 @@ impl ThreadPanel {
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -467,6 +471,10 @@ impl ThreadPanel {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.open.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);
@@ -874,6 +882,7 @@ impl Render for ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return div().into_any_element();
         };
+        let list = (open.list.clone()).cached(StyleRefinement::default().size_full());
         let row = self.row(cx);
         let name = row.as_ref().map(|r| r.name.to_string()).unwrap_or_default();
         let following = row.as_ref().is_some_and(|r| r.following == Some(true));
@@ -1018,7 +1027,7 @@ impl Render for ThreadPanel {
                 window.scale_factor(),
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(open.list.clone()))
+            .child(div().flex_1().min_h_0().child(list))
             .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
                 if writable {
                     d.when(archived, |d| {
@@ -1060,19 +1069,24 @@ impl Render for ThreadPanel {
 pub(crate) fn thread_chip(
     row: &MessageRow,
     ix: usize,
-    session: SessionId,
-    models: &Entity<ViewModels>,
+    ctx: &RowContext,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let id = row.thread?;
-    let thread = models.read(cx).threads.read(cx).get(session, id)?.clone();
+    let models = &ctx.models;
+    let thread = (models.read(cx).threads.read(cx).get(ctx.session, id))?.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
     if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
-        let when = relative_text(unix, now_unix());
+        let now = now_unix();
+        let when = relative_text(unix, now);
         detail.push_str(" \u{b7} ");
         detail.push_str(&Text::new(Key::ThreadLast).arg("when", when).resolve());
+        if let Some(wait) = relative_lasts(unix, now) {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
     }
     let models = models.clone();
     Some(

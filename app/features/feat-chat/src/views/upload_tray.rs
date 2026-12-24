@@ -359,6 +359,15 @@ impl UploadTray {
         !self.files(cx).is_empty()
     }
 
+    /// Gives the keyboard to the message box, or to the voice message in its
+    /// place.
+    pub(super) fn focus_box(&self, window: &mut Window, cx: &mut App) {
+        match self.voice.read(cx).keyboard() {
+            Some(bar) => window.focus(&bar, cx),
+            None => self.composer.focus(window, cx),
+        }
+    }
+
     /// Drops the voice message being recorded; whether there was one.
     pub(super) fn discard_voice(&self, window: &mut Window, cx: &mut App) -> bool {
         self.voice.update(cx, |v, cx| v.discard(window, cx))
@@ -894,14 +903,16 @@ impl UploadTray {
             .items_center()
             .gap(px(2.))
             .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if failure.is_some() {
-                c.danger_fill
-            } else {
-                c.border_strong
-            })
             .bg(c.bg_primary)
             .tooltip(owncord_ui::kit::tooltip(hint))
+            .child(owncord_ui::edge(
+                if failure.is_some() {
+                    c.danger_fill
+                } else {
+                    c.border_strong
+                },
+                t.radius.sm,
+            ))
             .child(picture)
             .child(
                 div()

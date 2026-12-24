@@ -14,6 +14,7 @@ owncord-viewmodel.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
 qrcode.workspace = true
+tracing.workspace = true
 
 [features]
 # GPUI and gpui-kit test helpers for feature crates' interaction tests.
@@ -33,6 +34,10 @@ name = "overlay"
 required-features = ["test-support"]
 
 [[test]]
+name = "folded_rows"
+required-features = ["test-support"]
+
+[[test]]
 name = "message_list"
 required-features = ["test-support"]
 
@@ -42,4 +47,16 @@ required-features = ["test-support"]
 
 [[test]]
 name = "toast"
+required-features = ["test-support"]
+
+[[test]]
+name = "row_focus"
+required-features = ["test-support"]
+
+[[test]]
+name = "menu"
+required-features = ["test-support"]
+
+[[test]]
+name = "virtual_rows"
 required-features = ["test-support"]

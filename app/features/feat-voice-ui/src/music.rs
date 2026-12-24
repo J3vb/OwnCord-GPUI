@@ -8,6 +8,7 @@
 mod picker;
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -60,6 +61,8 @@ pub struct Music {
     place: Option<(SessionId, ChannelId)>,
     /// In which call the client was told to listen to whom.
     told: Option<(VoiceOwner, UserId)>,
+    /// Whose music the user heard last, and their name.
+    hears: Option<(UserId, Arc<str>)>,
     /// Ends the listening to somebody whose music stopped.
     linger: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -99,6 +102,7 @@ impl Music {
             actions,
             picker: None,
             told: None,
+            hears: None,
             linger: None,
             _subscriptions: subs,
         }
@@ -116,7 +120,8 @@ impl Music {
             return; // The grid still has the call before this one.
         }
         let now = grid.listening().map(|user| (*owner, user));
-        let silent = now.is_some() && grid.hears().is_none();
+        let hears = grid.hears().map(|p| (p.user, Arc::clone(&p.name)));
+        let silent = now.is_some() && hears.is_none();
         if std::mem::replace(&mut self.told, now) != now {
             self.actions.listen_to_music(now.map(|n| n.1), cx);
         }
@@ -128,17 +133,16 @@ impl Music {
                 this.update(cx, |this, cx| this.listen(None, cx)).ok();
             }));
         }
-        cx.notify();
+        // The call changes with everybody who starts or stops speaking.
+        if self.hears != hears {
+            self.hears = hears;
+            cx.notify();
+        }
     }
 
     /// Listens to the music of `user`, or to nobody's.
     fn listen(&mut self, user: Option<UserId>, cx: &mut Context<Self>) {
-        let grid = self.models.read(cx).call_grid.clone();
-        grid.update(cx, |g, cx| {
-            if g.listen(user) {
-                cx.notify();
-            }
-        });
+        self.models.update(cx, |m, cx| m.listen(user, cx));
     }
 
     /// How loud `of` plays: music, or the sound of a screen.

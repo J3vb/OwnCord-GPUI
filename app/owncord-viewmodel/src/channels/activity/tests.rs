@@ -68,6 +68,27 @@ fn nothing_comes_back_after_the_session_ends() {
     assert_eq!(a.unread_rev(), rev);
 }
 
+/// A channel being read moves its pointers with each message.
+#[test]
+fn a_read_pointer_counts_nothing() {
+    let (s1, s2) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());
+    let mut a = Activity::new();
+    let unread = |a: &mut Activity, count, last| {
+        let mut unread = row(count, 0);
+        unread.last_read = owncord_client::types::MessageId::new(last);
+        let channel = ChannelId::new(1).unwrap();
+        a.apply(&delta(1, DeltaKind::UnreadChanged { channel, unread }))
+    };
+    assert!(unread(&mut a, 1, 5));
+    let (all, one, other) = (a.unread_rev(), a.counts_rev(s1), a.counts_rev(s2));
+    assert!(unread(&mut a, 1, 6), "the pointer is kept");
+    assert_eq!((a.unread_rev(), a.counts_rev(s1)), (all, one));
+    assert!(unread(&mut a, 0, 7));
+    assert_ne!(a.unread_rev(), all);
+    assert_ne!(a.counts_rev(s1), one);
+    assert_eq!(a.counts_rev(s2), other);
+}
+
 #[test]
 fn counters_sum_per_session_and_end_with_it() {
     let (s1, s2) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());

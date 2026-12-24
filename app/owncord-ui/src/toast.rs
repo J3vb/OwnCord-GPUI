@@ -13,6 +13,8 @@
 //! with [`beside_here`]. A mark lasts one frame, so whatever is not drawn any
 //! more no longer counts.
 
+mod call;
+
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -164,16 +166,7 @@ pub struct Shown {
 
 /// The toasts that show, oldest first, without those fading out.
 pub fn shown(cx: &App) -> Vec<Shown> {
-    Toasts::global(cx).map_or_else(Vec::new, |t| {
-        t.read(cx)
-            .live()
-            .map(|e| Shown {
-                kind: e.toast.kind,
-                message: e.toast.message.to_string(),
-                count: e.count,
-            })
-            .collect()
-    })
+    Toasts::global(cx).map_or_else(Vec::new, |t| t.read(cx).shown())
 }
 
 struct Entry {
@@ -224,10 +217,13 @@ struct Marks {
     bar: Option<Bounds<Pixels>>,
     /// The DM popup.
     popup: Option<Bounds<Pixels>>,
+    /// They count for the frames after this one too.
+    kept: bool,
 }
 
 /// The app's toasts, and the view that draws them (the window root adds it
 /// last, over everything).
+#[derive(Default)]
 pub struct Toasts {
     entries: Vec<Entry>,
     last_id: u64,
@@ -240,6 +236,8 @@ pub struct Toasts {
     pointer: bool,
     /// The window that drew them last, and whether it had the pointer then.
     window: Option<(WindowId, bool)>,
+    /// The bottom of the window that stays free.
+    floor: Pixels,
     tick: Option<Task<()>>,
 }
 
@@ -249,15 +247,7 @@ impl Global for GlobalToasts {}
 
 /// Creates the app's toasts.
 pub(crate) fn init(cx: &mut App) {
-    let toasts = cx.new(|_| Toasts {
-        entries: Vec::new(),
-        last_id: 0,
-        marks: Marks::default(),
-        back_to: None,
-        pointer: false,
-        window: None,
-        tick: None,
-    });
+    let toasts = cx.new(|_| Toasts::default());
     cx.set_global(GlobalToasts(toasts));
 }
 
@@ -265,6 +255,22 @@ impl Toasts {
     /// The app's toasts, for the window root to draw.
     pub fn global(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<GlobalToasts>().map(|g| g.0.clone())
+    }
+
+    /// Keeps the marks while what set them is not drawn with every frame.
+    pub fn keep_marks(&mut self, on: bool) {
+        self.marks.kept = on;
+    }
+
+    /// Those that show, oldest first, without those fading out.
+    pub fn shown(&self) -> Vec<Shown> {
+        self.live()
+            .map(|e| Shown {
+                kind: e.toast.kind,
+                message: e.toast.message.to_string(),
+                count: e.count,
+            })
+            .collect()
     }
 
     fn live(&self) -> impl Iterator<Item = &Entry> {
@@ -606,11 +612,13 @@ impl Render for Toasts {
         let layer = canvas(
             move |_, window, cx| {
                 me.update(cx, |this, cx| {
-                    let marks = std::mem::take(&mut this.marks);
+                    let marks = this.marks;
+                    this.marks = if marks.kept { marks } else { Marks::default() };
                     if this.entries.is_empty() {
                         return None;
                     }
-                    let viewport = window.viewport_size();
+                    let mut viewport = window.viewport_size();
+                    viewport.height -= this.floor;
                     let (width, at) = place(marks, viewport);
                     let cards: Vec<_> = this
                         .entries

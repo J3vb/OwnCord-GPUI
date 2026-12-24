@@ -6,6 +6,8 @@
 //! The dock is a view of its own: a typing change redraws a tab's second
 //! line and nothing else of the shell.
 
+mod escape;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -17,7 +19,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::kit::menu_focused;
 use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
-use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
+use owncord_viewmodel::{Date, Navigator, ViewModels, now_unix};
 
 use super::call_card::on_card;
 use super::call_panel::{CallPanel, CallPlace};
@@ -28,7 +30,7 @@ use super::dm_waiting::WaitingNotice;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine, TypingPane};
-use super::rich::NameIndex;
+use super::rich::SeenNames;
 use super::shell::ServerShell;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
@@ -60,8 +62,8 @@ pub struct DirectDock {
     /// The shell's `today` and names, shared with the popup's rows.
     pub(super) today: Rc<Cell<Date>>,
     pub(super) names: Names,
-    /// The names fingerprint the popup's rows were measured with.
-    pub(super) names_fp: u64,
+    /// The names the popup's rows were measured with.
+    pub(super) names_seen: SeenNames,
     /// The dock's width at the last frame.
     width: Rc<Cell<f32>>,
     /// Where the Direct and "+N" buttons were drawn, so a click on one
@@ -79,15 +81,15 @@ pub struct DirectDock {
     /// The People tab's search box and chip (`true`: "All").
     pub(super) people_search: TextField,
     pub(super) people_filter: super::dm_people::PeopleFilter,
-    pub(super) people_rows: owncord_ui::VirtualRows<owncord_client::types::UserId>,
+    pub(super) people: super::dm_people::PeopleList,
     /// The Requests tab's rows' busy state and refusals, and its confirm.
     pub(super) requests_ui: super::dm_requests::RequestsUi,
     /// The popup's resize handles' focus, by [`Handle::index`].
     pub(super) resize_focus: [FocusHandle; 3],
     /// The tab row's focus: one Tab stop, and the arrow keys pick the tab.
     tabs_focus: FocusHandle,
-    /// The keyboard on the rows of the Chats tab.
-    pub(super) chat_rows: owncord_ui::RowFocus,
+    /// The rows of the Chats tab, and the keyboard on them.
+    pub(super) chat_rows: super::dm_rows::ChatRows,
     /// The tab the keys act on; the first one until an arrow moved.
     key_tab: Option<ChannelId>,
     /// A drag of a handle, and the size it has reached so far.
@@ -140,7 +142,7 @@ impl DirectDock {
         let levels = m.notify_levels.clone();
         let blocks = m.blocks.clone();
         let calls = m.calls.clone();
-        let names_fp = NameIndex::fingerprint(m, cx);
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 owncord_ui::ComposerEvent::Submit => this.send(window, cx),
@@ -173,12 +175,11 @@ impl DirectDock {
             // The muted conversations.
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
-                this.names_moved(cx);
-                this.update_placeholder(window, cx);
+                this.people.forget();
+                this.names_moved(window, cx);
             }),
             cx.observe_in(&tree, window, |this, _, window, cx| {
-                this.names_moved(cx);
-                this.update_placeholder(window, cx);
+                this.names_moved(window, cx);
             }),
             chat_search.subscribe(window, cx, |_, ev, _, cx| {
                 if ev == FieldEvent::Changed {
@@ -229,7 +230,7 @@ impl DirectDock {
             popup_focus: cx.focus_handle(),
             today,
             names,
-            names_fp,
+            names_seen,
             width: Rc::new(Cell::new(f32::INFINITY)),
             direct_bounds: Rc::default(),
             more_bounds: Rc::default(),
@@ -239,11 +240,11 @@ impl DirectDock {
             chat_search,
             people_search,
             people_filter: super::dm_people::PeopleFilter::Online,
-            people_rows: owncord_ui::VirtualRows::new(),
+            people: super::dm_people::PeopleList::default(),
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             tabs_focus: cx.focus_handle().tab_stop(true),
-            chat_rows: owncord_ui::RowFocus::default(),
+            chat_rows: super::dm_rows::ChatRows::default(),
             key_tab: None,
             drag: None,
             live_size: None,
@@ -507,26 +508,6 @@ impl DirectDock {
         self.close_tab(channel, cx);
     }
 
-    /// Escape: closes the "+N" menu, else the Direct panel, else minimises
-    /// the popup when focus is in it. Returns whether it took the key.
-    pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        if self.more_open {
-            self.more_open = false;
-            cx.notify();
-            return true;
-        }
-        let nav = self.models.read(cx).navigator.read(cx);
-        if nav.direct_open() {
-            self.toggle_direct(cx);
-            return true;
-        }
-        if self.popup.is_some() && self.popup_focus.contains_focused(window, cx) {
-            self.minimise(cx);
-            return true;
-        }
-        false
-    }
-
     /// A press outside the Direct panel closes it, unless it landed on the
     /// Direct button (whose click toggles it).
     pub(super) fn press_outside_panel(
@@ -727,25 +708,9 @@ impl Render for DirectDock {
             calls.of(s).is_some_and(|c| c.incoming.is_some())
         });
         let button = session.map(|_| self.direct_button(direct_open, unread, waiting, ringing, cx));
-        let panel = session.filter(|_| direct_open).map(|session| {
-            let tab = self.models.read(cx).navigator.read(cx).direct_tab();
-            let chats = if tab == DirectTab::Chats {
-                self.chats(session, now, cx)
-            } else {
-                super::dm_rows::Chats::default()
-            };
-            let people = if tab == DirectTab::People {
-                super::dm_people::people(self.models.read(cx), session, cx)
-            } else {
-                Vec::new()
-            };
-            let requests = if tab == DirectTab::Requests {
-                self.request_lines(session, now, cx)
-            } else {
-                Vec::new()
-            };
-            self.panel(&chats, &people, &requests, waiting, tab, bottom, cx)
-        });
+        let panel = session
+            .filter(|_| direct_open)
+            .map(|session| self.panel(session, now, waiting, bottom, window, cx));
         if let Some(right) = popup_right {
             self.popup_max = self.popup_room(right, window, cx);
         }

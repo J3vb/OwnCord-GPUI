@@ -43,6 +43,12 @@ impl VoiceRoster {
         self.rows_in(channel).iter().map(|r| r.user_id).collect()
     }
 
+    /// Everybody in `channel` who shares a screen.
+    pub fn sharing(&self, channel: ChannelId) -> BTreeSet<UserId> {
+        let rows = (self.rows.iter()).filter(|r| r.channel_id == channel && r.screenshare);
+        rows.map(|r| r.user_id).collect()
+    }
+
     /// The server's row of `user`.
     pub fn row(&self, user: UserId) -> Option<&VoiceStateRow> {
         self.rows.iter().find(|r| r.user_id == user)
@@ -124,6 +130,8 @@ impl VoiceRoster {
                 camera: r.camera,
                 live: r.screenshare,
                 music: false,
+                heard: false,
+                doing: None,
                 silence: silence(r),
                 shield: None,
             });

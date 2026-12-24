@@ -3,6 +3,7 @@
 //! windows for it. A window the user closes brings its video or call back.
 
 mod call;
+mod keys;
 mod video;
 
 use std::cell::Cell;
@@ -13,14 +14,16 @@ use std::rc::Rc;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
     MouseButton, Pixels, Point, Size, Subscription, Task, Window, WindowBounds, WindowId,
-    WindowOptions, px, size,
+    WindowOptions, point, px, size,
 };
 use owncord_client::types::VideoSource;
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{StreamEnded, ViewModels};
 
 use crate::Own;
 use crate::actions::CallActions;
+use crate::view::watching::say_ended;
 use call::CallWindow;
+pub(crate) use keys::on_tab;
 pub use video::PopOut;
 
 /// The key context of a video's own window.
@@ -32,6 +35,8 @@ const WIDTH: f32 = 720.;
 const MIN: (f32, f32) = (240., 135.);
 /// The size of the call's window at first, and the least one.
 const CALL: ((f32, f32), (f32, f32)) = ((960., 620.), (420., 320.));
+/// How far a window opens from one that stands in its place.
+const CASCADE: f32 = 25.;
 /// How far the pointer goes before a press moves the window.
 const DRAG: f32 = 4.;
 
@@ -66,10 +71,20 @@ pub(crate) fn movable(
     .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
 }
 
-/// The options of a window without a title bar.
-fn options(at: Size<Pixels>, least: (f32, f32), cx: &App) -> WindowOptions {
+/// The options of a window without a title bar, `at` large. It opens in the
+/// middle of the screen the user works on, and beside the `open` ones.
+fn options(at: Size<Pixels>, least: (f32, f32), open: &[Point<Pixels>], cx: &App) -> WindowOptions {
+    let screen = cx.active_display().map(|d| d.id());
+    let mut bounds = Bounds::centered(screen, at, cx);
+    let covers = |o: &Point<Pixels>, by: Point<Pixels>| {
+        (o.x - by.x).abs() < px(CASCADE) && (o.y - by.y).abs() < px(CASCADE)
+    };
+    while open.iter().any(|o| covers(o, bounds.origin)) {
+        bounds.origin += point(px(CASCADE), px(CASCADE));
+    }
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, at, cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: screen,
         window_min_size: Some(size(px(least.0), px(least.1))),
         ..owncord_ui::chrome::window_options()
     }
@@ -109,7 +124,14 @@ pub(crate) fn init(
         own: own.clone(),
         windows: HashMap::new(),
         raised: 0,
-        _subscriptions: vec![cx.observe(&grid, |this: &mut PopOuts, _, cx| this.sync(cx))],
+        _subscriptions: vec![
+            cx.observe(&grid, |this: &mut PopOuts, _, cx| this.sync(cx)),
+            cx.subscribe(&grid, |_, _, over: &StreamEnded, cx| {
+                if over.popped {
+                    say_ended(over, cx);
+                }
+            }),
+        ],
     });
     cx.on_window_closed(move |cx, id| {
         outs.update(cx, |o, cx| o.closed(id, cx));
@@ -155,6 +177,12 @@ impl PopOuts {
     fn open(&self, of: Of, cx: &mut Context<Self>) {
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         let own = self.own.clone();
+        let open: Vec<_> = (self.windows.values().flatten())
+            .filter_map(|w| {
+                w.update(cx, |_, w, _| w.window_bounds().get_bounds().origin)
+                    .ok()
+            })
+            .collect();
         let opened = match of {
             Of::Video(source) => {
                 let shape = models.read(cx).call_grid.read(cx).shape(source);
@@ -162,17 +190,15 @@ impl PopOuts {
                 let build = move |window: &mut Window, cx: &mut App| {
                     cx.new(|cx| PopOut::new(models, actions, source, own.music, window, cx))
                 };
-                handle(
-                    owncord_ui::kit::open_window(options(at, MIN, cx), cx, build),
-                    cx,
-                )
+                let options = options(at, MIN, &open, cx);
+                handle(owncord_ui::kit::open_window(options, cx, build), cx)
             }
             Of::Call => {
                 let ((w, h), least) = CALL;
                 let build = move |window: &mut Window, cx: &mut App| {
                     cx.new(|cx| CallWindow::new(models, actions, own, window, cx))
                 };
-                let options = options(size(px(w), px(h)), least, cx);
+                let options = options(size(px(w), px(h)), least, &open, cx);
                 handle(owncord_ui::kit::open_window(options, cx, build), cx)
             }
         };
@@ -245,50 +271,4 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         window.update(cx, |_, w, _| w.remove_window()).ok();
     });
-}
-
-/// The voice shortcuts work in the call's own windows as in the main one.
-fn voice_keys(content: gpui::Div, actions: &Rc<dyn CallActions>) -> gpui::Div {
-    let (down, up, held) = (Rc::clone(actions), Rc::clone(actions), Rc::clone(actions));
-    content
-        .capture_key_down(move |event, _, cx| {
-            if down.key_down(event, cx) {
-                cx.stop_propagation();
-            }
-        })
-        .capture_key_up(move |event, _, cx| up.key_up(Some(&event.keystroke.key), cx))
-        .on_modifiers_changed(move |event, _, cx| {
-            if !event.modifiers.control {
-                held.key_up(None, cx);
-            }
-        })
-}
-
-/// Calls `f` on Tab in `window`, which brings the buttons over a picture.
-pub(crate) fn on_tab<V: 'static>(
-    window: &Window,
-    cx: &mut Context<V>,
-    mut f: impl FnMut(&mut V, &mut Context<V>) + 'static,
-) -> Subscription {
-    let here = window.window_handle().window_id();
-    // The observers hear the keys of every window.
-    cx.observe_keystrokes(move |this, ev, window, cx| {
-        if ev.keystroke.key == "tab" && window.window_handle().window_id() == here {
-            f(this, cx);
-        }
-    })
-}
-
-/// Keys held when the window loses the focus go up unseen.
-fn let_keys_go<V: 'static>(
-    actions: &Rc<dyn CallActions>,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Subscription {
-    let actions = Rc::clone(actions);
-    cx.observe_window_activation(window, move |_, window, cx| {
-        if !window.is_window_active() {
-            actions.key_up(None, cx);
-        }
-    })
 }

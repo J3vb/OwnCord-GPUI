@@ -12,6 +12,8 @@ keys! {
     WatchViewers = "Watching: {names}";
     /// Who watches, when there are many.
     WatchViewersMore = "Watching: {names} and {count} more";
+    /// On a watched screen whose owner stopped sharing.
+    WatchEnded = "{name} ended the stream";
     /// In a person's volume menu: how loud the music they share plays.
     VolumeMusic = "Music volume";
     /// The same for the sound of their screen.

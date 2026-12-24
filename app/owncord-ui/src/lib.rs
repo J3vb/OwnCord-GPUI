@@ -11,6 +11,7 @@
 
 pub mod avatar;
 pub mod backdrop;
+mod capped_rows;
 pub mod certificate;
 pub mod chrome;
 pub mod color_field;
@@ -19,7 +20,9 @@ pub mod confirm;
 pub mod crop;
 pub mod destinations;
 pub mod dialog;
+mod edge;
 pub mod errors;
+pub mod fonts;
 pub mod forum_tag;
 pub mod import_card;
 pub mod kit;
@@ -44,11 +47,13 @@ pub mod virtual_rows;
 pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
+pub use capped_rows::CappedRows;
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::{OnPerson, file_icon, opens_person};
 pub use confirm::{ConfirmDialog, OnChoice};
 pub use crop::{CropFrame, CropView};
 pub use destinations::DestinationRegistry;
+pub use edge::edge;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
     MenuHandler, MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,

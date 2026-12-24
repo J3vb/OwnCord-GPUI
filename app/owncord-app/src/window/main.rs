@@ -148,12 +148,12 @@ struct WindowSettings(Arc<SettingsStore>);
 impl gpui::Global for WindowSettings {}
 
 /// Reads Close to tray from `store` from now on.
-pub fn follow_settings(store: Arc<SettingsStore>, cx: &mut App) {
+pub fn read_settings_from(store: Arc<SettingsStore>, cx: &mut App) {
     cx.set_global(WindowSettings(store));
 }
 
 /// Whether closing the last window keeps the app in its tray; on before
-/// [`follow_settings`].
+/// [`read_settings_from`].
 fn close_to_tray(cx: &App) -> bool {
     cx.try_global::<WindowSettings>()
         .is_none_or(|WindowSettings(store)| {
@@ -225,7 +225,7 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
         // Not `MainWindow::opened`: only the step below may quit, so a
         // recovery secret that holds it is asked about.
         cx.set_global(MainWindow::default());
-        owncord_services::set_pictures_in_view(false, cx);
+        owncord_services::main_window_gone(cx);
     }
     if main || cx.windows().is_empty() {
         // Later: the closed window lets go of what it showed first.

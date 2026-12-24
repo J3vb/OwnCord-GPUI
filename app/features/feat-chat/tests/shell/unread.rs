@@ -18,6 +18,11 @@ struct Rig {
 /// `general` with `rows` messages, the last `unread` of them unread, in a
 /// window that has the focus.
 fn open(cx: &mut TestAppContext, rows: usize, unread: u32) -> Rig {
+    open_after(cx, rows, unread, Vec::new())
+}
+
+/// As [`open`], with `kinds` applied before the window opens.
+fn open_after(cx: &mut TestAppContext, rows: usize, unread: u32, kinds: Vec<DeltaKind>) -> Rig {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
@@ -28,6 +33,7 @@ fn open(cx: &mut TestAppContext, rows: usize, unread: u32) -> Rig {
             m.navigator
                 .update(cx, |n, _| assert!(n.set_window_focused(true)));
             m.apply_group(counters(2, 1, unread, read), cx);
+            m.apply_group(DeltaGroup::new(session(), Rev(2), kinds), cx);
         });
         m
     });
@@ -134,6 +140,40 @@ fn a_channel_opens_at_the_new_line_and_mark_as_read_ends_the_bar(cx: &mut TestAp
     assert_eq!((r.bar(), r.line()), (None, Some(id(41))));
     assert!(r.reading());
     assert!(!r.shows("to-newest"));
+}
+
+/// The first unread message is in the middle of a blocked person's: the line
+/// cuts them in two, and the channel opens at it as at any other.
+#[gpui::test]
+fn a_channel_opens_at_the_new_line_among_folded_messages(cx: &mut TestAppContext) {
+    let blocked = UserId::new(9).unwrap();
+    let from = |first, last| {
+        let mut rows = fixtures::messages(fixtures::GENERAL, 80).to_vec();
+        for row in rows.iter_mut().skip(first).take(last - first) {
+            std::sync::Arc::make_mut(row).author = blocked;
+        }
+        vec![
+            DeltaKind::BlocksChanged {
+                users: std::sync::Arc::from([blocked]),
+            },
+            DeltaKind::WindowSnapshot {
+                window: WindowKey(ch(1)),
+                rev: Rev(2),
+                rows: rows.into(),
+                stale: false,
+            },
+        ]
+    };
+    let mut r = open_after(cx, 80, 40, from(35, 45));
+    assert_eq!(r.line(), Some(id(41)));
+    let under = bounds(&mut r.vcx, "unread-bar").bottom();
+    let line = bounds(&mut r.vcx, "new-line").top();
+    assert!(line >= under && line - under < px(40.), "{line} {under}");
+
+    // Nothing but folded messages after it.
+    let mut r = open_after(cx, 80, 40, from(35, 80));
+    assert_eq!(r.line(), Some(id(41)));
+    assert!(r.shows("new-line"));
 }
 
 /// Unread messages that all fit are read by opening: no bar, no button,

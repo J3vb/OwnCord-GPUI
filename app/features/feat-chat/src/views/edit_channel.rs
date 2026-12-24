@@ -214,9 +214,9 @@ impl EditChannel {
                 Self::show(&again, window, cx);
             }
         });
-        host.update(cx, |o, cx| {
+        drop(host.update(cx, |o, cx| {
             o.push(dialog.clone().into(), Some(left), window, cx);
-        });
+        }));
     }
 
     /// Whether the user has yet to hear that the forum's part holds changes;
@@ -260,8 +260,7 @@ impl EditChannel {
     }
 
     fn close(&self, cx: &mut Context<Self>) {
-        let host = self.source.overlay.downgrade();
-        close_later(&host, cx.entity_id(), self.window, cx);
+        close_later(&self.source.overlay, cx.entity_id(), self.window, cx);
     }
 
     /// The server told the channel again: what the user did not touch
@@ -788,6 +787,7 @@ impl Render for EditChannel {
             .debug_selector(|| "edit-channel".into())
             .track_focus(&self.focus)
             .w(px(660.))
+            .max_w_full()
             .rounded(t.radius.lg)
             .bg(c.bg_primary)
             .border_1()

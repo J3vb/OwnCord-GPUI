@@ -241,19 +241,19 @@ fn deltas_replace_remove_and_end() {
     let shut = |k: &GroupKey| *k == GroupKey::Uncategorized;
     assert_eq!(t.step_text_channel(Some(c2), 1, none, shut, |_| true), None);
     let v = ChannelId::new(10).unwrap();
-    assert!(t.set_voice_participants(
-        v,
-        vec![VoiceParticipant {
-            user: UserId::new(3).unwrap(),
-            name: Arc::from("Mira"),
-            speaking: false,
-            camera: false,
-            live: false,
-            music: false,
-            silence: None,
-            shield: None,
-        }],
-    ));
+    let mira = VoiceParticipant {
+        user: UserId::new(3).unwrap(),
+        name: Arc::from("Mira"),
+        speaking: false,
+        camera: false,
+        live: false,
+        music: false,
+        heard: false,
+        doing: None,
+        silence: None,
+        shield: None,
+    };
+    assert!(t.set_voice(HashMap::from([(v, vec![mira])])));
     assert_eq!(t.voice_participants(v).len(), 1);
     assert!(t.voice_users().contains(&UserId::new(3).unwrap()));
     assert!(!t.voice_users().contains(&UserId::new(4).unwrap()));

@@ -96,6 +96,10 @@ pub trait CallActions: 'static {
     /// Opens the direct message with `user`.
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App);
 
+    /// Brings the main window to the front, or opens it again when it was
+    /// closed to the tray.
+    fn show_main_window(&self, cx: &mut App);
+
     /// Whether [`Self::keep_above`] works on this window: some systems have
     /// no way to ask for it. Asked once per window.
     fn can_keep_above(&self, window: &Window) -> bool;

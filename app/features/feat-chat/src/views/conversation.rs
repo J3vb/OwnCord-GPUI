@@ -21,6 +21,7 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Anchor, Key, MessageList, MessageListEvent, Text, Theme, time_text};
 use owncord_viewmodel::{Date, OpenAt, UnreadBar, ViewModels, Visit};
 
+use super::cached;
 use super::messages::Names;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -57,10 +58,10 @@ pub(crate) struct ConversationParts {
     pub(crate) places: Places,
     pub(crate) names: Names,
     pub(crate) today: Rc<Cell<Date>>,
-    /// The shell, where the list is drawn again only when something its
-    /// rows show changed (the main pane's). Weak: the shell holds the
-    /// conversation, and a strong handle would keep a closed window's alive.
-    pub(crate) cached: Option<WeakEntity<ServerShell>>,
+    /// The shell, of which the rows show something. Weak: the shell holds
+    /// the conversation, and a strong handle would keep a closed window's
+    /// alive.
+    pub(crate) shell: WeakEntity<ServerShell>,
 }
 
 /// One open conversation.
@@ -104,13 +105,11 @@ impl Conversation {
             cx.subscribe(&parts.list, |this, _, ev, cx| this.on_list(*ev, cx)),
         ];
         // A cached list hears of nothing by itself (G-781).
-        if let Some(shell) = parts.cached.as_ref().and_then(WeakEntity::upgrade) {
-            let stale = |this: &mut Self, cx: &mut Context<Self>| {
-                this.parts.list.update(cx, |_, cx| cx.notify());
-            };
-            subscriptions.extend(ViewModels::observe_all(&parts.models, cx, stale));
-            subscriptions.push(cx.observe(&shell, move |this, _, cx| stale(this, cx)));
-            subscriptions.push(cx.observe_self(stale));
+        if let Some(shell) = parts.shell.upgrade() {
+            let list = parts.list.entity_id();
+            let shown = cached::follow_messages(&parts.models, &shell, list, cx);
+            subscriptions.extend(shown);
+            subscriptions.push(cx.observe_self(move |_, cx| App::notify(cx, list)));
         }
         let mut this = Self {
             parts,
@@ -415,8 +414,6 @@ impl Conversation {
             .size(px(40.))
             .rounded_full()
             .bg(c.bg_tertiary)
-            .border_1()
-            .border_color(c.border)
             .text_color(c.text_muted)
             .flex()
             .items_center()
@@ -426,6 +423,7 @@ impl Conversation {
             .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
             .tooltip(tooltip(Text::new(Key::ToNewest).resolve()))
             .on_click(cx.listener(|this, _, _, cx| this.show_newest(cx)))
+            .child(owncord_ui::edge(c.border, px(20.)))
             .child(icon(IconName::ArrowDown).size(px(18.)))
             .when(below > 0, |d| {
                 d.child(
@@ -491,6 +489,7 @@ impl Render for Conversation {
         let button = away.then(|| self.newest_button(cx));
         let detached = self.visit.placed() && !self.visit.attached();
         let pill = detached.then(|| Self::present_pill(cx));
+        let list = self.parts.list.clone();
         // The bar takes its own space: the message the visit opens at, right
         // under it, is never covered.
         div().size_full().flex().flex_col().children(bar).child(
@@ -498,12 +497,7 @@ impl Render for Conversation {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(if self.parts.cached.is_some() {
-                    let full = StyleRefinement::default().size_full();
-                    self.parts.list.clone().cached(full).into_any_element()
-                } else {
-                    self.parts.list.clone().into_any_element()
-                })
+                .child(list.cached(StyleRefinement::default().size_full()))
                 .children(button)
                 .children(pill),
         )

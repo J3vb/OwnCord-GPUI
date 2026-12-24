@@ -190,7 +190,7 @@ impl ViewModels {
     pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
         let member = self
             .members_of(session, cx)
-            .and_then(|l| l.members().iter().find(|m| m.user == user))
+            .and_then(|l| l.member(user))
             .map(|m| Arc::clone(&m.row.username));
         member.or_else(|| {
             self.direct

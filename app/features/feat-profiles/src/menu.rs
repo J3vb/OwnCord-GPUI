@@ -5,7 +5,7 @@ use owncord_services::{Person, people_chat};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Key, MenuItem, Text, UserText};
 
-use crate::{Profiles, is_me, member, talk_off};
+use crate::layer::{Profiles, is_me, member, talk_off};
 
 /// The entries for `person`; nothing for somebody not on the server's list.
 pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -> Vec<MenuItem> {

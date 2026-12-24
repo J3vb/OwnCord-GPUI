@@ -24,7 +24,7 @@ use owncord_app::desktop::tray::{
     set_tray_present, tray_live, tray_tooltip, unread_badge, watch_unread,
 };
 use owncord_app::window::main::{
-    MainWindow, ReopenMain, TRAY_WAIT, follow_settings, note_focus_lost, start_hidden,
+    MainWindow, ReopenMain, TRAY_WAIT, note_focus_lost, read_settings_from, start_hidden,
     starts_hidden, window_closed,
 };
 use owncord_client::platform::{
@@ -289,7 +289,7 @@ fn closing_the_window_to_a_live_tray_keeps_the_app(cx: &mut TestAppContext) {
 fn closing_the_window_quits_when_close_to_tray_is_off(cx: &mut TestAppContext) {
     let store = std::sync::Arc::new(owncord_client::SettingsStore::new());
     cx.update(|cx| {
-        follow_settings(std::sync::Arc::clone(&store), cx);
+        read_settings_from(std::sync::Arc::clone(&store), cx);
         cx.set_global(MainWindow::default());
         set_tray_present(cx);
     });
@@ -336,7 +336,7 @@ fn hiding_from_the_tray_keeps_the_app_when_close_to_tray_is_off(cx: &mut TestApp
     };
     let window = open(cx);
     cx.update(|cx| {
-        follow_settings(store, cx);
+        read_settings_from(store, cx);
         set_tray_present(cx);
         apply(PlatformEvent::Tray(TrayCommand::Open), &models, cx);
     });
@@ -719,7 +719,7 @@ fn show_hide_from_the_tray_counts_a_window_just_left(cx: &mut TestAppContext) {
     let store = std::sync::Arc::new(owncord_client::SettingsStore::new());
     let window = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| {
-        follow_settings(store, cx);
+        read_settings_from(store, cx);
         set_tray_present(cx);
         MainWindow::opened(Some(window.into()), cx);
         note_focus_lost(cx);

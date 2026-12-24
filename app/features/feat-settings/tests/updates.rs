@@ -116,7 +116,8 @@ fn the_button_stays_and_opens_a_card(cx: &mut TestAppContext) {
     click(&mut vcx, "update-button");
     assert!(!shows(&mut vcx, "update-card"), "the button closes it too");
     click(&mut vcx, "update-button");
-    vcx.simulate_keystrokes("escape");
+    // More often than the card has buttons: Tab stays inside.
+    vcx.simulate_keystrokes("tab tab tab tab tab escape");
     assert!(!shows(&mut vcx, "update-card"));
     click(&mut vcx, "update-button");
     vcx.simulate_click(point(px(20.), px(380.)), Modifiers::none());

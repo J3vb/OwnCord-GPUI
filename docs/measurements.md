@@ -107,6 +107,81 @@ per frame in ms, before and after the member list builds only its rows in view.
 A batch of 100 presence changes among 2,000 members went from 4.3 ms to
 0.08 ms in the view model (release build, best of 20).
 
+## B5: what a small change costs to draw (2026-12-24)
+
+**Environment.** The container of "B1: Linux start with many fonts", a window
+of 1280x800, 2,000 members, 100 channels, 500 messages open.
+
+**Build.** Release build of `app/owncord-app/examples/ticks.rs`, before and
+after D-565, D-570 and D-571. Draw time per frame in ms and the share of one
+core that the UI thread used meanwhile.
+
+| One step of | Before p50 / p99 | After p50 / p99 | Core before | after |
+| --- | --- | --- | ---: | ---: |
+| nothing (the window draws again) | 3.9 / 4.2 | 3.5 / 4.0 | 1.7% | 1.6% |
+| a key in the message box | 4.2 / 15.0 | 4.0 / 13.3 | 12.0% | 12.0% |
+| the pointer over the channels | 9.7 / 14.4 | 4.8 / 7.0 | 7.9% | 4.6% |
+| the pointer over the members | 5.2 / 6.8 | 4.2 / 5.5 | 3.9% | 3.6% |
+| somebody types here | 10.5 / 19.3 | 3.1 / 6.0 | 32.6% | 12.5% |
+| somebody types in another channel | 11.5 / 17.9 | 3.3 / 5.0 | 28.0% | 9.6% |
+| a presence change | 11.8 / 21.2 | 4.2 / 7.8 | 29.1% | 12.1% |
+| an unread message elsewhere | 11.8 / 19.8 | 4.6 / 6.9 | 26.6% | 11.9% |
+| a new message here | 5.1 / 7.2 | 5.1 / 7.0 | 21.3% | 12.8% |
+| somebody types, 200 channels | 14.3 / 28.6 | 3.3 / 5.3 | 38.7% | 13.5% |
+| somebody speaks, in a call of 20 | 11.4 / 19.6 | 4.8 / 7.6 | 30.2% | 3.6% |
+
+A new message is handled in 0.2 ms before it is drawn; that was 5.9 ms.
+
+## Memory over a long session (2026-12-24)
+
+The same container, `app/owncord-app/examples/soak.rs`: the same round of
+things again and again. Own memory in MB after the first and the last round.
+
+| Each round | Rounds | First | Last |
+| --- | ---: | ---: | ---: |
+| everything below, with typing, search and pickers | 30 | 114 | 146 |
+| 40 channels opened | 40 | 106 | 111 |
+| every settings page | 60 | 106 | 114 |
+| to the tray and back | 60 | 104 | 116 |
+| the emoji picker, search and the DM popup | 60 | 102 | 106 |
+
+Each part on its own stays flat after the first rounds; all of them together
+level off at about 145 MB.
+
+## B1: Linux start with many fonts (2026-12-24)
+
+**Environment.** Container: Ubuntu 24.04.5, 4 vCPU (Intel Xeon @ 2.30 GHz), no
+graphics card, Mesa lavapipe, Xvfb 1920x1080 with openbox, files in the cache.
+With `fonts-noto-core` and `fonts-noto-extra`, so 2,036 font faces, about what
+a Linux desktop has (G-880).
+
+**Build.** Release build of `app/owncord-app/examples/measure.rs`, before and
+after D-581 and D-582, eight starts of each in turns.
+
+| | Before | After |
+| --- | --- | --- |
+| B1 Start to channel list, median | 354 ms | 294 ms |
+| B1c First frame, median | 228 ms | 226 ms |
+| Memory, all and own | 241 MB, 73 MB | 242 MB, 73 MB |
+
+The text system alone, 1,957 faces, `cosmic-text` in a program of its own:
+
+| | Before | After |
+| --- | --- | --- |
+| First text of a weight or style | 27 to 34 ms | 0.3 ms |
+| First character no fallback list covers | 53 ms, +16 MB mapped | 53 ms, +2 MB mapped |
+| First character no font has | 280 ms, +20 MB own, +193 MB mapped | 0.2 ms |
+| The same one again | 16 ms | 0.1 ms |
+
+The fonts picked are the same in 673,000 texts (every script, with marks, two
+weights) with five sets of installed fonts.
+
+**OpenGL beside Vulkan**, in a program that only lists the graphics cards: 12
+MB own and 13 MB mapped memory, 12 to 17 ms. The container has no graphics card,
+so the start above still loads both; a PC with one saves this.
+
+---
+
 ## B5: scroll with the columns cached (2026-12-22)
 
 Same PC, OS and build as the section above; `SCROLL_FRAMES=300`, draw time per frame in ms, two runs each, before and after the sidebar, member list and message list became cached views (D-440).

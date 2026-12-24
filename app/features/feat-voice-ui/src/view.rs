@@ -2,7 +2,7 @@
 //! pictures in it, and the small player over the rest of the app.
 
 pub mod call_view;
-mod dock;
+pub(crate) mod dock;
 pub(crate) mod focus;
 mod full_screen;
 pub(crate) mod mini;

@@ -10,8 +10,9 @@
 mod common;
 
 use common::{ME, appeal, report, user};
-use feat_moderation::appeals::{Standing, standing};
-use feat_moderation::reports::{ActRights, Holder, holder, offers};
+use feat_moderation::ActRights;
+use feat_moderation::center::appeals::{Standing, standing};
+use feat_moderation::center::reports::{Holder, holder, offers};
 use owncord_client::moderation::{ActionKind, Decision};
 
 const ALL: ActRights = ActRights {
