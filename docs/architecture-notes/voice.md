@@ -316,7 +316,7 @@ the engine's, as it needs state.
   the publication). Nothing else starts or stops them, so an order that comes
   in the middle of a publish, a rejoin or a device switch needs no case of
   its own. What comes of a publish that was given up is withdrawn.
-- **Sending.** `room/publish.rs` builds the options: up to three sizes (VP9
+- **Sending.** `room/video_track.rs` builds the options: up to three sizes (VP9
   as one stream with layers), none for the Source quality, the rate under
   the server's limit (`VoiceDirective::SetVideoCap`). `dynacast` pauses sizes
   nobody watches. As for the microphone, nothing is published before the
@@ -458,7 +458,7 @@ the engine's, as it needs state.
 - Encrypted tracks only (E2E-5): a remote microphone track is played only
   when its publication's `encryption_type` is the call's scheme (`Gcm`) and
   the SDK holds a receiver frame cryptor for it (`classify_subscription` in
-  `room/livekit.rs`, fed by the cryptor table's lookup in `forward()`). Any other (a publication the server relays
+  `room/livekit/checked.rs`, fed by the cryptor table's lookup in `forward()`). Any other (a publication the server relays
   in the clear, or another scheme) is unsubscribed in the SDK, never read,
   and reported as `RoomSignal::RemoteAudioRefused`; the engine logs one
   warning (no participant, no URL) and tells the audio side with

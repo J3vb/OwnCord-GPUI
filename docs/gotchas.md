@@ -195,7 +195,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the media server sends speaker changes, not the whole list; livekit 0.13.0 applies them to each participant but fires the event with only the changed ones that are active, unlike the JavaScript SDK, whose event carries everyone.
 - Fix: on the event, read `is_speaking()` of the local and every remote participant (`speaking` in the room module) and hand that set on. The SDK keeps those flags over a reconnect, although a "stopped" sent meanwhile never arrives, so a flag set when the room reconnected counts again only once an update names its participant (`SpeakingFlags`).
 - Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
-- Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit.rs`.
+- Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit/events.rs`.
 
 ### G-611 The SDK does not say that the media server withdrew a published track
 - Symptom: after a moderator's mute is lifted the user's microphone looks live and nobody hears it.
@@ -661,7 +661,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: livekit 0.13.0's API.
 - Fix: one forwarding task per room reads the SDK stream at once, keeps only connection events (reconnecting, reconnected, disconnected) for the engine on a bounded queue of 32, and handles publish events itself (send slot, G-057). The task belongs to the room and is aborted and awaited when the room closes.
 - Date: 2026-12-17; Status: workaround.
-- Refs: `crates/owncord-voice/src/room/livekit.rs` (`forward`).
+- Refs: `crates/owncord-voice/src/room/livekit/events.rs` (`forward`).
 
 ### G-213 Two rooms with one identity drop each other
 - Symptom (avoided): a rejoin or a new call whose room connects while an older room of the same client is still open or still joining is ended by the media server as a duplicate identity, or ends the older one.
@@ -896,7 +896,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: see G-060; livekit 0.13 reports some failures only as silence.
 - Fix: the interop test counts the cryptor states the engine passes on (`MediaEvent::E2eeState`) and fails on a failure after the audio is established, and it judges the decoded tone itself (frequency and power share), which silence and noise both fail. The state count is a second signal, never the only one.
 - Date: 2026-12-17; Status: workaround.
-- Refs: G-060, `crates/owncord-voice/src/room/livekit.rs`.
+- Refs: G-060, `crates/owncord-voice/src/room/livekit/events.rs`.
 
 ### G-367 The web client's voice widget can stay drawn after a call moves away
 - Symptom: in the web-to-ours move case, the web user's voice widget could stay drawn for a while after the call moved to our client (about one run in five on Linux).
