@@ -1,6 +1,6 @@
 //! Generates the protocol constants from `schema/schema.json`, a byte copy of
 //! OwnCord's `protocol/schema.json` at the commit in `schema/OWNCORD_COMMIT`
-//! (docs/architecture.md section 5.1). The output goes to `OUT_DIR` and is
+//! (docs/architecture/05-protocol.md section 5.1). The output goes to `OUT_DIR` and is
 //! never committed or edited by hand.
 //!
 //! Generated: `PROTOCOL_EPOCH`, `OWNCORD_COMMIT`, `ClientMsgType`,

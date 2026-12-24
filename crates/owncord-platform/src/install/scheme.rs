@@ -1,5 +1,5 @@
 //! Per-user registration of the `owncord-next://` handler (design note
-//! `docs/architecture-notes/platform.md` section 3). The handler starts this
+//! `docs/architecture/platform.md` section 3). The handler starts this
 //! binary as `<exe> -- <url>` (DL-3). The current client's `owncord://` is
 //! never touched (D-26).
 

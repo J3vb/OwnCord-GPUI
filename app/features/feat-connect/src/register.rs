@@ -1,4 +1,4 @@
-//! The register dialog (`docs/design.md` UI-44): server address, username,
+//! The register dialog (`docs/design/UI-44.md`): server address, username,
 //! password and, where the server asks for one, an invite code. How the
 //! server takes registrations is asked when the address settles, and again
 //! with a certificate prompt before anything is sent. Texts and rules come

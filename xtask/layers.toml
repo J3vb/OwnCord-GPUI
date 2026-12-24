@@ -1,4 +1,4 @@
-# Allowed direct dependencies (docs/architecture.md section 2.4).
+# Allowed direct dependencies (docs/architecture/02-crates.md section 2.4).
 # `cargo xtask check-deps` fails on any edge outside these tables.
 #
 # [layers]: workspace crate -> workspace crates it may depend on (normal,

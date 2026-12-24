@@ -1,5 +1,5 @@
 //! Names the saved files this run does not write: damaged ones, and those of
-//! a newer version (docs/architecture.md 11.2). The sign-in screen names some
+//! a newer version (docs/architecture/11-storage.md 11.2). The sign-in screen names some
 //! of them too, but a sign-in at launch passes it by.
 
 use std::path::Path;

@@ -34,7 +34,7 @@ pub struct RunConfig {
     /// Called once the window is open (measurements, screenshots).
     pub on_started: Option<OnStarted>,
     /// The single-instance lock this process holds and its own launch
-    /// request (design note `docs/architecture-notes/platform.md` section
+    /// request (design note `docs/architecture/platform.md` section
     /// 2); `None` runs without single-instance handling (tests,
     /// measurements).
     pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,

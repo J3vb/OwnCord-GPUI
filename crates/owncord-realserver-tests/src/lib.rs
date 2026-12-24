@@ -1,6 +1,6 @@
 //! `owncord-realserver-tests` (dev).
 //!
-//! Owns: the real-server scenarios (`docs/architecture.md` section 12,
+//! Owns: the real-server scenarios (`docs/architecture/12-testing.md` section 12,
 //! integration row; step-1 table, `owncord-client` row). The same
 //! `owncord-client` that the app uses runs against the OwnCord server built
 //! at the commit pinned in `crates/owncord-proto/schema/OWNCORD_COMMIT`:
@@ -16,4 +16,4 @@
 //! Never: a dependency of any crate; this library is empty, the scenarios
 //! live in `tests/`.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.

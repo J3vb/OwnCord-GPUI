@@ -1,7 +1,7 @@
 # Pre-encoded screen share probe
 
 Does LiveKit's Rust SDK take H.264 we made ourselves, with frame encryption, and
-does the current web client show it? Results: `docs/screen-share.md` section 3.
+does the current web client show it? Results: `docs/architecture/screen-share.md` section 3.
 
 ```
 cargo build --release     # needs the voice crate's toolchain (scripts/webrtc-toolchain.sh)

@@ -1,4 +1,4 @@
-# Clippy configuration (docs/architecture.md section 2.4 item 5).
+# Clippy configuration (docs/architecture/02-crates.md section 2.4 item 5).
 # app/clippy.toml replaces this file for app/ crates (clippy reads only the
 # nearest file); it must stay a superset, which `cargo xtask
 # check-clippy-config` enforces. Exceptions in code use

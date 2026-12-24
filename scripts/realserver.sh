@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real-server scenarios (docs/architecture.md section 12, integration row).
+# Real-server scenarios (docs/architecture/12-testing.md section 12, integration row).
 #
 #   scripts/realserver.sh build          # server + livekit-server, cached
 #   scripts/realserver.sh test [args]    # build if needed, run the suite

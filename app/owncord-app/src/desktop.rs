@@ -1,6 +1,6 @@
 //! What the app and the system's desktop tell each other. The system's
 //! events arrive here on the UI thread (design note
-//! `docs/architecture-notes/platform.md` sections 1-3): later launches,
+//! `docs/architecture/platform.md` sections 1-3): later launches,
 //! deep links, and (with their adapters) tray and notification clicks.
 //! [`apply`] turns them into window and `Navigator` changes, the latter
 //! through [`links`] and `notices`.

@@ -1,4 +1,4 @@
-//! What the tray's items do (`docs/architecture-notes/platform.md` section
+//! What the tray's items do (`docs/architecture/platform.md` section
 //! 4), their words, and what the app says the first time closing the window
 //! leaves it in the tray. Show/Hide and Quit are window rules and live in
 //! [`crate::desktop`]. After J3vb/OwnCord (AGPL-3.0)

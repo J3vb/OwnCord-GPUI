@@ -7,7 +7,7 @@
 //!
 //! Never: Feature logic.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
 pub mod actions;
 pub mod alerts;

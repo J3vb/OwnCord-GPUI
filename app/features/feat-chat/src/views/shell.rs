@@ -60,7 +60,7 @@ pub(crate) struct OpenWindow {
     _media: Vec<Subscription>,
 }
 
-/// How much of the layout a window width keeps (`docs/design.md` UI-10).
+/// How much of the layout a window width keeps (`docs/design/UI-10.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
     /// 1280 px and wider: every panel in the layout.

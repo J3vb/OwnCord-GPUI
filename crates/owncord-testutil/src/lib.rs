@@ -6,7 +6,7 @@
 //! Never: a normal dependency of a production crate. It is used through
 //! `[dev-dependencies]` only (`cargo xtask check-deps` enforces this).
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
 mod wait;
 
