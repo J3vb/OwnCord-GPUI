@@ -19,8 +19,10 @@ mod dms;
 mod forums;
 mod forward;
 mod gifs;
+mod history;
 mod link_preview;
 mod members;
+mod message;
 mod moderation;
 mod moderation_queue;
 mod my_uploads;
@@ -32,7 +34,9 @@ mod ready;
 mod rest;
 mod search;
 mod server;
+mod sign_in;
 mod threads;
+mod uploads;
 mod voice;
 mod wire;
 
@@ -43,7 +47,8 @@ pub use account::{
 };
 pub use actions::{
     ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
-    ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, reaction_is_valid,
+    ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, ReactionUser,
+    ReactionUsers, reaction_is_valid,
 };
 pub use calls::{
     CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, VoiceChannelSession,
@@ -54,9 +59,8 @@ pub use channel_media::{
 };
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
-    Attachment, CallLog, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, MessageSticker,
-    ReferencedAuthor, ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
+    ChannelFocus, ChatDeleted, ChatEdited, ChatSend, ChatSendOk, MAX_MESSAGE_CHARS, ThreadFocus,
+    Timestamp, message_too_long,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
@@ -76,6 +80,7 @@ pub use forums::{
 };
 pub use forward::{ChatForward, ChatForwardOk, MessageForward};
 pub use gifs::{GifFavorite, GifFavoritesReply, GifFormats, GifMedia, GifResult, GifSearchReply};
+pub use history::{AroundPage, MessagePage};
 pub use link_preview::{
     ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
     MAX_LINK_PREVIEWS, MessageLinkPreviews,
@@ -83,6 +88,10 @@ pub use link_preview::{
 pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
     UserUpdate, WireMember, WireRole, WireTimeout,
+};
+pub use message::{
+    Attachment, CallLog, ChatMessage, GroupEvent, ImportedAuthor, MessageAuthor, MessageKind,
+    MessageSticker, ReferencedAuthor, ReferencedMessage, WebhookAuthor,
 };
 pub use moderation::{
     AppealStatus, CommandReply, JoinAlarm, ModAction, ModActionKind, ModQueue, PluginBroadcast,
@@ -110,23 +119,23 @@ pub use read_state::{
 pub use ready::{
     Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, ReadyThread, VoiceStateRow,
 };
-pub use rest::{
-    AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
-    ReactionUsers, RecoverRequest, RegisterOutcome, RegisterReply, RegisterRequest,
-    RegistrationMode, RestError, RestUser, ServerInfo, ServerRetention, UploadReply,
-    VerifyTotpRequest,
-};
+pub use rest::RestError;
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{
-    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk,
-    SidebarPins, SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji,
-    WireSticker,
+    ChannelCategories, EmojiUpdate, HealthReply, NsfwAck, RegistrationMode, ServerInfo,
+    ServerRetention, ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPins,
+    SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
+};
+pub use sign_in::{
+    LoginOutcome, LoginReply, LoginRequest, RecoverRequest, RegisterOutcome, RegisterReply,
+    RegisterRequest, RestUser, VerifyTotpRequest,
 };
 pub use threads::{
     AUTO_ARCHIVE_MINUTES, MAX_THREAD_NAME_CHARS, ThreadChanged, ThreadCreate, ThreadCreateOk,
     ThreadDelete, ThreadDeleted, ThreadFollow, ThreadFollowOk, ThreadFollowUpdate, ThreadInfo,
     ThreadPage, ThreadUpdate, ThreadUpdateOk,
 };
+pub use uploads::UploadReply;
 pub use voice::{
     VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
