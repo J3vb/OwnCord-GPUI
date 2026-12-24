@@ -12,9 +12,10 @@ use gpui::{
 };
 
 use crate::confirm::OnChoice;
+use crate::fonts::MONO_FONT;
 use crate::kit::{Button, ButtonKind, CheckBox, IconName, TextField, icon};
 use crate::text::{Key, Text};
-use crate::theme::{MONO_FONT, Theme};
+use crate::theme::Theme;
 
 /// A certificate waiting for the user's decision (TLS-2, TLS-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,6 +378,7 @@ impl Render for CertificateCard {
         div()
             .id("cert-card")
             .w(px(560.))
+            .max_w_full()
             .rounded(t.radius.lg)
             .bg(t.colors.bg_primary)
             .border_1()

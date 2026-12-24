@@ -32,7 +32,7 @@ use owncord_ui::dialog::{frame, help, present};
 
 /// One item from another site under a message: the Load button while it is
 /// concealed on the server `key`, else the picture.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub(super) fn external_image(
     session: SessionId,
     key: &Arc<str>,
@@ -134,11 +134,6 @@ fn logical_size((pw, ph): (i32, i32), (bw, bh): (u32, u32), scale: f32) -> (u32,
     if pw < bw && ph < bh {
         return (pw, ph);
     }
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     let logical = |v: u32| (v as f32 / scale.max(0.01)).round().max(1.0) as u32;
     (logical(pw), logical(ph))
 }
@@ -146,7 +141,6 @@ fn logical_size((pw, ph): (i32, i32), (bw, bh): (u32, u32), scale: f32) -> (u32,
 /// The box, in physical pixels, an image link's picture is decoded for:
 /// the single-picture box (420 x 320).
 pub(super) fn decode_box(scale: f32) -> (u32, u32) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let px_of = |v: f32| (v * scale).ceil().clamp(1.0, 16_384.0) as u32;
     (px_of(MAX_WIDTH), px_of(MAX_HEIGHT))
 }

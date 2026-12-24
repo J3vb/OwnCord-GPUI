@@ -832,7 +832,6 @@ fn size_in((w, h): (f32, f32)) -> (f32, f32) {
 /// Pictures in a row of a window of `width`, and the size of one.
 fn grid_in(width: f32) -> (usize, f32, f32) {
     let room = width - SIDE_WIDTH - 2. * PAD;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let columns = (((room + GAP) / (TILE_LEAST + GAP)) as usize).clamp(1, 5);
     let tile = (room + GAP) / columns as f32 - GAP;
     (columns, tile, tile * 0.765)
@@ -905,6 +904,7 @@ impl ServerShell {
         let media = cx.new(|cx| MediaWindow::new(parts, &host, place, window, cx));
         cx.observe_release(&media, |_, _, cx| cx.notify()).detach();
         present(&host, &media, window, cx);
+        media.read(cx).search.clone().focus(window, cx);
         self.media = Some(media.downgrade());
         cx.notify();
     }

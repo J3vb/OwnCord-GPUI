@@ -273,9 +273,7 @@ Enforcement:
    `multiple_unsafe_ops_per_block`, and a `// SAFETY:` comment per block. All
    other crates inherit `unsafe_code = "forbid"`.
 4. `deny.toml` bans globally: `openssl`, `openssl-sys`, `native-tls`, `git2`,
-   `gtk` and `gtk-sys`; the rustls `ring` feature (feature ban; whether `ring`
-   as a crate can be banned is decided by the link probe, because LiveKit's
-   own dependencies may pull it); LiveKit's `rustls-tls-*` and `native-tls*`
+   `gtk` and `gtk-sys`; `ring`, as the rustls feature and as a crate; LiveKit's `rustls-tls-*` and `native-tls*`
    features; wildcard versions; unknown registries; git sources other than the
    pinned OwnCord repository.
 5. `clippy.toml` `disallowed-methods`: `tokio::sync::mpsc::unbounded_channel`,
@@ -284,7 +282,10 @@ Enforcement:
    `image::ImageReader::with_guessed_format`, `gpui::App::set_http_client`;
    plus `std::fs::*` in `app/` crates. Exceptions use
    `#[expect(..., reason = "...")]` with a tracking id.
-6. Everything under `crates/` except `owncord-voice` builds and tests without
+6. `cargo xtask check-limits`: the length of files and functions, and how
+   branched a function may be. Older code over a limit is on a list that only
+   shrinks (D-550).
+7. Everything under `crates/` except `owncord-voice` builds and tests without
    GPUI system libraries, without libwebrtc and without a GPU.
 
 ---
@@ -737,9 +738,9 @@ reach participants whatever they focus.
   focused thread, or a DM) or **stale** (anything else, including the recent
   channel cache).
 - A window that loses its subscription is marked stale at once.
-- On refocus: paint from cache with a stale marker, then revalidate (fetch after
+- On refocus: paint from cache, then revalidate (fetch after
   the newest known id, plus `messages/around` for the scroll anchor), then mark
-  live. Edits and deletes missed while stale are picked up by the refetch.
+  live. Nothing shows that the rows are from the cache. Edits and deletes missed while stale are picked up by the refetch.
 - A channel or thread is read once more 2 s after it is focused: a message
   posted between its first read and the server applying the focus comes by
   neither.
@@ -764,8 +765,10 @@ reach participants whatever they focus.
 - A `channel_activity` hint for the channel on screen that names a message
   the window does not hold starts a revalidation: the message was stored
   before the focus took hold.
-- A failed revalidation is tried again after 1, 2 and 4 s; after that the
-  window stays stale until the next `auth_ok`. A newer revalidation of a
+- A failed revalidation is tried again after 1, 2 and 4 s; after that a
+  window on screen is read again 30 s later, and at once after the next
+  `auth_ok`. Until a read lands, nothing in it counts as read: messages may
+  be missing above what arrives live. A newer revalidation of a
   window stops the one still running for it.
 - **History paging.** A window reads older history with `before` pages
   (`HistoryQuery::Before`, newest first, 100 rows) and, when it no longer
@@ -1719,7 +1722,7 @@ alone except pins and call volumes.
 - Documents are written through the persist writer: `tempfile` in the same
   directory, `fsync`, rename, directory `fsync` on Linux; one writer process
   (single-instance lock). Four writers make their own atomic write, each safe
-  and ordered by itself: the picture cache (`owncord-persist/src/blobs.rs`,
+  and ordered by itself: the picture cache (`owncord-persist/src/files/blobs.rs`,
   its own lock), the unsent messages and the warm-start snapshot
   (`owncord-client/src/unsent.rs` and `warm.rs`, their own save order) and the
   graphics card mark (`owncord-client/src/graphics.rs`, written before the

@@ -28,7 +28,7 @@ const DEFAULT_ACTION: &str = "default";
     gen_blocking = false
 )]
 trait Notifications {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "the arguments D-Bus prescribes")]
     fn notify(
         &self,
         app_name: &str,
@@ -329,7 +329,7 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.Notifications")]
     impl Stub {
-        #[allow(clippy::too_many_arguments)]
+        #[expect(clippy::too_many_arguments, reason = "the arguments D-Bus prescribes")]
         fn notify(
             &mut self,
             _app_name: String,

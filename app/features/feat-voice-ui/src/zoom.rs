@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, FocusHandle,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle, DispatchPhase, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent,
     Size, StatefulInteractiveElement as _, Styled as _, Window, black, canvas, div, fill, outline,
@@ -220,6 +220,13 @@ impl Surface {
         cx.notify();
     }
 
+    /// What takes the keys when the map goes.
+    pub(crate) fn keys_back(&mut self, back: FocusHandle) {
+        if let Some(z) = self.zooming.as_mut() {
+            z.back = back;
+        }
+    }
+
     /// The whole picture again.
     pub(crate) fn reset_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_zoom(Zoom::default(), window, cx);
@@ -411,14 +418,21 @@ impl Surface {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_map))
             .on_key_down(cx.listener(Self::map_key))
             .child(map.size_full());
-        let reset = div()
-            .id("zoom-reset")
+        let reset = owncord_ui::pressable(div().id("zoom-reset"), cx)
             .debug_selector(|| "zoom-reset".into())
             .px(px(4.))
             .rounded(t.radius.sm)
             .cursor_pointer()
             .hover(|s| s.bg(gpui::white().opacity(0.16)))
-            .on_click(cx.listener(|s, _, window, cx| s.reset_zoom(window, cx)))
+            .on_click(cx.listener(|s, ev: &ClickEvent, window, cx| {
+                // It goes with the map.
+                if ev.is_keyboard()
+                    && let Some(z) = &s.zooming
+                {
+                    window.focus(&z.back, cx);
+                }
+                s.reset_zoom(window, cx);
+            }))
             .child(Text::new(Key::ZoomReset).resolve());
         Some(
             div()

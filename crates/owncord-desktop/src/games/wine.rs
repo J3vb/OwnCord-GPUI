@@ -78,7 +78,10 @@ fn split_quoted(text: &str) -> Option<(&str, &str)> {
         match (escaped, c) {
             (true, _) => escaped = false,
             (false, '\\') => escaped = true,
-            (false, '"') => return Some((&inner[..at], &inner[at + 1..])),
+            (false, '"') => {
+                let (body, rest) = inner.split_at(at);
+                return Some((body, rest.strip_prefix('"')?));
+            }
             _ => {}
         }
     }
@@ -99,8 +102,8 @@ pub(super) fn parse_system_reg(text: &str) -> Vec<RegKey> {
         let line = line.trim_end_matches('\r');
         if let Some(rest) = line.strip_prefix('[') {
             open = false;
-            if let Some(end) = rest.rfind(']') {
-                let path = unescape_reg(&rest[..end]);
+            if let Some((path, _)) = rest.rsplit_once(']') {
+                let path = unescape_reg(path);
                 if is_game_registry_key(&path) {
                     keys.push(RegKey {
                         path,
@@ -397,7 +400,7 @@ pub(super) fn is_launcher_name(name: &str) -> bool {
 /// The folder part of a path in either separator style.
 fn parent_of(path: &str) -> Option<&str> {
     let trimmed = path.trim_end_matches(['/', '\\']);
-    trimmed.rfind(['/', '\\']).map(|at| &trimmed[..at])
+    trimmed.rsplit_once(['/', '\\']).map(|(folder, _)| folder)
 }
 
 /// The last segment of a path in either separator style.

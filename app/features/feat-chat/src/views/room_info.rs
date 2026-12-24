@@ -11,7 +11,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::VoiceQuality;
-use owncord_ui::theme::MONO_FONT;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallFailure, PanelPhase, RoomInfo, StreamKind, ViewModels};
 

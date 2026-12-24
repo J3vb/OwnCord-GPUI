@@ -45,7 +45,7 @@ pub(super) struct Press {
 /// The picture blocks of a row, or `None` when it has no pictures. `previews`:
 /// the server scales big pictures. `opener` gives what opens the viewer, asked only when the row has pictures;
 /// `cover` what reveals the n-th picture while it is a covered spoiler.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub(crate) fn blocks(
     session: SessionId,
     row: usize,
@@ -114,12 +114,10 @@ pub(super) fn decode_box(
 ) -> (u32, u32) {
     let (mut w, mut h) = (tile.width, tile.height);
     if cover && let Some((pw, ph)) = size.filter(|&(w, h)| w > 0 && h > 0) {
-        #[allow(clippy::cast_precision_loss)]
         let (pw, ph) = (pw as f32, ph as f32);
         let s = (w / pw).max(h / ph);
         (w, h) = (pw * s, ph * s);
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let px = |v: f32| (v * scale).ceil().clamp(1.0, 16_384.0) as u32;
     (px(w), px(h))
 }
@@ -197,7 +195,7 @@ pub(super) fn spoiler_cover(el: Stateful<Div>, reveal: Reveal, cx: &App) -> AnyE
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 fn picture(
     session: SessionId,
     a: &Attachment,

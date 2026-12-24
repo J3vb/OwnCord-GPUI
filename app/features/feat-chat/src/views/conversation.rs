@@ -305,18 +305,41 @@ impl Conversation {
         self.parts.list.update(cx, MessageList::scroll_to_end);
     }
 
-    /// Mark as read: the bar goes, and the newest message shows, which
-    /// reads the conversation.
+    /// The viewer marks a message unread: nothing seen before counts any
+    /// more.
+    pub(crate) fn forget_seen(&mut self) {
+        self.seen = None;
+    }
+
+    /// Whether the counters name anything unread here.
+    fn unread(&self, cx: &App) -> bool {
+        let p = &self.parts;
+        let activity = p.models.read(cx).activity.read(cx);
+        (activity.unread_row(p.session, p.channel)).is_some_and(|r| r.unread > 0 || r.mentions > 0)
+    }
+
+    /// Mark as read: the bar goes, and the newest message shows. The mark is
+    /// asked for too: showing it reads nothing in a conversation the viewer
+    /// marked unread.
     pub(crate) fn mark_read(&mut self, cx: &mut Context<Self>) {
         self.visit.dismiss();
         self.show_newest(cx);
+        if self.unread(cx) {
+            let (chat, session, channel) = {
+                let p = &self.parts;
+                (Rc::clone(&p.chat), p.session, p.channel)
+            };
+            chat.mark_read(session, vec![channel], cx);
+        }
         cx.notify();
     }
 
-    /// Escape: [`Self::mark_read`] when there is something to go back to.
+    /// Escape: [`Self::mark_read`] when there is something to go back to, or
+    /// the conversation shows its end and still counts as unread.
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
         let away = self.parts.list.read(cx).away() || !self.visit.attached();
-        if self.visit.bar().is_none() && !(away && self.visit.placed()) {
+        let back = self.visit.placed() && (away || self.unread(cx));
+        if self.visit.bar().is_none() && !back {
             return false;
         }
         self.mark_read(cx);
@@ -392,8 +415,6 @@ impl Conversation {
             .size(px(40.))
             .rounded_full()
             .bg(c.bg_tertiary)
-            .border_1()
-            .border_color(c.border)
             .text_color(c.text_muted)
             .flex()
             .items_center()
@@ -403,6 +424,7 @@ impl Conversation {
             .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
             .tooltip(tooltip(Text::new(Key::ToNewest).resolve()))
             .on_click(cx.listener(|this, _, _, cx| this.show_newest(cx)))
+            .child(owncord_ui::edge(c.border, px(20.)))
             .child(icon(IconName::ArrowDown).size(px(18.)))
             .when(below > 0, |d| {
                 d.child(

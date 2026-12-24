@@ -12,18 +12,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows has an encoder"))]
 mod annexb;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "linux", test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
 mod listing;
 #[cfg(any(windows, target_os = "linux", test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "Linux needs a part")
+)]
 mod pace;
 #[cfg(any(windows, target_os = "linux", test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "Linux needs a part"))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "Linux needs a part")
+)]
 mod rules;
 #[cfg(target_os = "linux")]
 use linux as backend;
@@ -323,7 +327,7 @@ type Sink = Box<dyn FnMut(Event<'_>) + Send>;
 /// What the owner of a share and its thread both hold.
 #[cfg_attr(
     not(any(windows, target_os = "linux")),
-    allow(dead_code, reason = "no backend here")
+    expect(dead_code, reason = "no backend here")
 )]
 struct Link {
     /// Counts the thread's rounds in milliseconds since `made`.
@@ -344,7 +348,7 @@ struct Wishes {
 
 #[cfg_attr(
     not(any(windows, target_os = "linux")),
-    allow(dead_code, reason = "no backend here")
+    expect(dead_code, reason = "no backend here")
 )]
 impl Link {
     fn new() -> Self {
@@ -409,7 +413,7 @@ impl Bell {
 
     #[cfg_attr(
         not(any(windows, target_os = "linux")),
-        allow(dead_code, reason = "no backend here")
+        expect(dead_code, reason = "no backend here")
     )]
     fn wait(&self, most: Duration) {
         let (mut rung, _) = self

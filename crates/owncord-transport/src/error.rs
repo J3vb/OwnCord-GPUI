@@ -10,8 +10,8 @@ use std::time::Duration;
 use owncord_proto::{DecodeError, RestErrorCode};
 
 use crate::addr::AddrError;
-use crate::rest::is_filter_page;
-use crate::tls::{PendingCert, PinRejected};
+use crate::pins::{PendingCert, PinRejected};
+use crate::transport::rest::is_filter_page;
 
 /// Most links followed when walking an error chain.
 const MAX_CHAIN_DEPTH: usize = 16;
@@ -415,7 +415,7 @@ mod tests {
 
     fn pending() -> PendingCert {
         let addr = ServerAddr::parse("chat.example.org", AddrPolicy::default()).unwrap();
-        crate::tls::test_pending(addr.key())
+        crate::pins::test_pending(addr.key())
     }
 
     #[test]

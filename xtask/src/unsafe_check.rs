@@ -168,6 +168,7 @@ mod tests {
     fn file(code: &str) -> SourceFile {
         SourceFile {
             rel: "crates/x/src/lib.rs".into(),
+            text: code.to_owned(),
             ast: syn::parse_file(code).unwrap(),
         }
     }

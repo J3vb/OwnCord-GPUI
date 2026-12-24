@@ -251,6 +251,9 @@ keys! {
     RequestsReconnecting = "Reconnecting. This list may be out of date.";
     /// "Accepted {name}'s request. Opening your conversation…".
     RequestAccepted = "Accepted {name}'s request. Opening your conversation…";
+    /// An accept that went through while the conversation could not be read.
+    RequestAcceptedNotOpen =
+        "Accepted {name}'s request, but the conversation couldn't be loaded. It will be in your chats when the connection is back.";
     /// "Ignored {name}'s request.".
     RequestIgnored = "Ignored {name}'s request.";
     /// "Deleted {name}'s request.".

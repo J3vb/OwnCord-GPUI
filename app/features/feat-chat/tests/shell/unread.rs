@@ -259,6 +259,32 @@ fn the_button_counts_arrivals_and_goes_back(cx: &mut TestAppContext) {
     assert!(r.reading());
 }
 
+/// A conversation marked unread while it shows its end: Escape reads it,
+/// and nothing seen before the mark is sent as read.
+#[gpui::test]
+fn escape_reads_a_conversation_marked_unread(cx: &mut TestAppContext) {
+    let mut r = open(cx, 80, 0);
+    r.vcx.simulate_keystrokes("escape");
+    assert!(r.sent.marks_read.borrow().is_empty(), "nothing is unread");
+    right_click(&mut r.vcx, "message-row-75");
+    r.vcx.simulate_keystrokes("u");
+    r.vcx.run_until_parked();
+    assert_eq!(r.sent.actions.borrow().len(), 1);
+    r.sent.seen_reads.borrow_mut().clear();
+    r.apply(
+        counters(0, 1, 5, 75)
+            .deltas
+            .into_iter()
+            .map(|d| d.kind)
+            .collect(),
+    );
+    r.wait(Duration::from_secs(5));
+    assert!(r.sent.seen_reads.borrow().is_empty());
+    r.vcx.simulate_keystrokes("escape");
+    r.vcx.run_until_parked();
+    assert_eq!(*r.sent.marks_read.borrow(), [vec![ch(1)]]);
+}
+
 /// Deep in history the bottom of the list is not now: a pill says so, and
 /// asks for the newest messages.
 #[gpui::test]

@@ -84,8 +84,9 @@ fn a_posts_tags_show_and_change(cx: &mut TestAppContext) {
     };
     open(&mut vcx);
     let before = sent.thread_actions.borrow().len();
+    // The first tag, 3, has the keyboard.
+    super::row_keys::press(&mut vcx, "enter");
     click(&mut vcx, "post-tags-1");
-    click(&mut vcx, "post-tags-3");
     click(&mut vcx, "post-tags-confirm");
     assert_eq!(sent.thread_actions.borrow().len(), before, "one must stay");
     click(&mut vcx, "post-tags-2");
