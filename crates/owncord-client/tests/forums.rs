@@ -14,6 +14,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{ch, connected, params, until};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,21 +26,16 @@ use owncord_client::types::{
 };
 use owncord_client::uploads::{PostFiles, UploadData, UploadFile};
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
-use owncord_core::{ConnectionState, DeltaView, SessionConfig, VisiblePanes};
+use owncord_core::{DeltaView, VisiblePanes};
 use owncord_proto::{ChannelId, SessionId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
-use secrecy::SecretString;
 use tokio::time::Instant;
 
 const TOKEN: &str = "device-a";
 const ME: i64 = 7;
 const OTHER: i64 = 2;
 const FORUM: i64 = 2;
-
-fn ch(n: i64) -> ChannelId {
-    ChannelId::new(n).unwrap()
-}
 
 fn tag(n: i64) -> TagId {
     TagId::new(n).unwrap()
@@ -50,14 +48,6 @@ fn post(title: &str, tags: &[i64]) -> NewPost {
         content: "Please **add** it.".into(),
         files: Vec::new(),
         tags: tags.iter().map(|t| tag(*t)).collect(),
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -79,25 +69,7 @@ impl Rig {
         let sid = h
             .connect(ConnectParams {
                 profile: "fake/a".into(),
-                token: SecretString::from(TOKEN),
-                connector: Arc::new(MemConnector::new(server.clone())),
-                history: server.history(),
-                dms: server.dms(),
-                channels_source: server.channel_routes(),
-                assets: server.assets(),
-                uploads: server.uploads(),
-                warm: None,
-                search: server.search(),
-                profile_source: server.profile(),
-                privacy_source: server.privacy(),
-                config: SessionConfig::default(),
-                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-                identity_public_key: None,
-                first_sign_in: false,
-                leave_owed: false,
-                account: None,
-                server: None,
-                media: None,
+                ..params(&server, TOKEN)
             })
             .await
             .unwrap();
@@ -118,11 +90,7 @@ impl Rig {
     }
 
     async fn connected(&self) {
-        let st = self.h.connection_state(self.sid).unwrap();
-        until("connected", || {
-            matches!(*st.borrow(), ConnectionState::Connected { .. })
-        })
-        .await;
+        connected(&self.h, self.sid).await;
     }
 
     fn apply(&mut self) -> &DeltaView {

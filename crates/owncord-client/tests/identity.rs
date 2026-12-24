@@ -18,6 +18,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::A;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -27,16 +30,15 @@ use owncord_client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PeerPinStore, SignOutApi,
     load_identity,
 };
-use owncord_core::{ConnectionState, SessionConfig};
+use owncord_core::ConnectionState;
 use owncord_platform::{Keychain, KeyringBackend, PlatformError, SecretBackend};
 use owncord_proto::{ChannelId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::FakeServer;
 use owncord_transport::TransportError;
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
-const A: &str = "device-a";
 const HOST: &str = "chat.example";
 
 struct NoLogout;
@@ -52,23 +54,6 @@ impl SignOutApi for NoLogout {
 
 fn params(server: &FakeServer, keychain: &Keychain) -> ConnectParams {
     ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        uploads: server.uploads(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
         account: Some(AccountData {
             api: Arc::new(NoLogout),
             keychain: keychain.clone(),
@@ -78,8 +63,7 @@ fn params(server: &FakeServer, keychain: &Keychain) -> ConnectParams {
             blobs: None,
             warm: None,
         }),
-        server: None,
-        media: None,
+        ..common::params(server, A)
     }
 }
 

@@ -14,95 +14,19 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use std::sync::Arc;
-use std::time::Duration;
+mod common;
 
-use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
-use owncord_core::{ConnectionState, SessionConfig};
-use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use common::{A, held_call, owner, server, settle, start, until};
+
+use owncord_client::{CallStatus, ClientTimings, VoiceNotice};
+use owncord_proto::{ChannelId, UserId, WsErrorCode};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CallOwnership, CameraState, FakeVoiceEngine, ScreenShare, ScreenShareProblem, ScreenShareState,
-    ScreenSource, ShareMode, ShareQuality, SharedSound, SoundTarget, VoiceDirective, VoiceError,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    CameraState, FakeVoiceEngine, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource,
+    ShareMode, ShareQuality, SharedSound, SoundTarget, VoiceDirective, VoiceError, VoiceOutput,
+    VoiceOutputKind, VoiceOwner,
 };
-use secrecy::SecretString;
 use serde_json::{Value, json};
-use tokio::time::Instant;
-
-const A: &str = "device-a";
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(A, 7, "me");
-    s
-}
-
-fn start() -> (Client, Arc<FakeVoiceEngine>) {
-    let (tx, rx) = output_channel();
-    let engine = Arc::new(FakeVoiceEngine::new(tx));
-    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
-    (client, engine)
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        uploads: server.uploads(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(100)).await;
-}
-
-/// A call held in channel 10.
-async fn held(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
-    let sid = h.connect(params(server)).await.unwrap();
-    let state = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*state.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
-        .unwrap();
-    h.join_voice(sid, ChannelId::new(10).unwrap()).unwrap();
-    until("held", || owner(h, sid).is_some()).await;
-    (sid, owner(h, sid).unwrap())
-}
-
-fn owner(h: &ClientHandle, sid: SessionId) -> Option<VoiceOwner> {
-    match h.ownership(sid) {
-        CallOwnership::HeldHere(owner) => Some(owner),
-        _ => None,
-    }
-}
 
 async fn emit(engine: &FakeVoiceEngine, owner: VoiceOwner, kind: VoiceOutputKind) {
     engine.emit(VoiceOutput { owner, kind }).await.unwrap();
@@ -177,10 +101,10 @@ fn told(server: &FakeServer) -> Vec<bool> {
 #[tokio::test(start_paused = true)]
 async fn the_server_is_told_once_the_screen_is_sent() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.share_screen(Some(SHARE), true);
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     assert_eq!(asked(&engine, call), [], "a call starts without it");
     h.share_screen(Some(SHARE), true);
     assert_eq!(asked(&engine, call), on());
@@ -218,10 +142,10 @@ async fn the_server_is_told_once_the_screen_is_sent() {
 #[tokio::test(start_paused = true)]
 async fn a_refused_screen_goes_off_with_its_sound() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     assert_eq!(asked(&engine, call), on());
@@ -248,10 +172,10 @@ async fn a_refused_screen_goes_off_with_its_sound() {
 #[tokio::test(start_paused = true)]
 async fn a_refusal_without_an_id_is_for_what_was_turned_on() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     emit(&engine, call, VoiceOutputKind::Camera(CameraState::On)).await;
     h.share_screen(Some(SHARE), false);
     screen(&engine, call, ScreenShareState::On).await;
@@ -273,10 +197,10 @@ async fn a_refusal_without_an_id_is_for_what_was_turned_on() {
 #[tokio::test(start_paused = true)]
 async fn a_screen_that_ends_by_itself_takes_its_sound_along() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     assert_eq!(asked(&engine, call), on());
@@ -312,9 +236,9 @@ async fn a_screen_that_ends_by_itself_takes_its_sound_along() {
 #[tokio::test(start_paused = true)]
 async fn the_screen_is_back_after_a_lost_call_only() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     server.restart_notice(2, 1_000);
@@ -339,9 +263,9 @@ async fn the_screen_is_back_after_a_lost_call_only() {
 #[tokio::test(start_paused = true)]
 async fn a_screen_stopped_while_the_call_is_lost_stays_off() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_screen(Some(SHARE), true);
     screen(&engine, call, ScreenShareState::On).await;
     server.script(|s| s.hold_voice_joins = true);
@@ -369,9 +293,9 @@ async fn a_screen_stopped_while_the_call_is_lost_stays_off() {
 #[tokio::test(start_paused = true)]
 async fn the_engine_knows_whether_somebody_watches() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let watched = || {
         let of = |d| match d {
             VoiceDirective::ScreenWatched { owner, watched } if owner == call => Some(watched),

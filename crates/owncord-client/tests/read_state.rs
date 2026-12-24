@@ -14,55 +14,22 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, connected, params, until};
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
-use owncord_core::{ConnectionState, DeltaView, SessionConfig, VisiblePanes, WindowKey};
+use owncord_client::{Client, ClientHandle, ClientTimings};
+use owncord_core::{ConnectionState, DeltaView, VisiblePanes, WindowKey};
 use owncord_proto::{ChannelId, MessageId, SessionId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::{FakeServer, MemConnector};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
-use secrecy::SecretString;
 use serde_json::json;
 use tokio::time::Instant;
 
-const A: &str = "device-a";
-
 fn cid(n: i64) -> ChannelId {
     ChannelId::new(n).unwrap()
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        uploads: server.uploads(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
 }
 
 async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
@@ -70,12 +37,8 @@ async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
     let engine = Arc::new(FakeVoiceEngine::new(tx));
     let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
     let h = client.handle();
-    let sid = h.connect(params(server)).await.unwrap();
-    let st = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*st.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
+    let sid = h.connect(params(server, A)).await.unwrap();
+    connected(&h, sid).await;
     (client, h, sid)
 }
 
@@ -468,14 +431,11 @@ async fn a_dm_popup_opened_while_offline_is_read_after_the_resume() {
     let engine = Arc::new(FakeVoiceEngine::new(tx));
     let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
     let h = client.handle();
-    let mut with = params(&server);
+    let mut with = params(&server, A);
     with.connector = connector.clone();
     let sid = h.connect(with).await.unwrap();
+    connected(&h, sid).await;
     let st = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*st.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
     let mut view = DeltaView::default();
     let popup = VisiblePanes {
         session_id: Some(sid),

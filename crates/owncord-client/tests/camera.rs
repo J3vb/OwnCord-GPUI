@@ -15,96 +15,22 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, held_call, owner, server, settle, start, until};
 use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::settings::{SettingValue, registry};
-use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
-use owncord_core::{ConnectionState, SessionConfig};
-use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_client::{CallStatus, ClientTimings, VoiceNotice};
+use owncord_proto::{ChannelId, UserId, WsErrorCode};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CallOwnership, CameraProblem, CameraQuality, CameraState, FakeVoiceEngine, VideoFormat,
-    VideoSettings, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    output_channel, test_security,
+    CameraProblem, CameraQuality, CameraState, FakeVoiceEngine, VideoFormat, VideoSettings,
+    VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
 };
-use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::time::Instant;
-
-const A: &str = "device-a";
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(A, 7, "me");
-    s
-}
-
-fn start() -> (Client, Arc<FakeVoiceEngine>) {
-    let (tx, rx) = output_channel();
-    let engine = Arc::new(FakeVoiceEngine::new(tx));
-    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
-    (client, engine)
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        uploads: server.uploads(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(100)).await;
-}
-
-/// A call held in channel 10.
-async fn held(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
-    let sid = h.connect(params(server)).await.unwrap();
-    let state = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*state.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
-        .unwrap();
-    h.join_voice(sid, ChannelId::new(10).unwrap()).unwrap();
-    until("held", || owner(h, sid).is_some()).await;
-    (sid, owner(h, sid).unwrap())
-}
-
-fn owner(h: &ClientHandle, sid: SessionId) -> Option<VoiceOwner> {
-    match h.ownership(sid) {
-        CallOwnership::HeldHere(owner) => Some(owner),
-        _ => None,
-    }
-}
 
 async fn camera(engine: &FakeVoiceEngine, owner: VoiceOwner, state: CameraState) {
     emit(engine, owner, VoiceOutputKind::Camera(state)).await;
@@ -152,10 +78,10 @@ fn refuse(server: &FakeServer, frame: &Value, code: &str) {
 #[tokio::test(start_paused = true)]
 async fn the_server_is_told_once_the_camera_is_sent() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.set_voice_camera(true);
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     assert!(asked(&engine, call).is_empty(), "a call starts without it");
     h.set_voice_camera(true);
     assert_eq!(asked(&engine, call), [true]);
@@ -181,9 +107,9 @@ async fn the_server_is_told_once_the_camera_is_sent() {
 #[tokio::test(start_paused = true)]
 async fn many_changes_end_with_the_last() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let started = Instant::now();
     for _ in 0..3 {
         camera(&engine, call, CameraState::On).await;
@@ -202,10 +128,10 @@ async fn many_changes_end_with_the_last() {
 #[tokio::test(start_paused = true)]
 async fn a_refused_camera_goes_off() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.set_voice_camera(true);
     camera(&engine, call, CameraState::On).await;
     refuse(&server, &frames(&server)[0], "VIDEO_LIMIT");
@@ -269,7 +195,7 @@ async fn a_refused_camera_goes_off() {
 #[tokio::test(start_paused = true)]
 async fn the_server_is_told_whose_screens_are_watched() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let watched = |server: &FakeServer| -> Vec<Value> {
         let frames = server.client_frames_of(A, "voice_watch");
@@ -278,7 +204,7 @@ async fn the_server_is_told_whose_screens_are_watched() {
     };
     let users = |ids: &[i64]| ids.iter().map(|i| UserId::new(*i).unwrap()).collect();
     h.set_voice_watching(users(&[3]));
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     settle().await;
     assert!(watched(&server).is_empty(), "not in a call");
 
@@ -309,9 +235,9 @@ async fn the_server_is_told_whose_screens_are_watched() {
 #[tokio::test(start_paused = true)]
 async fn the_camera_is_back_after_a_lost_call_only() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.set_voice_camera(true);
     camera(&engine, call, CameraState::On).await;
     server.restart_notice(2, 1_000);
@@ -336,9 +262,9 @@ async fn the_camera_is_back_after_a_lost_call_only() {
 #[tokio::test(start_paused = true)]
 async fn the_video_limit_reaches_the_call() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     assert!(caps(&engine, call).is_empty(), "no limit");
     let limit = |bps: u64| {
         server.broadcast("video_bitrate_cap", json!({"max_video_bitrate": bps}));
@@ -362,10 +288,10 @@ async fn the_video_limit_reaches_the_call() {
 #[tokio::test(start_paused = true)]
 async fn camera_problems_and_settings_pass_through() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let busy = VoiceError::Camera(CameraProblem::Busy);
     emit(&engine, call, VoiceOutputKind::Error(busy)).await;
     assert_eq!(

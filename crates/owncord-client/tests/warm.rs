@@ -13,6 +13,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::params;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -23,10 +26,10 @@ use owncord_client::{
     AccountData, AppPaths, Client, ClientHandle, ClientTimings, ConnectParams, SignOutApi,
     TeardownKind, WarmFile,
 };
-use owncord_core::{ConnectionState, SessionConfig, Warm, WarmSink};
+use owncord_core::{ConnectionState, Warm, WarmSink};
 use owncord_platform::{Keychain, KeyringBackend};
 use owncord_proto::{SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::FakeServer;
 use owncord_transport::TransportError;
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
@@ -69,26 +72,10 @@ async fn connect(
     dirs: &[PathBuf],
 ) -> SessionId {
     let params = ConnectParams {
-        profile: format!("fake/{TOKEN}"),
-        token: SecretString::from(TOKEN),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
         warm: Some(Warm {
             seed: file.load(),
             sink: Arc::new(file.clone()),
         }),
-        search: server.search(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        uploads: server.uploads(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
         account: Some(AccountData {
             api: Arc::new(NoLogout),
             keychain: Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap())),
@@ -98,8 +85,7 @@ async fn connect(
             blobs: None,
             warm: Some(file.clone()),
         }),
-        server: None,
-        media: None,
+        ..params(server, TOKEN)
     };
     let sid = h.connect(params).await.unwrap();
     let st = h.connection_state(sid).unwrap();

@@ -13,60 +13,26 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, connected, params, uid, until};
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, DmPrivacy, PrivacyError};
-use owncord_core::{ConnectionState, DeltaView};
-use owncord_proto::{RestErrorCode, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_client::{Client, ClientHandle, ClientTimings, DmPrivacy, PrivacyError};
+use owncord_core::DeltaView;
+use owncord_proto::{RestErrorCode, SessionId};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
-use secrecy::SecretString;
 use tokio::time::Instant;
-
-const A: &str = "device-a";
-
-fn uid(n: i64) -> UserId {
-    UserId::new(n).unwrap()
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        uploads: server.uploads(),
-        config: owncord_core::SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
 
 async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
     let (tx, rx) = output_channel();
     let engine = Arc::new(FakeVoiceEngine::new(tx));
     let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
     let h = client.handle();
-    let sid = h.connect(params(server)).await.unwrap();
-    let st = h.connection_state(sid).unwrap();
-    let end = Instant::now() + Duration::from_secs(120);
-    while !matches!(*st.borrow(), ConnectionState::Connected { .. }) {
-        assert!(Instant::now() < end, "timed out waiting for connected");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let sid = h.connect(params(server, A)).await.unwrap();
+    connected(&h, sid).await;
     // The session reads the block list by itself at every connection: past
     // it, the calls and refusals below are the tests' own.
     until("the first block list read", || {
@@ -77,14 +43,6 @@ async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
 }
 
 const LIST: &str = "GET /api/v1/blocks";
-
-async fn until(what: &str, f: impl Fn() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
 
 /// The session's own block list, as its deltas say it.
 struct Held {

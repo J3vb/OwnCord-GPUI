@@ -12,30 +12,27 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{ch, connected, params, until};
 use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::{
     CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, DmCallOutcome,
 };
-use owncord_core::{ConnectionState, DeltaView, SessionConfig};
-use owncord_proto::{ChannelId, PROTOCOL_EPOCH, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
+use owncord_core::DeltaView;
+use owncord_proto::{PROTOCOL_EPOCH, SessionId, UserId, WsErrorCode};
+use owncord_testserver::{FakeServer, VirtualDevice};
 use owncord_voice_api::{
     EngineState, FakeVoiceEngine, VoiceOutput, VoiceOutputKind, output_channel, test_security,
 };
-use secrecy::SecretString;
 use serde_json::json;
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
 
 const TOKEN: &str = "device-a";
 const ME: i64 = 7;
 const ALICE: i64 = 2;
-
-fn ch(id: i64) -> ChannelId {
-    ChannelId::new(id).unwrap()
-}
 
 struct Harness {
     _client: Client,
@@ -62,33 +59,11 @@ impl Harness {
         let session = handle
             .connect(ConnectParams {
                 profile: "fake/a".into(),
-                token: SecretString::from(TOKEN),
-                connector: Arc::new(MemConnector::new(server.clone())),
-                history: server.history(),
-                dms: server.dms(),
-                assets: server.assets(),
-                uploads: server.uploads(),
-                warm: None,
-                search: server.search(),
-                profile_source: server.profile(),
-                privacy_source: server.privacy(),
-                channels_source: server.channel_routes(),
-                config: SessionConfig::default(),
-                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-                identity_public_key: None,
-                first_sign_in: false,
-                leave_owed: false,
-                account: None,
-                server: None,
-                media: None,
+                ..params(&server, TOKEN)
             })
             .await
             .unwrap();
-        let state = handle.connection_state(session).unwrap();
-        until("connected", || {
-            matches!(*state.borrow(), ConnectionState::Connected { .. })
-        })
-        .await;
+        connected(&handle, session).await;
         handle
             .set_voice_security(session, test_security(UserId::new(ME).unwrap()))
             .unwrap();
@@ -135,14 +110,6 @@ impl Harness {
 
     fn rings(&self) -> usize {
         self.server.client_frames("call_ring").len()
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 

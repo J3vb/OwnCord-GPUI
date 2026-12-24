@@ -14,97 +14,19 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, held_call, owner, server, settle, start, until};
 use std::sync::Arc;
-use std::time::Duration;
 
-use owncord_client::{
-    CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, PeerSound, VoiceNotice,
-};
-use owncord_core::{ConnectionState, SessionConfig};
+use owncord_client::{CallStatus, ClientHandle, ClientTimings, PeerSound, VoiceNotice};
 use owncord_proto::{ChannelId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CallOwnership, FakeVoiceEngine, PeerVolume, SharedSound, SoundShareProblem, SoundShareState,
-    SoundSource, SoundTarget, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    output_channel, test_security,
+    FakeVoiceEngine, PeerVolume, SharedSound, SoundShareProblem, SoundShareState, SoundSource,
+    SoundTarget, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
 };
-use secrecy::SecretString;
 use serde_json::{Value, json};
-use tokio::time::Instant;
-
-const A: &str = "device-a";
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(A, 7, "me");
-    s
-}
-
-fn start() -> (Client, Arc<FakeVoiceEngine>) {
-    let (tx, rx) = output_channel();
-    let engine = Arc::new(FakeVoiceEngine::new(tx));
-    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
-    (client, engine)
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        uploads: server.uploads(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(100)).await;
-}
-
-/// A call held in channel 10.
-async fn held(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
-    let sid = h.connect(params(server)).await.unwrap();
-    let state = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*state.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
-        .unwrap();
-    h.join_voice(sid, ChannelId::new(10).unwrap()).unwrap();
-    until("held", || owner(h, sid).is_some()).await;
-    (sid, owner(h, sid).unwrap())
-}
-
-fn owner(h: &ClientHandle, sid: SessionId) -> Option<VoiceOwner> {
-    match h.ownership(sid) {
-        CallOwnership::HeldHere(owner) => Some(owner),
-        _ => None,
-    }
-}
 
 fn user(id: i64) -> UserId {
     UserId::new(id).unwrap()
@@ -186,10 +108,10 @@ async fn restart_with(
 async fn what_is_watched_and_listened_to_is_heard() {
     use SharedSound::{Music, Stream};
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.listen_to_music(Some(user(3)));
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     settle().await;
     assert!(heard(&engine, call).is_empty(), "nothing asked in the call");
     assert!(watches(&server).is_empty());
@@ -228,10 +150,10 @@ async fn what_is_watched_and_listened_to_is_heard() {
 #[tokio::test(start_paused = true)]
 async fn music_is_back_after_a_lost_call_only() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.share_sound(SharedSound::Music, Some(SoundTarget::Everything));
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     assert!(shared(&engine, call).is_empty(), "a call starts without");
     h.share_sound(SharedSound::Music, Some(SoundTarget::Everything));
     h.listen_to_music(Some(user(3)));
@@ -265,9 +187,9 @@ async fn music_is_back_after_a_lost_call_only() {
 async fn what_the_user_does_while_a_call_is_lost_counts() {
     use SharedSound::{Music, Stream};
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_sound(Music, Some(SoundTarget::Everything));
     h.listen_to_music(Some(user(3)));
     settle().await;
@@ -295,9 +217,9 @@ async fn what_the_user_does_while_a_call_is_lost_counts() {
 #[tokio::test(start_paused = true)]
 async fn a_late_problem_does_not_end_the_sound_picked_since() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     let music = SharedSound::Music;
     h.share_sound(music, Some(SoundTarget::Everything));
     let gone = VoiceError::SoundShare(music, SoundShareProblem::AppGone);
@@ -315,10 +237,10 @@ async fn a_late_problem_does_not_end_the_sound_picked_since() {
 #[tokio::test(start_paused = true)]
 async fn shares_and_their_problems_are_shown() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let music = SharedSound::Music;
     let theirs: Arc<[_]> = Arc::from([source(3, music)]);
     let on = VoiceOutputKind::SoundShare(music, SoundShareState::On);

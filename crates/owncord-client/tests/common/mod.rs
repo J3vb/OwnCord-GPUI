@@ -1,0 +1,144 @@
+//! The one harness the client suites share: the scripted fake server, a
+//! client over the fake voice engine, the parameters of a sign-in in memory,
+//! and the waits for what the client does. A suite that needs another value
+//! writes `ConnectParams { media, ..params(&server, A) }`.
+
+#![allow(dead_code, reason = "each suite is its own binary and uses a part")]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
+use owncord_core::{ConnectionState, SessionConfig};
+use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_voice_api::{
+    CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective, VoiceOwner, output_channel,
+    test_security,
+};
+use secrecy::SecretString;
+use tokio::time::Instant;
+
+/// The tokens of two devices of one user.
+pub const A: &str = "device-a";
+pub const B: &str = "device-b";
+
+pub fn ch(id: i64) -> ChannelId {
+    ChannelId::new(id).unwrap()
+}
+
+pub fn uid(id: i64) -> UserId {
+    UserId::new(id).unwrap()
+}
+
+/// A fake server with the viewer's account on both devices.
+pub fn server() -> FakeServer {
+    let s = FakeServer::new();
+    s.add_account(A, 7, "me");
+    s.add_account(B, 7, "me");
+    s
+}
+
+pub fn start(timings: ClientTimings) -> (Client, Arc<FakeVoiceEngine>) {
+    let (tx, rx) = output_channel();
+    let engine = Arc::new(FakeVoiceEngine::new(tx));
+    let client = Client::start(engine.clone(), rx, timings, || {}).unwrap();
+    (client, engine)
+}
+
+pub fn params(server: &FakeServer, token: &str) -> ConnectParams {
+    params_with(server, token, MemConnector::new(server.clone()))
+}
+
+pub fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectParams {
+    ConnectParams {
+        profile: format!("fake/{token}"),
+        token: SecretString::from(token),
+        connector: Arc::new(conn),
+        history: server.history(),
+        dms: server.dms(),
+        assets: server.assets(),
+        warm: None,
+        search: server.search(),
+        profile_source: server.profile(),
+        privacy_source: server.privacy(),
+        channels_source: server.channel_routes(),
+        uploads: server.uploads(),
+        config: SessionConfig::default(),
+        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
+        identity_public_key: None,
+        first_sign_in: false,
+        leave_owed: false,
+        account: None,
+        server: None,
+        media: None,
+    }
+}
+
+/// Waits until `f` holds, for at most 120 s of the runtime's clock.
+pub async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(120);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+pub async fn connected(h: &ClientHandle, sid: SessionId) {
+    let st = h.connection_state(sid).unwrap();
+    until("connected", || {
+        matches!(*st.borrow(), ConnectionState::Connected { .. })
+    })
+    .await;
+}
+
+pub fn connects(engine: &FakeVoiceEngine) -> usize {
+    engine
+        .directives()
+        .iter()
+        .filter(|d| matches!(d, VoiceDirective::Connect { .. }))
+        .count()
+}
+
+/// Signs in on device A and joins channel 10, until the call is held.
+pub async fn held(server: &FakeServer, h: &ClientHandle) -> SessionId {
+    let sid = h.connect(params(server, A)).await.unwrap();
+    connected(h, sid).await;
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
+    until("held", || {
+        matches!(h.ownership(sid), CallOwnership::HeldHere(_))
+    })
+    .await;
+    sid
+}
+
+/// [`held`], with the owner of the call.
+pub async fn held_call(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
+    let sid = held(server, h).await;
+    (sid, owner(h, sid).unwrap())
+}
+
+pub fn owner(h: &ClientHandle, sid: SessionId) -> Option<VoiceOwner> {
+    match h.ownership(sid) {
+        CallOwnership::HeldHere(owner) => Some(owner),
+        _ => None,
+    }
+}
+
+pub fn removed_by_server(engine: &FakeVoiceEngine) -> bool {
+    engine.directives().into_iter().any(|d| {
+        matches!(
+            d,
+            VoiceDirective::Disconnect {
+                reason: DisconnectReason::RemovedByServer,
+                ..
+            }
+        )
+    })
+}
+
+/// Time for what a call's report sets off to happen.
+pub async fn settle() {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
