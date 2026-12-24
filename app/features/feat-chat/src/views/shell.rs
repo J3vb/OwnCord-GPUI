@@ -248,6 +248,8 @@ pub struct ServerShell {
     _new_day: Task<()>,
 }
 
+mod shown;
+
 impl ServerShell {
     /// The shell over `models`, sending through `chat`.
     pub fn new(
@@ -566,12 +568,8 @@ impl ServerShell {
             let shell = cx.entity().downgrade();
             cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Main, window, cx))
         };
-        let sidebar_pane = CachedColumn::new(
-            &models,
-            |shell, cx| super::panels::sidebar(shell, cx).into_any_element(),
-            cx,
-        );
-        let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);
+        let sidebar_pane = CachedColumn::sidebar(&models, cx);
+        let member_pane = CachedColumn::members(&models, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
         let member_rows = super::member_rows::MemberRows::new(window, cx);
         subs.push(

@@ -70,8 +70,8 @@ impl Render for RoomTimer {
 
 /// The status line being written.
 pub(crate) struct EditingStatus {
-    session: SessionId,
-    channel: ChannelId,
+    pub(super) session: SessionId,
+    pub(super) channel: ChannelId,
     field: TextField,
     _subscriptions: [Subscription; 2],
 }
@@ -79,10 +79,10 @@ pub(crate) struct EditingStatus {
 /// The voice rows' state in the shell.
 #[derive(Default)]
 pub(crate) struct Rooms {
-    timers: HashMap<ChannelId, Entity<RoomTimer>>,
-    editing: Option<EditingStatus>,
+    pub(super) timers: HashMap<ChannelId, Entity<RoomTimer>>,
+    pub(super) editing: Option<EditingStatus>,
     /// The call's place as last drawn.
-    call: Option<(SessionId, ChannelId)>,
+    pub(super) call: Option<(SessionId, ChannelId)>,
 }
 
 impl Rooms {

@@ -1343,6 +1343,8 @@ mod composer;
 mod content;
 #[path = "shell/create_channel.rs"]
 mod create_channel;
+#[path = "shell/draws.rs"]
+mod draws;
 #[path = "shell/edit_channel.rs"]
 mod edit_channel;
 #[path = "shell/edit_room.rs"]

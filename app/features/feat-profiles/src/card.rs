@@ -26,7 +26,7 @@ use owncord_ui::{
     UserText,
 };
 use owncord_viewmodel::profile::Joined;
-use owncord_viewmodel::{Member, MemberList, ViewModels};
+use owncord_viewmodel::{Audience, Member, MemberList, ViewModels};
 
 use crate::note::NoteField;
 use crate::{ProfileActions, Profiles, is_me, member, talk_off};
@@ -110,7 +110,8 @@ impl ProfileCard {
     ) -> Self {
         let note = (!is_me(models.read(cx), person, cx))
             .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
-        let _subscriptions = ViewModels::observe_all(&models, cx, |_, cx| cx.notify());
+        let view = cx.entity_id();
+        let _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
         Self {
             models,
             actions,

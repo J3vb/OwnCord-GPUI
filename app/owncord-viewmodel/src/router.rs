@@ -47,6 +47,9 @@ use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 use crate::voice_channel::{VoiceModeration, voice_moderation};
 
+mod audience;
+pub use audience::Audience;
+
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
 const ENDED_KEPT: usize = 64;
@@ -177,96 +180,6 @@ impl std::fmt::Debug for ViewModels {
 }
 
 impl ViewModels {
-    /// Calls `f` when `models` or any of its entities notifies: what a view
-    /// that is drawn again only on demand listens to.
-    pub fn observe_all<V: 'static>(
-        models: &Entity<Self>,
-        cx: &mut Context<V>,
-        f: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
-    ) -> Vec<Subscription> {
-        fn on<V: 'static, T: 'static>(
-            entity: &Entity<T>,
-            cx: &mut Context<V>,
-            f: impl Fn(&mut V, &mut Context<V>) + 'static,
-        ) -> Subscription {
-            cx.observe(entity, move |view, _, cx| f(view, cx))
-        }
-        let m = models.read(cx);
-        // Named one by one, so a new entity does not compile until it is
-        // listed here.
-        let Self {
-            servers,
-            shown_tree,
-            shown_members,
-            activity,
-            direct,
-            requests,
-            blocks,
-            navigator,
-            drafts,
-            voice,
-            calls,
-            call_grid,
-            pins,
-            moderation_signals,
-            sidebar_pins,
-            threads,
-            forum_choices,
-            notify_levels,
-            layout,
-            recent_emoji,
-            times,
-            rosters: _,
-            channels: _,
-            rooms: _,
-            policies: _,
-            emoji: _,
-            stickers: _,
-            windows: _,
-            held: _,
-            shown: _,
-            rest: _,
-            _follow: _,
-            tz: _,
-            ended: _,
-            floor: _,
-            on_ended: _,
-        } = m;
-        let (servers, tree, members) = (servers.clone(), shown_tree.clone(), shown_members.clone());
-        let (activity, direct, requests) = (activity.clone(), direct.clone(), requests.clone());
-        let (blocks, navigator, drafts) = (blocks.clone(), navigator.clone(), drafts.clone());
-        let (voice, calls, call_grid) = (voice.clone(), calls.clone(), call_grid.clone());
-        let (pins, sidebar_pins, threads) = (pins.clone(), sidebar_pins.clone(), threads.clone());
-        let (notify_levels, layout) = (notify_levels.clone(), layout.clone());
-        let forum_choices = forum_choices.clone();
-        let (recent_emoji, times) = (recent_emoji.clone(), times.clone());
-        let moderation_signals = moderation_signals.clone();
-        vec![
-            on(models, cx, f.clone()),
-            on(&servers, cx, f.clone()),
-            on(&tree, cx, f.clone()),
-            on(&members, cx, f.clone()),
-            on(&activity, cx, f.clone()),
-            on(&direct, cx, f.clone()),
-            on(&requests, cx, f.clone()),
-            on(&blocks, cx, f.clone()),
-            on(&navigator, cx, f.clone()),
-            on(&drafts, cx, f.clone()),
-            on(&voice, cx, f.clone()),
-            on(&calls, cx, f.clone()),
-            on(&call_grid, cx, f.clone()),
-            on(&pins, cx, f.clone()),
-            on(&moderation_signals, cx, f.clone()),
-            on(&sidebar_pins, cx, f.clone()),
-            on(&threads, cx, f.clone()),
-            on(&forum_choices, cx, f.clone()),
-            on(&notify_levels, cx, f.clone()),
-            on(&layout, cx, f.clone()),
-            on(&recent_emoji, cx, f.clone()),
-            on(&times, cx, f),
-        ]
-    }
-
     /// Creates the entities. Times are shown in `tz` (read once at start,
     /// off the frame path).
     pub fn new(cx: &mut Context<Self>, tz: TimeZone, on_ended: OnSessionEnded) -> Self {
@@ -833,6 +746,7 @@ impl ViewModels {
         let mut emoji_set = false;
         let mut sidebar = false;
         let mut chat = false;
+        let counted = self.activity.read(cx).unread_rev();
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster, resyncs } => {
@@ -923,7 +837,10 @@ impl ViewModels {
                     // The composers follow the upload policy, the shared game
                     // whether the server shows one, the welcome bar its text.
                     if followed {
-                        self.servers.update(cx, |_, cx| cx.notify());
+                        self.servers.update(cx, |s, cx| {
+                            s.touch();
+                            cx.notify();
+                        });
                     }
                     if level != policies.notification_default {
                         self.notify_levels.update(cx, |_, cx| cx.notify());
@@ -952,7 +869,10 @@ impl ViewModels {
                 }
                 DeltaKind::StickersChanged { stickers } => {
                     self.stickers.insert(session, Arc::clone(stickers));
-                    self.servers.update(cx, |_, cx| cx.notify());
+                    self.servers.update(cx, |s, cx| {
+                        s.touch();
+                        cx.notify();
+                    });
                 }
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
@@ -1093,14 +1013,16 @@ impl ViewModels {
         if out.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
         }
-        if (out.dms || out.activity) && !out.ended {
+        // Typing and read pointers count nothing.
+        let counted = self.activity.read(cx).unread_rev() != counted;
+        if (out.dms || counted) && !out.ended {
             self.observe_dms(session, cx);
         }
         if out.activity {
             self.activity.update(cx, |_, cx| cx.notify());
         }
         // A channel's own default level may have changed with its row.
-        if (out.activity || names) && !out.ended {
+        if (counted || names) && !out.ended {
             self.refresh_unread(session, cx);
         }
         for key in &touched {

@@ -723,8 +723,10 @@ main_at_bottom, dm_at_bottom }` to the client over a `watch`. Core derives from
 | `Settings` | app | mirror of `SettingsStore`, per key group |
 | `Navigator` | app | navigation changes |
 
-Chatty signals live in their own small entities and are never fields of an
-entity the message list observes. Row views cache on `(message_id,
+Chatty signals live in their own small entities. Where one also holds quiet
+state, the sidebar, the member list and the messages follow a `Revision` of
+that state and not the entity: `ViewModels::audiences` says for each entity
+what each of the three follows (D-565). Row views cache on `(message_id,
 edit_version, density, theme_epoch)`.
 
 ### 4.8 Subscriptions and freshness

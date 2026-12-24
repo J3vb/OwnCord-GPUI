@@ -1,0 +1,192 @@
+//! When the sidebar, the member list and the messages are drawn again
+//! (D-565): for each change, those of the three that show it and no others.
+
+use owncord_client::PeerSound;
+use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, UnreadRow, UserId};
+
+use super::*;
+
+const NONE: [bool; 3] = [false; 3];
+const SIDEBAR: [bool; 3] = [true, false, false];
+const MEMBERS: [bool; 3] = [false, true, false];
+const MESSAGES: [bool; 3] = [false, false, true];
+
+struct Parts {
+    shell: Entity<ServerShell>,
+    sent: Rc<Sent>,
+    models: Entity<ViewModels>,
+    vcx: VisualTestContext,
+}
+
+impl Parts {
+    /// The shell once it stands still, with everybody it lists.
+    fn open(cx: &mut TestAppContext) -> Self {
+        let (shell, sent, vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+        let mut parts = Self {
+            shell,
+            sent,
+            models,
+            vcx,
+        };
+        // The first key after the mouse draws the window for the focus ring,
+        // and each part takes its first look at the shell.
+        parts.vcx.simulate_input("h");
+        parts.changed(|p| p.shell(|_, _, cx| cx.notify()));
+        parts
+    }
+
+    /// Which of the sidebar, the member list and the messages `act` had
+    /// drawn again.
+    fn changed(&mut self, act: impl FnOnce(&mut Self)) -> [bool; 3] {
+        let draws = |p: &Self| p.vcx.read(|cx| p.shell.read(cx).draws(cx));
+        self.vcx.run_until_parked();
+        let before = draws(self);
+        act(self);
+        self.vcx.run_until_parked();
+        let now = draws(self);
+        std::array::from_fn(|i| now[i] != before[i])
+    }
+
+    fn apply(&mut self, session: SessionId, kind: DeltaKind) {
+        self.models.update(&mut self.vcx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session, Rev(90), vec![kind]), cx);
+        });
+    }
+
+    fn models(&mut self, change: impl FnOnce(&Entity<ViewModels>, &mut App)) {
+        let models = self.models.clone();
+        self.vcx.update(|_, cx| change(&models, cx));
+    }
+
+    fn shell(
+        &mut self,
+        change: impl FnOnce(&mut ServerShell, &mut gpui::Window, &mut gpui::Context<ServerShell>),
+    ) {
+        self.shell
+            .update_in(&mut self.vcx, |s, window, cx| change(s, window, cx));
+    }
+}
+
+fn person(user: i64, name: &str, display: &str) -> DeltaKind {
+    let row = MemberRow::new(UserId::new(user).unwrap(), name).with_display_name(Some(display));
+    DeltaKind::MemberChanged { row: Arc::new(row) }
+}
+
+fn counters(unread: u32, last_read: usize) -> UnreadRow {
+    let mut row = UnreadRow::default();
+    row.unread = unread;
+    row.last_read = Some(row_id(last_read));
+    row
+}
+
+/// Typing, a read pointer that moves with each message, and what happens on
+/// a server that is not on screen.
+#[gpui::test]
+fn what_others_do_elsewhere_draws_none(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let typing = p.changed(|p| p.models(|m, cx| fixtures::set_typing(m, session(), 1, &[2], cx)));
+    assert_eq!(typing, NONE, "typing");
+
+    let read = |unread, at| DeltaKind::UnreadChanged {
+        channel: ch(fixtures::GENERAL),
+        unread: counters(unread, at),
+    };
+    p.apply(session(), read(0, 9));
+    assert_eq!(p.changed(|p| p.apply(session(), read(0, 10))), NONE, "read");
+
+    let other = SessionId::new(101).unwrap();
+    p.models(|m, cx| {
+        let servers = m.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", other);
+            cx.notify();
+        });
+    });
+    let unread = p.changed(|p| p.models(|m, cx| fixtures::set_unread(m, other, 1, 3, 1, cx)));
+    assert_eq!(unread, NONE, "unread on another server");
+
+    let dms = |text| vec![fixtures::dm(70, "badger", 3, text)];
+    p.models(|m, cx| fixtures::set_dms(m, session(), dms("hi"), cx));
+    let message = p.changed(|p| {
+        p.models(|m, cx| fixtures::set_dms(m, session(), dms("are you there?"), cx));
+    });
+    assert_eq!(message, NONE, "a message in a DM");
+}
+
+/// What the shell draws beside them: the list under the composer, the
+/// search field and its list, and the pointer over a bar.
+#[gpui::test]
+fn what_the_user_does_beside_them_draws_none(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let list = p.changed(|p| {
+        p.vcx.simulate_input(" @");
+        p.vcx.run_until_parked();
+        p.vcx.simulate_keystrokes("down");
+        p.vcx.simulate_input("h");
+        p.vcx.run_until_parked();
+        let shown = rows(&p.shell, &mut p.vcx);
+        assert_eq!(shown, Some(vec!["@heron".into()]));
+    });
+    assert_eq!(list, NONE, "the suggestions");
+
+    // The first move after a key draws the window for the focus ring.
+    hover(&mut p.vcx, "search");
+    let hover = p.changed(|p| {
+        hover(&mut p.vcx, "server-tab-0");
+        hover(&mut p.vcx, "search");
+    });
+    assert_eq!(hover, NONE, "the pointer over the bars");
+
+    p.vcx.simulate_keystrokes("ctrl-k");
+    let search = p.changed(|p| p.vcx.simulate_input("ga"));
+    assert_eq!(search, NONE, "the search field");
+}
+
+/// Each of them hears of what it shows.
+#[gpui::test]
+fn what_they_show_draws_the_ones_that_show_it(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let unread = p.changed(|p| p.models(|m, cx| fixtures::set_unread(m, session(), 2, 3, 1, cx)));
+    assert_eq!(unread, SIDEBAR, "unread");
+
+    // Heron talks in Lounge.
+    let name = p.changed(|p| p.apply(session(), person(3, "heron", "Grey heron")));
+    assert_eq!(name, [true; 3], "a name");
+
+    let (fox, volume) = (UserId::new(2).unwrap(), PeerSound::DEFAULT.volume);
+    let hushed = p.changed(|p| {
+        let sound = PeerSound {
+            volume,
+            muted: true,
+        };
+        p.sent.peer_sounds.borrow_mut().insert(fox, sound);
+        p.shell(|_, _, cx| cx.notify());
+    });
+    assert_eq!(hushed, SIDEBAR, "somebody turned off for the viewer");
+
+    let threads = p.changed(|p| thread_delta(&p.models, &mut p.vcx, 91, vec![map_vote(true)]));
+    assert_eq!(threads, [true, false, true], "a thread");
+}
+
+/// What the user does with a message, in the shell's keeping.
+#[gpui::test]
+fn what_is_done_to_a_message_draws_the_messages(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let row = Arc::clone(&fixtures::messages(fixtures::GENERAL, 12)[10]);
+    let reply = p.changed(|p| p.shell(|s, window, cx| s.start_reply(&row, window, cx)));
+    assert_eq!(reply, MESSAGES, "a reply begins");
+    let dropped = p.changed(|p| p.vcx.simulate_keystrokes("escape"));
+    assert_eq!(dropped, MESSAGES, "and is dropped");
+}
+
+/// The member list's own search.
+#[gpui::test]
+fn the_member_search_draws_the_member_list(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    click(&mut p.vcx, "member-search-open");
+    p.vcx.simulate_input("H");
+    let typed = p.changed(|p| p.vcx.simulate_input("ER"));
+    assert_eq!(typed, MEMBERS);
+    let ids = ["member-2", "member-3"].map(|m| p.vcx.debug_bounds(m).is_some());
+    assert_eq!(ids, [false, true]);
+}

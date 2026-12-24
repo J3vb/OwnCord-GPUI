@@ -38,6 +38,13 @@ fn shows(held: &MessageWindow, ix: usize) -> bool {
     matches!(held.fold_at(ix), Fold::None | Fold::Head { open: true, .. })
 }
 
+impl Picked {
+    /// What the row of the message shows of it.
+    pub(super) fn shown(&self) -> impl PartialEq + use<> {
+        (self.row.key, self.row.channel, self.focus.clone())
+    }
+}
+
 impl ServerShell {
     /// The key of the picked message (tests).
     pub fn picked_message(&self) -> Option<MessageKey> {

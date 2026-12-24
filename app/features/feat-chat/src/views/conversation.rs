@@ -19,8 +19,9 @@ use gpui::{
 use owncord_client::types::{ChannelId, MessageId, MessageKey, SessionId, WindowKey};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Anchor, Key, MessageList, MessageListEvent, Text, Theme, time_text};
-use owncord_viewmodel::{Date, OpenAt, UnreadBar, ViewModels, Visit};
+use owncord_viewmodel::{Audience, Date, OpenAt, UnreadBar, ViewModels, Visit};
 
+use super::cached;
 use super::messages::Names;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -105,12 +106,9 @@ impl Conversation {
         ];
         // A cached list hears of nothing by itself (G-781).
         if let Some(shell) = parts.cached.as_ref().and_then(WeakEntity::upgrade) {
-            let stale = |this: &mut Self, cx: &mut Context<Self>| {
-                this.parts.list.update(cx, |_, cx| cx.notify());
-            };
-            subscriptions.extend(ViewModels::observe_all(&parts.models, cx, stale));
-            subscriptions.push(cx.observe(&shell, move |this, _, cx| stale(this, cx)));
-            subscriptions.push(cx.observe_self(stale));
+            let (part, list) = (Audience::Messages, parts.list.entity_id());
+            subscriptions.extend(cached::follow(part, list, &parts.models, &shell, cx));
+            subscriptions.push(cx.observe_self(move |_, cx| App::notify(cx, list)));
         }
         let mut this = Self {
             parts,

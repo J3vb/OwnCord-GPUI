@@ -9,6 +9,8 @@ use owncord_client::types::{
     ConnectionState, PendingCert, SessionId, TerminalReason, Unreached, UserId,
 };
 
+use crate::revision::Revision;
+
 /// The connection state as the top bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConnectionBadge {
@@ -202,6 +204,8 @@ pub struct ServerList {
     active: Option<usize>,
     /// The servers a launch still signs in to, by key.
     launching: Vec<Arc<str>>,
+    /// Moves with what a server lets its users do, which is not kept here.
+    touched: Revision,
 }
 
 impl ServerList {
@@ -226,6 +230,21 @@ impl ServerList {
         if on {
             self.launching.push(Arc::clone(key));
         }
+    }
+
+    /// What a server lets its users do changed: whoever follows the list
+    /// looks at that again.
+    pub(crate) fn touch(&mut self) {
+        self.touched.bump();
+    }
+
+    /// The list with nothing unread: what shows apart from the server tabs.
+    pub(crate) fn without_counts(&self) -> Self {
+        let mut list = self.clone();
+        for e in &mut list.entries {
+            (e.unread, e.mentions, e.direct) = (false, 0, 0);
+        }
+        list
     }
 
     /// The active entry.

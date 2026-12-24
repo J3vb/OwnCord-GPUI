@@ -97,6 +97,11 @@ impl InAir {
     fn flying(&self) -> bool {
         self.chip.upgrade().is_some()
     }
+
+    /// What the rows show of it.
+    pub(super) fn shown(&self) -> impl PartialEq + use<> {
+        (self.row, self.mark.clone(), self.flying())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
