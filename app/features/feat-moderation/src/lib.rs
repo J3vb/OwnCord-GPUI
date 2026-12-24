@@ -17,9 +17,8 @@ mod report_dialog;
 
 pub use actions::{ActRights, MemberActions, ModerationActions, NoticeActions, StandingActions};
 pub use center::page::CenterPage;
-pub use center::{Closed, ModerationCenter, Tab};
+pub use center::{ModerationCenter, Tab};
 pub use member::Member;
-pub use member::act_dialog::ActDialog;
 pub use member::ban_dialog::BanDialog;
 pub use member::banned::BannedList;
 pub use member::menu::{member_items, role_items};

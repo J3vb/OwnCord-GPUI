@@ -9,10 +9,10 @@
 //! `owncord-viewmodel` and `owncord-client`).
 
 mod actions;
-pub mod card;
+mod card;
 mod layer;
-pub mod menu;
-pub mod note;
+mod menu;
+mod note;
 
 use std::rc::Rc;
 

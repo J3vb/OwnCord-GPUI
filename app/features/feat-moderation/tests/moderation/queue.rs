@@ -268,7 +268,7 @@ fn an_appeal_is_decided_and_ones_own_does_not_open(cx: &mut TestAppContext) {
     q.update(cx, |q, cx| q.write(decide, cx));
     cx.run_until_parked();
     assert_eq!(api.calls()[0], "decide x Overturn Sorry");
-    q.update(cx, Queue::close);
+    let (api, q) = queue::<Appeals>(cx);
     api.fail_reads(Some(ModerationError::OwnCase));
     open(&q, "x", cx);
     q.read_with(cx, |q, _| {

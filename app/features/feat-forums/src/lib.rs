@@ -18,7 +18,7 @@ mod new_post;
 mod post;
 mod rows;
 mod settings;
-pub mod view;
+mod view;
 
 use std::rc::Rc;
 
@@ -29,7 +29,6 @@ use owncord_viewmodel::ViewModels;
 use choices::follow_choices;
 
 pub use actions::ForumActions;
-pub use new_post::NewPostDialog;
 pub use settings::ForumSettingsView;
 pub use view::ForumView;
 

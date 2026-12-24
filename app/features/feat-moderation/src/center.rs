@@ -14,7 +14,7 @@ pub(crate) mod page;
 pub mod queue;
 mod report_view;
 pub mod reports;
-pub mod words;
+mod words;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -210,7 +210,7 @@ impl ModerationCenter {
     }
 
     /// Shows `tab`.
-    pub fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
         self.missing = None;
         if tab == Tab::Appeals && self.appeals.is_none() && !self.reports.read(cx).denied() {

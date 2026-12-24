@@ -2489,7 +2489,6 @@ name = "feat-forums"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -2516,7 +2515,6 @@ name = "feat-profiles"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
