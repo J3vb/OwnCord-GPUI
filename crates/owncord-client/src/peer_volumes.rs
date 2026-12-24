@@ -112,7 +112,9 @@ impl PeerVolumeStore {
     /// taken.
     pub fn import(&self, from: &PeerVolumeFile) -> usize {
         let mut file = self.lock();
-        let taken = add(&mut file.servers, &from.servers) + add(&mut file.music, &from.music);
+        let taken = add(&mut file.servers, &from.servers)
+            + add(&mut file.music, &from.music)
+            + streams::add(&mut file.muted_streams, &from.muted_streams);
         if let (Some(sink), true) = (&self.sink, taken > 0) {
             sink.volumes_changed(&file);
         }
@@ -152,15 +154,32 @@ fn add(ours: &mut SavedVolumes, from: &SavedVolumes) -> usize {
 }
 
 /// Whether `volumes` can hold the server `key`.
-fn has_room(volumes: &SavedVolumes, key: &str) -> bool {
+fn has_room<T>(volumes: &BTreeMap<String, T>, key: &str) -> bool {
     volumes.contains_key(key)
         || (volumes.len() < MAX_VOLUME_SERVERS && key.len() <= MAX_VOLUME_SERVER_KEY_BYTES)
 }
 
+/// What an entry `<kind>_<user>:<host>` of the current client is about: its
+/// kind, the person, and our key of the server.
+fn about<'a>(
+    name: &'a str,
+    key_of: &impl Fn(&str) -> Option<String>,
+) -> Option<(&'a str, UserId, String)> {
+    // The host may hold colons itself: a port, an IPv6 address.
+    let (what, host) = name.split_once(':')?;
+    let (kind, user) = what.split_once('_')?;
+    Some((
+        kind,
+        user.parse().ok().and_then(UserId::new)?,
+        key_of(host)?,
+    ))
+}
+
 /// The volumes and mutes per person the current client saved
-/// (`userVolume_<user>:<host>` and `userLocalMute_<user>:<host>`, and for
-/// their music `userMusicVolume_` and `userMusicMute_`; `prefs` by key
-/// without its prefix) under our server keys; `key_of` names a host's.
+/// (`userVolume_<user>:<host>` and `userLocalMute_<user>:<host>`, for their
+/// music `userMusicVolume_` and `userMusicMute_`, and `userStreamMute_` for
+/// what they share; `prefs` by key without its prefix) under our server keys;
+/// `key_of` names a host's.
 /// Left out: malformed entries, and those from before that client saved the
 /// host, as nothing says which server their user id is from.
 #[must_use]
@@ -171,11 +190,7 @@ pub fn from_current_client(
     type Found = BTreeMap<String, BTreeMap<i64, PeerSound>>;
     let (mut voices, mut music) = (Found::new(), Found::new());
     for (name, value) in prefs {
-        // The host may hold colons itself: a port, an IPv6 address.
-        let Some((what, host)) = name.split_once(':') else {
-            continue;
-        };
-        let Some((kind, user)) = what.split_once('_') else {
+        let Some((kind, user, key)) = about(name, &key_of) else {
             continue;
         };
         let (found, volume) = match kind {
@@ -190,10 +205,6 @@ pub fn from_current_client(
         if volume.is_none() && !muted {
             continue;
         }
-        let user = user.parse().ok().and_then(UserId::new);
-        let (Some(user), Some(key)) = (user, key_of(host)) else {
-            continue;
-        };
         let person = found
             .entry(key)
             .or_default()
@@ -216,7 +227,7 @@ pub fn from_current_client(
     PeerVolumeFile {
         servers: changed(voices),
         music: changed(music),
-        ..PeerVolumeFile::default()
+        muted_streams: streams::from_current_client(prefs, &key_of),
     }
 }
 

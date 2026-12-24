@@ -51,50 +51,58 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
             return;
         }
     }
-    if let VoiceNotice::PeerKeyChanged { session, user } = notice {
-        let name = models.read(cx).username(*session, *user, cx).map_or_else(
-            || Text::new(Key::VoiceUnknownMember).resolve(),
-            |n| UserText::new(n.to_string()).0,
-        );
-        // It stays until it is closed: the user may be away from the PC.
-        Toast::new(
-            ToastKind::Warning,
-            Text::new(Key::VoicePeerKeyChanged).arg("name", name),
-        )
-        .sticky()
-        .show(cx);
-        return;
-    }
     if let Some((kind, text)) = message(notice, models, cx) {
         let mut toast = Toast::new(kind, text);
-        if matches!(notice, VoiceNotice::EndedWhileAway { .. }) {
-            // The same: the PC may only just have woken up.
+        if matches!(
+            notice,
+            VoiceNotice::EndedWhileAway { .. } | VoiceNotice::PeerKeyChanged { .. }
+        ) {
+            // It stays until it is closed: the user may be away, or the PC
+            // only just awake.
             toast = toast.sticky();
         }
-        let main = crate::platform::main_window(cx);
-        // A call that goes on says it in its own window, unless the user is
-        // in the main one: the camera and the share have buttons there too.
-        if goes_on(notice) && (main.is_none() || cx.active_window() != main) {
-            toast.show_in_call(cx);
+        if goes_on(notice) {
+            show_at_call(toast, cx);
         } else {
             toast.show(cx);
         }
     }
 }
 
-/// Whether `notice` is about what the user sends or hears in a call that goes
-/// on.
+/// Says something about a call that goes on in its own window, unless the user
+/// is in the main one: the camera, the share and the microphone have buttons
+/// there too.
+pub(crate) fn show_at_call(toast: Toast, cx: &mut App) {
+    let main = crate::platform::main_window(cx);
+    if main.is_some() && cx.active_window() == main {
+        toast.show(cx);
+    } else {
+        toast.show_in_call(cx);
+    }
+}
+
+/// Whether `notice` is about a call that goes on (D-517). No `_` here: a new
+/// notice has to choose its window.
 fn goes_on(notice: &VoiceNotice) -> bool {
-    matches!(
-        notice,
-        VoiceNotice::Device(_)
-            | VoiceNotice::MicrophoneNotSent
-            | VoiceNotice::Camera(_)
-            | VoiceNotice::CameraRefused { .. }
-            | VoiceNotice::ScreenShare(_)
-            | VoiceNotice::ScreenShareRefused { .. }
-            | VoiceNotice::SoundShare(..)
-    )
+    match notice {
+        VoiceNotice::Moved { .. }
+        | VoiceNotice::Device(_)
+        | VoiceNotice::MicrophoneNotSent
+        | VoiceNotice::PeerKeyChanged { .. }
+        | VoiceNotice::Camera(_)
+        | VoiceNotice::CameraKept
+        | VoiceNotice::CameraRefused { .. }
+        | VoiceNotice::ScreenShare(_)
+        | VoiceNotice::ScreenShareKept
+        | VoiceNotice::ScreenShareRefused { .. }
+        | VoiceNotice::SoundShare(..) => true,
+        // A refused join is answered where it was asked for, and the end of a
+        // call closes its window.
+        VoiceNotice::JoinRefused { .. }
+        | VoiceNotice::Disconnected { .. }
+        | VoiceNotice::EndedWhileAway { .. }
+        | VoiceNotice::Failed { .. } => false,
+    }
 }
 
 fn message(
@@ -188,7 +196,14 @@ fn message(
             let key = refusal(*code, &own, Key::ShareRefused);
             (Error, Text::new(key))
         }
-        _ => return None,
+        VoiceNotice::PeerKeyChanged { session, user } => {
+            let name = models.read(cx).username(*session, *user, cx).map_or_else(
+                || Text::new(Key::VoiceUnknownMember).resolve(),
+                |n| UserText::new(n.to_string()).0,
+            );
+            let text = Text::new(Key::VoicePeerKeyChanged).arg("name", name);
+            (Warning, text)
+        }
     })
 }
 

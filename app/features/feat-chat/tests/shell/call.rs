@@ -246,6 +246,8 @@ fn the_name_in_the_voice_panel_opens_the_call(cx: &mut TestAppContext) {
         fixtures::call_in(&o.models, session(), 70, std::time::Duration::ZERO, cx);
     });
     o.vcx.run_until_parked();
+    let name = bounds(&mut o.vcx, "voice-name").size;
+    assert!(name.width > px(10.), "a name to press: {name:?}");
     click(&mut o.vcx, "voice-name");
     assert_eq!(o.main(), Some(ch(70)));
 }

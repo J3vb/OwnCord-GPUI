@@ -17,6 +17,7 @@ use gpui::{
 };
 use owncord_client::types::{PictureSize, ScreenShareProblem, ScreenSource, ShareableScreen};
 use owncord_ui::kit::{IconName, Toggle, icon};
+use owncord_ui::voice::call_name;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -312,9 +313,8 @@ impl SharePicker {
     /// "to Lounge · 4 in the room".
     fn room(&self, cx: &App) -> SharedString {
         let m = self.models.read(cx);
-        let channel = m.voice.read(cx).channel_name();
         Text::new(Key::ShareTo)
-            .arg("channel", channel.as_deref().unwrap_or_default().to_owned())
+            .arg("channel", call_name(m.voice.read(cx)))
             .arg("count", m.call_grid.read(cx).people().len().to_string())
             .resolve()
     }

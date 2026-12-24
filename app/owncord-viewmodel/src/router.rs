@@ -942,6 +942,7 @@ impl ViewModels {
                 DeltaKind::DmsChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
+                    names = true;
                 }
                 DeltaKind::DmRequestsChanged { .. } | DeltaKind::DmInboxChanged { .. } => {
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
@@ -1347,7 +1348,7 @@ impl ViewModels {
         };
         if self.call_grid.read(cx).out() {
             self.call_grid.update(cx, |g, cx| {
-                g.raise();
+                g.raise(None);
                 cx.notify();
             });
             // Only its chat is left to show here.

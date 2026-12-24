@@ -55,6 +55,9 @@ actions!(
     [
         /// Turns the camera on, by way of its preview, or off.
         ToggleCamera,
+        /// The camera's keys where its preview would open under something:
+        /// off with a camera that is on, else they paste.
+        CameraOffOrPaste,
         /// Shows the tile under the pointer, or the one on the stage, over
         /// the whole screen, or ends that.
         ToggleFullScreen,
@@ -231,12 +234,17 @@ pub fn bind_keys(cx: &mut App) {
     let covered = format!("!(!({SETTINGS_CONTEXT} || {OVERLAY_CONTEXT}))");
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-v", ToggleCamera, None),
-        // The preview would open under them: the keys paste, as outside a
-        // call.
-        KeyBinding::new("ctrl-shift-v", Paste, Some(&covered)),
+        // The preview would open under them.
+        KeyBinding::new("ctrl-shift-v", CameraOffOrPaste, Some(&covered)),
         KeyBinding::new("f", ToggleFullScreen, Some(CALL_CONTEXT)),
         KeyBinding::new("f", ToggleFullScreen, Some(popout::POP_OUT_CONTEXT)),
     ]);
+}
+
+/// Pastes where the keyboard is, once the window is done with the key press
+/// that asked for it.
+fn paste(cx: &mut App) {
+    cx.defer(|cx| cx.dispatch_action(&Paste));
 }
 
 /// Starts the call's screens: they follow the settings, and the server
@@ -262,9 +270,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             let m = models.read(cx);
             if !m.voice.read(cx).held() {
                 // Outside a call the keys paste, which here is plain text.
-                // Later: the window is busy with this key press.
-                cx.defer(|cx| cx.dispatch_action(&Paste));
-                return;
+                return paste(cx);
             }
             let place = if m.call_grid.read(cx).out() {
                 PreviewPlace::CallWindow
@@ -274,6 +280,16 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
                 PreviewPlace::Panel
             };
             preview.update(cx, |p, cx| p.press(place, cx));
+        });
+    }
+    {
+        let (models, actions) = (models.clone(), Rc::clone(&actions));
+        cx.on_action(move |_: &CameraOffOrPaste, cx| {
+            if camera_on(&models, cx) {
+                actions.set_camera(false, cx);
+            } else {
+                paste(cx);
+            }
         });
     }
     let view =

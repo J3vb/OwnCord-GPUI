@@ -379,7 +379,7 @@ impl CallNotices {
                 }
                 Told {
                     flash: false,
-                    toast: Some(missed(&call.username)),
+                    toast: Some(missed(call, view)),
                 }
             }
             // The newer call's notice is the one to act on.
@@ -389,7 +389,7 @@ impl CallNotices {
                     Some(name) => {
                         Text::new(Key::CallMissedGroup).arg("name", UserText::new(name).0)
                     }
-                    None => missed(&call.username),
+                    None => missed(call, view),
                 }),
             },
         }
@@ -416,8 +416,14 @@ impl Told {
     }
 }
 
-fn missed(name: &str) -> Text {
-    Text::new(Key::NoticeMissedCall).arg("name", UserText::new(name.to_owned()).0)
+/// The caller as everything else names them; the handle for somebody the
+/// member list does not know.
+fn caller(call: &IncomingCall, view: &ModelView<'_>) -> String {
+    (view.user_name(call.from)).unwrap_or_else(|| call.username.to_string())
+}
+
+fn missed(call: &IncomingCall, view: &ModelView<'_>) -> Text {
+    Text::new(Key::NoticeMissedCall).arg("name", UserText::new(caller(call, view)).0)
 }
 
 fn notice(
@@ -433,7 +439,7 @@ fn notice(
         message: None,
     };
     words.call(
-        &call.username,
+        &caller(call, view),
         missed,
         view.server_label().as_deref(),
         target,

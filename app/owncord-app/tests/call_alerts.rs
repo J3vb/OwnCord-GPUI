@@ -58,9 +58,10 @@ impl Notifier for Recorder {
     }
 }
 
-/// `ann` (user 5) in a 1:1, and a group.
+/// `ann` (user 5, whose handle is [`HANDLE`]) in a 1:1, and a group.
 const DM: i64 = 50;
 const GROUP: i64 = 51;
+const HANDLE: &str = "ab_1987";
 
 struct Rig {
     models: Entity<ViewModels>,
@@ -83,7 +84,7 @@ fn incoming(dm: i64) -> IncomingCall {
     IncomingCall {
         channel: channel(dm),
         from: UserId::new(5).unwrap(),
-        username: "ann".into(),
+        username: HANDLE.into(),
         until: Instant::now() + Duration::from_secs(30),
     }
 }
@@ -126,6 +127,12 @@ fn rig(cx: &mut TestAppContext) -> Rig {
             fixtures::group(GROUP, "Raid", None, &[2, 5], "hi"),
         ];
         fixtures::set_dms(&m, session(), dms, cx);
+        let mut ann = MemberRow::new(UserId::new(5).unwrap(), "ann");
+        ann.username = HANDLE.into();
+        let row = DeltaKind::MemberChanged { row: Arc::new(ann) };
+        m.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(101), vec![row]), cx);
+        });
         m.update(cx, |m, cx| {
             m.servers
                 .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));
@@ -275,6 +282,19 @@ fn a_missed_call_is_said_and_a_replaced_one_only_here(cx: &mut TestAppContext) {
     assert_eq!(said(cx), ["Missed call in Raid"]);
     rig.turn(rings(GROUP), vec![CallEvent::Replaced(incoming(DM))], cx);
     assert_eq!(said(cx), ["Missed call from ann"]);
+}
+
+/// Somebody the member list does not know is named by their handle.
+#[gpui::test]
+fn a_caller_nobody_knows_is_named_by_the_handle(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let stranger = IncomingCall {
+        from: UserId::new(99).unwrap(),
+        ..incoming(DM)
+    };
+    let missed = vec![CallEvent::Missed(stranger)];
+    rig.turn(CallsView::default(), missed, cx);
+    assert_eq!(said(cx), ["Missed call from ab_1987"]);
 }
 
 /// Edge case: a call that ends in the turn it began in leaves no notice.

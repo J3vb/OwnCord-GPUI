@@ -118,6 +118,7 @@ impl Task {
             video_frames: Vec::new(),
             video_cap: 0,
             watching: Arc::default(),
+            watching_anew: false,
             presence: crate::session::PresenceOut::new(idle_chosen, status_timer),
             game: crate::session::GameOut::default(),
             typing_out: crate::session::TypingOut::default(),

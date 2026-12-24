@@ -282,6 +282,10 @@ struct Task {
     video_cap: u64,
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
+    /// The next `voice_roster` says all watch sets anew, after a resume. The
+    /// ones known stay till then: nobody stopped watching because the
+    /// connection was away.
+    watching_anew: bool,
     presence: crate::session::PresenceOut,
     /// The game this device shares.
     game: crate::session::GameOut,
