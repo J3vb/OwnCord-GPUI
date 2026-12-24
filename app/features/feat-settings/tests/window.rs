@@ -89,7 +89,7 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     let (view, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     let label = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput, cx))
+        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput))
     };
     assert_eq!(label(&mut vcx), "System default");
 
@@ -105,12 +105,8 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     assert_eq!(label(&mut vcx), "Desk mic");
 
     // A device that was unplugged keeps its pick and says so.
-    fake.store
-        .set(
-            registry::INPUT_DEVICE,
-            SettingValue::Text(Arc::from("gone")),
-        )
-        .unwrap();
+    let kind = DeviceKind::AudioInput;
+    fake.store.pick_device(kind, "gone", "").unwrap();
     assert_eq!(label(&mut vcx), "gone (not connected)");
 
     vcx.update(|_, cx| {
@@ -1309,7 +1305,7 @@ fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
     assert_eq!(text(registry::VIDEO_FORMAT).as_deref(), Some("h264"));
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::Camera, "cam-1", cx));
-        let label = view.read(cx).device_label(DeviceKind::Camera, cx);
+        let label = view.read(cx).device_label(DeviceKind::Camera);
         assert_eq!(label, "Webcam");
     });
 }
