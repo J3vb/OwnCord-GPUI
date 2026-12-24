@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use opus_pure::OpusDecoder;
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -19,6 +19,8 @@ use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::TimeBase;
+
+use super::vorbis;
 
 /// The most samples (all channels) a decoded clip may hold: 32 MiB of
 /// 16-bit samples, almost 3 minutes of 48 kHz stereo. The buffer grows in
@@ -334,6 +336,11 @@ impl Decoder {
     fn new(params: &AudioCodecParameters) -> Result<Self, ClipError> {
         if params.codec == CODEC_ID_OPUS {
             return Self::opus(params);
+        }
+        if params.codec == CODEC_ID_VORBIS
+            && !vorbis::tables_fit(params.extra_data.as_deref().unwrap_or_default())
+        {
+            return Err(ClipError::Unsupported);
         }
         symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
