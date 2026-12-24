@@ -97,6 +97,7 @@ fn told(request: Request, until: impl Fn(&Told) -> bool) -> Vec<Told> {
                 Told::Picture(picture.size)
             }
             Event::Ended(problem) => Told::Ended(problem),
+            Event::Picked { .. } => return,
         });
     })
     .unwrap();

@@ -17,8 +17,8 @@ use gpui::{
     Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    CallStatus, ChannelId, SessionId, SharedSound, SoundShareProblem, SoundShareState, SoundSource,
-    UserId, VoiceOwner,
+    CallStatus, ChannelId, EngineState, SessionId, SharedSound, SoundShareProblem, SoundShareState,
+    SoundSource, UserId, VoiceOwner,
 };
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
@@ -32,6 +32,7 @@ use picker::MusicPicker;
 
 /// Music that stops for less than this goes on by itself for who listens:
 /// the sharer picked another app, or their connection dropped for a moment.
+/// The time without a connection of the listener's own does not count.
 const LINGER: Duration = Duration::from_secs(15);
 
 /// The music `user` shares.
@@ -113,7 +114,9 @@ impl Music {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let (grid, voice) = (m.call_grid.read(cx), m.voice.read(cx));
-        let CallStatus::Held { owner, .. } = voice.status() else {
+        let CallStatus::Held { owner, media, .. } = voice.status() else {
+            // Joined again: what plays there is not known yet.
+            self.linger = None;
             return;
         };
         if grid.place() != voice.place() {
@@ -121,7 +124,9 @@ impl Music {
         }
         let now = grid.listening().map(|user| (*owner, user));
         let hears = grid.hears().map(|p| (p.user, Arc::clone(&p.name)));
-        let silent = now.is_some() && hears.is_none();
+        // Without a room nobody's music plays, and it goes on in the next one.
+        let in_room = matches!(media.state, Some(EngineState::Connected { .. }));
+        let silent = in_room && now.is_some() && hears.is_none();
         if std::mem::replace(&mut self.told, now) != now {
             self.actions.listen_to_music(now.map(|n| n.1), cx);
         }

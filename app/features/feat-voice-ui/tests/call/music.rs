@@ -258,6 +258,32 @@ fn listening_outlasts_a_short_stop(cx: &mut TestAppContext) {
     assert!(!c.shown("listening-bar"), "a new press starts it");
 }
 
+/// The listener's own connection is away: the sharer did not stop.
+#[gpui::test]
+fn listening_outlasts_a_lost_connection_of_ones_own(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    c.plays(SoundShareState::Off, &[5], &[]);
+    c.click("music-listen-5");
+    c.asked();
+    c.reconnects();
+    c.pass(Duration::from_secs(60));
+    assert_eq!(c.asked(), []);
+    c.hold(fixtures::LOUNGE, 1);
+    c.plays(SoundShareState::Off, &[5], &[]);
+    assert!(c.shown("listening-bar"));
+
+    // It stopped just before the connection went, and is not back after it.
+    c.plays(SoundShareState::Off, &[], &[]);
+    c.pass(Duration::from_secs(10));
+    c.reconnects();
+    c.pass(Duration::from_secs(60));
+    c.hold(fixtures::LOUNGE, 1);
+    c.pass(Duration::from_secs(14));
+    assert_eq!(c.asked(), []);
+    c.pass(Duration::from_secs(2));
+    assert_eq!(c.asked(), [Asked::Listen(None)]);
+}
+
 /// Beside a shared screen a tile has room for its button only.
 #[gpui::test]
 fn a_low_tile_still_starts_the_music(cx: &mut TestAppContext) {
