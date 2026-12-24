@@ -309,6 +309,31 @@ impl Call {
         call
     }
 
+    /// The connection of the call is lost for a moment.
+    fn reconnects(&mut self) {
+        let owner = VoiceOwner {
+            session_id: session(),
+            channel: ChannelId::new(fixtures::LOUNGE).unwrap(),
+            join_attempt: JoinAttempt(1),
+            request_id: RequestId::from_random_bytes([1; 16]),
+        };
+        let status = CallStatus::Held {
+            owner,
+            media: CallMedia {
+                state: Some(EngineState::Reconnecting),
+                was_connected: true,
+                ..CallMedia::default()
+            },
+            moved: false,
+        };
+        self.vcx.update(|_, cx| {
+            self.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
     fn standard(cx: &mut TestAppContext) -> Self {
         Self::open(cx, CameraState::On, size(px(1200.), px(800.)))
     }
@@ -813,26 +838,6 @@ fn the_call_buttons_work_in_a_narrow_window_too(cx: &mut TestAppContext) {
 fn a_call_that_reconnects_says_so(cx: &mut TestAppContext) {
     let mut c = Call::standard(cx);
     assert!(!c.shown("call-phase"));
-    let owner = VoiceOwner {
-        session_id: session(),
-        channel: ChannelId::new(5).unwrap(),
-        join_attempt: JoinAttempt(1),
-        request_id: RequestId::from_random_bytes([1; 16]),
-    };
-    let status = CallStatus::Held {
-        owner,
-        media: CallMedia {
-            state: Some(EngineState::Reconnecting),
-            was_connected: true,
-            ..CallMedia::default()
-        },
-        moved: false,
-    };
-    c.vcx.update(|_, cx| {
-        c.models.update(cx, |m, cx| {
-            m.set_call_status(status, std::time::Instant::now(), cx);
-        });
-    });
-    c.vcx.run_until_parked();
+    c.reconnects();
     assert!(c.shown("call-phase"));
 }

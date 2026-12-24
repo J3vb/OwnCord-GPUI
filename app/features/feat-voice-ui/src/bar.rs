@@ -79,6 +79,8 @@ enum Look {
 
 /// Narrower than this the call's bars show icons only.
 const COMPACT: f32 = 480.;
+/// What the People button takes with its name and gap.
+const PEOPLE_BUTTON: f32 = 72.;
 
 /// One button of the call bar: its icon and, with room, its name below.
 fn dock_button(
@@ -130,9 +132,14 @@ fn dock_button(
 
 impl CallView {
     /// Whether the bars have little room.
-    fn compact(&self) -> bool {
+    fn compact(&self, cx: &App) -> bool {
         let width = self.width();
-        width > 0. && width < COMPACT
+        let people = if self.strip_works(cx) {
+            PEOPLE_BUTTON
+        } else {
+            0.
+        };
+        width > 0. && width < COMPACT + people
     }
 
     /// Who is live on the left; Stage or Grid, Chat and View on the right.
@@ -141,7 +148,7 @@ impl CallView {
         let c = t.colors;
         let grid = self.grid(cx);
         let line = live_line(grid);
-        let compact = self.compact();
+        let compact = self.compact(cx);
         let video = grid.videos().next().is_some();
         let choices = grid.choices();
         let chat = grid
@@ -272,7 +279,7 @@ impl CallView {
 
     /// Stage or Grid: the one in use is marked.
     fn modes(&self, cx: &mut Context<Self>) -> AnyElement {
-        let compact = self.compact();
+        let compact = self.compact(cx);
         let grid = self.grid(cx);
         let staged = grid.stage().is_some();
         let candidate = grid.stage_candidate();
@@ -337,7 +344,7 @@ impl CallView {
         let camera = camera_on(&self.models, cx);
         let sharing = voice.screen() != ScreenShareState::Off;
         let playing = voice.music() != SoundShareState::Off;
-        let compact = self.compact();
+        let compact = self.compact(cx);
 
         let buttons = voice_buttons(voice);
         let mic_look = if buttons.mic.icon == IconName::MicOff {
@@ -449,12 +456,14 @@ impl CallView {
                     .gap(t.space.s2)
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .child(div().min_w_0().truncate().child(line))
+                    // The state of the call keeps its room for longer.
+                    .child(div().flex_shrink(20.).min_w_0().truncate().child(line))
                     .children(trouble.map(|phase| {
                         let (key, tone) = phase_text(phase);
                         div()
                             .debug_selector(|| "call-phase".into())
-                            .flex_none()
+                            .min_w_0()
+                            .truncate()
                             .text_color(tone_color(tone, cx))
                             .child(Text::new(key).resolve())
                     })),
@@ -498,7 +507,7 @@ impl CallView {
                     Key::CallCamera,
                     hint,
                     look,
-                    self.compact(),
+                    self.compact(cx),
                     cx,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -529,7 +538,7 @@ impl CallView {
             Key::CallScreen,
             hint,
             look,
-            self.compact(),
+            self.compact(cx),
             cx,
         )
         .when(!held && !on, |d| d.opacity(0.5))
@@ -553,7 +562,7 @@ impl CallView {
             Key::CallMusic,
             hint,
             look,
-            self.compact(),
+            self.compact(cx),
             cx,
         )
         .when(!held && !on, |d| d.opacity(0.5))

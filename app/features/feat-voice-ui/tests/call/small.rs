@@ -51,3 +51,23 @@ fn a_few_people_are_in_the_middle(cx: &mut TestAppContext) {
     let both = one.union(&c.bounds("tile-person-2"));
     assert!((view.center().x - both.center().x).abs() < px(1.));
 }
+
+/// The buttons of the call stay side by side in the bar at every width, the
+/// line about the call between them.
+#[gpui::test]
+fn the_buttons_of_the_call_stay_in_the_bar(cx: &mut TestAppContext) {
+    // The window has a column of 200 beside the call.
+    for width in [380., 420., 480., 508., 540., 572., 620.].map(|w| w + 200.) {
+        let mut c = Call::open(cx, CameraState::Off, size(px(width), px(600.)));
+        c.reconnects();
+        let (dock, leave) = (c.bounds("call-dock"), c.bounds("call-leave"));
+        assert!(leave.right() <= dock.right(), "{leave:?} in {dock:?}");
+        let (people, line) = (c.bounds("call-people"), c.bounds("call-line"));
+        let phase = c.bounds("call-phase");
+        for part in [line, phase] {
+            assert!(part.left() >= people.right(), "{part:?} at {width}");
+            assert!(part.right() <= leave.left(), "{part:?} at {width}");
+        }
+        assert!(phase.size.width > px(10.), "{phase:?} at {width}");
+    }
+}
