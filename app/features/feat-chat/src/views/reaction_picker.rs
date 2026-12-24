@@ -11,6 +11,7 @@
 //! follow Recent.
 
 use owncord_ui::dialog::popup;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -698,7 +699,7 @@ impl Render for ReactionPicker {
         } else {
             let me = me.clone();
             let names = Rc::clone(&names);
-            uniform_list("emoji-grid", rows, move |range, _window, cx| {
+            let rows = uniform_list("emoji-grid", rows, move |range, _window, cx| {
                 let t = *Theme::of(cx);
                 let c = t.colors;
                 range
@@ -754,9 +755,11 @@ impl Render for ReactionPicker {
                     .collect::<Vec<_>>()
             })
             .track_scroll(&self.scroll)
-            .flex_1()
-            .px(t.space.s2)
-            .into_any_element()
+            .px(t.space.s2);
+            barred_list(rows, &self.scroll, Bar::List)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
         };
 
         let preview = hovered.or_else(|| self.grid.cells.get(active.unwrap_or(0)).cloned());

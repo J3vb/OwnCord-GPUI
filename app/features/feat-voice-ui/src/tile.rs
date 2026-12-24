@@ -12,6 +12,7 @@ use owncord_services::{Person, Spot, avatar_picture, open_profile, opens_profile
 use owncord_ui::Avatar;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, context_menu, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, MenuItem, MenuSide, RowFocus, Text, Theme, UserText, opens_person};
 use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
 
@@ -497,6 +498,7 @@ impl CallView {
                 (users.into_iter())
                     .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
             )
+            .with_bar(Bar::List)
             .into_any_element()
     }
 

@@ -21,6 +21,7 @@ use owncord_ui::Avatar;
 use owncord_ui::components::status_color;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{self, Button, ButtonKind, IconName, MenuItem, MenuSide, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, TextField, Theme};
 use owncord_viewmodel::{TimeZone, ViewModels, now_unix_ms, until_tomorrow};
 
@@ -685,7 +686,8 @@ pub(super) fn status_menu(
                     .child(divider())
                     .child(div().p(t.space.s2).children(rows))
                     .child(divider())
-                    .child(actions(shell, cx)),
+                    .child(actions(shell, cx))
+                    .with_bar(Bar::List),
             ),
     )
     .with_priority(1)

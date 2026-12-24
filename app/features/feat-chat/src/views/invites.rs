@@ -17,6 +17,7 @@ use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, present, title};
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, MenuItem};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::streamer;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
@@ -642,11 +643,11 @@ impl Invites {
                         .id("invite-list")
                         .max_h(px(240.))
                         .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
                         .children(
                             (others.iter().enumerate())
                                 .map(|(at, i)| self.row(i, at == 0, now, cx)),
-                        ),
+                        )
+                        .with_bar_of(&self.scroll, Bar::List),
                 )
             })
     }

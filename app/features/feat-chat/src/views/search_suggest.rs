@@ -5,6 +5,7 @@
 
 use owncord_services::Spot;
 use owncord_ui::dialog::popup;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -327,10 +328,10 @@ pub(crate) fn filter_list(
                                 .id("filter-rows")
                                 .max_h(px(380.))
                                 .overflow_y_scroll()
-                                .track_scroll(&list.scroll)
                                 .flex()
                                 .flex_col()
-                                .children(children),
+                                .children(children)
+                                .with_bar_of(&list.scroll, Bar::List),
                         )
                         .child(
                             key_line(shell, cx)

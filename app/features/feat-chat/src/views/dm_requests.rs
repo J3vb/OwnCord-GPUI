@@ -26,6 +26,7 @@ use gpui::{
 use owncord_client::DmError;
 use owncord_client::types::{DmRequestId, InboxState, RequestRow, SessionId};
 use owncord_ui::Avatar;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
 use owncord_viewmodel::{ConnectionBadge, now_unix};
 
@@ -605,7 +606,8 @@ impl DirectDock {
                             .flex()
                             .flex_col()
                             .gap(t.space.s2)
-                            .children(rows),
+                            .children(rows)
+                            .with_bar(Bar::List),
                     )
                 }
             })

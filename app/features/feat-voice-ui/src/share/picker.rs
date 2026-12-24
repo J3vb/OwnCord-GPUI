@@ -15,6 +15,7 @@ use gpui::{
 };
 use owncord_client::types::{PictureSize, ScreenShareProblem, ScreenSource, ShareableScreen};
 use owncord_ui::kit::{IconName, Toggle, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -543,7 +544,6 @@ impl SharePicker {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
                     .p(t.space.s2)
                     .flex()
                     .flex_col()
@@ -556,7 +556,8 @@ impl SharePicker {
                             .text_color(c.text_muted)
                             .child(line)
                     }))
-                    .children(rows),
+                    .children(rows)
+                    .with_bar_of(&self.scroll, Bar::List),
             )
     }
 

@@ -12,6 +12,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_ui::kit::{IconName, icon, menu_focused};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::Popout;
 
@@ -108,7 +109,6 @@ pub(super) fn popout(
                 .debug_selector(move || format!("{id}-list"))
                 .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(shell.popout_rows.scroll())
                 .on_key_down(cx.listener(|this, ev, window, cx| {
                     if this.popout_rows.on_key(ev, window, cx) {
                         cx.stop_propagation();
@@ -118,7 +118,8 @@ pub(super) fn popout(
                 .flex()
                 .flex_col()
                 .gap(t.space.s2)
-                .children(body),
+                .children(body)
+                .with_bar_of(shell.popout_rows.scroll(), Bar::List),
         )
         .into_any_element()
 }

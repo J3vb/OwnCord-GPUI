@@ -23,6 +23,7 @@ use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     Button, ButtonKind, CheckBox, FieldEvent, Key, OverlayHost, Text, TextField, Theme, pressable,
 };
@@ -538,11 +539,11 @@ impl Render for CreatePollDialog {
                     .p(px(3.))
                     .max_h(px(ANSWERS_HEIGHT))
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .gap(t.space.s2)
-                    .children(rows),
+                    .children(rows)
+                    .with_bar_of(&self.scroll, Bar::List),
             )
             .child(
                 div().mt(t.space.s2).flex().child(

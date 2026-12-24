@@ -3,9 +3,9 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Div, ElementId, InteractiveElement as _, IntoElement, List, ListState, Overflow,
-    ParentElement as _, Pixels, PointRefinement, Refineable, RenderOnce, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div, px,
+    App, Div, ElementId, InteractiveElement as _, IntoElement, Overflow, ParentElement as _,
+    Pixels, PointRefinement, Refineable, RenderOnce, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
 };
 use gpui_kit::component::scroll::{
     Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode, ScrollbarThumbStyle,
@@ -60,7 +60,11 @@ pub fn scroll_bar<H: ScrollbarHandle + Clone>(
 }
 
 /// A virtual list with its bar, as large as the room it gets.
-pub fn barred_list(rows: List, state: &ListState, bar: Bar) -> Div {
+pub fn barred_list<L, H>(rows: L, state: &H, bar: Bar) -> Div
+where
+    L: Styled + IntoElement,
+    H: ScrollbarHandle + Clone,
+{
     div()
         .relative()
         .size_full()
@@ -126,6 +130,9 @@ impl RenderOnce for Barred {
             flex_shrink: s.flex_shrink.take(),
             flex_basis: s.flex_basis.take(),
             align_self: s.align_self.take(),
+            // Drawn around the box, which cuts what sticks out of it.
+            box_shadow: s.box_shadow.take(),
+            corner_radii: s.corner_radii.clone(),
             ..Default::default()
         };
         outer.overflow = PointRefinement {

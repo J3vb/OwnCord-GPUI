@@ -10,6 +10,7 @@
 //! `features/navigation/QuickSwitcher.ts` (J3vb/OwnCord, AGPL-3.0).
 
 use owncord_ui::dialog::popup;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -496,14 +497,13 @@ pub fn search_field(
     let pick = shell.search_pick.min(last);
     let me = cx.entity().downgrade();
     let rows = (count > 0).then(|| {
-        uniform_list("jump-list", count, move |range, _, cx| {
+        let rows = uniform_list("jump-list", count, move |range, _, cx| {
             range
                 .filter_map(|i| Some(jump_row(i, results.get(i)?, i == pick, &me, cx)))
                 .collect()
         })
-        .track_scroll(&shell.jump_scroll)
-        .w_full()
-        .h(px(ROW_H * count.min(ROWS_SHOWN) as f32))
+        .track_scroll(&shell.jump_scroll);
+        barred_list(rows, &shell.jump_scroll, Bar::List).h(px(ROW_H * count.min(ROWS_SHOWN) as f32))
     });
     let empty = rows.is_none();
     let popup = (focused && jumping).then(|| {

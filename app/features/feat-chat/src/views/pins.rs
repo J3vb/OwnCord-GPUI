@@ -18,6 +18,7 @@ use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::{IconName, spinner};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, RichAction, RichTextView, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
 
@@ -368,7 +369,8 @@ pub(crate) fn thread_pins(
                             .text_color(c.text_muted)
                             .child(title),
                     )
-                    .children(body),
+                    .children(body)
+                    .with_bar(Bar::List),
             )
             .into_any_element(),
     )

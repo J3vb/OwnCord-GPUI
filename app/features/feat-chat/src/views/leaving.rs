@@ -14,6 +14,7 @@ use gpui::{
 use owncord_client::link::LinkDoubt;
 use owncord_ui::dialog::{frame, present};
 use owncord_ui::kit::{CheckBox, IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     Button, ButtonKind, Key, Leaving, LinkOpen, OverlayHost, RichText, Text, Theme, UserText,
     link_to_open,
@@ -145,7 +146,8 @@ impl Render for LeavingDialog {
                         .max_h(px(100.))
                         .overflow_y_scroll()
                         .text_color(c.text_muted)
-                        .child(UserText::new(link.url.to_string()).0),
+                        .child(UserText::new(link.url.to_string()).0)
+                        .with_bar(Bar::List),
                 ),
         );
         let trust = Text::new(Key::LeavingTrust).arg("host", link.display_host.clone());

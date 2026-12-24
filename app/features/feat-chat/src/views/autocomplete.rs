@@ -20,6 +20,7 @@ use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::EmojiCatalog;
 use owncord_viewmodel::autocomplete::{
@@ -585,8 +586,8 @@ pub(super) fn autocomplete_list(
                     .min_h_0()
                     .max_h(rows)
                     .overflow_y_scroll()
-                    .track_scroll(&list.scroll)
-                    .children(children),
+                    .children(children)
+                    .with_bar_of(&list.scroll, Bar::List),
             )
             .child(
                 div()

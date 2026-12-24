@@ -15,6 +15,7 @@ use owncord_client::games::{GameRow, ListedProgram, SEES_GAMES};
 use owncord_client::settings::registry;
 use owncord_services::{GameDesk, GameNow};
 use owncord_ui::kit::IconName;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, UserText};
 
 use crate::controls::{SetSwitch, on_off};
@@ -393,6 +394,7 @@ impl YourGames {
                     .child(named(id, pick).flex_none().max_w(px(220.)))
                     .child(small_path(&program.path, cx))
             }))
+            .with_bar(Bar::List)
             .into_any_element()
     }
 

@@ -26,6 +26,7 @@ use owncord_ui::components::AuthorTag;
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
 use owncord_ui::message_row::RowLook;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
     OverlayHost, RichAction, RichTextView, Text, Theme, UserText, pressable, relative_text,
@@ -938,7 +939,8 @@ fn starter_view(
                                         div()
                                             .debug_selector(|| "thread-starter-words".into())
                                             .child(text),
-                                    ),
+                                    )
+                                    .with_bar(Bar::List),
                             )
                             .children(files),
                     ),

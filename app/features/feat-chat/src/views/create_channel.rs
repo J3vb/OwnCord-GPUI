@@ -17,6 +17,7 @@ use owncord_client::types::{CategoryId, ChannelKind, ChannelOp, NewChannel, Sess
 use owncord_ui::components::{CategoryHeader, ChannelGlyph, ChannelRowView};
 use owncord_ui::dialog::{buttons, close_later, error_line, present};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText};
 use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, Right, ViewModels};
 
@@ -346,7 +347,8 @@ impl CreateChannel {
                     .id("channel-preview-tree")
                     .h(px(300.))
                     .overflow_y_scroll()
-                    .children(rows),
+                    .children(rows)
+                    .with_bar(Bar::List),
             )
             .child(
                 div()
@@ -647,7 +649,8 @@ impl Render for CreateChannel {
                             .flex()
                             .child(form)
                             .child(self.preview(&groups, own, at, cx)),
-                    ),
+                    )
+                    .with_bar(Bar::Page),
             )
             .child(
                 div()

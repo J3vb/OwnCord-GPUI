@@ -21,6 +21,7 @@ use owncord_services::{Spot, avatar_picture, change_picture, remove_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::play_on_hover;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::ViewModels;
 
@@ -823,6 +824,7 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                 .children(add),
         )
         .children(rows)
+        .with_bar(Bar::List)
         .into_any_element()
 }
 

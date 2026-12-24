@@ -15,6 +15,7 @@ use owncord_client::SettingsStore;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_ui::dialog::modal;
 use owncord_ui::kit::IconName;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{RouteKind, SettingsTab, ViewModels};
 
@@ -145,7 +146,8 @@ impl WhatsNew {
                     .overflow_y_scroll()
                     .p(px(18.))
                     .text_size(t.text.md)
-                    .child(release_notes::view("whats-new-text", &release.notes)),
+                    .child(release_notes::view("whats-new-text", &release.notes))
+                    .with_bar(Bar::Page),
             )
             .child(
                 div()

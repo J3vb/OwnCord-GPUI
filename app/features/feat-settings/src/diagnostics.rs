@@ -23,6 +23,7 @@ use owncord_client::types::SessionId;
 use owncord_services::SupportDesk;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{CheckBox, IconName, icon};
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, focus_ring};
 use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 
@@ -802,18 +803,16 @@ impl DiagnosticsPage {
             return view.child(Text::new(Key::LogsEmpty).resolve());
         }
         let me = cx.weak_entity();
-        view.child(
-            list(self.list.clone(), move |i, _, cx| {
-                me.upgrade()
-                    .and_then(|page| {
-                        let page = page.read(cx);
-                        let tz = page.models.read(cx).tz();
-                        page.lines.get(i).map(|l| log_row(l, tz, cx))
-                    })
-                    .unwrap_or_else(|| div().into_any_element())
-            })
-            .size_full(),
-        )
+        let lines = list(self.list.clone(), move |i, _, cx| {
+            me.upgrade()
+                .and_then(|page| {
+                    let page = page.read(cx);
+                    let tz = page.models.read(cx).tz();
+                    page.lines.get(i).map(|l| log_row(l, tz, cx))
+                })
+                .unwrap_or_else(|| div().into_any_element())
+        });
+        view.child(barred_list(lines, &self.list, Bar::List))
     }
 }
 

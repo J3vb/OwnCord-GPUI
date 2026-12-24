@@ -12,6 +12,7 @@ use gpui::{
 use owncord_client::images::picture_frame;
 use owncord_client::types::{Picture, PictureSize, SoundApp, SoundAppId, SoundShareProblem};
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 
 use super::Music;
@@ -368,11 +369,11 @@ impl Render for MusicPicker {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .children(rows),
+                            .children(rows)
+                            .with_bar_of(&self.scroll, Bar::List),
                     ),
             )
             .child(self.footer(cx))

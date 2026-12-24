@@ -23,6 +23,7 @@ use owncord_client::types::{
 use owncord_ui::dialog::{close_later, error_line, frame, named_buttons, present};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{ComposerEditor, FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
@@ -428,11 +429,8 @@ impl ForwardDialog {
                         })
                         .collect()
                 });
-                d.child(
-                    uniform_list("forward-rows", count, rows)
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                )
+                let rows = uniform_list("forward-rows", count, rows).track_scroll(&self.scroll);
+                d.child(barred_list(rows, &self.scroll, Bar::List))
             }))
             .child(
                 div()

@@ -28,6 +28,7 @@ use owncord_client::uploads::{
     UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
 };
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels};
@@ -723,7 +724,7 @@ impl UploadTray {
         for (ix, file) in files.iter().enumerate() {
             out = out.child(self.tile(at, desk, ix, file, gate, cx));
         }
-        Some(out.into_any_element())
+        Some(out.with_bar(Bar::List).into_any_element())
     }
 
     fn tile(

@@ -21,6 +21,7 @@ use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
 use owncord_services::gifs::PICKER_ITEM;
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, over_picture, pressable,
 };
@@ -460,7 +461,7 @@ impl GifPicker {
         let starred = self.supports_favorites(cx);
         let pages = !self.favorites && self.next.is_some();
         let count = rows.len();
-        uniform_list("gif-grid", count, move |range, window, cx| {
+        let grid = uniform_list("gif-grid", count, move |range, window, cx| {
             if pages && range.end + ROWS_AHEAD >= count {
                 let me = me.clone();
                 cx.defer(move |cx| {
@@ -506,9 +507,11 @@ impl GifPicker {
                 .collect::<Vec<_>>()
         })
         .track_scroll(&self.scroll)
-        .flex_1()
-        .px(Theme::of(cx).space.s2)
-        .into_any_element()
+        .px(Theme::of(cx).space.s2);
+        barred_list(grid, &self.scroll, Bar::List)
+            .flex_1()
+            .min_h_0()
+            .into_any_element()
     }
 }
 

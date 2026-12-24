@@ -15,6 +15,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind};
 
 use super::shell::ServerShell;
@@ -265,6 +266,7 @@ pub(super) fn question(shell: &ServerShell, cx: &Context<ServerShell>) -> Option
             .flex_col()
             .items_center()
             .child(card)
+            .with_bar(Bar::Page)
             .into_any_element(),
     )
 }

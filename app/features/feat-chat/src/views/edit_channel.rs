@@ -21,6 +21,7 @@ use owncord_client::types::{
 use owncord_ui::dialog::{buttons, close_later, error_line};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem, Toggle, icon};
 use owncord_ui::overlay::OnDismiss;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{FieldEvent, Ground, Key, Text, TextField, Theme};
 use owncord_viewmodel::Right;
 
@@ -850,7 +851,8 @@ impl Render for EditChannel {
                         .flex()
                         .flex_col()
                         .gap(if lines { t.space.s3 } else { t.space.s4 })
-                        .children(rows),
+                        .children(rows)
+                        .with_bar(Bar::Page),
                 ),
             )
             .child(

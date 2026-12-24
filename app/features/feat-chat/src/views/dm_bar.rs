@@ -14,6 +14,7 @@ use owncord_client::types::ChannelId;
 use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::CallMark;
@@ -384,7 +385,8 @@ impl DirectDock {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .children(rows),
+                    .children(rows)
+                    .with_bar(Bar::List),
             )
             .child(div().h(px(1.)).my(t.space.s1).bg(c.border))
             .child(

@@ -9,6 +9,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 
 use super::direct::DirectDock;
@@ -127,7 +128,6 @@ impl DirectDock {
                             .px(t.space.s2)
                             .pb(t.space.s2)
                             .overflow_y_scroll()
-                            .track_scroll(self.chat_rows.scroll())
                             .on_key_down(cx.listener(|this, ev, window, cx| {
                                 if this.chat_rows.on_key(ev, window, cx) {
                                     cx.stop_propagation();
@@ -135,7 +135,8 @@ impl DirectDock {
                             }))
                             .flex()
                             .flex_col()
-                            .children(rows),
+                            .children(rows)
+                            .with_bar_of(self.chat_rows.scroll(), Bar::List),
                     )
                 }
             })

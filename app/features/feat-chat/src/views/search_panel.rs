@@ -21,6 +21,7 @@ use owncord_services::{Spot, file_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::{Button, ButtonKind, IconName, icon, spinner_of};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
@@ -935,12 +936,12 @@ pub(crate) fn search_panel(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(&panel.scroll)
                 .p(t.space.s3)
                 .flex()
                 .flex_col()
                 .gap(t.space.s2)
-                .children(body),
+                .children(body)
+                .with_bar_of(&panel.scroll, Bar::List),
         )
         .into_any_element()
 }

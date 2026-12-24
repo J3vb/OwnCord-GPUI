@@ -13,6 +13,7 @@ use gpui::{
 };
 use owncord_ui::dialog::{card, present};
 use owncord_ui::kit::IconName;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, OverlayHost, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -266,8 +267,8 @@ impl Render for ShortcutList {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(body),
+                    .children(body)
+                    .with_bar_of(&self.scroll, Bar::List),
             )
     }
 }

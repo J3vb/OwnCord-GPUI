@@ -26,6 +26,7 @@ use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
 use owncord_ui::dialog::{close_later, present};
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, RowFocus, Text, TextField, Theme,
     UserText, VirtualRows, file_icon, pressable,
@@ -487,7 +488,6 @@ impl MediaWindow {
         };
         div()
             .id("media-side")
-            .track_scroll(self.month_keys.scroll())
             .on_key_down(cx.listener(|this, ev, window, cx| {
                 if this.month_keys.on_key(ev, window, cx) {
                     cx.stop_propagation();
@@ -512,6 +512,7 @@ impl MediaWindow {
                 d.child(label(Key::MediaMonth))
                     .children(self.month_list(cx))
             })
+            .with_bar_of(self.month_keys.scroll(), Bar::List)
     }
 
     /// "312 MB of 1 GB used" with the way to one's own files.
@@ -889,7 +890,7 @@ impl Render for MediaWindow {
                 .on_key_down(cx.listener(Self::file_key))
                 .flex_1()
                 .min_h_0()
-                .child(rows.size_full())
+                .child(barred_list(rows, &self.drawn.list(), Bar::Page))
         });
         div()
             .debug_selector(|| "media-panel".into())
