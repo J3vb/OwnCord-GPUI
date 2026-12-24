@@ -518,6 +518,21 @@ fn copy(frame: &CameraFrame<'_>, out: &mut I420Buffer) {
             }
         }
     }
+    if frame.full_range {
+        limit(y, 220, 4224);
+        limit(u, 225, 4096);
+        limit(v, 225, 4096);
+    }
+}
+
+/// Takes a plane from the range of JPEG, 0 to 255, to that of video, 16 to
+/// 235 or 240, which everybody who shows a picture of the call takes it for.
+/// `times` and `plus` are in 256ths and stay below 65536 for every value.
+fn limit(plane: &mut [u8], times: u16, plus: u16) {
+    for value in plane {
+        let [whole, _] = (u16::from(*value) * times + plus).to_be_bytes();
+        *value = whole;
+    }
 }
 
 /// Copies `width` bytes of every row.

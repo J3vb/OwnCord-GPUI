@@ -171,6 +171,7 @@ impl CameraReader for Reader {
                 uv: &[u, v].repeat(half_w * half_h),
                 uv_stride: half_w * 2,
             },
+            full_range: false,
         });
         Ok(true)
     }

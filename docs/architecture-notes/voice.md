@@ -309,8 +309,9 @@ the engine's, as it needs state.
 - **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
   on Linux, Media Foundation on Windows) and hands out borrowed I420 or NV12
   pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
-  picture to the chosen quality when it is larger, and gives it to the
-  publication, the user's own tile and the preview. The first picture may
+  picture to the chosen quality when it is larger, takes the full range of a
+  JPEG camera to that of video (G-862), and gives it to the publication, the
+  user's own tile and the preview. The first picture may
   take 10 s; after it, 2 s without one are logged. A new capture first waits
   for the threads of those before it, since most cameras open once, but 3 s at
   most: a driver that hangs holds up no other camera. The capture runs on
