@@ -436,12 +436,6 @@ impl SignInFlow {
         Self::new(Arc::new(PinStore::new(None)), None, AddrPolicy::default())
     }
 
-    /// A flow with an in-memory pin store (pins last for this run) over the
-    /// OS keychain when one opens; without one nothing is remembered.
-    pub async fn open_default() -> Self {
-        Self::open_with_pins(Arc::new(PinStore::new(None)), None).await
-    }
-
     /// A flow over `pins` (loaded from and saved to disk by the app) and the
     /// OS keychain when one opens, with its folders under `paths`. Without a
     /// keychain the sealed files stand in, once the user chose them; a

@@ -1369,6 +1369,8 @@ mod invites;
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/leaks.rs"]
+mod leaks;
 #[path = "shell/leaving.rs"]
 mod leaving;
 #[path = "shell/long_lists.rs"]

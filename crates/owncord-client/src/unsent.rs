@@ -126,6 +126,8 @@ impl UnsentStore {
             tokio::time::sleep(READ_RETRY_DELAY).await;
         }
         let stop = CancellationToken::new();
+        // detached: ends with the drop guard; a panic means unsent messages are no longer
+        // kept for the next start.
         tokio::spawn(write_behind(Arc::clone(&shared), stop.clone()));
         Some(Self {
             shared,

@@ -42,6 +42,8 @@ impl ClientHandle {
             .collect();
         for session in live {
             let (client, stop) = (self.clone(), self.inner.root.clone());
+            // detached: ends once told, with the session or with the client; without
+            // it the open connection stays until it drops.
             self.inner.runtime.spawn(async move {
                 // A full queue is tried until it takes this: nothing else
                 // ends the connection.

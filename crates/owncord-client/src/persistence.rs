@@ -166,6 +166,8 @@ impl<T: owncord_persist::Document + Send + 'static> DebouncedSaver<T> {
             outbox: Arc::clone(outbox),
             stopped: AtomicBool::new(false),
         });
+        // detached: ends at the first change after `stopped`; a panic leaves the document to
+        // the flush at quit.
         tokio::spawn(debounce(Arc::clone(&saver)));
         saver
     }
@@ -414,6 +416,8 @@ impl Persistence {
         let (writer, _task) = PersistWriter::spawn();
         let outbox = Arc::new(Outbox::default());
         let (stop, stop_rx) = mpsc::channel(1);
+        // detached: ends when told to stop; after a panic changes wait in the outbox and are
+        // not saved.
         tokio::spawn(forward(Arc::clone(&outbox), stop_rx, writer.clone()));
         let mut problems = Vec::new();
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);

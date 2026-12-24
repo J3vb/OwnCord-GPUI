@@ -1,0 +1,9 @@
+id: test-nap-inline
+valid:
+  - "fn wait() { std::thread::park_timeout(D); }"
+invalid:
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn t() { std::thread::park_timeout(D); }
+    }

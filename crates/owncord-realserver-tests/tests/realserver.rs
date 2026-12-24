@@ -26,19 +26,31 @@ mod actions;
 mod channels;
 #[path = "scenarios/connection.rs"]
 mod connection;
+#[path = "scenarios/device_codes.rs"]
+mod device_codes;
+#[path = "scenarios/dm_calls.rs"]
+mod dm_calls;
 #[path = "scenarios/forums.rs"]
 mod forums;
 #[path = "scenarios/forward.rs"]
 mod forward;
 #[path = "scenarios/frames.rs"]
 mod frames;
+#[path = "scenarios/guard.rs"]
+mod guard;
 mod harness;
 #[path = "scenarios/invites.rs"]
 mod invites;
 #[path = "scenarios/media.rs"]
 mod media;
+#[path = "scenarios/member_actions.rs"]
+mod member_actions;
+#[path = "scenarios/moderation.rs"]
+mod moderation;
 #[path = "scenarios/polls.rs"]
 mod polls;
+#[path = "scenarios/presence.rs"]
+mod presence;
 #[path = "scenarios/shapes.rs"]
 mod shapes;
 #[path = "scenarios/sign_in.rs"]

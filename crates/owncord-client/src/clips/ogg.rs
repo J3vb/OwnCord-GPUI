@@ -142,8 +142,10 @@ fn write_pages(out: &mut Vec<u8>, serial: u32, packets: &[Vec<u8>]) {
         data = rest;
         open = sizes.last() == Some(&255);
 
-        let sum = checksum(&out[start..]).to_le_bytes();
-        out[start + 22..start + 26].copy_from_slice(&sum);
+        let sum = checksum(out.get(start..).unwrap_or_default()).to_le_bytes();
+        if let Some(place) = out.get_mut(start + 22..start + 26) {
+            place.copy_from_slice(&sum);
+        }
     }
 }
 
@@ -215,15 +217,17 @@ impl Page {
     fn at(file: &[u8], start: usize) -> Option<Self> {
         let sizes = start.checked_add(HEAD)?;
         let head = file.get(start..sizes)?;
-        let body = sizes.checked_add(usize::from(head[26]))?;
+        let &[version, flags] = head.get(4..)?.first_chunk()?;
+        let serial = u32::from_le_bytes(*head.get(14..)?.first_chunk()?);
+        let body = sizes.checked_add(usize::from(*head.get(26)?))?;
         let size = file.get(sizes..body)?.iter().map(|s| usize::from(*s)).sum();
         let end = body.checked_add(size)?;
-        let known = head[4] == 0 && head[5] <= CONTINUED | FIRST | LAST;
-        (known && end <= file.len()).then(|| Self {
+        let known = version == 0 && flags <= CONTINUED | FIRST | LAST;
+        (known && end <= file.len()).then_some(Self {
             start,
             body: body..end,
-            flags: head[5],
-            serial: u32::from_le_bytes([head[14], head[15], head[16], head[17]]),
+            flags,
+            serial,
         })
     }
 

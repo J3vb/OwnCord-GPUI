@@ -10,6 +10,7 @@ use owncord_client::clips::{
     Clip, ClipError, Fill, MAX_CLIP_SAMPLES, OUT_RATE, Playhead, Sound, decode_clip, extension,
     fill,
 };
+use owncord_testutil::nap;
 
 fn decode_clip_(bytes: Vec<u8>, ext: Option<&str>) -> Result<Clip, ClipError> {
     decode_clip(bytes, ext, &AtomicBool::new(false))
@@ -259,7 +260,7 @@ fn listen(f: &mut Fill, head: &Playhead, frames: usize) -> Vec<f32> {
         if out[0] != 0. || head.position() > before {
             heard.extend(out);
         } else {
-            std::thread::park_timeout(Duration::from_millis(1));
+            nap(Duration::from_millis(1));
         }
         if heard.len() == frames || !head.is_playing() {
             break;
@@ -314,7 +315,7 @@ fn a_long_voice_message_ends_and_starts_over() {
         if !head.is_playing() {
             break;
         }
-        std::thread::park_timeout(Duration::from_millis(1));
+        nap(Duration::from_millis(1));
     }
     assert!(!head.is_playing());
     assert_eq!(head.position(), whole.duration());

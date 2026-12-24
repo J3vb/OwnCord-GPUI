@@ -1,0 +1,31 @@
+id: detached-task
+valid:
+  - "fn f() { let task = tokio::spawn(run()); }"
+  - "fn f() { set.spawn(run()); }"
+  - |
+    fn f() {
+        // detached: ends with the write; without it the picture is fetched
+        // again.
+        tokio::spawn(run());
+    }
+  - |
+    fn f() {
+        // detached: ends with the write; without it nothing is missing.
+        drop(tokio::spawn(run()));
+    }
+invalid:
+  - "fn f() { tokio::spawn(run()); }"
+  - "fn f() { self.inner.runtime.spawn(async move {}); }"
+  - "fn f() { let _ = tokio::task::spawn_blocking(run); }"
+  - "fn f() { let _task = tokio::spawn(run()); }"
+  - "fn f() { _ = tokio::spawn(run()); }"
+  - "fn f() { drop(rt.spawn_blocking(run)); }"
+  - "fn f() { match x { X => drop(tokio::spawn(run())) } }"
+  - "fn f() { std::mem::drop(tokio::spawn(run())); }"
+  - "fn f() { tokio::runtime::Handle::current().spawn(run()); }"
+  - "fn f() { self.rt_handle.spawn(run()); }"
+  - |
+    fn f() {
+        // Runs in the background.
+        tokio::spawn(run());
+    }

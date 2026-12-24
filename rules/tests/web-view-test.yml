@@ -1,0 +1,10 @@
+id: web-view
+valid:
+  - "let file = files::open(path);"
+  - "use crate::files::{open, close};"
+invalid:
+  - "use webview2_com::take_pwstr;"
+  - "let text = webview2_com::take_pwstr(raw);"
+  - "let opened = owncord_platform::player::open(native, &data, &video).await;"
+  - "use owncord_platform::player::{Error, open};"
+  - "use owncord_platform::player::{open as show};"

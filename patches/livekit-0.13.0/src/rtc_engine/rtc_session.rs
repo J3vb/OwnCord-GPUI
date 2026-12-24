@@ -1,4 +1,4 @@
-// Modified for OwnCord-GPUI: no data packets are taken. See patches/README.md.
+// Modified for OwnCord-GPUI: no data packets are taken, no offer of a half-made sender. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -2263,6 +2263,10 @@ impl SessionInner {
             send_encodings: encodings,
         };
 
+        // An offer for another track, made between here and the codec
+        // preferences, would offer this one with every codec, and the server
+        // would take the first.
+        let _offers = publisher_pc.hold_offers().await;
         let transceiver =
             publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
 
@@ -2270,8 +2274,11 @@ impl SessionInner {
             transceiver.sender().set_video_encoder_backend(options.video_encoder);
 
             // LocalParticipant already settled on a codec this sender can
-            // produce. Offer only that codec, and never fall back to an empty
-            // preference list: libwebrtc would then offer every codec the
+            // produce. It comes first, which is the one that is sent. The
+            // others this sender can produce follow: the server keeps to the
+            // codecs of the first video it was offered, for every later one
+            // on the connection. Never fall back to an empty preference
+            // list: libwebrtc would then offer every codec the
             // encoder factory lists, including pass-through-only codecs a raw
             // sender cannot encode.
             let lk_runtime = LkRuntime::instance();
@@ -2312,8 +2319,8 @@ impl SessionInner {
                 log::warn!(
                     "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
                 );
-                matched = producible_codecs;
             }
+            matched.append(&mut producible_codecs);
 
             // libwebrtc's codec preference matching drops any codec missing
             // from the list and never re-adds flexfec. Retain rtx and, for

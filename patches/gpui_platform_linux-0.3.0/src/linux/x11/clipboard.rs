@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
 /*
  * Copyright 2022 - 2025 Zed Industries, Inc.
  * License: Apache-2.0

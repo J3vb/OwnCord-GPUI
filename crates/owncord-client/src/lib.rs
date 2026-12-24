@@ -11,6 +11,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes: `docs/architecture-notes/session.md`.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 pub mod account;
 pub mod admin_panel;
 pub mod alert_queue;

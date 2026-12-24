@@ -40,9 +40,6 @@ pub enum SessionError {
     /// Waiting for the user to confirm a certificate.
     #[error("waiting for a certificate decision")]
     Paused(PendingCert),
-    /// A retryable failure.
-    #[error("connection failed: {0}")]
-    Retryable(TransportError),
     /// The request could not reach the server; it was not sent (direct
     /// replies are never replayed).
     #[error("offline")]

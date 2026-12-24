@@ -299,29 +299,6 @@ impl ConnectParams {
         self.search = search;
         self
     }
-
-    /// The same parameters with the profile route served by `profile_source`.
-    #[must_use]
-    pub fn with_profile_source(mut self, profile_source: Arc<dyn ProfileSource>) -> Self {
-        self.profile_source = profile_source;
-        self
-    }
-
-    /// The same parameters with the privacy routes served by
-    /// `privacy_source`.
-    #[must_use]
-    pub fn with_privacy_source(mut self, privacy_source: Arc<dyn PrivacySource>) -> Self {
-        self.privacy_source = privacy_source;
-        self
-    }
-
-    /// The same parameters with the channel routes served by
-    /// `channels_source`.
-    #[must_use]
-    pub fn with_channels_source(mut self, channels_source: Arc<dyn ChannelsSource>) -> Self {
-        self.channels_source = channels_source;
-        self
-    }
 }
 
 /// Which teardown (section 3.5).
@@ -602,6 +579,7 @@ impl Client {
         let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
+        // detached: ends by itself; without it the first message compiles the patterns.
         drop(rt.spawn_blocking(owncord_core::warm_markup));
         Ok(Self {
             handle: ClientHandle { inner },
@@ -851,6 +829,8 @@ impl IdentityLoad {
         match key {
             IdentityKeyState::Ready(result) => source.set(&voice, session, result),
             IdentityKeyState::Later(mut load) => {
+                // detached: ends with the load or the client; a panic leaves the session's
+                // calls refused.
                 tokio::spawn(async move {
                     // Cancel safety: `cancelled` loses nothing, and the load
                     // is aborted when the client stops first.
@@ -1111,6 +1091,8 @@ impl ClientHandle {
                 let stop = inner.root.child_token();
                 let watch =
                     filter_watch::run(Arc::clone(transport), &filter_watch::GAPS, stop.clone());
+                // detached: ends with the drop guard; a panic leaves the last known filter
+                // in place.
                 tokio::spawn(watch);
                 stop.drop_guard()
             });

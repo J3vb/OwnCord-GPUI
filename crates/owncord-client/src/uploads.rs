@@ -371,6 +371,8 @@ impl Inner {
         for id in ids {
             let call = live.source.withdraw(id);
             let cancel = live.cancel.clone();
+            // detached: ends with the call or the session; the server's sweep takes what is
+            // left.
             self.runtime.spawn(async move {
                 // Cancel safety: the loser is dropped for good.
                 tokio::select! {
@@ -414,6 +416,8 @@ impl Inner {
             cancel,
             ended: live.cancel.clone(),
         };
+        // detached: ends with the upload or its cancel; after a panic the file stays
+        // "uploading" until the user cancels it.
         self.runtime.spawn(job.run(first));
     }
 }

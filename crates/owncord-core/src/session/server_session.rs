@@ -55,7 +55,7 @@ pub struct SessionParams {
     pub sink: Arc<dyn DeltaSink>,
     /// Receives alert inputs for notifications; never blocks.
     pub alerts: Option<Arc<dyn AlertSink>>,
-    /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`](super::VOICE_QUEUE)).
+    /// Voice signals to the orchestrator.
     pub voice: mpsc::Sender<VoiceSignal>,
     /// The visible panes.
     pub panes: watch::Receiver<VisiblePanes>,

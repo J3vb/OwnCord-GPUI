@@ -287,7 +287,7 @@ impl ProfileStore {
                     list.len() - 1
                 }
             };
-            let entry = &mut list[at];
+            let entry = list.get_mut(at).ok_or(ProfileError::Invalid)?;
             address.clone_into(&mut entry.address);
             username.clone_into(&mut entry.username);
             entry.last_connected = Some(now);

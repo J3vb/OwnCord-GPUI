@@ -392,15 +392,15 @@ impl Player {
                 Next::Frame(frame) => frame,
                 Next::End if self.have > 0 && !self.last => {
                     self.last = true;
-                    self.pair[self.have - 1]
+                    self.pair[1]
                 }
                 stop => return Err(stop),
             };
+            // The newest frame is always the second one.
+            self.pair = [self.pair[1], next];
             if self.have < 2 {
-                self.pair[self.have] = next;
                 self.have += 1;
             } else {
-                self.pair = [self.pair[1], next];
                 self.part -= 1.;
                 self.at += 1;
             }

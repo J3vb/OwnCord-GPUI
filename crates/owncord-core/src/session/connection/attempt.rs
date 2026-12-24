@@ -8,7 +8,7 @@ use crate::session::{
 };
 use owncord_proto::PROTOCOL_EPOCH;
 use owncord_proto::payloads::{Auth, Ping};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -25,8 +25,9 @@ pub(in crate::session) enum AttemptEnd {
     /// A `cseq` gap, an unreadable frame or a certificate the user no longer
     /// trusts: redial now with `last_seq`.
     GapResume,
-    /// `auth_ok` or `ready` did not decode: the connection is of no use.
-    Unreadable,
+    /// `auth_ok` or `ready` did not decode, or a frame panicked: the
+    /// connection is of no use. `healthy` as above.
+    Unreadable { healthy: Option<Duration> },
     /// A terminal outcome.
     Terminal(TerminalReason),
     /// Teardown began: the writer is kept for the final frames.
@@ -84,6 +85,7 @@ impl Task {
             asked_from: self.seq.last_seq(),
             replayed: false,
             voice_seqs: HashMap::new(),
+            unread_kinds: HashSet::new(),
         };
         self.desk.roster_due = None;
         self.marks_held = true;

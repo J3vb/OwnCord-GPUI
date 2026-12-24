@@ -304,17 +304,18 @@ fn read_chromium_db(dir: &Path, out: &mut Entries<'_>) -> Result<(), PersistErro
         let Some(rest) = key.strip_prefix(b"_") else {
             continue;
         };
-        let Some(split) = rest.iter().position(|b| *b == 0) else {
+        let mut parts = rest.splitn(2, |b| *b == 0);
+        let (Some(origin), Some(name)) = (parts.next(), parts.next()) else {
             continue;
         };
-        let origin = String::from_utf8_lossy(&rest[..split]);
+        let origin = String::from_utf8_lossy(origin);
         let host = origin
             .strip_prefix("http://")
             .or_else(|| origin.strip_prefix("https://"));
         if host != Some(CHROMIUM_ORIGIN_HOST) {
             continue;
         }
-        if let (Some(k), Some(v)) = (chromium_text(&rest[split + 1..]), chromium_text(&value)) {
+        if let (Some(k), Some(v)) = (chromium_text(name), chromium_text(&value)) {
             out.offer(k, v);
         }
     }

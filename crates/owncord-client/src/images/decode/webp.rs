@@ -14,11 +14,11 @@ struct Chunk<'a> {
 
 /// The chunk at `at`.
 fn chunk(bytes: &[u8], at: usize) -> Option<Chunk<'_>> {
-    let header = bytes.get(at..at.checked_add(8)?)?;
-    let (name, size) = header.split_at(4);
-    let size = u32::from_le_bytes(size.try_into().ok()?) as usize;
+    let (name, rest) = bytes.get(at..)?.split_at_checked(4)?;
+    let (size, rest) = rest.split_first_chunk::<4>()?;
+    let size = u32::from_le_bytes(*size) as usize;
+    let data = rest.get(..size).unwrap_or(rest);
     let start = at + 8;
-    let data = &bytes[start..start.saturating_add(size).min(bytes.len())];
     Some(Chunk {
         name,
         data,
@@ -27,19 +27,22 @@ fn chunk(bytes: &[u8], at: usize) -> Option<Chunk<'_>> {
     })
 }
 
-/// A 24-bit little-endian size stored less one.
-fn size24(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]) + 1
+/// A width and a height from `at` on: 24 bits each, little-endian, stored
+/// less one.
+fn sides24(bytes: &[u8], at: usize) -> Option<(u32, u32)> {
+    let &[a, b, c, d, e, f] = bytes.get(at..)?.first_chunk()?;
+    let side = |low, mid, high| u32::from_le_bytes([low, mid, high, 0]) + 1;
+    Some((side(a, b, c), side(d, e, f)))
 }
 
 /// The size a VP8 or VP8L bitstream states for itself.
 fn bitstream_size(name: &[u8], data: &[u8]) -> Option<(u32, u32)> {
     if name == b"VP8 " {
-        let d = data.get(6..10)?;
+        let &[a, b, c, d] = data.get(6..)?.first_chunk()?;
         let side = |lo, hi| u32::from(u16::from_le_bytes([lo, hi]) & 0x3FFF);
-        Some((side(d[0], d[1]), side(d[2], d[3])))
+        Some((side(a, b), side(c, d)))
     } else {
-        let bits = u32::from_le_bytes(data.get(1..5)?.try_into().ok()?);
+        let bits = u32::from_le_bytes(*data.get(1..)?.first_chunk()?);
         Some(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
     }
 }
@@ -52,10 +55,9 @@ pub(super) fn frames_agree(bytes: &[u8]) -> bool {
     let Some(first) = chunk(bytes, 12).filter(|c| c.name == b"VP8X") else {
         return true;
     };
-    let Some(sides) = first.data.get(4..10) else {
+    let Some(canvas) = sides24(first.data, 4) else {
         return false;
     };
-    let canvas = (size24(&sides[..3]), size24(&sides[3..]));
     let mut at = first.next;
     while let Some(Chunk {
         name,
@@ -79,10 +81,9 @@ pub(super) fn frames_agree(bytes: &[u8]) -> bool {
 /// [`frames_agree`] for one animation frame: a bitstream, or alpha and
 /// then a lossy bitstream. What follows them may be metadata.
 fn anmf_agrees(data: &[u8]) -> bool {
-    let Some(sides) = data.get(6..12) else {
+    let Some(frame) = sides24(data, 6) else {
         return false;
     };
-    let frame = (size24(&sides[..3]), size24(&sides[3..]));
     let Some(mut picture) = chunk(data, 16) else {
         return false;
     };

@@ -53,7 +53,7 @@ pub use owncord_proto::payloads::{
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
-    SessionId, TagId, UserId, WsErrorCode,
+    SessionId, TagId, UserId, WsErrorCode, permissions,
 };
 pub use owncord_transport::{
     AddrError, PendingCert, PicturePlace, PinSnapshot, PinStore, ServerAddr, ServerKey, Unreached,

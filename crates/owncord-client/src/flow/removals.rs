@@ -105,6 +105,8 @@ impl SignInFlow {
     /// server that does not answer holds nothing up.
     pub(super) fn end_beside(&self, key: &str, token: SecretString) {
         let (flow, key) = (self.clone(), key.to_owned());
+        // detached: ends after `FORGET_LOGOUT`; without it the sign-in runs out
+        // at the server.
         tokio::spawn(async move {
             let _ = tokio::time::timeout(FORGET_LOGOUT, flow.logout(&key, token)).await;
         });
@@ -131,6 +133,7 @@ impl SignIns {
     /// Starts [`Self::retry_removals`] beside what goes on.
     pub(super) fn catch_up(&self) {
         if let Some(removals) = self.retry_removals() {
+            // detached: ends with the list; without it the next start tries again.
             tokio::spawn(removals);
         }
     }

@@ -64,6 +64,20 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     assert_eq!(open_now(&mut vcx, &models), None);
 }
 
+/// Every page is let go when the window closes (D-555).
+#[gpui::test]
+fn closing_leaves_no_page_behind(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    owncord_ui::testing::leaves_nothing_behind(cx, |_| {
+        for tab in SettingsTab::ALL {
+            open_tab(&mut vcx, &models, tab);
+        }
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert_eq!(open_now(&mut vcx, &models), None);
+    });
+}
+
 #[gpui::test]
 fn the_search_keeps_matching_tabs_only(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);

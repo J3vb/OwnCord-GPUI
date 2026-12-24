@@ -16,7 +16,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Render,
     Styled as _, Subscription, WeakEntity, Window, canvas, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::menu_focused;
 use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
 use owncord_viewmodel::{Date, Navigator, ViewModels, now_unix};
@@ -319,11 +319,6 @@ impl DirectDock {
     /// The popup list (tests).
     pub fn popup_list(&self) -> Option<&Entity<MessageList>> {
         self.popup.as_ref().map(|p| &p.list)
-    }
-
-    /// The window of the popup's conversation (tests).
-    pub fn popup_window_key(&self) -> Option<WindowKey> {
-        self.popup.as_ref().map(|p| WindowKey(p.channel))
     }
 
     /// What `channel`'s tab shows besides its title: the second line

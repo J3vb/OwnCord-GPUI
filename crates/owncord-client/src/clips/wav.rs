@@ -44,7 +44,7 @@ pub(super) fn sound_only(mut file: Vec<u8>) -> Result<Vec<u8>, ClipError> {
             if head.len() + size > MAX_DESCRIPTION {
                 return Err(ClipError::Unsupported);
             }
-            head.extend_from_slice(&chunk[..8 + size]);
+            head.extend_from_slice(chunk.get(..8 + size).ok_or(ClipError::Unsupported)?);
         }
         at += 8 + size;
     }

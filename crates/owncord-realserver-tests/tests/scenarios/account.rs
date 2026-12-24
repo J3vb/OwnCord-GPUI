@@ -193,8 +193,8 @@ async fn account_security() {
     // Signing out everywhere takes this device too.
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "bob").await;
-    let bob = Account::new(t, token, std::sync::Arc::new(NoHooks));
-    assert!(bob.sign_out_everywhere().await.unwrap());
+    let account = Account::new(t, token, std::sync::Arc::new(NoHooks));
+    assert!(account.sign_out_everywhere().await.unwrap());
 }
 
 /// The calls of Settings > My uploads against the real server: the reply

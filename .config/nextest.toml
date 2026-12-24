@@ -4,8 +4,7 @@
 [profile.default]
 # A test that hangs is a bug: report slow tests at 30 s, stop them at 120 s.
 slow-timeout = { period = "30s", terminate-after = 4 }
-# Flaky tests are fixed or quarantined with a tracking id, never retried
-# silently.
+# A flaky test is fixed, never retried (D-555).
 retries = 0
 fail-fast = true
 

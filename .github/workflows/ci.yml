@@ -103,6 +103,9 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+    env:
+      # Built into GPUI: a test fails when it leaves views behind (D-555).
+      GPUI_LEAK_DETECTION: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,6 +141,25 @@ jobs:
       - name: Tests
         if: matrix.part != 'clippy'
         run: cargo nextest run --locked --workspace --profile ci
+      # Every test's time and result, kept to see which tests fail now and
+      # then and which became slow.
+      - name: Slowest tests
+        if: always() && matrix.part != 'clippy'
+        shell: bash
+        run: |
+          [ -f target/nextest/ci/junit.xml ] || exit 0
+          {
+            printf '| Seconds | Test |\n| ---: | --- |\n'
+            sed -n 's/.*<testcase name="\([^"]*\)" classname="\([^"]*\)".* time="\([0-9.]*\)".*/| \3 | \x60\2 \1\x60 |/p' \
+              target/nextest/ci/junit.xml | sort -t'|' -k2 -rn | sed -n 1,15p
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.part != 'clippy'
+        with:
+          name: tests-${{ matrix.os }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
       # Links in comments. Code in comments is never compiled, so there are no
       # doc tests to run.
       - name: Documentation

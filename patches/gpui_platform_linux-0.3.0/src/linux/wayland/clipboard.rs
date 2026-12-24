@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
 use std::{
     fs::File,
     io::{ErrorKind, Write},

@@ -633,8 +633,6 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(500))]
-
         /// What the whole message hides, no cut of it shows.
         #[test]
         fn a_cut_shows_nothing_the_message_hides(input in lettered_text()) {

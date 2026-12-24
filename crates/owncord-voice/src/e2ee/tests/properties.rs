@@ -20,8 +20,6 @@ fn roster_op(max: i64) -> impl Strategy<Value = RosterOp> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
-
     #[test]
     fn the_lowest_id_takes_the_key_and_keeps_it_until_a_lower_one_is_verified(
         me in 1i64..20,

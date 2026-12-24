@@ -98,7 +98,7 @@
 "app/features/feat-connect/tests/connect.rs" = 2500
 "app/owncord-app/src/connect_backend.rs" = 2000
 "crates/owncord-client/tests/client.rs" = 4400
-"crates/owncord-voice/src/audio/tests.rs" = 1600
+"crates/owncord-voice/src/audio/tests.rs" = 1550
 
 [function-lines]
 "app/features/feat-chat CallCard::render" = 120
@@ -198,7 +198,7 @@
 "crates/owncord-core DeltaView::apply" = 50
 "crates/owncord-core DomainState::finish_fetch" = 40
 "crates/owncord-core DomainState::finish_page" = 25
-"crates/owncord-core Task::dispatch" = 95
+"crates/owncord-core Task::dispatch" = 90
 "crates/owncord-core Task::drain" = 25
 "crates/owncord-core Task::finish_fetch" = 30
 "crates/owncord-core Task::handle_command" = 75

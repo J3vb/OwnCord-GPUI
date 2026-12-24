@@ -46,6 +46,13 @@ pub trait SettingsSink: Send + Sync {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GroupValues(Arc<BTreeMap<&'static str, SettingValue>>);
 
+/// A setting's value. None is a wrong key or type in our own code: tests
+/// stop there, the app goes on with nothing.
+fn known<T: Default>(key: &str, found: Option<T>) -> T {
+    debug_assert!(found.is_some(), "`{key}` is no setting of this type here");
+    found.unwrap_or_default()
+}
+
 impl GroupValues {
     /// The value of `key`, if it is in this group.
     #[must_use]
@@ -56,21 +63,19 @@ impl GroupValues {
     /// The bool of `key`; `false` if it is not a bool of this group.
     #[must_use]
     pub fn bool(&self, key: &str) -> bool {
-        self.get(key)
-            .and_then(SettingValue::as_bool)
-            .unwrap_or(false)
+        known(key, self.get(key).and_then(SettingValue::as_bool))
     }
 
     /// The number of `key`; `0` if it is not a number of this group.
     #[must_use]
     pub fn int(&self, key: &str) -> i64 {
-        self.get(key).and_then(SettingValue::as_int).unwrap_or(0)
+        known(key, self.get(key).and_then(SettingValue::as_int))
     }
 
     /// The text of `key`; empty if it is not text of this group.
     #[must_use]
     pub fn text(&self, key: &str) -> &str {
-        self.get(key).and_then(SettingValue::as_text).unwrap_or("")
+        known(key, self.get(key).and_then(SettingValue::as_text))
     }
 }
 
@@ -227,7 +232,7 @@ impl SettingsStore {
                 | SettingGroup::Logs
                 | SettingGroup::App => {}
             }
-            publish(&self.groups[g.index()], values);
+            publish(self.sender(g), values);
         }
     }
 
@@ -263,21 +268,20 @@ impl SettingsStore {
     /// The effective bool of `key`; `false` if it is not a bool setting.
     #[must_use]
     pub fn bool(&self, key: &str) -> bool {
-        self.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+        known(key, self.get(key).and_then(|v| v.as_bool()))
     }
 
     /// The effective number of `key`; `0` if it is not a number setting.
     #[must_use]
     pub fn int(&self, key: &str) -> i64 {
-        self.get(key).and_then(|v| v.as_int()).unwrap_or(0)
+        known(key, self.get(key).and_then(|v| v.as_int()))
     }
 
     /// The effective text of `key`; empty if it is not a text setting.
     #[must_use]
     pub fn text(&self, key: &str) -> String {
-        self.get(key)
-            .and_then(|v| v.as_text().map(str::to_owned))
-            .unwrap_or_default()
+        let found = self.get(key).and_then(|v| v.as_text().map(str::to_owned));
+        known(key, found)
     }
 
     /// Whether the user changed `key` (it is not following its default).
@@ -289,14 +293,22 @@ impl SettingsStore {
     /// A group's effective values.
     #[must_use]
     pub fn group(&self, group: SettingGroup) -> GroupValues {
-        self.groups[group.index()].borrow().clone()
+        self.sender(group).borrow().clone()
     }
 
     /// Follows a group. Clone values out of `borrow()` and drop the guard
     /// before changing a setting: the store sends while it holds its lock.
     #[must_use]
     pub fn subscribe(&self, group: SettingGroup) -> watch::Receiver<GroupValues> {
-        self.groups[group.index()].subscribe()
+        self.sender(group).subscribe()
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "one sender per group: a test holds `index` to its place in `ALL`"
+    )]
+    fn sender(&self, group: SettingGroup) -> &watch::Sender<GroupValues> {
+        &self.groups[group.index()]
     }
 
     /// The saved values as `settings.json` holds them.
@@ -460,16 +472,15 @@ mod tests {
     #[test]
     fn unchanged_values_do_not_notify() {
         let s = SettingsStore::new();
-        let rx = s.subscribe_voice();
-        s.set_voice(&DeviceSelection::default()).unwrap();
-        assert!(!rx.has_changed().unwrap_or(true));
-        let chosen = DeviceSelection {
-            input: Some(DeviceId(Arc::from("mic"))),
-            ..DeviceSelection::default()
+        let rx = s.subscribe_video();
+        let set = |quality: &str| {
+            let quality = SettingValue::Text(Arc::from(quality));
+            s.set(registry::CAMERA_QUALITY, quality).unwrap();
+            rx.has_changed().unwrap()
         };
-        s.set_voice(&chosen).unwrap();
-        assert!(rx.has_changed().unwrap_or(false));
-        assert_eq!(s.voice(), chosen);
+        assert!(!set("medium"), "the default");
+        assert!(set("low"));
+        assert_eq!(rx.borrow().camera, CameraQuality::Low);
     }
 
     #[test]

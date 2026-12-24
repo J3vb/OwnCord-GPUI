@@ -83,8 +83,8 @@ pub(super) fn list_procs(procs: &[Proc], windows_dir: Option<&str>) -> Vec<Liste
         } else {
             proc.started_at_ms
         };
-        match index.get(&key) {
-            Some(&at) => programs[at].1 = programs[at].1.max(started),
+        match index.get(&key).and_then(|at| programs.get_mut(*at)) {
+            Some((_, newest)) => *newest = started.max(*newest),
             None => {
                 index.insert(key, programs.len());
                 programs.push((

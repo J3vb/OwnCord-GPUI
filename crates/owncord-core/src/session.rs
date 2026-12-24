@@ -7,7 +7,7 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::time::Duration;
@@ -51,6 +51,7 @@ mod server_session;
 mod signals;
 mod subscriptions;
 mod task;
+mod told;
 mod warm_save;
 
 use connection::{AttemptEnd, Inbound, Outbound, Phase, RestartPlan, decode, healthy, write};
@@ -88,9 +89,6 @@ pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 /// Capacity of the session command queue (UI -> client commands, 256).
 pub const COMMAND_QUEUE: usize = 256;
-
-/// Capacity of the core -> voice orchestration queue (256, section 3.3).
-pub const VOICE_QUEUE: usize = 256;
 
 /// Capacity of the history result queue.
 const HISTORY_QUEUE: usize = 64;
@@ -185,6 +183,8 @@ struct AttemptCtx {
     replayed: bool,
     /// The newest voice frame applied on this attempt, per user.
     voice_seqs: HashMap<UserId, u64>,
+    /// The kinds of message that could not be read: each is logged once.
+    unread_kinds: HashSet<owncord_proto::ServerMsgType>,
 }
 
 /// How long after its `voice_token` a join waits for who is in the channel.
@@ -251,6 +251,10 @@ struct Task {
     backoff: Backoff,
     attempts: u64,
     full_state_owed: bool,
+    /// A change may have reached the state and not the screen: the next
+    /// `ready` tells the screen everything.
+    screen_behind: bool,
+    told: told::Told,
     /// The last attempt ended with a sign-in that could not be read.
     unreadable: bool,
     /// Why the last dial failed; `None` once one works.

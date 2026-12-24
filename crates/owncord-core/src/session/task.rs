@@ -17,6 +17,15 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+/// Nothing but what the last run left unsent.
+fn starting_state(unsent: Option<crate::outbox::Unsent>) -> DomainState {
+    let mut domain = DomainState::new();
+    if let Some(unsent) = unsent {
+        domain.outbox_mut().restore(unsent);
+    }
+    domain
+}
+
 impl Task {
     pub(super) fn new(
         p: SessionParams,
@@ -36,10 +45,6 @@ impl Task {
         let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
         let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
         let status_timer = seed.and_then(|s| s.status_timer);
-        let mut domain = DomainState::new();
-        if let Some(unsent) = p.unsent {
-            domain.outbox_mut().restore(unsent);
-        }
         Self {
             id: p.session_id,
             token: p.token,
@@ -93,12 +98,14 @@ impl Task {
             rng: p
                 .rng_seed
                 .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
-            domain,
+            domain: starting_state(p.unsent),
             subs: Subscriptions::new(),
             seq: SeqState::default(),
             rev: Rev::default(),
             attempts: 0,
             full_state_owed: false,
+            screen_behind: false,
+            told: crate::session::told::Told::default(),
             unreadable: false,
             unreached: None,
             wake_next_dial: false,
@@ -161,7 +168,12 @@ impl Task {
             return;
         }
         self.rev = self.rev.next();
-        let outcome = self.sink.push(DeltaGroup::new(self.id, self.rev, kinds));
+        let group = DeltaGroup::new(self.id, self.rev, kinds);
+        let told = self.told.after(&group);
+        let outcome = self.sink.push(group);
+        if let Some(told) = told {
+            self.told = told;
+        }
         for w in outcome.overflowed {
             self.rev = self.rev.next();
             let snap = self.domain.snapshot(w, self.rev);

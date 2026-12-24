@@ -340,6 +340,7 @@ impl TransportError {
 /// Whether the system knows no way out of this device. Connecting a UDP
 /// socket only looks up the route; nothing is sent (the addresses are the
 /// documentation ranges of RFC 5737 and RFC 3849).
+#[expect(clippy::disallowed_methods, reason = "TLS-1: nothing is sent")]
 fn no_route() -> bool {
     let routed = |from: IpAddr, to: IpAddr| {
         UdpSocket::bind((from, 0)).is_ok_and(|socket| socket.connect((to, 9)).is_ok())

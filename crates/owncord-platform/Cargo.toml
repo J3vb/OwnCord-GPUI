@@ -80,6 +80,7 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 proptest.workspace = true
+owncord-testutil.workspace = true
 # The log of the screen share test program (examples/share_test.rs).
 tracing-subscriber.workspace = true
 
@@ -95,6 +96,7 @@ zbus = { version = "=5.19.0", default-features = false, features = ["async-io", 
 unsafe_code = "allow"
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [lints.clippy]
 unwrap_used = "deny"
