@@ -27,6 +27,7 @@ mod dms;
 mod jump;
 mod members;
 mod messages;
+mod moderation;
 mod pages;
 mod polls;
 mod reactions;
@@ -193,7 +194,7 @@ pub struct DomainState {
     voice_watching: BTreeMap<UserId, VoiceWatching>,
     members: Members,
     server: ServerState,
-    moderation: crate::moderation::ModerationChanges,
+    moderation: crate::rows::ModerationChanges,
     threads: crate::threads::Threads,
     typing: TypingState,
     read: ReadTracker,
@@ -245,7 +246,7 @@ impl DomainState {
     }
 
     /// The moderation queues' counters, for the session's dispatch.
-    pub fn moderation_mut(&mut self) -> &mut crate::moderation::ModerationChanges {
+    pub fn moderation_mut(&mut self) -> &mut crate::rows::ModerationChanges {
         &mut self.moderation
     }
 

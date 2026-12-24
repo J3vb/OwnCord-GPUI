@@ -1,30 +1,8 @@
-//! What tells the moderation screens to read again.
-//!
-//! `mod_queue` says only that a report or an appeal changed; `mod_action`
-//! and `appeal_status` are about the user's own account. The session keeps
-//! counters and nothing of what changed: no report, name or reason outlives
-//! the screen that shows it. A `join_alarm` is kept whole: it is two numbers,
-//! and the server does not tell it again.
-
-use owncord_proto::payloads::{JoinAlarm, ModQueue};
+//! What each frame does to the counters of the moderation queues.
 
 use crate::delta::DeltaKind;
-
-/// How often each part may have changed in this session. A frame missed
-/// while the connection was away counts too: every connection moves all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ModerationChanges {
-    /// The report queue.
-    pub reports: u64,
-    /// The appeal queue.
-    pub appeals: u64,
-    /// What moderators did to the user's account, and the user's appeals.
-    pub own: u64,
-    /// The alarms so far: a second one may carry the same numbers.
-    pub alarms: u64,
-    /// The last alarm about many new accounts.
-    pub alarm: Option<JoinAlarm>,
-}
+use crate::rows::ModerationChanges;
+use owncord_proto::payloads::{JoinAlarm, ModQueue};
 
 impl ModerationChanges {
     /// `mod_queue`: one of the queues changed.

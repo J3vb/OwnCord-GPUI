@@ -28,10 +28,10 @@
 //! from here or from another device. The end of a custom status is the
 //! server's; this device only remembers it to show it.
 
-use std::time::Duration;
-
+pub use crate::rows::StatusTimer;
 use owncord_proto::payloads::{PresenceUpdate, UserStatus};
 use owncord_proto::{RequestId, WsErrorCode};
+use std::time::Duration;
 use tokio::time::Instant;
 
 /// The server's window plus a second of slack (it measures from receipt).
@@ -60,28 +60,6 @@ pub struct PresenceChange {
     pub custom_status: Option<String>,
     /// When the server clears that custom status; `None` for never.
     pub clear_at_ms: Option<i64>,
-}
-
-/// A status that ends by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusTimer {
-    /// The status: Idle, Do Not Disturb or Invisible.
-    pub status: UserStatus,
-    /// When Online comes back, Unix ms.
-    pub until_ms: i64,
-}
-
-impl StatusTimer {
-    /// The timer of `status` until `until_ms`; `None` for a status that
-    /// cannot end.
-    #[must_use]
-    pub fn new(status: UserStatus, until_ms: i64) -> Option<Self> {
-        let ends = matches!(
-            status,
-            UserStatus::Idle | UserStatus::Dnd | UserStatus::Invisible
-        );
-        ends.then_some(Self { status, until_ms })
-    }
 }
 
 /// A custom status and when the server clears it, Unix ms.

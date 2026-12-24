@@ -6,20 +6,17 @@
 //! Every part is a whole value: a frame replaces it, and each change is one
 //! whole-value delta (last write wins in the accumulator).
 
+use owncord_proto::ChannelId;
 use std::sync::Arc;
 
-use owncord_proto::ChannelId;
 use owncord_proto::payloads::{
     AuthOk, NotificationLevel, ServerSettings, SidebarPins, UploadPolicy, UploadPolicyUpdate,
     WireCategory, WireEmoji, WireSticker,
 };
 
 use crate::delta::DeltaKind;
+use crate::rows::DEFAULT_MAX_UPLOAD_BYTES;
 use crate::rows::{CategoryRow, EmojiRow, ServerPolicies, StickerRow};
-
-/// The size limit a server that sends no upload policy has (protocol.md
-/// `auth_ok`: absent means 100 MiB).
-pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Server-wide state of one session.
 #[derive(Debug, Default)]

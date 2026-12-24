@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::delta::DeltaKind;
-use crate::dm_requests::{InboxState, RequestRead, RequestRow};
+use crate::dm_requests::RequestRead;
+use crate::rows::{InboxState, RequestRow};
 use owncord_proto::DmRequestId;
 use owncord_proto::payloads::{DmRequest, DmRequestList};
 use std::sync::Arc;

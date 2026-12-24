@@ -7,8 +7,8 @@ use owncord_proto::payloads::{PollUpdate, PollVoteOk};
 
 use super::{DomainState, RecentChange, Window};
 use crate::delta::{DeltaKind, WindowKey};
-use crate::polls::PollRow;
 use crate::rows::MessageRow;
+use crate::rows::PollRow;
 
 /// Applies `f` to the row's poll; whether that changed it.
 fn change_poll(row: &mut MessageRow, f: impl Fn(&mut PollRow)) -> bool {

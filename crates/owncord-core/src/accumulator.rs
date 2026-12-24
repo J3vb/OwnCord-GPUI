@@ -522,19 +522,19 @@ pub struct DeltaView {
     /// The voice roster.
     pub voice: Vec<owncord_proto::payloads::VoiceStateRow>,
     /// The DM call state.
-    pub calls: Arc<crate::calls::CallsView>,
+    pub calls: Arc<crate::rows::CallsView>,
     /// The voice channel sessions.
-    pub voice_rooms: Vec<crate::voice_rooms::VoiceRoom>,
+    pub voice_rooms: Vec<crate::rows::VoiceRoom>,
     /// The open DMs, most recent first.
     pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The waiting DM message requests, newest first.
-    pub dm_requests: Vec<Arc<crate::dm_requests::RequestRow>>,
+    pub dm_requests: Vec<Arc<crate::rows::RequestRow>>,
     /// The users the viewer has blocked, by id.
     pub blocks: Vec<owncord_proto::UserId>,
     /// Where that list stands.
-    pub dm_inbox: crate::dm_requests::InboxState,
+    pub dm_inbox: crate::rows::InboxState,
     /// How often the moderation queues changed.
-    pub moderation: crate::moderation::ModerationChanges,
+    pub moderation: crate::rows::ModerationChanges,
     /// The server's policies.
     pub policies: Option<Arc<ServerPolicies>>,
     /// Sidebar pins.
@@ -546,7 +546,7 @@ pub struct DeltaView {
     /// Custom stickers.
     pub stickers: Vec<Arc<StickerRow>>,
     /// Known threads.
-    pub threads: Vec<Arc<crate::threads::ThreadRow>>,
+    pub threads: Vec<Arc<crate::rows::ThreadRow>>,
     /// Ended sessions.
     pub ended: Vec<SessionId>,
 }

@@ -32,15 +32,14 @@
 //! A reader who scrolls through unread messages without reaching the end
 //! reads as far as the newest one seen ([`ReadTracker::seen`]).
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
-
+use crate::delta::DeltaKind;
+use crate::rows::UNREAD_CAP;
+use crate::rows::UnreadRow;
 use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel, ReadyThread};
 use owncord_proto::{ChannelId, MessageId, UserId};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 use tokio::time::Instant;
-
-use crate::delta::DeltaKind;
-use crate::rows::UnreadRow;
 
 /// The least time between two batches of `mark_read` frames: more than the
 /// second the server counts over, so that no two batches share one.
@@ -51,9 +50,6 @@ pub const MARK_BATCH: usize = 4;
 
 /// The most `mark_read` frames the server takes in one second.
 const MARK_BURST: usize = 5;
-
-/// The server's cap on `unread_count`; the client shows it as "99+".
-pub const UNREAD_CAP: u32 = 100;
 
 /// Which panes are on screen, as far as read state cares.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

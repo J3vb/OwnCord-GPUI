@@ -27,7 +27,6 @@ pub mod forums;
 pub mod game;
 pub mod history;
 pub mod members;
-pub mod moderation;
 pub mod outbox;
 pub mod polls;
 pub mod posting;
@@ -54,7 +53,7 @@ pub use actions::CallAction;
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use blocks::{BlockRead, BlockState};
-pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
+pub use calls::CallEvent;
 pub use channels_api::{
     ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace, ChannelsSource,
     NewChannel, NoChannels, RestChannels,
@@ -65,17 +64,12 @@ pub use connection::{
 };
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
-pub use dm_requests::{
-    InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
-};
+pub use dm_requests::{RequestRead, RequestState};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
-pub use forums::{
-    ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow,
-};
+pub use forums::{NewPost, PostOutcome};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
-pub use moderation::ModerationChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
-pub use polls::{PollAction, PollAnswerRow, PollDraft, PollProblem, PollRow, TimeLeft};
+pub use polls::{PollAction, PollDraft, PollProblem};
 pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
@@ -83,12 +77,17 @@ pub use privacy_api::{
 pub use profile_api::{
     MAX_NOTE_CHARS, NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile,
 };
+pub use rows::VoiceRoom;
+pub use rows::{AnsweredCall, CallsView, IncomingCall, OutgoingCall, RingPhase};
 pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
     LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
     PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
     UnreadRow, VoiceRules, rich_of, warm_markup,
 };
+pub use rows::{ForumBoard, ForumSort, ForumTag, Opening, PostRank, PostRow};
+pub use rows::{InboxState, RequestPreview, RequestRow, RequestSender};
+pub use rows::{PollAnswerRow, PollRow, TimeLeft};
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
@@ -100,7 +99,6 @@ pub use session::{
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 pub use upload_api::{NoUploads, RestUploads, UploadSource};
-pub use voice_rooms::VoiceRoom;
 pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

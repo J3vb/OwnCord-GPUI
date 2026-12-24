@@ -11,7 +11,7 @@ use secrecy::SecretString;
 
 use crate::connection::BoxFuture;
 use crate::error::ApiError;
-use crate::forums::ForumSort;
+use crate::rows::ForumSort;
 
 /// Largest page the server serves.
 pub const PAGE_LIMIT: u32 = 100;

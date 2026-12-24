@@ -20,8 +20,8 @@ use owncord_proto::payloads::{ChannelKind, NotificationLevel, UserStatus};
 use owncord_proto::{CategoryId, ChannelId, MessageId};
 
 use crate::connection::BoxFuture;
-use crate::presence::StatusTimer;
-use crate::read_state::UNREAD_CAP;
+use crate::rows::StatusTimer;
+use crate::rows::UNREAD_CAP;
 use crate::rows::{ChannelRow, UnreadRow, VoiceRules, clean_name};
 
 /// The least time between two saves while connected.

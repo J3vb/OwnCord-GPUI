@@ -8,40 +8,15 @@
 //! afterwards stays out. Ported from J3vb/OwnCord
 //! `Client/src/stores/voiceSessions.store.ts`.
 
+use crate::rows::VoiceRoom;
+use owncord_proto::ChannelId;
+use owncord_proto::payloads::{MAX_VOICE_STATUS_CHARS, VoiceChannelSession};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-use owncord_proto::payloads::{MAX_VOICE_STATUS_CHARS, VoiceChannelSession};
-use owncord_proto::{ChannelId, UserId};
 
 /// Ended sessions remembered; past it the one with the lowest channel id
 /// goes.
 const MAX_ENDED: usize = 512;
-
-/// One voice channel in use.
-#[derive(Clone, PartialEq, Eq)]
-pub struct VoiceRoom {
-    /// The channel.
-    pub channel: ChannelId,
-    /// When the session started, on this device's clock (Unix ms); `None`
-    /// when the server did not say.
-    pub started_at_ms: Option<i64>,
-    /// The status line; empty for none.
-    pub status: Arc<str>,
-    /// Who set it.
-    pub status_by: Option<UserId>,
-}
-
-impl std::fmt::Debug for VoiceRoom {
-    /// Never the text (LOG-1).
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VoiceRoom")
-            .field("channel", &self.channel)
-            .field("started_at_ms", &self.started_at_ms)
-            .field("status_len", &self.status.len())
-            .finish_non_exhaustive()
-    }
-}
 
 #[derive(Debug)]
 struct Held {
