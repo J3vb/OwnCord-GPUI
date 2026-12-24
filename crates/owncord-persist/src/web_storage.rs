@@ -190,10 +190,12 @@ pub fn read_web_store(
 /// A folder for the copy that only this user can enter: the store's own
 /// folder keeps others out, and the system's temporary one does not.
 fn scratch_folder() -> std::io::Result<tempfile::TempDir> {
-    let mut folder = tempfile::Builder::new();
     #[cfg(unix)]
-    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    folder.tempdir()
+    return tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir();
+    #[cfg(not(unix))]
+    tempfile::tempdir()
 }
 
 struct Entries<'a> {
