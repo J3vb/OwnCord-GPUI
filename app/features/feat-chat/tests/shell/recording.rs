@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use owncord_client::recorder::{MicFault, MicInput, MicState, MicStream, Sound};
+use owncord_client::types::{ConnectionState, TerminalReason};
 
 use super::uploads::{Rig, start};
 use super::*;
@@ -80,6 +81,23 @@ impl Rig {
         self.vcx
             .executor()
             .advance_clock(Duration::from_millis(100));
+        self.vcx.run_until_parked();
+    }
+
+    /// The window is given a frame, as the system does all the time.
+    fn frame(&mut self) {
+        self.vcx.update(|window, cx| window.simulate_next_frame(cx));
+        self.vcx.run_until_parked();
+    }
+
+    fn connection(&mut self, state: &ConnectionState) {
+        self.vcx.update(|_, cx| {
+            let servers = self.models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                s.set_state(session(), state);
+                cx.notify();
+            });
+        });
         self.vcx.run_until_parked();
     }
 
@@ -368,4 +386,49 @@ fn a_recording_outlives_a_closed_window(cx: &mut TestAppContext) {
     // It has the keyboard, as the box it is in place of would.
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(r.voices(), [(ch(fixtures::GENERAL), 2_000, None)]);
+}
+
+/// Edge case: something takes the bar's place while it records, the page of a
+/// session that ended or the settings. The microphone closes, and the bar has
+/// the recording when it is back. A window without frames goes on.
+#[gpui::test]
+fn a_recording_ends_when_its_bar_is_out_of_sight(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    for _ in 0..10 {
+        r.tick();
+        r.frame();
+    }
+    assert!(mic.is_open(), "the bar is there");
+
+    r.connection(&ConnectionState::Terminal(TerminalReason::Banned));
+    assert!(!r.drawn("voice-bar"));
+    for _ in 0..10 {
+        r.tick();
+    }
+    assert!(mic.is_open(), "no frames, as in a minimised window");
+    for _ in 0..6 {
+        r.tick();
+        r.frame();
+    }
+    assert!(!mic.is_open());
+    r.connection(&ConnectionState::Connected {
+        attempt: owncord_client::types::AttemptId(1),
+        restart_at: None,
+    });
+    assert!(r.drawn("voice-bar"));
+    click(&mut r.vcx, "voice-bar-send");
+    assert_eq!(r.voices().len(), 1);
+
+    r.record(&mic, 2_000);
+    let navigator = r.vcx.update(|_, cx| r.models.read(cx).navigator.clone());
+    r.vcx.update(|_, cx| {
+        navigator.update(cx, |n, cx| {
+            n.open_settings(owncord_viewmodel::SettingsTab::ALL[0]);
+            cx.notify();
+        });
+    });
+    r.tick();
+    assert!(!mic.is_open());
+    assert!(r.drawn("voice-bar"));
 }
