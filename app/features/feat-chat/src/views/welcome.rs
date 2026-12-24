@@ -7,7 +7,7 @@ use gpui::{
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, Key, Text, Theme, UserText, streamer};
+use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
 /// The bar for the server of the main pane, when it has something to say.

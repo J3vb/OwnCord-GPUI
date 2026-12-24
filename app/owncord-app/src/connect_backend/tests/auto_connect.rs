@@ -79,9 +79,10 @@ fn a_new_password_that_is_not_saved_leaves_no_session_behind(cx: &mut TestAppCon
     let saved = b.saved_servers().remove(0);
     assert_eq!((saved.remembered, saved.auto_login), (None, false));
     assert!(kept(&s).is_empty());
+    let left = b.profiles.left_of(&saved.key, UserId::new(7).unwrap());
+    assert!(left.is_none(), "nothing is left to remove");
     let run_only = s.steps.run_only.lock().unwrap().clone();
     assert_eq!(run_only, [(saved.key, 7)]);
-    assert!(saved.unremoved.is_empty(), "nothing is left to remove");
 }
 
 /// Edge case: the server ended the session meanwhile. The user signs in

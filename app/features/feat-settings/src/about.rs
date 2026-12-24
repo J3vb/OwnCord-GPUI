@@ -13,7 +13,7 @@ use gpui::{
 use owncord_client::settings::{SettingValue, registry};
 use owncord_services::updates::{Answer, Progress, Updates};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use crate::SettingsActions;
 use crate::controls::{SetSwitch, on_off};

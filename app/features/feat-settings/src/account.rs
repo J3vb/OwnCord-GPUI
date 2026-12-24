@@ -31,7 +31,7 @@ use owncord_client::account::{
 use owncord_client::types::{ExposeSecret as _, SecretString, SessionId};
 use owncord_client::username_input::{UsernameError, check_new_username};
 use owncord_ui::qr::QrCode;
-use owncord_ui::{FieldEvent, Key, Text, TextField, UserText, streamer};
+use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
 use self::add_phone::{AddPhoneApi, AddPhoneForm};

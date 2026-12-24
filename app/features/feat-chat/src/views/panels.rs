@@ -9,7 +9,6 @@ use gpui::{
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph, ParticipantMark};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ChannelIcon, Key, ServerIcon, Text, Theme, UserText, streamer};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;

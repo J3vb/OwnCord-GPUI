@@ -10,7 +10,8 @@ use gpui::{
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_client::types::DeviceKind;
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 
 use crate::SettingsActions;
 use crate::pages;

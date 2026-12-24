@@ -20,7 +20,7 @@ use gpui::{
 use owncord_client::moderation::{ActionKind, ModerationError};
 use owncord_client::standing::OwnAction;
 use owncord_client::types::SessionId;
-use owncord_ui::{Theme, streamer};
+use owncord_ui::{Theme, UserText};
 use owncord_viewmodel::{SettingsTab, ViewModels};
 
 use crate::NoticeActions;

@@ -127,7 +127,7 @@ pub(crate) fn stops(keys: &[RowKey]) -> Stops<ChannelId> {
     let posts = |key: &RowKey| match key {
         RowKey::Post(id) => vec![*id],
         RowKey::Cards(ids) => ids.clone(),
-        RowKey::Older | RowKey::Foot(_) => Vec::new(),
+        RowKey::Older | RowKey::LeftOut(_) | RowKey::Foot(_) => Vec::new(),
     };
     (keys.iter().enumerate())
         .flat_map(|(row, key)| posts(key).into_iter().map(move |id| (id, row)))

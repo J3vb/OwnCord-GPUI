@@ -400,7 +400,7 @@ impl ConnectionTest {
         if before == CallStatus::Idle {
             return (StageStatus::NotTested, StageDetail::MediaNoCall);
         }
-        let Some((owner, before)) = connected(&before) else {
+        let Some((owner, [heard_before, seen_before])) = connected(&before) else {
             return (StageStatus::NotTested, StageDetail::MediaNoVoice);
         };
         let mut arrived = [false; 2];
@@ -411,10 +411,10 @@ impl ConnectionTest {
                     return false;
                 }
                 let state = connected(&call.borrow_and_update());
-                let Some((_, now)) = state.filter(|(o, _)| *o == owner) else {
+                let Some((_, [heard, seen])) = state.filter(|(o, _)| *o == owner) else {
                     return false;
                 };
-                arrived = std::array::from_fn(|i| now[i] > before[i]);
+                arrived = [heard > heard_before, seen > seen_before];
             }
             true
         };

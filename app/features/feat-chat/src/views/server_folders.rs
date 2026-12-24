@@ -18,7 +18,6 @@ use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
 use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
-use owncord_ui::streamer;
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
     Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme,

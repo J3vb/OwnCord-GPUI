@@ -13,7 +13,6 @@ use gpui::{
 use owncord_client::moderation::{ModerationError, ReportReason};
 use owncord_client::standing::{MAX_REPORT_CHARS, REPORT_REASONS, Reported};
 use owncord_client::types::SessionId;
-use owncord_ui::components::label_text;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present_form, room_line};
 use owncord_ui::moderation_words::{plain_line, reason_key};
 use owncord_ui::{
