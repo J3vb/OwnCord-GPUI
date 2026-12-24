@@ -156,7 +156,10 @@ fn an_exported_theme_says_where_it_went(cx: &mut TestAppContext) {
     let written = std::fs::read_to_string(&file).unwrap();
     assert_eq!(written, css(&store.list()[0]));
     let nowhere = dir.join("none").join("plum.css");
-    assert_eq!(export(nowhere), "Could not save the theme file");
+    assert_eq!(
+        export(nowhere),
+        "Couldn't save the theme file. Try another folder."
+    );
     vcx.update(|_, cx| Tokio::shutdown(cx, Duration::from_secs(1)));
     std::fs::remove_dir_all(&dir).unwrap();
 }
