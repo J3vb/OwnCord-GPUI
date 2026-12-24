@@ -5,6 +5,11 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+use std::sync::atomic::AtomicUsize;
+
+use tokio::time::{Instant, sleep};
+
+use super::super::task::FAILURE_PAUSE;
 use super::*;
 
 /// Panics where the test wants it.
@@ -12,6 +17,8 @@ use super::*;
 struct Faulty {
     mute: AtomicBool,
     end: AtomicBool,
+    /// How often it was asked for the microphone's level, and panicked.
+    watched: AtomicUsize,
 }
 
 impl AudioIo for Faulty {
@@ -24,6 +31,10 @@ impl AudioIo for Faulty {
     }
     fn set_deafened(&self, _: bool) {}
     fn set_volume(&self, _: UserId, _: Sound, _: owncord_voice_api::PeerVolume) {}
+    fn watch_microphone(&self, on: bool) {
+        self.watched.fetch_add(usize::from(on), Ordering::SeqCst);
+        assert!(!on, "audio device failure");
+    }
     fn end_call(&self) {
         assert!(!self.end.load(Ordering::SeqCst), "audio device failure");
     }
@@ -47,11 +58,13 @@ async fn a_panic_ends_the_call_with_an_error_and_the_next_one_works() {
 
     // While the fault lasts every call ends in the same way.
     h.start(b, KeyRole::Holder);
+    sleep(FAILURE_PAUSE).await;
     let out = h.outputs(b).await;
     assert_eq!(out[out.len() - 2..], ENDED);
     audio.mute.store(false, Ordering::SeqCst);
     let c = owner(3);
     h.start(c, KeyRole::Holder);
+    sleep(FAILURE_PAUSE).await;
     assert_eq!(h.outputs(c).await, CONNECTED);
     h.engine.close().await;
 }
@@ -72,6 +85,28 @@ async fn a_panic_while_a_call_ends_is_told_too() {
     audio.end.store(false, Ordering::SeqCst);
     let b = owner(2);
     h.start(b, KeyRole::Holder);
+    sleep(FAILURE_PAUSE).await;
     assert_eq!(h.outputs(b).await, CONNECTED);
     h.engine.close().await;
+}
+
+/// Edge case: the fault shows at every turn, also without a call.
+#[tokio::test(start_paused = true)]
+async fn a_fault_that_lasts_does_not_keep_the_engine_busy() {
+    let audio = Arc::new(Faulty::default());
+    let h = Harness::with_audio(audio.clone());
+    for _ in 0..5 {
+        h.submit(VoiceDirective::WatchMicrophone(true));
+    }
+    let failures = || audio.watched.load(Ordering::SeqCst);
+    h.settle().await;
+    assert_eq!(failures(), 1);
+    sleep(FAILURE_PAUSE * 2).await;
+    h.settle().await;
+    assert_eq!(failures(), 3);
+
+    // Closing the app does not wait for it.
+    let before = Instant::now();
+    h.engine.close().await;
+    assert_eq!(before.elapsed(), Duration::ZERO);
 }

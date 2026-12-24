@@ -241,7 +241,8 @@ the engine's, as it needs state.
   middle of a step) starts its own close on the runtime.
 - A panic in the task ends the call with `Error(Connect)` and
   `Disconnected(ConnectionLost)`, so the client leaves it as it does a lost
-  one. The task goes on with its settings, and the next join works.
+  one. The task goes on with its settings after 1 s, so that a fault that
+  shows at every turn keeps nothing busy, and the next join works.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
   inside `publish_track`, starting at key index 0 (G-057). The room sets
   the send slot on every own cryptor on `LocalTrackPublished`, which

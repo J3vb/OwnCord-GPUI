@@ -58,6 +58,10 @@ pub(crate) const STABLE_AFTER: Duration = Duration::from_secs(30);
 /// current client's `livekitReconnect.ts`).
 pub(crate) const REJOIN_FOR: Duration = Duration::from_secs(5 * 60);
 
+/// How long the engine waits after a failure of its own before it goes on: a
+/// fault that shows at every turn keeps neither the PC nor the log busy.
+pub(super) const FAILURE_PAUSE: Duration = Duration::from_secs(1);
+
 /// Rejoins at a short distance before the slow ones.
 const FAST_REJOINS: u32 = 5;
 
@@ -521,6 +525,10 @@ impl EngineTask {
         if let Some(owner) = self.last {
             self.failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
                 .await;
+        }
+        tokio::select! {
+            () = self.stop.cancelled() => {}
+            () = tokio::time::sleep(FAILURE_PAUSE) => {}
         }
     }
 
