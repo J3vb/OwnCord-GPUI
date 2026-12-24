@@ -11,7 +11,7 @@
 //! a hand-edited value out of range) is kept as it is and written back
 //! untouched until the user changes that setting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_persist::MAX_SETTINGS_ENTRIES;
@@ -127,6 +127,8 @@ pub struct SettingsStore {
     processing: watch::Sender<AudioProcessing>,
     video: watch::Sender<VideoSettings>,
     network: watch::Sender<NetworkSettings>,
+    /// The names of the cameras another was picked in place of, by id.
+    pub(super) cameras_before: Mutex<HashMap<String, String>>,
 }
 
 impl std::fmt::Debug for SettingsStore {
@@ -219,6 +221,7 @@ impl SettingsStore {
             processing: watch::Sender::new(processing),
             video: watch::Sender::new(video),
             network: watch::Sender::new(network),
+            cameras_before: Mutex::default(),
         }
     }
 
@@ -450,22 +453,6 @@ impl SettingsStore {
             (registry::OUTPUT_DEVICE, id(&value.output)),
             (registry::CAMERA_DEVICE, id(&value.camera)),
         ])
-    }
-
-    /// The camera `wanted` does not work and `kept` is still used: that is
-    /// the chosen one again, unless another was picked meanwhile.
-    pub(crate) fn camera_kept(&self, wanted: Option<&DeviceId>, kept: Option<DeviceId>) {
-        let voice = self.voice();
-        if voice.camera.as_ref() != wanted {
-            return;
-        }
-        let kept = DeviceSelection {
-            camera: kept,
-            ..voice
-        };
-        if let Err(e) = self.set_voice(&kept) {
-            tracing::warn!(target: "owncord_client", error = %e, "the camera in use was not saved");
-        }
     }
 
     /// The network group.
