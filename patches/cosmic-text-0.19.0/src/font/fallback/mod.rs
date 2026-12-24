@@ -11,6 +11,7 @@ use core::{mem, ops::Range};
 use fontdb::Family;
 use unicode_script::Script;
 
+use super::coverage::first_cluster;
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
 #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
@@ -231,8 +232,8 @@ impl<'a> FontFallbackIter<'a> {
 
     /// Says which clusters no font so far could draw, so that the fonts left
     /// over are only loaded for what they have.
-    pub fn still_missing(&mut self, clusters: Vec<&'a str>) {
-        self.missing = Some(clusters);
+    pub fn still_missing(&mut self, texts: impl Iterator<Item = &'a str>) {
+        self.missing = Some(texts.map(first_cluster).collect());
     }
 
     pub fn check_missing(&self, word: &str) {

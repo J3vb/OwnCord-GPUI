@@ -327,12 +327,7 @@ fn shape_run(
 
     //TODO: improve performance!
     while !missing.is_empty() {
-        font_iter.still_missing(
-            missing
-                .iter()
-                .filter_map(|&start| line[start..end_run].graphemes(true).next())
-                .collect(),
-        );
+        font_iter.still_missing(missing.iter().map(|&start| &line[start..end_run]));
         let Some(font) = font_iter.next() else {
             break;
         };

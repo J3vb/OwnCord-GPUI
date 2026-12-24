@@ -103,6 +103,11 @@ default-features = false
 version = "0.2.16"
 optional = true
 
+[dependencies.icu_normalizer]
+version = "2.4.0"
+features = ["compiled_data"]
+default-features = false
+
 [dependencies.linebender_resource_handle]
 version = "0.1.1"
 default-features = false

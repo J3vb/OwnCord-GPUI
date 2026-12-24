@@ -61,7 +61,7 @@ impl LateTextSystem {
         self.ready.get_or_init(|| {
             let pending = self.pending.lock().take();
             let Some(Pending { loading, fonts }) = pending else {
-                unreachable!("taken only here, and this runs once");
+                unreachable!("only a panic while the fonts were read leaves nothing here");
             };
             let system = match loading {
                 Loading::Thread(thread) => thread

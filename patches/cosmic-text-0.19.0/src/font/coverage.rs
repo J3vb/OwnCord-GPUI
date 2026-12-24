@@ -10,7 +10,15 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use skrifa::MetadataProvider;
+use icu_normalizer::properties::{
+    CanonicalCombiningClassMapBorrowed, CanonicalCompositionBorrowed,
+    CanonicalDecompositionBorrowed, Decomposed,
+};
+use skrifa::raw::{
+    tables::cmap::{CmapIterLimits, CmapSubtable},
+    TableProvider as _,
+};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::HashMap;
 
@@ -29,8 +37,7 @@ impl Coverage {
         for face in db.faces() {
             let ranges = db
                 .with_face_data(face.id, |data, index| {
-                    let font = skrifa::FontRef::from_index(data, index).ok()?;
-                    Some(ranges_of(font.charmap().mappings().map(|(c, _)| c)))
+                    ranges_of_font(&skrifa::FontRef::from_index(data, index).ok()?)
                 })
                 .flatten()
                 .unwrap_or_default();
@@ -52,6 +59,22 @@ impl Coverage {
             .get(&id)
             .is_some_and(|ranges| clusters.iter().any(|cluster| covers(ranges, cluster)))
     }
+}
+
+/// Reads the same table as the shaper does.
+fn ranges_of_font(font: &skrifa::FontRef) -> Option<Vec<(u32, u32)>> {
+    let (_, _, table) = font.cmap().ok()?.best_subtable()?;
+    Some(match table {
+        CmapSubtable::Format0(old) => {
+            ranges_of((0..=0xFF).filter(|c| old.map_codepoint(*c).is_some()))
+        }
+        table => ranges_of(
+            table
+                .iter_with_limits(CmapIterLimits::default_for_font(font))
+                .filter(|(_, glyph)| glyph.to_u32() != 0)
+                .map(|(c, _)| c),
+        ),
+    })
 }
 
 fn ranges_of(characters: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
@@ -80,31 +103,72 @@ fn ranges_of(characters: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
     ranges
 }
 
+/// The first cluster of a text as the shaper sees it: a mark belongs to what is
+/// before it, also after a character that takes no marks.
+pub(super) fn first_cluster(text: &str) -> &str {
+    let is_mark = |c: char| CanonicalCombiningClassMapBorrowed::new().get_u8(c) != 0;
+    let end = text
+        .grapheme_indices(true)
+        .skip(1)
+        .find(|(_, next)| !next.starts_with(is_mark))
+        .map_or(text.len(), |(at, _)| at);
+    &text[..end]
+}
+
+/// Whether a font can draw the cluster the way the shaper goes about it: a
+/// character that the font does not have is taken apart, and a mark is joined
+/// to what is before it. This may say yes too often, which costs one try with
+/// that font. A wrong no would draw a box.
 fn covers(ranges: &[(u32, u32)], cluster: &str) -> bool {
-    if let Some(syllable) = hangul_syllable(cluster) {
-        if has(ranges, syllable) {
-            return true;
-        }
-    }
     let mut shown = cluster.chars().filter(|c| !is_ignorable(*c)).peekable();
     if shown.peek().is_none() {
-        return cluster.chars().all(|c| has(ranges, u32::from(c)));
+        return cluster.chars().all(|c| has(ranges, c));
     }
-    shown.all(|c| {
-        let c = u32::from(c);
-        has(ranges, c) || is_ideograph_twin(c) && has(ranges, 0x4E00)
-    })
+    // What the marks are joined to, and whether all up to here can be drawn.
+    let mut base = None;
+    let mut drawn = true;
+    for c in shown {
+        let joined = base.and_then(|base| CanonicalCompositionBorrowed::new().compose(base, c));
+        if let Some(joined) = joined {
+            drawn = has(ranges, joined) || drawn && has_or_parts(ranges, c);
+            base = Some(joined);
+            continue;
+        }
+        if CanonicalCombiningClassMapBorrowed::new().get_u8(c) == 0 {
+            if !drawn {
+                return false;
+            }
+            base = Some(c);
+            drawn = has_or_parts(ranges, c);
+        } else if !has_or_parts(ranges, c) {
+            return false;
+        }
+    }
+    drawn
 }
 
-fn has(ranges: &[(u32, u32)], c: u32) -> bool {
+/// Whether the font has the character, all the characters it is made of, or the
+/// plain hyphen or space the shaper takes for it.
+fn has_or_parts(ranges: &[(u32, u32)], c: char) -> bool {
+    let instead = match c {
+        '\u{2011}' => Some('\u{2010}'),
+        '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => Some(' '),
+        _ => None,
+    };
+    if has(ranges, c) || instead.is_some_and(|c| has(ranges, c)) {
+        return true;
+    }
+    match CanonicalDecompositionBorrowed::new().decompose(c) {
+        Decomposed::Default => false,
+        Decomposed::Singleton(same) => has_or_parts(ranges, same),
+        Decomposed::Expansion(first, mark) => has(ranges, mark) && has_or_parts(ranges, first),
+    }
+}
+
+fn has(ranges: &[(u32, u32)], c: char) -> bool {
+    let c = u32::from(c);
     let after = ranges.partition_point(|(first, _)| *first <= c);
     after > 0 && ranges[after - 1].1 >= c
-}
-
-/// Ideographs that stand for another one. The shaper takes that one when the
-/// font does not have the twin.
-fn is_ideograph_twin(c: u32) -> bool {
-    matches!(c, 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
 }
 
 /// Characters the shaper mostly leaves out when the font does not have them.
@@ -113,29 +177,12 @@ fn is_ignorable(c: char) -> bool {
         0xAD | 0x34F | 0x61C | 0x17B4..=0x17B5 | 0x180B..=0x180F
         | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F
         | 0xFE00..=0xFE0F | 0xFEFF | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
-        | 0xE0000..=0xE0FFF)
-}
-
-/// The syllable that separate Hangul letters make up. The shaper puts them
-/// together, and many fonts have only the syllables.
-fn hangul_syllable(cluster: &str) -> Option<u32> {
-    let mut letters = cluster.chars().map(u32::from);
-    let lead = letters.next().filter(|c| (0x1100..=0x1112).contains(c))? - 0x1100;
-    let vowel = letters.next().filter(|c| (0x1161..=0x1175).contains(c))? - 0x1161;
-    let tail = match letters.next() {
-        None => 0,
-        Some(c) if (0x11A8..=0x11C2).contains(&c) => c - 0x11A7,
-        Some(_) => return None,
-    };
-    letters
-        .next()
-        .is_none()
-        .then_some(0xAC00 + (lead * 21 + vowel) * 28 + tail)
+        | 0xFFF0..=0xFFF8 | 0xE0000..=0xE0FFF)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{covers, ranges_of};
+    use super::{covers, first_cluster, ranges_of};
 
     #[test]
     fn neighbours_become_one_range_in_any_order() {
@@ -164,13 +211,51 @@ mod tests {
     }
 
     #[test]
-    fn a_twin_ideograph_is_covered_by_a_font_with_ideographs() {
-        assert!(covers(&[(0x4E00, 0x9FFF)], "\u{FA33}"));
-        assert!(!covers(&[(0x61, 0x7A)], "\u{FA33}"));
+    fn a_character_is_covered_by_the_ones_it_is_made_of() {
+        for (cluster, parts) in [
+            ("\u{FA33}", &[0x52C9][..]),
+            ("\u{2329}", &[0x3008]),
+            ("\u{2011}", &[0x2010]),
+            ("\u{2003}\u{301}", &[0x20, 0x301]),
+            ("\u{30F7}", &[0x3099, 0x30EF]),
+            ("\u{6C0}", &[0x654, 0x6D5]),
+            ("\u{AC01}", &[0x11A8, 0xAC00]),
+            ("\u{AC01}", &[0x1100, 0x1161, 0x11A8]),
+            ("\u{1EC7}", &[0x65, 0x302, 0x323]),
+        ] {
+            let font = |has: &[u32]| {
+                let mut has = has.to_vec();
+                has.sort_unstable();
+                ranges_of(has.into_iter())
+            };
+            assert!(covers(&font(parts), cluster), "{cluster:?}");
+            for i in 0..parts.len() {
+                let mut fewer = parts.to_vec();
+                fewer.remove(i);
+                assert!(!covers(&font(&fewer), cluster), "{cluster:?} without {i}");
+            }
+        }
     }
 
     #[test]
-    fn separate_hangul_letters_are_covered_by_their_syllable() {
+    fn marks_belong_to_the_cluster_before_them() {
+        assert_eq!(first_cluster("ab"), "a");
+        assert_eq!(first_cluster("a\u{301}\u{302}b"), "a\u{301}\u{302}");
+        assert_eq!(first_cluster("\u{1D178}\u{301}b"), "\u{1D178}\u{301}");
+        assert_eq!(first_cluster("\u{1D178}\u{1D178}"), "\u{1D178}");
+        assert_eq!(first_cluster(""), "");
+    }
+
+    #[test]
+    fn a_mark_is_covered_by_the_character_it_makes() {
+        assert!(covers(&[(0xE2, 0xE2)], "a\u{302}"));
+        assert!(covers(&[(0x304C, 0x304C)], "\u{304B}\u{3099}"));
+        assert!(!covers(&[(0x61, 0x61)], "a\u{302}"));
+        assert!(!covers(&[(0x302, 0x302)], "a\u{302}"));
+
+        // The mark below stays, the one above is joined to the letter.
+        assert!(covers(&[(0xE2, 0xE2), (0x331, 0x331)], "a\u{331}\u{302}"));
+
         let syllables = [(0xAC00, 0xD7A3)];
         assert!(covers(&syllables, "\u{1112}\u{1161}\u{11AB}"));
         assert!(covers(&syllables, "\u{1100}\u{1161}"));
