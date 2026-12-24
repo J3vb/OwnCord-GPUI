@@ -134,32 +134,28 @@ impl EngineTask {
         let mut call = self.call.take()?;
         let place = place(&call.owner);
         // The room comes first: whatever else fails here, the next call of
-        // this channel waits until it is gone.
-        let live = match std::mem::replace(&mut call.media, Media::Idle) {
+        // this channel waits until it is gone, and nobody is heard or seen.
+        match std::mem::replace(&mut call.media, Media::Idle) {
             Media::Live {
                 room, audio, video, ..
             } => {
                 self.close_room(place, room);
-                Some((audio, video))
+                audio.release(&*self.audio);
+                self.video.release(*video);
             }
             Media::Joining { cancel, .. } => {
                 // Counted until the join returns; cancelled, it returns at
                 // once (after the room it may have made is closed).
                 self.closing.push(place);
                 cancel.cancel();
-                None
             }
-            Media::Idle | Media::Backoff(_) => None,
-        };
+            Media::Idle | Media::Backoff(_) => {}
+        }
         drop(call.machine.handle(now(), Input::Ended));
         call.keys = [None, None];
         // At once, not when the room is closed.
         self.camera.stop_sending();
         self.screen.stop();
-        if let Some((audio, video)) = live {
-            audio.release(&*self.audio);
-            self.video.release(*video);
-        }
         self.audio.end_call();
         Some(call.owner)
     }
