@@ -223,7 +223,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `owncord_crypto::RoomKey` and `EphemeralKey` come only from the system random source (no constructor from bytes outside the crate, by design), and `RoomKey` is not `Clone`.
 - Fix: the machine takes its keys through the `KeySource` trait (used to inject a failing source); tests compare the frame key bytes the machines install instead of known keys.
 - Date: 2026-12-17; Status: resolved.
-- Refs: `crates/owncord-voice/src/e2ee.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
+- Refs: `crates/owncord-voice/src/e2ee.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests/joins.rs`.
 
 ## Platform
 
@@ -668,7 +668,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: LiveKit allows one participant per identity in a room; the token's identity is the user.
 - Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once) and joins it gave up (counted for the wait of G-214, which usually but not always covers their close), and starts a join only when that count is zero. Tested with a held close and held joins.
 - Date: 2026-12-17; Status: resolved by design.
-- Refs: `crates/owncord-voice/src/engine/task/rooms.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
+- Refs: `crates/owncord-voice/src/engine/task/rooms.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests/joining.rs`.
 
 ### G-214 A cancelled `Room::connect` is closed by the SDK in a task of its own
 - Symptom: a join given up (call ended, engine closed, join timed out) cannot be awaited until the room it may have made is gone.
