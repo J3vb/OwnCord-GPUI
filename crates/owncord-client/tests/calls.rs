@@ -193,6 +193,35 @@ async fn a_call_left_or_refused_before_its_media_never_rings() {
     h.handle.shutdown().await;
 }
 
+/// Out of a call that goes on, a DM call is refused, or the user joins
+/// another channel before it is answered: it can be started again at once.
+#[tokio::test(start_paused = true)]
+async fn a_refused_or_replaced_call_can_be_started_again_at_once() {
+    for replaced in [false, true] {
+        let h = Harness::connected().await;
+        h.handle.join_voice(h.session, ch(10)).unwrap();
+        h.held().await;
+        let joins = || h.server.client_frames_of(TOKEN, "voice_join").len();
+        if replaced {
+            h.server.script(|s| s.swallow_joins = true);
+        } else {
+            let refused = vec![(h.dm, "RATE_LIMITED")];
+            h.server.script(|s| s.refuse_joins = refused);
+        }
+        let from = Instant::now();
+        let call = h.call();
+        until("asked", || joins() == 2).await;
+        if replaced {
+            h.handle.join_voice(h.session, ch(11)).unwrap();
+        }
+        assert_eq!(call.await.unwrap(), DmCallOutcome::NotJoined);
+        let _again = h.call();
+        until("asked again", || joins() == 3 + usize::from(replaced)).await;
+        assert!(from.elapsed() < Duration::from_secs(1));
+        h.handle.shutdown().await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_ring_that_needs_acceptance_leaves_the_call_only_when_alone() {
     let h = Harness::connected().await;

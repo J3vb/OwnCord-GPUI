@@ -93,6 +93,7 @@ mod join_refused;
 mod lost_call;
 mod sounds;
 mod videos;
+mod waiting_join;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -128,6 +129,7 @@ use connection_back::ReadySignal;
 use cut_switch::CutSwitch;
 use join_refused::Failure;
 use lost_call::LostCall;
+use waiting_join::WaitingJoin;
 
 /// Call ownership of every live session.
 pub type OwnershipMap = BTreeMap<SessionId, CallOwnership>;
@@ -741,6 +743,8 @@ struct State {
     timer: Option<Instant>,
     /// The call status published last.
     status: CallStatus,
+    /// The join published last as the one that waits for its answer.
+    waiting: Option<RequestId>,
     /// Ownership changed since the last publish.
     changed: bool,
     /// Bumped per publish, under the lock.
@@ -858,6 +862,7 @@ pub struct VoiceOrchestrator {
     call: watch::Sender<CallStatus>,
     /// The generation of the status in `call`, as `published`.
     call_published: AtomicU64,
+    waiting: WaitingJoin,
     counters: VoiceCounters,
     /// Woken when something the engine refused is owed; the client's retry
     /// task then calls [`VoiceOrchestrator::retry_owed`] until it is not.
@@ -989,6 +994,7 @@ impl VoiceOrchestrator {
                 lost_call: None,
                 timer: None,
                 status: CallStatus::Idle,
+                waiting: None,
                 changed: false,
                 generation: 0,
             }),
@@ -996,6 +1002,7 @@ impl VoiceOrchestrator {
             published: AtomicU64::new(0),
             call: watch::Sender::new(CallStatus::Idle),
             call_published: AtomicU64::new(0),
+            waiting: WaitingJoin::new(),
             counters: VoiceCounters::default(),
             retry: Notify::new(),
             timers: Notify::new(),
@@ -1114,7 +1121,9 @@ impl VoiceOrchestrator {
         let status = Self::status_of(&st);
         let status_changed = status != st.status;
         let changed = std::mem::take(&mut st.changed);
-        if !changed && !status_changed {
+        let waiting = st.waiting_join();
+        let waiting_changed = std::mem::replace(&mut st.waiting, waiting) != waiting;
+        if !changed && !status_changed && !waiting_changed {
             return;
         }
         st.generation = st.generation.wrapping_add(1);
@@ -1140,6 +1149,10 @@ impl VoiceOrchestrator {
                 *c = status;
                 changed
             });
+        }
+        if waiting_changed {
+            // After the status: who waits looks there next.
+            self.waiting.publish(waiting, generation);
         }
         let Some(map) = map else {
             return;
