@@ -1456,7 +1456,9 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - Roster events reach the machine in order through `VoiceInbound`: the roster
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
-  never missed across a reconnect.
+  never missed across a reconnect. After every frame core also compares its
+  roster with what it signalled so far and signals the difference, so the
+  machine and the screen always have the same people in the call.
 - A peer's announce without its own `identity_public_key` reaches the engine
   with the member's published key (the protocol's verify rule), and again
   when that key changes; a key the announce carries is never replaced

@@ -454,7 +454,7 @@ impl Task {
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
                         me,
-                        roster: r.voice_states.to_vec(),
+                        roster: self.domain.voice_roster(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
                     });
@@ -683,14 +683,9 @@ impl Task {
                     key_holder: t.is_key_holder,
                 });
             }),
-            ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
-                self.voice_left_behind(&s.0);
-                if self.domain.apply_voice_state(&s.0) {
-                    self.roster_changed();
-                }
-                self.actions.voice_state_shown(&s.0);
-                self.voice(VoiceSignal::State(s.0));
-            }),
+            ServerMsgType::VoiceState => {
+                decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
+            }
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
                     self.roster_changed();
@@ -711,27 +706,9 @@ impl Task {
                     bump(&self.counters.voice_frames_refused);
                 }
             }),
-            ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
-                // States, then keys, then watch sets (protocol.md
-                // `voice_roster`).
-                let mut changed = false;
-                for s in r.states {
-                    self.voice_left_behind(&s);
-                    changed |= self.domain.apply_voice_state(&s);
-                    self.voice(VoiceSignal::State(s));
-                }
-                if changed {
-                    self.domain.voice_resynced();
-                    self.roster_changed();
-                }
-                for a in r.keys {
-                    self.voice_announce(a);
-                }
-                for w in r.watching {
-                    self.domain.apply_voice_watching(w);
-                }
-                self.signal_watching();
-            }),
+            ServerMsgType::VoiceRoster => {
+                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r))
+            }
             ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
                 self.domain.apply_voice_watching(w);
                 self.signal_watching();
@@ -849,6 +826,7 @@ impl Task {
             // ignored; their lanes add reducers (section 5.5).
             _ => Ok(()),
         };
+        self.signal_roster();
         if decoded.is_err() {
             // A known frame that fails typed decode: its seq is consumed by
             // the caller, full state is owed, and a gap resume is armed.

@@ -774,7 +774,12 @@ impl DomainState {
 
     /// The voice roster: who is in which voice channel.
     pub fn voice_roster(&self) -> Vec<VoiceStateRow> {
-        self.voice.values().cloned().collect()
+        self.voice_rows().cloned().collect()
+    }
+
+    /// The rows of the voice roster, by user id.
+    pub fn voice_rows(&self) -> impl Iterator<Item = &VoiceStateRow> {
+        self.voice.values()
     }
 
     /// The stored announces of peers still in the channel they announced
