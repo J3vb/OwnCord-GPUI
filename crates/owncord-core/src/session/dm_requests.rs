@@ -1,7 +1,6 @@
 //! DM message requests in the session (D-135): the inbox read at every
 //! connection, the `dm_request` frame, and a recipient's decision. Kept out
-//! of the main dispatch like `server_frames` (and for the same reason: the
-//! lanes that touch `session.rs` do not collide in it).
+//! of the main dispatch like `server_frames`.
 
 use std::sync::Arc;
 

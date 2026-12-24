@@ -9,7 +9,7 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 //!
-//! Step 1 ships [`paths`], [`atomic`] writes, versioned [`document`]s, the
+//! Among its parts are [`paths`], [`atomic`] writes, versioned [`document`]s, the
 //! [`writer`] task, the [`pins`] file document (section 11, TLS-12), the
 //! voice [`identity_pins`] document, the saved-server [`profiles`]
 //! document (section 4.9), the [`settings`] document (section 10.6), the

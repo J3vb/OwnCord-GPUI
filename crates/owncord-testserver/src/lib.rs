@@ -1,7 +1,6 @@
 //! `owncord-testserver` (dev).
 //!
-//! Owns: The real-server Docker harness and the scripted fake server used by
-//! session and integration tests, and certificate prompts.
+//! Owns: The scripted fake server used by session and integration tests.
 //!
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).

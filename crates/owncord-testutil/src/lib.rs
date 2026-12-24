@@ -1,8 +1,6 @@
 //! `owncord-testutil` (dev).
 //!
-//! Owns: test helpers shared by the workspace. Phase 0 ships the fixture
-//! locator; temp dirs, paused time and assertion helpers arrive with the
-//! first crates that need them (step 1).
+//! Owns: test helpers shared by the workspace: the fixture locator.
 //!
 //! Never: a normal dependency of a production crate. It is used through
 //! `[dev-dependencies]` only (`cargo xtask check-deps` enforces this).

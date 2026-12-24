@@ -816,8 +816,8 @@ impl Task {
                 Ok(e) => return self.on_error(&e, env.id),
                 Err(e) => Err(e),
             },
-            // Known types this step does not model yet are counted and
-            // ignored; their lanes add reducers (section 5.5).
+            // Known types without a reducer are counted and ignored
+            // (section 5.5).
             _ => Ok(()),
         };
         if decoded.is_err() {

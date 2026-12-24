@@ -2,15 +2,16 @@
 //!
 //! Owns: The `VoiceEngine` trait and its value types: `VoiceDirective`,
 //! `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and
-//! stats types; the views that carry pictures to the screen; a `FakeVoiceEngine` behind a `test-support` feature.
+//! stats types; the views that carry pictures to the screen; a
+//! `FakeVoiceEngine` behind a `test-support` feature.
 //!
 //! Never: No implementation of the engine.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Design: section
 //! 9.2 (call ownership and routing), section 3.3 (queues), D-13.
 //!
-//! Enums that will grow with the voice lane are `#[non_exhaustive]`, so adding
-//! a variant does not break callers.
+//! Enums that grow are `#[non_exhaustive]`, so adding a variant does not
+//! break callers.
 //!
 //! Data flow (section 9.2):
 //!

@@ -142,8 +142,8 @@ after three in a minute no new one is started (section 6).
   lane choice. Both use `publish_video.rs`: format choice from the same `Viewers`,
   the 75/25 split of the upload cap, publish, retry and withdraw (D-292).
   `voice_screenshare` goes out as in the current client.
-- `share/drive.rs`: the control loop of section 5. It has no platform code, so
-  it is tested with a made-up encoder and a clock we move by hand.
+- The control loop of section 5 has no platform code, so it can be tested with
+  a made-up encoder and a clock we move by hand.
 - The preview is a `VideoView` like any other, fed by `Share::preview`; the
   SDK gives black pictures for a pre-encoded track of our own.
 
