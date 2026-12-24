@@ -172,6 +172,12 @@ pub(super) fn grouped(
     apps
 }
 
+/// The `length` bytes from `start`, as far as they are in `whole`.
+pub(super) fn part(whole: &[u8], start: usize, length: usize) -> &[u8] {
+    let rest = whole.get(start..).unwrap_or_default();
+    &rest[..length.min(rest.len())]
+}
+
 fn last(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or_default()
 }
@@ -382,6 +388,14 @@ mod tests {
                 session(50, false),
             ]
         );
+    }
+
+    #[test]
+    fn a_part_ends_where_the_whole_does() {
+        assert_eq!(part(b"version", 3, 2), b"si");
+        assert_eq!(part(b"version", 3, 100), b"sion");
+        assert_eq!(part(b"version", 7, 1), b"");
+        assert_eq!(part(b"version", 100, usize::MAX), b"");
     }
 
     #[test]
