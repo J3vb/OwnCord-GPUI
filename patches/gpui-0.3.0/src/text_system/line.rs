@@ -537,6 +537,24 @@ fn run_before(
     (run, start)
 }
 
+/// Whether the glyphs of a line on one row come from right to left, as cosmic-text gives a
+/// right-to-left paragraph: then they are painted from the last to the first, so what stands
+/// under a part of it starts at its left end.
+fn from_the_right(layout: &LineLayout, wrap_boundaries: &[WrapBoundary]) -> bool {
+    let first = layout.runs.first().and_then(|run| run.glyphs.first());
+    let last = layout.runs.last().and_then(|run| run.glyphs.last());
+    let ends = first.zip(last);
+    wrap_boundaries.is_empty() && ends.is_some_and(|(a, b)| a.position.x > b.position.x)
+}
+
+/// The items with their places, from the last one when `turned`.
+fn in_order<T>(items: &[T], turned: bool) -> impl Iterator<Item = (usize, &T)> {
+    let last = items.len().saturating_sub(1);
+    (0..items.len())
+        .map(move |ix| if turned { last - ix } else { ix })
+        .map(move |ix| (ix, &items[ix]))
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -582,13 +600,14 @@ fn paint_line(
         let mut anchor_x = glyph_origin.x;
         let mut anchor_position = px(0.);
         let mut max_glyph_size = size(px(0.), px(0.));
-        let mut first_glyph_x = origin.x;
-        for (run_ix, run) in layout.runs.iter().enumerate() {
+        let mut first_glyph_x = glyph_origin.x;
+        let turned = from_the_right(layout, wrap_boundaries);
+        for (run_ix, run) in in_order(&layout.runs, turned) {
             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
 
-            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+            for (glyph_ix, glyph) in in_order(&run.glyphs, turned) {
                 glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
-                if glyph_ix == 0 && run_ix == 0 {
+                if glyph_ix == 0 && run_ix == 0 && !turned {
                     first_glyph_x = glyph_origin.x;
                 }
 
@@ -858,10 +877,11 @@ fn paint_line_background(
         let mut anchor_x = glyph_origin.x;
         let mut anchor_position = px(0.);
         let mut max_glyph_size = size(px(0.), px(0.));
-        for (run_ix, run) in layout.runs.iter().enumerate() {
+        let turned = from_the_right(layout, wrap_boundaries);
+        for (run_ix, run) in in_order(&layout.runs, turned) {
             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
 
-            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+            for (glyph_ix, glyph) in in_order(&run.glyphs, turned) {
                 glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
 
                 if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {

@@ -197,7 +197,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
  use crate::{
      App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
      SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
-@@ -519,6 +521,22 @@
+@@ -519,6 +521,40 @@
      }
  }
  
@@ -217,10 +217,28 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
 +    (run, start)
 +}
 +
++/// Whether the glyphs of a line on one row come from right to left, as cosmic-text gives a
++/// right-to-left paragraph: then they are painted from the last to the first, so what stands
++/// under a part of it starts at its left end.
++fn from_the_right(layout: &LineLayout, wrap_boundaries: &[WrapBoundary]) -> bool {
++    let first = layout.runs.first().and_then(|run| run.glyphs.first());
++    let last = layout.runs.last().and_then(|run| run.glyphs.last());
++    let ends = first.zip(last);
++    wrap_boundaries.is_empty() && ends.is_some_and(|(a, b)| a.position.x > b.position.x)
++}
++
++/// The items with their places, from the last one when `turned`.
++fn in_order<T>(items: &[T], turned: bool) -> impl Iterator<Item = (usize, &T)> {
++    let last = items.len().saturating_sub(1);
++    (0..items.len())
++        .map(move |ix| if turned { last - ix } else { ix })
++        .map(move |ix| (ix, &items[ix]))
++}
++
  fn paint_line(
      origin: Point<Pixels>,
      layout: &LineLayout,
-@@ -540,8 +558,9 @@
+@@ -540,8 +576,9 @@
          let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
          let baseline_offset = point(px(0.), padding_top + layout.ascent);
          let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
@@ -231,7 +249,26 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
          let mut run_end = 0;
          let mut color = black();
          let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
-@@ -588,7 +607,7 @@
+@@ -563,13 +600,14 @@
+         let mut anchor_x = glyph_origin.x;
+         let mut anchor_position = px(0.);
+         let mut max_glyph_size = size(px(0.), px(0.));
+-        let mut first_glyph_x = origin.x;
+-        for (run_ix, run) in layout.runs.iter().enumerate() {
++        let mut first_glyph_x = glyph_origin.x;
++        let turned = from_the_right(layout, wrap_boundaries);
++        for (run_ix, run) in in_order(&layout.runs, turned) {
+             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
+ 
+-            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
++            for (glyph_ix, glyph) in in_order(&run.glyphs, turned) {
+                 glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
+-                if glyph_ix == 0 && run_ix == 0 {
++                if glyph_ix == 0 && run_ix == 0 && !turned {
+                     first_glyph_x = glyph_origin.x;
+                 }
+ 
+@@ -588,7 +626,7 @@
                              underline_style,
                              window,
                          );
@@ -240,7 +277,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
                              underline_origin.x = origin.x;
                              underline_origin.y += line_height;
                          } else {
-@@ -606,7 +625,7 @@
+@@ -606,7 +644,7 @@
                              glyph_origin.x - strikethrough_origin.x,
                              strikethrough_style,
                          );
@@ -249,7 +286,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
                              strikethrough_origin.x = origin.x;
                              strikethrough_origin.y += line_height;
                          } else {
-@@ -630,8 +649,13 @@
+@@ -630,8 +668,13 @@
                  let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
                      None;
                  let mut finished_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
@@ -264,7 +301,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
  
                      // ignore style runs that apply to a partial glyph
                      while let Some(run) = style_run {
-@@ -639,8 +663,10 @@
+@@ -639,8 +682,10 @@
                              break;
                          }
                          run_end += run.len as usize;
@@ -276,7 +313,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
  
                      if let Some(style_run) = style_run {
                          let style_run_start = run_end;
-@@ -649,7 +675,9 @@
+@@ -649,7 +694,9 @@
                              if style_run.underline.as_ref() != Some(underline_style) {
                                  finished_underline = current_underline.take();
                              } else {
@@ -287,7 +324,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
                              }
                          }
                          if let Some(run_underline) = style_run.underline.as_ref() {
-@@ -728,6 +756,11 @@
+@@ -728,6 +775,11 @@
                  if max_glyph_bounds.intersects(&content_mask.bounds) {
                      let vertical_offset = point(px(0.0), glyph.position.y);
                      if glyph.is_emoji {
@@ -299,7 +336,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
                          window.paint_emoji(
                              glyph_origin + baseline_offset + vertical_offset,
                              run.font_id,
-@@ -803,8 +836,9 @@
+@@ -803,8 +855,9 @@
      window: &mut Window,
  ) -> Result<()> {
      window.paint_layer(|window| {
@@ -310,7 +347,21 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
          let mut run_end = 0;
          let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
          let text_system = window.text_system().clone();
-@@ -844,7 +878,7 @@
+@@ -824,10 +877,11 @@
+         let mut anchor_x = glyph_origin.x;
+         let mut anchor_position = px(0.);
+         let mut max_glyph_size = size(px(0.), px(0.));
+-        for (run_ix, run) in layout.runs.iter().enumerate() {
++        let turned = from_the_right(layout, wrap_boundaries);
++        for (run_ix, run) in in_order(&layout.runs, turned) {
+             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
+ 
+-            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
++            for (glyph_ix, glyph) in in_order(&run.glyphs, turned) {
+                 glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
+ 
+                 if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {
+@@ -844,7 +898,7 @@
                              },
                              *background_color,
                          ));
@@ -319,7 +370,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
                              background_origin.x = origin.x;
                              background_origin.y += line_height;
                          } else {
-@@ -866,8 +900,13 @@
+@@ -866,8 +920,13 @@
                  }
  
                  let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
@@ -334,7 +385,7 @@ diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line
  
                      // ignore style runs that apply to a partial glyph
                      while let Some(run) = style_run {
-@@ -875,8 +914,10 @@
+@@ -875,8 +934,10 @@
                              break;
                          }
                          run_end += run.len as usize;
