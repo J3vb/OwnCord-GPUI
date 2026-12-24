@@ -29,7 +29,7 @@ use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
 use owncord_voice_api::{
     CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
 };
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 use tokio::time::Instant;
 
@@ -559,6 +559,36 @@ async fn the_reason_a_call_ended_is_told() {
     until("refused", || s.sent("voice_join") == 2 && s.idle()).await;
     let full = CallEnd::Refused(WsErrorCode::ChannelFull);
     assert_eq!(s.notices(), [ended(s.sid, full)]);
+    s.h.shutdown().await;
+}
+
+/// The user leaves while a fresh token for the call is on its way, and joins
+/// the channel again: the late token is not the answer to that join.
+#[tokio::test(start_paused = true)]
+async fn a_late_token_of_a_call_that_was_left_joins_nothing() {
+    let s = Setup::held().await;
+    // The token is asked for once the connection is back; the fake server
+    // forgot the call with it, so it leaves that to the test.
+    s.server.cut_token(A);
+    until("asked", || s.sent("voice_token_refresh") == 1).await;
+    s.server.script(|x| x.hold_voice_tokens = true);
+    s.h.leave_voice(s.sid);
+    s.h.join_voice(s.sid, ch(10)).unwrap();
+    until("asked again", || s.sent("voice_join") == 2).await;
+    let late = json!({"type": "voice_token", "payload": {"channel_id": 10,
+        "token": "late", "url": "/livekit", "is_key_holder": false}});
+    s.server.inject_to(A, &late.to_string());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!((s.held_in(), s.connects()), (None, 1));
+    s.server.release_voice_tokens();
+    until("held", || s.held_in() == Some(ch(10))).await;
+    let directives = s.engine.directives();
+    let joined = directives.iter().rev().find_map(|d| match d {
+        VoiceDirective::Connect { token, .. } => Some(token.0.expose_secret().to_owned()),
+        _ => None,
+    });
+    assert_eq!(joined.as_deref(), Some("lk-token"));
+    assert_eq!((s.on_server(), s.connects()), (Some(10), 2));
     s.h.shutdown().await;
 }
 

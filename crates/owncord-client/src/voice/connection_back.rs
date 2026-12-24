@@ -44,6 +44,7 @@ impl VoiceOrchestrator {
                 s.stays.clear();
             }
             s.spare = None;
+            s.late_refresh = None;
         }
         if let Some(owner) = held_here
             && !after_restart
@@ -114,6 +115,7 @@ impl VoiceOrchestrator {
         if let Some(s) = st.sessions.get_mut(&session) {
             let now = Instant::now();
             s.resumed_at = Some(now);
+            s.late_refresh = None;
             s.cut_is_told(now);
         }
         self.note_me(st, session, me);
