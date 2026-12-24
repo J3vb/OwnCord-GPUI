@@ -425,7 +425,8 @@ keys! {
     /// Row label.
     DeveloperMode = "Developer mode";
     /// What Developer mode adds.
-    DeveloperModeDesc = "Add Copy Message ID to right-click menus";
+    DeveloperModeDesc =
+        "Add Copy Message ID, Copy User ID and Copy Channel ID to right-click menus";
     /// Row label.
     LaunchAtLogin = "Launch on login";
     /// What Launch on login does.

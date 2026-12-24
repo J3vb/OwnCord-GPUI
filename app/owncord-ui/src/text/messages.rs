@@ -59,6 +59,10 @@ keys! {
     JumpFailed = "Couldn't jump to that message";
     /// "User ID copied".
     ToastUserIdCopied = "User ID copied";
+    /// "Channel ID copied".
+    ToastChannelIdCopied = "Channel ID copied";
+    /// "Message ID copied".
+    ToastMessageIdCopied = "Message ID copied";
     /// "@unknown-user": a user mention that resolves to no member.
     MentionUnknownUser = "@unknown-user";
     /// "@deleted-role": a role mention that resolves to no role.

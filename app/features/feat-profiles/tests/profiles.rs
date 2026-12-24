@@ -561,6 +561,14 @@ fn the_menu_fits_the_person(cx: &mut TestAppContext) {
     assert!(!other.iter().any(|l| l.contains("ID")));
     b.fake.developer.set(true);
     assert!(b.menu(2).iter().any(|l| l.contains("ID")));
+    b.vcx.update(|window, cx| {
+        let menu = person_menu(person(2), cx);
+        let copy = menu.iter().find(|i| i.label() == "Copy User ID").unwrap();
+        copy.activate(window, cx);
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref(), Some("2"));
+        assert_eq!(owncord_ui::toast::shown(cx)[0].message, "User ID copied");
+    });
     assert_eq!(b.menu(99), Vec::<String>::new());
 }
 

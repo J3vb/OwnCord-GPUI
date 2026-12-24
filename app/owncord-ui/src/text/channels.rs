@@ -190,6 +190,11 @@ keys! {
     KindForum = "Forum";
     /// The channel menu's heading, before the channel's name.
     MenuChannel = "Channel";
+    /// The entry of a voice channel's menu that shows its chat without
+    /// joining the call.
+    MenuOpenChat = "Open Chat";
+    /// The channel menu's last entry in developer mode.
+    MenuCopyChannelId = "Copy Channel ID";
     /// The channel menu's entry that reads the channel.
     MenuMarkRead = "Mark as Read";
     /// The channel menu's entry that pins the channel in the sidebar.

@@ -124,10 +124,15 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .id(("channel-menu", id.get().unsigned_abs()))
                 .debug_selector(move || format!("channel-{id}"))
                 .child(row);
-            // Without pins and that right, a voice row that shows no mention
-            // offers nothing.
-            let offers = is_text || may_pin || mentions > 0 || manages;
-            let row = match session.filter(|_| offers) {
+            // A voice row without a chat may have nothing to offer.
+            let offers = |s| {
+                is_text
+                    || may_pin
+                    || manages
+                    || m.voice_chat_on(s, id, cx)
+                    || !shell.menu_source(s).channel(id, cx).is_empty()
+            };
+            let row = match session.filter(|s| offers(*s)) {
                 Some(s) => {
                     let menu = shell.menu_source(s);
                     context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()

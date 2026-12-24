@@ -51,7 +51,10 @@ fn a_pinned_channel_moves_to_the_pinned_group(cx: &mut TestAppContext) {
             "Copy Link"
         ]
     );
-    assert_eq!(labels(&menu(&mut vcx, 10)), ["Lounge", "Pin to Top"]);
+    assert_eq!(
+        labels(&menu(&mut vcx, 10)),
+        ["Lounge", "Open Chat", "Pin to Top"]
+    );
     sent.sidebar_pin_outcome.set(Some(ActionOutcome::Done));
     choose(&mut vcx, &items, &["Pin to Top"]);
     assert_eq!(sent.sidebar_pins.borrow().as_slice(), [(ch(3), true)]);
@@ -68,7 +71,7 @@ fn a_pinned_channel_moves_to_the_pinned_group(cx: &mut TestAppContext) {
 
     // The row's own menu, through the right click a voice row now answers.
     right_click(&mut vcx, "channel-10");
-    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_keystrokes("down down enter");
     vcx.run_until_parked();
     assert_eq!(sent.sidebar_pins.borrow().last(), Some(&(ch(10), false)));
     assert!(vcx.update(|_, cx| owncord_ui::toast::shown(cx)).is_empty());

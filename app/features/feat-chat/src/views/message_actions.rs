@@ -18,7 +18,7 @@ use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, MessageListEvent,
-    Text, Theme, Toast, ToastKind,
+    Text, Theme, Toast, ToastKind, toast,
 };
 use owncord_viewmodel::autocomplete::{
     PickedMention, apply_picked_mentions, named_mentions, readable_mentions,
@@ -1068,7 +1068,7 @@ fn menu_items(
     if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
         divide(&mut items);
         items.push(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(message.get().to_string()));
+            toast::copy(message.to_string(), Key::ToastMessageIdCopied, cx);
         }));
     }
     if items.last().is_some_and(MenuItem::is_separator) {

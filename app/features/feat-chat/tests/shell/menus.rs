@@ -435,6 +435,7 @@ fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
     pick(&mut vcx, &menu, "Copy Message ID");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied, Some(row_id(3).get().to_string()));
+    assert_eq!(toast_texts(&mut vcx), ["Message ID copied"]);
 }
 
 /// The menu is built when it opens: a row drawn before Developer mode went

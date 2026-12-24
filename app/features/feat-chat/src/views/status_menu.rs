@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use gpui::{ClipboardItem, Context, SharedString, Window};
+use gpui::{Context, SharedString, Window};
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::status_label;
-use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_ui::{Key, Text, toast};
 
 use super::shell::ServerShell;
 
@@ -171,8 +171,7 @@ impl ServerShell {
 
     pub(super) fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
-            cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
-            Toast::new(ToastKind::Success, Text::new(Key::ToastUserIdCopied)).show(cx);
+            toast::copy(user.to_string(), Key::ToastUserIdCopied, cx);
         }
         self.status_menu = false;
         cx.notify();

@@ -1,9 +1,9 @@
 //! The menu of a person: a right click on their row in a list.
 
-use gpui::{App, Bounds, ClipboardItem, WeakEntity, Window};
+use gpui::{App, Bounds, WeakEntity, Window};
 use owncord_services::{Person, people_chat};
 use owncord_ui::kit::IconName;
-use owncord_ui::{Key, MenuItem, Text, UserText};
+use owncord_ui::{Key, MenuItem, Text, UserText, toast};
 
 use crate::{Profiles, is_me, member, talk_off};
 
@@ -90,7 +90,7 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
     if this.actions.developer_mode() {
         items.push(
             MenuItem::new(Text::new(Key::PersonCopyId), move |_, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(person.user.to_string()));
+                toast::copy(person.user.to_string(), Key::ToastUserIdCopied, cx);
             })
             .icon(IconName::Copy),
         );

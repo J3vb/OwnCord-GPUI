@@ -49,13 +49,62 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
         copied.as_deref(),
         Some("owncord://channel/2?host=chat.example%3A8443")
     );
-    // A voice row has a menu only while it shows a mention.
+    // A voice row's menu reads the channel only while it shows a mention.
+    let voice = |vcx: &mut VisualTestContext| {
+        labels(&shell.read_with(vcx, |s, cx| s.channel_menu(ch(10), cx)))
+    };
+    assert_eq!(voice(&mut vcx), ["Lounge", "Open Chat"]);
+    vcx.update(|_, cx| fixtures::set_unread(&models, session(), 10, 4, 1, cx));
+    assert_eq!(voice(&mut vcx), ["Lounge", "Open Chat", "Mark as Read"]);
+}
+
+/// Open Chat shows what was written in a voice channel and joins nothing. A
+/// channel without a chat does not offer it, and has no menu then.
+#[gpui::test]
+fn a_voice_channels_chat_opens_without_joining(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, ServerPolicies};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(800.), px(600.)));
+    click(&mut vcx, "sidebar-menu");
+    right_click(&mut vcx, "channel-10");
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(10)));
+    assert!(sent.voice.borrow().is_empty());
+
+    let mut policies = ServerPolicies::default();
+    policies.voice_text_chat = false;
+    let policies = policies.into();
+    apply(
+        &models,
+        &mut vcx,
+        70,
+        DeltaKind::PoliciesChanged { policies },
+    );
     let voice = |vcx: &mut VisualTestContext| {
         labels(&shell.read_with(vcx, |s, cx| s.channel_menu(ch(10), cx)))
     };
     assert!(voice(&mut vcx).is_empty());
-    vcx.update(|_, cx| fixtures::set_unread(&models, session(), 10, 4, 1, cx));
-    assert_eq!(voice(&mut vcx), ["Lounge", "Mark as Read"]);
+    DEVELOPER_MODE.set(true);
+    assert_eq!(voice(&mut vcx), ["Lounge", "Copy Channel ID"]);
+}
+
+/// Developer mode adds the channel's id, last in the menu of every kind of
+/// channel, and says that it was copied.
+#[gpui::test]
+fn developer_mode_offers_the_channel_id(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
+    let menu =
+        |vcx: &mut VisualTestContext, id| shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
+    assert!(!has(&menu(&mut vcx, 2), "Copy Channel ID"));
+    DEVELOPER_MODE.set(true);
+    for id in [2, 10] {
+        let items = menu(&mut vcx, id);
+        assert_eq!(items.last().unwrap().label(), "Copy Channel ID");
+        choose(&mut vcx, &items, &["Copy Channel ID"]);
+        let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied, Some(id.to_string()));
+    }
+    assert_eq!(toast_texts(&mut vcx), ["Channel ID copied"]);
 }
 
 /// The menu opens on a right click, its submenu from the keyboard.

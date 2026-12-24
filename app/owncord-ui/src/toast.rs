@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, AvailableSpace, Bounds,
-    Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
-    InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
-    Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
+    ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global,
+    HoverListenerMode, InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent,
+    ParentElement as _, Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _,
+    Styled as _, Task, WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
 };
 
 use crate::kit::{Button, ButtonKind, IconName, icon};
@@ -131,6 +131,12 @@ impl Toast {
     fn same_as(&self, other: &Self) -> bool {
         self.kind == other.kind && self.message == other.message && self.detail == other.detail
     }
+}
+
+/// Puts `text` on the clipboard and says so with `said` ("... copied").
+pub fn copy(text: String, said: Key, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    Toast::new(ToastKind::Success, Text::new(said)).show(cx);
 }
 
 /// Names a shown toast, to close it early with [`dismiss`].
