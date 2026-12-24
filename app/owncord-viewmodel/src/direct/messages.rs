@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, Delta, DeltaKind, DmRow, SessionId};
 
+use crate::revision::Revision;
+
 /// One DM as the Direct panel and the tabs show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DmEntry {
@@ -71,6 +73,19 @@ pub fn title_of(row: &DmRow) -> Arc<str> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DirectMessages {
     sessions: HashMap<SessionId, Arc<[DmEntry]>>,
+    people: HashMap<SessionId, Revision>,
+}
+
+/// Whether both lists hold the same conversations with the same names and
+/// people, whatever was written in them last.
+fn same_people(a: &[DmEntry], b: &[DmEntry]) -> bool {
+    let of = |e: &DmEntry| {
+        let r = &e.row;
+        let shown = (Arc::clone(&r.name), Arc::clone(&r.icon), r.is_group);
+        (shown, Arc::clone(&r.peers), r.owner)
+    };
+    let here: HashMap<ChannelId, _> = a.iter().map(|e| (e.id(), of(e))).collect();
+    a.len() == b.len() && b.iter().all(|e| here.get(&e.id()) == Some(&of(e)))
 }
 
 impl DirectMessages {
@@ -95,6 +110,12 @@ impl DirectMessages {
         self.entry(session, channel).is_some()
     }
 
+    /// Changes when a DM of `session` came or went, or its name or its people
+    /// changed, and not with its messages.
+    pub(crate) fn people_rev(&self, session: SessionId) -> Revision {
+        self.people.get(&session).copied().unwrap_or_default()
+    }
+
     /// Applies `delta`; returns whether anything changed.
     pub fn apply(&mut self, delta: &Delta) -> bool {
         let session = delta.session_id;
@@ -104,10 +125,16 @@ impl DirectMessages {
                 if self.sessions.get(&session) == Some(&next) {
                     return false;
                 }
+                if !same_people(self.entries(session), &next) {
+                    self.people.entry(session).or_default().bump();
+                }
                 self.sessions.insert(session, next);
                 true
             }
-            DeltaKind::SessionEnded => self.sessions.remove(&session).is_some(),
+            DeltaKind::SessionEnded => {
+                self.people.remove(&session);
+                self.sessions.remove(&session).is_some()
+            }
             _ => false,
         }
     }
@@ -175,5 +202,24 @@ mod tests {
             kind: DeltaKind::SessionEnded,
         }));
         assert!(d.entries(s(1)).is_empty());
+    }
+    /// A message moves its DM to the top and changes the line under it; the
+    /// names and the people stay as they were.
+    #[test]
+    fn a_message_leaves_the_people_as_they_were() {
+        let mut d = DirectMessages::new();
+        let ann = || dm(2, "", vec![peer(5, "ann", "Annie")]);
+        let trip = |name| dm(3, name, vec![peer(5, "ann", "Annie"), peer(6, "bob", "")]);
+        d.apply(&changed(s(1), vec![ann(), trip("Trip")]));
+        let before = d.people_rev(s(1));
+        let mut written = DmRow::clone(&trip("Trip"));
+        written.preview = owncord_client::types::rich_of("see you there");
+        assert!(d.apply(&changed(s(1), vec![Arc::new(written), ann()])));
+        assert_eq!(d.people_rev(s(1)), before);
+        assert!(d.apply(&changed(s(1), vec![trip("Trip 2"), ann()])));
+        assert_ne!(d.people_rev(s(1)), before);
+        let before = d.people_rev(s(1));
+        assert!(d.apply(&changed(s(1), vec![ann()])), "one closed");
+        assert_ne!(d.people_rev(s(1)), before);
     }
 }

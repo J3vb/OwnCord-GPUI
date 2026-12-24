@@ -3,13 +3,12 @@
 //! search box. A row opens or creates the DM; the phone calls the person and
 //! "Join" joins the voice channel they are in.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, list,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_services::{Spot, avatar_picture};
@@ -22,6 +21,11 @@ use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 use super::direct::DirectDock;
 use super::dm_data::activity_line;
 use super::status_menu::status_name;
+
+mod kept;
+
+pub(super) use kept::PeopleList;
+use kept::{Around, Listed};
 
 /// Whom the tab lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +71,7 @@ impl PeopleFilter {
 
 /// The voice channel a person is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Voice {
+struct Voice {
     channel: ChannelId,
     name: SharedString,
     /// The viewer is in it too.
@@ -76,7 +80,7 @@ pub(super) struct Voice {
 
 /// One person as the tab lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Person {
+struct Person {
     user: UserId,
     name: SharedString,
     username: SharedString,
@@ -104,38 +108,17 @@ fn line(m: &Member) -> Option<(Option<IconName>, SharedString)> {
     activity_line(m).map(|words| (Some(glyph), words))
 }
 
-/// The members of `session` but the viewer, in name order. Nobody while
-/// the member list belongs to another session.
-pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person> {
+/// Everybody the member list holds but the viewer, in name order. Nobody
+/// while it belongs to another session.
+fn people(m: &ViewModels, around: &Around, cx: &App) -> Vec<Person> {
     let members = m.shown_members().read(cx);
-    if members.session() != Some(session) {
+    if members.session() != Some(around.session) {
         return Vec::new();
     }
-    let me = m.servers.read(cx).user(session);
-    let called = m.voice.read(cx).place().filter(|(s, _)| *s == session);
-    let called = called
-        .and_then(|(_, dm)| m.direct.read(cx).entry(session, dm))
-        .filter(|dm| !dm.row.is_group)
-        .and_then(|dm| dm.row.peers.first())
-        .map(|p| p.id);
-    let tree = m.shown_tree().read(cx);
-    let places = tree.voice_places();
-    let mine = me.and_then(|me| places.get(&me));
-    let voice = |user: UserId| {
-        let id = places.get(&user)?;
-        // A channel the tree does not hold is a DM call, which is not
-        // everyone's to see.
-        let name = &tree.channel(*id)?.name;
-        Some(Voice {
-            channel: *id,
-            name: SharedString::from(name.to_string()),
-            with_me: mine == Some(id),
-        })
-    };
     members
         .members()
         .iter()
-        .filter(|x| Some(x.user) != me)
+        .filter(|x| Some(x.user) != around.me)
         .map(|x| Person {
             user: x.user,
             name: SharedString::from(Arc::clone(&x.name)),
@@ -144,29 +127,26 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
             status: x.status(),
             playing: x.presence.activity.is_some(),
             line: line(x),
-            voice: voice(x.user),
-            called: called == Some(x.user),
+            voice: around.voices.get(&x.user).cloned(),
+            called: around.called == Some(x.user),
         })
         .collect()
 }
 
 /// How many people the chip `filter` stands for.
-pub(super) fn count(people: &[Person], filter: PeopleFilter) -> usize {
+fn count(people: &[Person], filter: PeopleFilter) -> usize {
     people.iter().filter(|p| filter.takes(p)).count()
 }
 
 /// The people the chip and the search show: those `filter` takes whose
 /// nickname or username holds `query` (case ignored).
-pub(super) fn shown<'a>(
-    people: &'a [Person],
-    filter: PeopleFilter,
-    query: &str,
-) -> Vec<&'a Person> {
+fn shown<'a>(people: &'a [Person], filter: PeopleFilter, query: &str) -> Vec<&'a Person> {
     let query = query.trim().to_lowercase();
     let hit = |name: &str| name.to_lowercase().contains(&query);
+    let found = |p: &Person| query.is_empty() || hit(&p.name) || hit(&p.username);
     people
         .iter()
-        .filter(|p| filter.takes(p) && (hit(&p.name) || hit(&p.username)))
+        .filter(|p| filter.takes(p) && found(p))
         .collect()
 }
 
@@ -174,14 +154,10 @@ impl DirectDock {
     /// The People tab as shown: the chips' counts and the names listed
     /// (tests).
     pub fn people_view(&self, cx: &App) -> Option<([usize; 4], Vec<String>)> {
-        let m = self.models.read(cx);
-        let session = m.navigator.read(cx).session()?;
-        let everyone = people(m, session, cx);
-        let names = shown(&everyone, self.people_filter, &self.people_search.value(cx))
-            .iter()
-            .map(|p| p.name.to_string())
-            .collect();
-        Some((PeopleFilter::ALL.map(|f| count(&everyone, f)), names))
+        let session = self.models.read(cx).navigator.read(cx).session()?;
+        let listed = self.people_listed(session, cx);
+        let names = listed.rows.iter().map(|p| p.name.to_string()).collect();
+        Some((listed.counts, names))
     }
 
     /// A click on a row or its "Message": the client opens (or creates) the DM and the
@@ -381,18 +357,14 @@ impl DirectDock {
     }
 
     /// The tab's body: chips, search box and rows.
-    pub(super) fn people_body(&self, everyone: &[Person], cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn people_body(&self, session: SessionId, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let query = self.people_search.value(cx);
-        let rows: Rc<Vec<Person>> = Rc::new(
-            shown(everyone, self.people_filter, &query)
-                .into_iter()
-                .cloned()
-                .collect(),
-        );
-        self.people_rows.sync(rows.iter().map(|p| p.user).collect());
-        let chips = PeopleFilter::ALL.map(|f| self.chip(f, count(everyone, f), cx));
+        let Listed { counts, rows } = self.people_listed(session, cx);
+        let list = &self.people.rows;
+        list.sync(rows.iter().map(|p| p.user).collect());
+        let chips = PeopleFilter::ALL.into_iter().zip(counts);
+        let chips: Vec<_> = chips.map(|(f, n)| self.chip(f, n, cx)).collect();
         let empty = rows.is_empty();
         div()
             .debug_selector(|| "dm-people".into())
@@ -431,8 +403,8 @@ impl DirectDock {
                 } else {
                     d.child(
                         div().id("dm-people-list").flex_1().min_h_0().child(
-                            list(
-                                self.people_rows.list(),
+                            gpui::list(
+                                list.list(),
                                 cx.processor(move |this, i: usize, _, cx| {
                                     let row = rows.get(i).map(|p| this.person_row(i, p, cx));
                                     div().w_full().children(row).into_any_element()

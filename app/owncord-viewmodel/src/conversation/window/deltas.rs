@@ -14,6 +14,7 @@ impl MessageWindow {
         let changed = self.apply_kind(delta);
         if changed {
             self.settle_folds();
+            self.limit_changes();
         }
         changed
     }

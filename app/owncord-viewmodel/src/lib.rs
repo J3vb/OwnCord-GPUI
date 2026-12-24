@@ -24,6 +24,7 @@ mod media;
 mod models;
 mod navigator;
 mod people;
+pub mod revision;
 pub mod search;
 mod servers;
 pub mod time;
@@ -86,7 +87,8 @@ pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
 pub use media::layout::{Mosaic, Tile, is_picture};
 pub use models::{
-    AccumulatorSource, Applied, ENDED_COVER, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
+    AccumulatorSource, Applied, Audience, ENDED_COVER, InviteOutcome, OnSessionEnded, ViewModels,
+    start_pump,
 };
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
 pub use owncord_client::types::VisiblePanes;
@@ -95,6 +97,7 @@ pub use people::groups::{GroupEntry, GroupKind, MemberGroup};
 pub use people::members::{Member, MemberList};
 pub use people::moderation::ModerationSignals;
 pub use people::rights::{Right, Rights};
+pub use revision::Revision;
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,

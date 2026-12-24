@@ -22,7 +22,7 @@ impl ViewModels {
         let session = members.session()?;
         let servers = self.servers.read(cx).entries();
         let me = servers.iter().find(|e| e.session == Some(session))?.user?;
-        members.members().iter().find(|m| m.user == me)
+        members.member(me)
     }
 
     /// Channel `channel` of `session`, on screen or not.
@@ -125,8 +125,7 @@ impl ViewModels {
         let (Some(me), Some(list)) = (me, list) else {
             return Rights::default();
         };
-        let row = list.members().iter().find(|m| m.user == me);
-        row.map_or(Rights::default(), |m| {
+        list.member(me).map_or(Rights::default(), |m| {
             Rights::of(list.roles(), &m.row.role_ids)
         })
     }

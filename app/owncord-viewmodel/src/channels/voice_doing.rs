@@ -6,18 +6,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use owncord_client::types::{ChannelId, UserId};
+use owncord_client::types::ChannelId;
 
 use crate::channels::tree::{Doing, VoiceParticipant};
-use crate::people::members::Member;
+use crate::people::members::{Member, MemberList};
 
 /// Takes what each of `people` does from the member list.
-pub(crate) fn fill(people: &mut HashMap<ChannelId, Vec<VoiceParticipant>>, members: &[Member]) {
-    let mut doing: HashMap<UserId, Doing> = (members.iter())
-        .filter_map(|m| Some((m.user, of(m)?)))
-        .collect();
+pub(crate) fn fill(people: &mut HashMap<ChannelId, Vec<VoiceParticipant>>, members: &MemberList) {
     for p in people.values_mut().flatten() {
-        p.doing = doing.remove(&p.user);
+        p.doing = members.member(p.user).and_then(of);
     }
 }
 

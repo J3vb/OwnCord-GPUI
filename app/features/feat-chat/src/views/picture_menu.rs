@@ -79,13 +79,8 @@ pub(super) fn copy(session: SessionId, item: &Item, cx: &mut App) {
             ImageState::Ready(i) => Some(i),
             _ => None,
         });
-        let png = match image.as_deref().and_then(pixels) {
-            Some((w, h, bgra)) => {
-                cx.background_spawn(async move { encode_png(w, h, &bgra) })
-                    .await
-            }
-            None => None,
-        };
+        let png = cx.background_spawn(async move { png(image.as_deref()?) });
+        let png = png.await;
         cx.update(|cx| {
             let Some(png) = png else {
                 return say(ToastKind::Error, Key::PictureCopyFailed, cx);
@@ -102,13 +97,12 @@ pub(super) fn say(kind: ToastKind, what: Key, cx: &mut App) {
     Toast::new(kind, Text::new(what)).show(cx);
 }
 
-fn pixels(image: &RenderImage) -> Option<(u32, u32, Vec<u8>)> {
+/// `image` as a PNG; slow for a large one, so off the UI thread.
+fn png(image: &RenderImage) -> Option<Vec<u8>> {
     let size = image.size(0);
-    Some((
-        u32::try_from(size.width.0).ok()?,
-        u32::try_from(size.height.0).ok()?,
-        image.as_bytes(0)?.to_vec(),
-    ))
+    let width = u32::try_from(size.width.0).ok()?;
+    let height = u32::try_from(size.height.0).ok()?;
+    encode_png(width, height, image.as_bytes(0)?)
 }
 
 #[cfg(test)]

@@ -32,6 +32,8 @@ mod grouping;
 pub(crate) use grouping::parse_ms;
 use grouping::{groups_with, new_day};
 
+mod changes;
+
 /// Rows closer than this (and by the same author) form one group.
 pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
 
@@ -230,11 +232,6 @@ impl MessageWindow {
                 range: 0..self.rows.len(),
             });
         }
-    }
-
-    /// Takes the list changes recorded since the last call.
-    pub fn take_changes(&mut self) -> Vec<ListChange> {
-        std::mem::take(&mut self.changes)
     }
 
     fn entry(&self, row: Arc<MessageRow>) -> WindowRow {

@@ -72,6 +72,25 @@ fn replay(model: &mut Vec<Option<MessageKey>>, w: &mut MessageWindow) {
     assert_eq!(model.len(), w.len());
 }
 
+/// A window goes on without a list while the app is in its tray: the
+/// record of changes stays small, and the next list can still follow it.
+#[test]
+fn a_window_no_list_shows_keeps_no_endless_record() {
+    let mut w = win();
+    let mut model = Vec::new();
+    for id in 1..=20_000 {
+        let rows = vec![msg(id, id % 3 + 1, 0)];
+        w.apply(&d(DeltaKind::MessagesAppended { window: W, rows }));
+        if w.len() > 50 {
+            let keys = w.rows()[..1].iter().map(|r| r.row.key).collect();
+            w.apply(&d(DeltaKind::MessagesUnloaded { window: W, keys }));
+        }
+    }
+    assert!(w.changes.len() <= 1000, "{}", w.changes.len());
+    replay(&mut model, &mut w);
+    assert_eq!(model.len(), 50);
+}
+
 #[test]
 fn appends_group_by_author_and_time() {
     let mut w = win();

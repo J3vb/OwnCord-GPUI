@@ -75,6 +75,21 @@ fn the_list_pages_sorts_and_searches(cx: &mut TestAppContext) {
     assert_eq!(f.queries().len(), asked + 1);
 }
 
+/// The rows show thumbnails, so the server's small preview is enough; a GIF
+/// has none, and a file that is no picture is not asked for.
+#[gpui::test]
+fn the_list_asks_for_small_previews(cx: &mut TestAppContext) {
+    let (fake, mut vcx, models) = page(cx);
+    let used = UploadState::Message;
+    fake.uploads.file("d", "party.gif", 400, used, None);
+    open_tab(&mut vcx, &models, SettingsTab::MyUploads);
+    click(&mut vcx, "uploads-more");
+    assert!(shows(&mut vcx, "uploads-file-d"));
+    let asked = [("a", true), ("b", true), ("d", false)];
+    let asked = asked.map(|(id, preview)| (id.to_owned(), preview));
+    assert_eq!(*fake.pictures.borrow(), asked.into());
+}
+
 #[gpui::test]
 fn a_failed_page_can_be_asked_again(cx: &mut TestAppContext) {
     let (fake, mut vcx, models) = page(cx);

@@ -26,6 +26,7 @@ mod voice;
 
 #[cfg(test)]
 mod moves_tests;
+mod revisions;
 
 pub use drafts::ChannelDraft;
 
@@ -90,6 +91,7 @@ pub struct ChannelTree {
     moves: u64,
     voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
     rooms: Arc<[VoiceRoom]>,
+    revs: revisions::Revisions,
 }
 
 fn is_text_like(kind: ChannelKind) -> bool {
@@ -400,25 +402,6 @@ impl ChannelTree {
             .collect()
     }
 
-    /// Sets the participants of a voice channel. Returns whether anything
-    /// changed. Roster deltas feed this.
-    pub fn set_voice_participants(
-        &mut self,
-        channel: ChannelId,
-        people: Vec<VoiceParticipant>,
-    ) -> bool {
-        let same = self.voice_participants(channel) == people.as_slice();
-        if same {
-            return false;
-        }
-        if people.is_empty() {
-            self.voice.remove(&channel);
-        } else {
-            self.voice.insert(channel, Arc::from(people));
-        }
-        true
-    }
-
     /// Replaces every voice channel's participants (the roster). Returns
     /// whether anything changed.
     pub fn set_voice(&mut self, voice: HashMap<ChannelId, Vec<VoiceParticipant>>) -> bool {
@@ -429,6 +412,7 @@ impl ChannelTree {
         if same {
             return false;
         }
+        self.note_places(&voice);
         self.voice = voice
             .into_iter()
             .filter(|(_, people)| !people.is_empty())

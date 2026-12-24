@@ -88,7 +88,7 @@ pub enum QueueEvent<S: Source> {
 
 struct Open<S: Source> {
     id: String,
-    detail: Load<S::Detail>,
+    detail: Load<Rc<S::Detail>>,
 }
 
 /// How far a change is.
@@ -163,7 +163,7 @@ impl<S: Source> Queue<S> {
     }
 
     /// The open item.
-    pub fn detail(&self) -> Option<&Load<S::Detail>> {
+    pub fn detail(&self) -> Option<&Load<Rc<S::Detail>>> {
         self.open.as_ref().map(|o| &o.detail)
     }
 
@@ -341,7 +341,7 @@ impl<S: Source> Queue<S> {
         }
         let Some(open) = &mut self.open else { return };
         match answer {
-            Ok(detail) => open.detail = Load::Ready(detail),
+            Ok(detail) => open.detail = Load::Ready(Rc::new(detail)),
             Err(ModerationError::Forbidden) => self.deny(cx),
             Err(ModerationError::OwnCase) => self.close_saying(Some(Said::OwnCase), cx),
             Err(ModerationError::Gone) => self.gone(cx),

@@ -8,11 +8,13 @@ use std::sync::Arc;
 use owncord_client::types::{ChannelId, MessageId, SessionId, ThreadRow};
 
 use crate::parse_rfc3339;
+use crate::revision::Revision;
 
 /// The threads per session.
 #[derive(Debug, Default, Clone)]
 pub struct ThreadList {
     by_session: HashMap<SessionId, Arc<[Arc<ThreadRow>]>>,
+    revs: HashMap<SessionId, Revision>,
 }
 
 impl ThreadList {
@@ -24,6 +26,12 @@ impl ThreadList {
     /// Replaces the set of `session` (the delta is the whole set).
     pub fn set(&mut self, session: SessionId, threads: Arc<[Arc<ThreadRow>]>) {
         self.by_session.insert(session, threads);
+        self.revs.entry(session).or_default().bump();
+    }
+
+    /// Changes with every change of `session`'s threads.
+    pub(crate) fn rev(&self, session: SessionId) -> Revision {
+        self.revs.get(&session).copied().unwrap_or_default()
     }
 
     /// Every thread known of `session`.
@@ -66,6 +74,7 @@ impl ThreadList {
     /// Forgets an ended session.
     pub fn session_ended(&mut self, session: SessionId) {
         self.by_session.remove(&session);
+        self.revs.remove(&session);
     }
 }
 
