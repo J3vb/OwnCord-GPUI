@@ -14,7 +14,7 @@ use owncord_client::gifs::Gif;
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, KlipyMark, Text, Theme};
+use owncord_ui::{Key, KlipyMark, Text, Theme, over_picture};
 
 /// The hover group of the picture at `(row, ix)`.
 pub(super) fn group((row, ix): (usize, usize)) -> SharedString {
@@ -51,7 +51,7 @@ pub(super) fn star(
         (Key::GifFavorite, IconName::Star, "off")
     };
     Some(
-        div()
+        over_picture(div(), cx)
             .id(ElementId::NamedInteger(
                 format!("message-gif-star-{ix}").into(),
                 row as u64,
@@ -66,8 +66,7 @@ pub(super) fn star(
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .bg(c.bg_overlay)
-            .text_color(if on { c.yellow } else { c.text_normal })
+            .when(on, |d| d.text_color(c.yellow))
             .when(!on, |d| {
                 d.opacity(0.).group_hover(group(at), |d| d.opacity(1.))
             })

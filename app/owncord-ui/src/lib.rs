@@ -71,7 +71,7 @@ pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{
     Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,
 };
-pub use theme::{Theme, ThemeTokens, parse_hex};
+pub use theme::{Theme, ThemeTokens, over_picture, over_picture_button, parse_hex};
 pub use toast::{Toast, ToastKind, dismiss as dismiss_toast};
 pub use virtual_rows::VirtualRows;
 

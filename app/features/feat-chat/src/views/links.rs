@@ -22,7 +22,9 @@ use owncord_client::images::{ExternalFailure, ImageFailure, ImageState, PreviewS
 use owncord_client::types::{ImageHash, LinkPreview, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::RichText;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{
+    Button, ButtonKind, Key, Text, Theme, UserText, over_picture, over_picture_button,
+};
 use owncord_viewmodel::embeds::{
     CardImage, Embed, EmbedKinds, SitePicture, YOUTUBE_STILL, embeds as plan, site_card,
     site_video_title, text_over, youtube_id,
@@ -591,17 +593,14 @@ fn video_still(
     press: VideoPress,
     cx: &App,
 ) -> AnyElement {
-    let c = Theme::of(cx).colors;
     let round = div()
         .size(px(52.))
         .rounded_full()
         .flex()
         .items_center()
-        .justify_center()
-        .bg(c.bg_overlay)
-        .text_color(c.text_normal);
+        .justify_center();
     let button = if opening {
-        round
+        over_picture(round, cx)
             .debug_selector(move || format!("video-link-opening-{row}-{ix}"))
             .child(icon(IconName::Loader).size(px(24.)))
             .into_any_element()
@@ -611,14 +610,13 @@ fn video_still(
         } else {
             Key::YouTubePlay
         };
-        round
+        over_picture_button(round, cx)
             .id(ElementId::NamedInteger(
                 format!("video-link-play-{ix}").into(),
                 row as u64,
             ))
             .debug_selector(move || format!("video-link-play-{row}-{ix}"))
             .cursor_pointer()
-            .hover(|s| s.bg(c.bg_active))
             .tooltip(owncord_ui::kit::tooltip(Text::new(tip).resolve()))
             .on_click(move |_, window, cx| press.press(window, cx))
             .child(icon(IconName::Play).size(px(24.)))

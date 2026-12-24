@@ -19,7 +19,7 @@ use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, parse_hex};
+use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::EmojiCatalog;
 use owncord_viewmodel::autocomplete::{
     EmojiSuggestion, MentionSource, MentionSuggestion, PickedMention, Token, Trigger, active_token,
@@ -29,6 +29,7 @@ use owncord_viewmodel::slash::SlashCommand;
 
 use super::message_box::MessageBox;
 use super::messages::EMOJI_DECODE;
+use super::role_color::role_color;
 
 /// Most loaded messages whose authors rank first in the mention list.
 const RECENT_AUTHORS: usize = 50;
@@ -431,10 +432,7 @@ pub(super) fn autocomplete_list(
                 }
                 Item::Mention(MentionSuggestion::Role { id, name }) => {
                     let role = members.roles().iter().find(|r| r.id == *id);
-                    let color = role
-                        .and_then(|r| r.color.as_deref())
-                        .and_then(parse_hex)
-                        .unwrap_or(c.accent_text);
+                    let color = role_color(role.map(|r| &**r), cx);
                     let n = members
                         .members()
                         .iter()

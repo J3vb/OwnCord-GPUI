@@ -21,7 +21,7 @@ use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
 use owncord_services::gifs::PICKER_ITEM;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme, over_picture};
 
 use super::external;
 use super::gif_thumb::{may_load, thumb};
@@ -532,7 +532,7 @@ fn cell(
         } else {
             Key::GifFavorite
         };
-        div()
+        over_picture(div(), cx)
             .id(ElementId::NamedInteger("gif-star".into(), n as u64))
             .debug_selector(move || format!("gif-star-{n}-{}", if on { "on" } else { "off" }))
             .absolute()
@@ -543,8 +543,7 @@ fn cell(
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(c.bg_overlay)
-            .text_color(if on { c.yellow } else { c.text_normal })
+            .when(on, |d| d.text_color(c.yellow))
             .when(!on && !active, |d| {
                 d.opacity(0.).group_hover(group.clone(), |d| d.opacity(1.))
             })

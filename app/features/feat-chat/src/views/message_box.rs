@@ -17,7 +17,9 @@ use owncord_client::types::{
 };
 use owncord_client::uploads::LONG_TEXT_FILE;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme};
+use owncord_ui::{
+    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme, over_picture,
+};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::slash::{self, SlashCommand, Slashed};
 use owncord_viewmodel::{Draft, DraftKey, DraftReply, ViewModels};
@@ -759,16 +761,14 @@ fn gif_chip(
     let (w, h) = (120., 90.);
     let picture = thumb(session, &key, &gif.preview, (w, h), "gif-chip", window, cx);
     let change = of.composer.clone();
-    let tag = div()
+    let tag = over_picture(div(), cx)
         .absolute()
         .left(px(6.))
         .bottom(px(6.))
         .px(px(5.))
         .rounded(t.radius.sm)
-        .bg(c.bg_overlay)
         .text_size(t.text.xs)
         .font_weight(FontWeight::BOLD)
-        .text_color(c.text_normal)
         .child(Text::new(Key::ComposerGif).resolve());
     let remove = div()
         .id("gif-chip-remove")

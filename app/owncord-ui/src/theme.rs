@@ -10,10 +10,12 @@
 
 mod adjust;
 mod contrast;
+mod over_picture;
 mod own;
 mod palettes;
 
 pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
+pub use over_picture::{over_picture, over_picture_button};
 pub use own::{OWN_THEME, PICKED, follows, to_hex};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};

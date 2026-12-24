@@ -85,6 +85,7 @@ pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rename_thread;
 pub(crate) mod rich;
+mod role_color;
 pub mod room_info;
 pub mod search;
 pub mod search_panel;

@@ -18,7 +18,7 @@ use owncord_client::downloads::shown_file_name;
 use owncord_client::images::{DecodeFailure, ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText, over_picture};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
 use super::gif::{GifPlayer, Place, overlay, player};
@@ -183,13 +183,11 @@ pub(super) fn spoiler_cover(el: Stateful<Div>, reveal: Reveal, cx: &App) -> AnyE
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| reveal(window, cx))
         .child(
-            div()
+            over_picture(div(), cx)
                 .px(t.space.s3)
                 .py(px(4.))
                 .rounded_full()
-                .bg(c.bg_overlay)
                 .text_size(t.text.sm)
-                .text_color(c.text_normal)
                 .child(Text::new(Key::PictureSpoiler).resolve()),
         )
         .into_any_element()
