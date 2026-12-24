@@ -6,7 +6,7 @@
 //! the log's own rules (LOG-1) keep those out.
 
 use std::collections::BTreeMap;
-use std::net::Ipv6Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -33,10 +33,31 @@ fn part<'a>(c: &Captures<'a>, i: usize) -> &'a str {
     c.get(i).map_or("", |m| m.as_str())
 }
 
+/// Whether `ip` is one, and not this computer's own.
+fn is_ipv4(ip: &str) -> bool {
+    ip.parse::<Ipv4Addr>().is_ok() && !ip.starts_with("127.") && ip != "0.0.0.0"
+}
+
+fn is_ipv6(ip: &str) -> bool {
+    ip.len() > 2 && ip.parse::<Ipv6Addr>().is_ok_and(|ip| !ip.is_loopback())
+}
+
+/// `host` of an address with its number taken out, when it starts with one.
+fn numbered_host(host: &str) -> Option<String> {
+    if let Some((ip, rest)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) {
+        let ip = ip.split('%').next().unwrap_or_default();
+        return is_ipv6(ip).then(|| format!("[ip]{rest}"));
+    }
+    let end = host.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let ip = host[..end.unwrap_or(host.len())].trim_end_matches('.');
+    is_ipv4(ip).then(|| format!("[ip]{}", &host[ip.len()..]))
+}
+
 /// The scheme and the host of an address stay, without a port's neighbours:
-/// the user, the path and the query go.
+/// the user, the path and the query go, and a host that is a number.
 fn url(c: &Captures<'_>) -> Option<String> {
     let host = part(c, 2).rsplit('@').next().unwrap_or_default();
+    let host = numbered_host(host).unwrap_or_else(|| host.to_owned());
     // The end of the sentence is not the address's.
     let rest = part(c, 3);
     let path = rest.trim_end_matches(['.', ',', ';', ')', ']']);
@@ -46,17 +67,17 @@ fn url(c: &Captures<'_>) -> Option<String> {
 }
 
 fn ipv4(c: &Captures<'_>) -> Option<String> {
-    let ip = part(c, 2);
-    let real = ip.parse::<std::net::Ipv4Addr>().is_ok();
-    let local = ip.starts_with("127.") || ip == "0.0.0.0";
-    (real && !local).then(|| format!("{}[ip]{}", part(c, 1), part(c, 3)))
+    // A longer row of numbers, such as a version, is none.
+    is_ipv4(part(c, 2)).then(|| format!("{}[ip]", part(c, 1)))
 }
 
 fn ipv6(c: &Captures<'_>) -> Option<String> {
-    let ip = part(c, 2);
+    let all = part(c, 2);
+    // A colon after the address is the sentence's.
+    let short = all.strip_suffix(':').filter(|ip| !ip.ends_with(':'));
+    let ip = short.unwrap_or(all);
     // A time of day has the shape without being one.
-    let real = ip.parse::<Ipv6Addr>().is_ok_and(|ip| !ip.is_loopback());
-    (real && ip.len() > 2).then(|| format!("{}[ip]", part(c, 1)))
+    is_ipv6(ip).then(|| format!("{}[ip]{}", part(c, 1), &all[ip.len()..]))
 }
 
 fn pair(c: &Captures<'_>) -> Option<String> {
@@ -110,8 +131,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         rule(
             "secret_pair",
+            // Also as Rust's Debug writes it: `Some("...")`.
             &format!(
-                r#"(?i)([a-z0-9_.-]*(?:{NAMES}))(["']?\s*[:=]\s*)(?:"((?:[^"\\\r\n]|\\.)*)"|'([^'\r\n]*)'|([^\s"'&,;{{}}\[\]<>]+))"#
+                r#"(?i)([a-z0-9_.-]*(?:{NAMES}))(["']?\s*[:=]\s*(?:(?:some|secret\w*)\()*)(?:b?"((?:[^"\\\r\n]|\\.)*)"|'([^'\r\n]*)'|([^\s"'&,;{{}}\[\]<>]+))"#
             ),
             pair,
         ),
@@ -137,10 +159,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 Some(format!("~{end}"))
             },
         ),
-        // Not in a longer row of numbers, such as a version.
         rule(
             "ipv4",
-            r"(^|[^\w./-])((?:\d{1,3}\.){3}\d{1,3})($|[^\w.]|\.(?:\D|$))",
+            r"(^|[^\w./-])(\d+(?:\.\d+)+)\b{end-half}",
             ipv4,
         ),
         rule(
@@ -222,6 +243,25 @@ mod tests {
             ("dial 192.168.1.20:8443.", "dial [ip]:8443."),
             ("dial 10.0.0.1.", "dial [ip]."),
             ("dial fe80::1c2:3 now", "dial [ip] now"),
+            (
+                "GET https://203.0.113.7:8443/x?t=1",
+                "GET https://[ip]:8443",
+            ),
+            ("wss://me@203.0.113.7, gone", "wss://[ip], gone"),
+            ("http://203.0.113.7.nip.example/", "http://[ip].nip.example"),
+            ("http://[2001:db8::1]:80/x", "http://[ip]:80"),
+            ("203.0.113.7,198.51.100.2 192.0.2.1", "[ip],[ip] [ip]"),
+            ("connect 2001:db8::1: refused", "connect [ip]: refused"),
+            ("to 2001:db8::,2001:db8::2", "to [ip],[ip]"),
+            (
+                r#"password: Some("hunter2"), a: 1"#,
+                r#"password: Some("[redacted]"), a: 1"#,
+            ),
+            ("token: Some(hunter2) x", "token: Some([redacted] x"),
+            (
+                r#"token: Some(SecretString(b"hunter2"))"#,
+                r#"token: Some(SecretString("[redacted]"))"#,
+            ),
         ];
         for (text, out) in taken {
             let (now, counts) = redact(text, None);
@@ -235,6 +275,9 @@ mod tests {
             "commit 1a3e5ab3f2c4b5a697881122334455667788aabb",
             "token=true, bearer authentication",
             "https://chat.example",
+            "http://127.0.0.1:8080 and http://[::1]:80",
+            "password: None, token: Some(true",
+            "at 12:31:25: 1.2.3 and 1.2.3.4x",
         ];
         for text in kept {
             assert_eq!(redact(text, None), (text.to_owned(), Counts::new()));
