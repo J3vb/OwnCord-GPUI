@@ -6,9 +6,9 @@ use std::sync::{MutexGuard, PoisonError};
 
 use owncord_platform::{AccountKind, KeychainAccount};
 use owncord_proto::UserId;
-use secrecy::{ExposeSecret as _, SecretString};
+use secrecy::SecretString;
 
-use super::{FORGET_LOGOUT, SignInFlow};
+use super::{FORGET_LOGOUT, SignInFlow, same_secret};
 
 impl SignInFlow {
     pub(super) fn session_tokens(&self) -> MutexGuard<'_, HashMap<(String, UserId), SecretString>> {
@@ -86,7 +86,7 @@ impl SignInFlow {
         let held = self.session_tokens().remove(&id);
         // A token that was held was never in the keychain.
         let in_keychain = token_saved || (kept_as_remembered && held.is_none());
-        let replaced = held.filter(|old| old.expose_secret() != token.expose_secret());
+        let replaced = held.filter(|old| !same_secret(old, &token));
         if !in_keychain {
             self.forget_token(key, user).await;
             self.session_tokens().insert(id, token);

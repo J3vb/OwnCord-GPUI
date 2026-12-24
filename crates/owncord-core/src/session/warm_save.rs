@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use tokio::time::Instant;
 
 use super::Task;
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::warm::{WARM_SAVE_EVERY, WarmStart};
 
 impl Task {

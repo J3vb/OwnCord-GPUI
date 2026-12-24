@@ -25,7 +25,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::open_dm`].
+    /// As [`ClientHandle::open_dm`].
     pub async fn close_dm(&self, session: SessionId, channel: ChannelId) -> Result<(), DmError> {
         let rx = self
             .session_handle(session)?
@@ -43,7 +43,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::open_dm`], and [`DmError::Rejected`] for a count or name
+    /// As [`ClientHandle::open_dm`], and [`DmError::Rejected`] for a count or name
     /// the server refuses.
     pub async fn create_group_dm(
         &self,
@@ -59,7 +59,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::create_group_dm`].
+    /// As [`ClientHandle::create_group_dm`].
     pub async fn rename_group_dm(
         &self,
         session: SessionId,
@@ -75,7 +75,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::create_group_dm`]; [`DmError::Full`] when the group would
+    /// As [`ClientHandle::create_group_dm`]; [`DmError::Full`] when the group would
     /// pass 10 members.
     pub async fn add_group_members(
         &self,
@@ -89,11 +89,11 @@ impl ClientHandle {
     }
 
     /// Removes a member from a group. Owner only ([`DmError::Refused`]
-    /// otherwise); to leave, use [`Client::close_dm`].
+    /// otherwise); to leave, use [`ClientHandle::close_dm`].
     ///
     /// # Errors
     ///
-    /// As [`Client::create_group_dm`].
+    /// As [`ClientHandle::create_group_dm`].
     pub async fn remove_group_member(
         &self,
         session: SessionId,
@@ -109,7 +109,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::remove_group_member`].
+    /// As [`ClientHandle::remove_group_member`].
     pub async fn transfer_group_owner(
         &self,
         session: SessionId,
@@ -125,7 +125,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::create_group_dm`].
+    /// As [`ClientHandle::create_group_dm`].
     pub async fn remove_group_icon(
         &self,
         session: SessionId,
@@ -147,7 +147,7 @@ impl ClientHandle {
     /// is read again); [`DmError::NotOpenYet`] when the accept went through
     /// but the DM list could not be read after it (the request has left; the
     /// DM arrives with its frame or the next `ready`); otherwise as
-    /// [`Client::open_dm`].
+    /// [`ClientHandle::open_dm`].
     pub async fn accept_dm_request(
         &self,
         session: SessionId,
@@ -163,7 +163,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::accept_dm_request`].
+    /// As [`ClientHandle::accept_dm_request`].
     pub async fn ignore_dm_request(
         &self,
         session: SessionId,
@@ -179,7 +179,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::accept_dm_request`].
+    /// As [`ClientHandle::accept_dm_request`].
     pub async fn delete_dm_request(
         &self,
         session: SessionId,
@@ -196,7 +196,7 @@ impl ClientHandle {
     ///
     /// # Errors
     ///
-    /// As [`Client::accept_dm_request`].
+    /// As [`ClientHandle::accept_dm_request`].
     pub async fn block_dm_request(
         &self,
         session: SessionId,

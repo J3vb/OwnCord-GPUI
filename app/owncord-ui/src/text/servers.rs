@@ -83,15 +83,15 @@ keys! {
     FolderUngroup = "Ungroup";
     /// The colours of a folder.
     FolderBlue = "Blurple";
-    /// See [`Key::FolderBlue`].
+    /// See `FolderBlue`.
     FolderGreen = "Green";
-    /// See [`Key::FolderBlue`].
+    /// See `FolderBlue`.
     FolderYellow = "Amber";
-    /// See [`Key::FolderBlue`].
+    /// See `FolderBlue`.
     FolderRed = "Red";
-    /// See [`Key::FolderBlue`].
+    /// See `FolderBlue`.
     FolderPink = "Pink";
-    /// See [`Key::FolderBlue`].
+    /// See `FolderBlue`.
     FolderGrey = "Grey";
     /// The + button after the server tabs (UI-47).
     AddMenu = "Add or join a server";

@@ -5,13 +5,17 @@
 
 use super::*;
 use crate::delta::Rev;
+use crate::delta::{DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, WindowKey};
 use crate::rows::{Byline, MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
+use crate::rows::{MessageKey, MessageRow};
 use crate::state::{DomainState, Me};
 use owncord_proto::payloads::{
     ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel, Timestamp,
     UserStatus,
 };
+use owncord_proto::{ChannelId, SessionId};
 use owncord_proto::{ClientMessageId, MessageId, RequestId, RoleId, UserId, WsErrorCode};
+use std::sync::Arc;
 
 const STATUSES: [UserStatus; 3] = [UserStatus::Online, UserStatus::Idle, UserStatus::Offline];
 use proptest::prelude::*;
@@ -520,8 +524,8 @@ fn roles_and_timeouts_are_last_write_wins() {
 
 #[test]
 fn dm_requests_are_last_write_wins_and_the_session_end_clears_them() {
-    fn item(id: i64) -> Arc<crate::dm_requests::RequestRow> {
-        let mut s = crate::dm_requests::RequestState::new();
+    fn item(id: i64) -> Arc<crate::rows::RequestRow> {
+        let mut s = crate::state::RequestState::new();
         let read = s.begin_read();
         let item: owncord_proto::payloads::DmRequestItem =
             serde_json::from_value(serde_json::json!({"id": id, "channel_id": id + 100,

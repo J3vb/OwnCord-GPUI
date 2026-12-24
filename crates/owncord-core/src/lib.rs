@@ -11,72 +11,40 @@
 //! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
 pub mod accumulator;
-pub mod actions;
-pub mod alerts;
+mod affordances;
+mod api;
 pub mod asset_api;
-pub mod blocks;
-pub mod calls;
 pub mod channels_api;
-mod chosen_status;
-pub mod connection;
 pub mod delta;
 pub mod dm_api;
-pub mod dm_requests;
-pub mod dms;
 pub mod error;
-pub mod forums;
-pub mod game;
 pub mod history;
-pub mod members;
-pub mod moderation;
 pub mod outbox;
-pub mod polls;
 pub mod posting;
-pub mod presence;
 pub mod privacy_api;
 pub mod profile_api;
-pub mod read_state;
 pub mod rows;
 pub mod search;
-pub mod server_state;
 pub mod session;
 pub mod state;
-pub mod subscriptions;
-pub mod threads;
-pub mod typing;
 pub mod upload_api;
-pub mod voice_rooms;
 pub mod warm;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
-pub use actions::CallAction;
-pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
+pub use affordances::{Affordances, affordances};
+pub use api::BoxFuture;
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
-pub use blocks::{BlockRead, BlockState};
-pub use calls::{AnsweredCall, CallEvent, CallsView, IncomingCall, OutgoingCall, RingPhase};
 pub use channels_api::{
     ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace, ChannelsSource,
     NewChannel, NoChannels, RestChannels,
 };
-pub use connection::{
-    Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
-    TransportConnector, WallClock,
-};
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
-pub use dm_requests::{
-    InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
-};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
-pub use forums::{
-    ForumBoard, ForumSort, ForumTag, NewPost, Opening, PostOutcome, PostRank, PostRow,
-};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
-pub use moderation::ModerationChanges;
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
-pub use polls::{PollAction, PollAnswerRow, PollDraft, PollProblem, PollRow, TimeLeft};
 pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
@@ -85,25 +53,69 @@ pub use profile_api::{
     MAX_NOTE_CHARS, NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile,
 };
 pub use rows::{
-    Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
-    LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
-    PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
-    UnreadRow, VoiceRules, rich_of, warm_markup,
+    AnsweredCall, Byline, CallsView, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow,
+    FailReason, ForumBoard, ForumSort, ForumTag, GameActivity, InboxState, IncomingCall, LinkCards,
+    ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
+    ModerationChanges, Opening, OutgoingCall, PollAnswerRow, PollRow, PostRank, PostRow,
+    PresenceRow, Reaction, ReplyRef, ReplySnippet, RequestPreview, RequestRow, RequestSender,
+    RingPhase, RoleRow, RowState, ServerPolicies, StickerRow, TimeLeft, UnreadRow, VoiceRoom,
+    VoiceRules, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
-pub use server_state::{ListRead, ServerState, emoji_by_shortcode};
 pub use session::{
-    AttemptId, CommandRoom, ConnectionState, ForwardAction, GroupDmOp, HeldFiles, LeaveOutcome,
-    OwnVideo, SendTicket, ServerSession, SessionCommand, SessionCounters, SessionExit,
-    SessionHandle, SessionParams, VoiceFrame, VoiceSignal, new_request_id,
+    AlertMemory, AlertSink, AttemptId, Backoff, CallAction, CallEvent, CommandRoom,
+    ConnectionState, Connector, ForwardAction, FrameReader, FrameWriter, GroupDmOp, HeldFiles,
+    LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem, PostOutcome,
+    ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionCounters,
+    SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions, SystemClock,
+    TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock, new_request_id,
 };
-pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
+pub use state::{
+    BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState, emoji_by_shortcode,
+};
 pub use upload_api::{NoUploads, RestUploads, UploadSource};
-pub use voice_rooms::VoiceRoom;
 pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
-// Imported so that the declared layer edges count as used.
-use owncord_crypto as _;
-use owncord_text as _;
+// Module paths other crates name; each only re-exports.
+
+/// Message and call actions, and what may be done with a message.
+pub mod actions {
+    pub use crate::affordances::{Affordances, affordances};
+    pub use crate::session::{ActionOutcome, CallAction, MessageAction};
+}
+
+/// The future the source traits return.
+pub mod connection {
+    pub use crate::api::BoxFuture;
+}
+
+/// Forum boards, their posts and the outcome of a new one.
+pub mod forums {
+    pub use crate::rows::{ForumBoard, ForumSort, ForumTag, Opening, PostRank, PostRow, has_a_tag};
+    pub use crate::session::{NewPost, PostOutcome};
+}
+
+/// The game the viewer is playing.
+pub mod game {
+    pub use crate::session::PlayedGame;
+}
+
+/// Polls and the draft of a new one.
+pub mod polls {
+    pub use crate::rows::{PollAnswerRow, PollRow, TimeLeft};
+    pub use crate::session::{PollAction, PollDraft, PollProblem};
+}
+
+/// The viewer's status.
+pub mod presence {
+    pub use crate::rows::StatusTimer;
+    pub use crate::session::PresenceChange;
+}
+
+/// Threads and what the viewer may ask of one.
+pub mod threads {
+    pub use crate::rows::{ThreadRights, ThreadRow};
+    pub use crate::session::{ThreadAction, auto_archive_is_valid, thread_name_is_valid};
+}

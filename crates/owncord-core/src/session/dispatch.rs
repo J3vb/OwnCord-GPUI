@@ -1,9 +1,16 @@
 //! What a frame from the server does.
 
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::time::Duration;
-
+use super::{
+    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
+    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
+    new_request_id, server_frames, write,
+};
+use crate::delta::WindowKey;
+use crate::error::TerminalReason;
+use crate::outbox::Delivery;
+use crate::rows::clean_name;
+use crate::session::{LiveAlert, SeqVerdict, gap_delay, jitter};
+use crate::state::{Me, ReadyMembers};
 use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatForwardOk, ChatMessage, ChatPinned, ChatSendOk,
@@ -17,21 +24,10 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tokio::time::Instant;
-
-use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, call_frames, decode,
-    healthy, new_request_id, server_frames, write,
-};
-use crate::alerts::LiveAlert;
-use crate::connection::{SeqVerdict, gap_delay, jitter};
-use crate::delta::WindowKey;
-use crate::error::TerminalReason;
-use crate::members::ReadyMembers;
-use crate::outbox::Delivery;
-use crate::rows::clean_name;
-use crate::state::Me;
 
 /// Whether `env` is a voice change the server replayed out of order: after a
 /// resume it sends those of the user's own room last, under their old `seq`.
@@ -808,7 +804,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
-            k if call_frames::handles(k) => self.dispatch_call_frame(k, env),
+            k if calls::handles(k) => self.dispatch_call_frame(k, env),
             k if server_frames::handles(k) => {
                 let done = self.dispatch_server_frame(k, env);
                 self.follow_game_policy(live);
@@ -870,10 +866,7 @@ impl Task {
         }
         if let Some(req) = request {
             if self.presence.refused(req, code, Instant::now()) {
-                self.show_own_status();
-                if self.presence.take_refusal() {
-                    self.alert(LiveAlert::StatusRefused);
-                }
+                self.own_status_refused();
                 return None;
             }
             if self.game.refused(req, code) {
@@ -911,13 +904,13 @@ impl Task {
                 return None;
             }
             if let Some(waits) = self.actions.refused(req, code) {
-                if waits == crate::actions::Waits::ThreadCreate
+                if waits == crate::session::Waits::ThreadCreate
                     && code == Some(WsErrorCode::ThreadExists)
                     && let Some(t) = e.thread_id
                 {
                     self.read_thread(t, None);
                 }
-                if let crate::actions::Waits::Ring(channel) = waits {
+                if let crate::session::Waits::Ring(channel) = waits {
                     self.ring_refused(channel, code);
                 }
                 self.undo_refused(waits);
@@ -1012,29 +1005,6 @@ impl Task {
     /// This device's clock, Unix ms.
     pub(super) fn wall_ms(&self) -> i64 {
         i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX)
-    }
-
-    /// Puts the status this device shows for the viewer in their member
-    /// row, where every view reads it.
-    pub(super) fn show_own_status(&mut self) {
-        let row = self.domain.me().map(|m| m.id).and_then(|me| {
-            let row = self.domain.members().presence(me)?;
-            Some((me, crate::rows::PresenceRow::clone(row)))
-        });
-        if let Some((me, mut row)) = row
-            && let Some(own) = self.presence.own()
-        {
-            let before = row.clone();
-            row.status = own;
-            row.until_ms = self.presence.timer().map(|t| t.until_ms);
-            row.custom_until_ms = self.presence.clears_at(row.custom_status.as_deref());
-            if row == before {
-                return self.calls_changed(Vec::new(), Vec::new());
-            }
-            let d = self.domain.members_mut().set_presence(me, row);
-            self.emit(d);
-        }
-        self.calls_changed(Vec::new(), Vec::new());
     }
 
     pub(super) fn set_connected(&mut self, live: &Live) {

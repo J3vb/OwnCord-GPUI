@@ -1112,6 +1112,11 @@ impl SignInFlow {
     }
 }
 
+/// Whether both hold the same.
+fn same_secret(a: &SecretString, b: &SecretString) -> bool {
+    a.expose_secret() == b.expose_secret()
+}
+
 /// The server key of the profile key `profile`.
 pub(crate) fn server_of(profile: &str) -> &str {
     profile.rsplit_once('#').map_or(profile, |(key, _)| key)
@@ -1146,8 +1151,7 @@ async fn kept_session(
         KeptSession::Ended => {
             // Another window may have signed in and saved its token by now.
             let now = keychain.get(account).await;
-            let same = |t: &SecretString| t.expose_secret() == token.expose_secret();
-            if !matches!(now, Ok(Some(t)) if same(&t)) {
+            if !matches!(now, Ok(Some(t)) if same_secret(&t, &token)) {
                 return Ok(None);
             }
             if let Err(e) = keychain.delete(account).await {

@@ -19,9 +19,10 @@ use super::capture::{CaptureShared, CaptureStage, FrameSink, PassThrough, Sender
 use super::frames::{
     CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER,
 };
+use super::lane::{MAX_BREAKS, REFUSE_EXPIRY};
 use super::mixer::{MAX_LANES, Sound, mixer};
-use super::process::{Processing, Processor};
-use super::system::{MAX_BREAKS, REFUSE_EXPIRY};
+use super::process::Processor;
+use super::processing::Processing;
 use super::{AudioEvent, AudioIo, SystemAudio};
 
 const MUSIC: Sound = Sound::Shared(owncord_voice_api::SharedSound::Music);

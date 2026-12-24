@@ -2,12 +2,12 @@
 //! state handling runs in tests without a LiveKit server (section 12).
 
 mod livekit;
-mod publish;
-mod sound;
+mod receive_sound;
+mod receive_video;
 mod stats;
 mod stereo;
 mod url;
-mod video;
+mod video_track;
 
 use std::fmt;
 use std::future::Future;
@@ -26,11 +26,11 @@ use crate::audio::Sound;
 use crate::video::Encoders;
 
 pub(crate) use self::livekit::LiveKitConnector;
-pub(crate) use self::publish::VideoSpec;
-pub(crate) use self::sound::WantedSounds;
+pub(crate) use self::receive_sound::WantedSounds;
+pub(crate) use self::receive_video::{FrameStream, VideoSignal, WantedVideo};
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
 pub(crate) use self::url::signal_url;
-pub(crate) use self::video::{FrameStream, VideoSignal, WantedVideo};
+pub(crate) use self::video_track::VideoSpec;
 
 /// A boxed future the engine can hold in its task set.
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;

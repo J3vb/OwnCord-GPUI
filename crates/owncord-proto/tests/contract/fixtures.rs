@@ -5,9 +5,44 @@ use owncord_proto::Envelope;
 use owncord_proto::payloads::ServerPayload;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) const DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+/// Why a fixture path was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FixtureError {
+    /// The relative path was absolute or climbed out with `..`.
+    OutsideFixtures(PathBuf),
+    /// No file exists at the resolved path.
+    Missing(PathBuf),
+    /// The file exists but could not be read as UTF-8 text.
+    Unreadable(PathBuf, std::io::ErrorKind),
+}
+
+/// Resolves `relative` under `<crate_dir>/fixtures/` and checks that the file
+/// exists. Pass `env!("CARGO_MANIFEST_DIR")` as `crate_dir`.
+pub(crate) fn fixture_path(crate_dir: &str, relative: &str) -> Result<PathBuf, FixtureError> {
+    let rel = Path::new(relative);
+    let escapes = rel
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    if escapes || relative.is_empty() {
+        return Err(FixtureError::OutsideFixtures(rel.to_path_buf()));
+    }
+    let path = Path::new(crate_dir).join("fixtures").join(rel);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(FixtureError::Missing(path))
+    }
+}
+
+/// Reads a fixture as UTF-8 text.
+pub(crate) fn read_fixture(crate_dir: &str, relative: &str) -> Result<String, FixtureError> {
+    let path = fixture_path(crate_dir, relative)?;
+    std::fs::read_to_string(&path).map_err(|err| FixtureError::Unreadable(path, err.kind()))
+}
 
 pub(crate) struct Frame {
     pub(crate) journey: String,
@@ -27,7 +62,7 @@ pub(crate) fn fixtures() -> Vec<Frame> {
     let mut out = Vec::new();
     let mut counter = 0_i64;
     for name in names {
-        let text = owncord_testutil::read_fixture(DIR, &format!("epoch-2/{name}")).unwrap();
+        let text = read_fixture(DIR, &format!("epoch-2/{name}")).unwrap();
         let mut doc: Value = serde_json::from_str(&text).unwrap();
         substitute(&mut doc, &mut counter);
         let journey = doc["journey"].as_str().unwrap().to_string();
@@ -115,4 +150,26 @@ pub(crate) fn shape(v: &Value) -> BTreeMap<String, &'static str> {
         .iter()
         .map(|(k, v)| (k.clone(), json_type(v)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_paths_outside_fixtures() {
+        for bad in ["../Cargo.toml", "/etc/passwd", "a/../../b", ""] {
+            assert!(
+                matches!(
+                    fixture_path(DIR, bad),
+                    Err(FixtureError::OutsideFixtures(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            fixture_path(DIR, "nope.txt"),
+            Err(FixtureError::Missing(_))
+        ));
+    }
 }

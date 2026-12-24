@@ -1,7 +1,7 @@
 //! The camera part of Voice & video (UI-73): which camera, a look at it
 //! before anybody else sees it, and how it is sent and shown.
 //!
-//! The preview is a view of the app's ([`SettingsActions::camera_preview`]):
+//! The preview is a view of the app's ([`camera_preview`](crate::SettingsActions::camera_preview)):
 //! the camera is on while the page holds it, so it goes with the page.
 
 use gpui::{

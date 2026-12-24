@@ -11,8 +11,8 @@ use tokio::sync::oneshot;
 use super::server_frames::with_retries;
 use super::{DmDone, Task, decode};
 use crate::dm_api::RequestDecision;
-use crate::dm_requests::RequestRead;
 use crate::error::ApiError;
+use crate::state::RequestRead;
 
 /// An inbox read finished.
 pub(super) struct RequestsRead {
@@ -50,7 +50,7 @@ impl Task {
     /// Reads the inbox. `dm_request` is unsequenced and never replayed, so
     /// this runs at every connection (a `ready`, and a resumed `auth_ok`
     /// that gets none) and on the viewer's Retry. A read a newer one or a
-    /// frame overtook does not undo them ([`crate::dm_requests::RequestState`]).
+    /// frame overtook does not undo them ([`crate::state::RequestState`]).
     pub(super) fn start_request_read(&mut self) {
         let (read, d) = self.domain.begin_request_read();
         self.emit(d);

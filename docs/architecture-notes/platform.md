@@ -27,7 +27,7 @@ it.
 - The app drains the queue on one foreground task held in `AppTasks` (D-36).
   Only the app touches windows and the `Navigator`.
 - Events carry validated values only: a parsed `DeepLink`, a `TrayCommand`, a
-  `NoticeTarget`. Raw URLs and D-Bus strings stop at the adapter (B-1).
+  `NoticeTarget`. Raw URLs and D-Bus strings stop at the adapter.
 - Layering (section 2.4): the app reaches the adapters only through
   `owncord-client::platform`, a facade that re-exports the `owncord-desktop`
   types and wraps the `owncord-platform` constructors. Types live in

@@ -1,0 +1,9 @@
+{
+  "name": "owncord-gpui-tools",
+  "description": "Checks that CI runs and that are not written in Rust or Go",
+  "private": true,
+  "devDependencies": {
+    "@ast-grep/cli": "0.51.4",
+    "jscpd": "4.3.0"
+  }
+}
