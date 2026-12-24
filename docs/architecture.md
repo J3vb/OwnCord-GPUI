@@ -1014,7 +1014,9 @@ handshake" state.
   and backtrace to the crash log, flushes, then defers to the default hook.
   Secrets are `Secret<T>`, so a panic message cannot contain one.
 - A panic in a tokio task surfaces as `JoinError`; its owner treats it as a
-  failure of that subsystem (session reconnects, voice leaves with an error).
+  failure of that subsystem (voice leaves with an error). Nobody waits for a
+  session task, so it reports its own end: the server's page says the
+  connection stopped and offers to try again.
   A panic on the GPUI thread ends the process with a crash record.
 - Native crashes: a signal-safe one-line record (Linux) and an unhandled
   exception filter (Windows); no full memory dumps.
@@ -1074,8 +1076,9 @@ Requirements with stable IDs; PRs and tests cite them.
   rejects userinfo, other schemes, empty host, any path other than `/`,
   control characters and whitespace. Hosts are keyed in punycode. What a user
   typed or pasted goes through `ServerAddr::parse_typed` first (D-268).
-- **NET-2** Plain HTTP only to loopback IP literals behind a developer setting,
-  marked unencrypted in the UI.
+- **NET-2** Plain HTTP only to loopback IP literals, and only in tests
+  (`AddrPolicy::allow_plain_loopback`): the app has no setting for it, because
+  `http://` and `https://` of one address share a server key.
 - **NET-3** Byte caps: WS 2 MiB (`ready` and `auth_ok` 32 MiB); REST per route, read by streaming
   (`Content-Length` then a counting reader).
 - **NET-4** Bounded queues everywhere (section 3.3).
@@ -1103,7 +1106,7 @@ Requirements with stable IDs; PRs and tests cite them.
   server session and caches for that (server, account). Sign-out keeps the
   identity key, so signing in again keeps the voice identity others have
   pinned; forget removes it too.
-- **KEY-7** Linux release builds set `PR_SET_DUMPABLE=0`.
+- **KEY-7** Dropped: the Linux app stays visible to the crash recorder (D-500).
 - **KEY-8** Keychain calls run on the blocking pool with a 10 s timeout, show a
   "waiting for keyring" state when slow, and are never on the B1 critical path
   (the token is read after the skeleton UI is painted).
@@ -1403,8 +1406,8 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
   - Media reconnect and rejoin recovery apply only to `HeldHere`.
   - `voice_disconnected` from a session that does not own the call, and
     `voice_moved` from a session that neither owns the call, has a join
-    outstanding nor just had its call ended by the server, are ignored for
-    the call.
+    outstanding nor had its call ended by the server in the last 15 s, are
+    ignored for the call.
 - libwebrtc and audio devices initialise on first join only. Linux raises
   `RLIMIT_RTPRIO` through `owncord-platform` before first join.
 
@@ -1424,7 +1427,7 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - Media (DTLS-SRTP) is not pinned; confidentiality comes from E2EE.
 - `LiveKitClients` (D-54) checks each URL before it dials: `wss`/`https`
   only to a host key with a pin; plain `ws`/`http` only to a loopback IP
-  under the developer setting (NET-2); no userinfo. The pin is read at each
+  in tests (NET-2); no userinfo. The pin is read at each
   connect, so a confirmed, changed or forgotten pin applies to the next
   one. A first-use or changed certificate fails the handshake; the prompt
   is the server connection's to raise, never the voice join's. Signalling
@@ -2208,8 +2211,6 @@ at the top. Command-layer glue is not copied.
 - **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
   the pinned commit and `scripts/realserver.sh test` runs the scenarios against
   it, one fresh server and LiveKit per test (D-32).
-- **Plain HTTP for local work:** enable the developer setting and connect to
-  `http://127.0.0.1:<port>` (NET-2); the UI marks it unencrypted.
 - **Checks:** `cargo fmt --all -- --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo nextest run --workspace`,
   `cargo test --workspace --doc` and `cargo xtask all`.

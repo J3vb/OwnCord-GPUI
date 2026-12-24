@@ -1069,6 +1069,28 @@ async fn a_server_move_rejoins_the_new_channel_once() {
     h.shutdown().await;
 }
 
+/// A `voice_moved` long after the server ended the call is about no call
+/// here: nothing is joined.
+#[tokio::test(start_paused = true)]
+async fn a_late_server_move_joins_nothing() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+    until("the call ended", || h.ownership(sid) == CallOwnership::None).await;
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    server.inject(
+        &json!({"type": "voice_moved", "payload": {"to_channel_id": 12, "by_user_id": 3}})
+            .to_string(),
+    );
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(server.client_frames_of(A, "voice_join").len(), 1);
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    assert!(notices(&h).is_empty());
+    h.shutdown().await;
+}
+
 /// A join-to-create hub is answered with `voice_moved` (reason
 /// `temp_room`) and no token: the client joins the room with one ordinary
 /// `voice_join` and holds the call there.

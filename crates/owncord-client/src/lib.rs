@@ -101,8 +101,7 @@ pub use profiles::{
 };
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{
-    GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
-    SettingsStore,
+    GroupValues, SettingError, SettingGroup, SettingValue, SettingsSink, SettingsStore,
 };
 pub use signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,

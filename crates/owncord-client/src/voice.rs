@@ -340,6 +340,10 @@ const REFRESH_BUSY: Duration = Duration::from_secs(1);
 /// How long after a resumed socket a `voice_leave` for this user counts as
 /// one the replay carried.
 const REPLAY_WINDOW: Duration = Duration::from_secs(5);
+
+/// How long after the server ended a call its `voice_moved` still belongs to
+/// that call. The current client's `CALL_ENDED_MOVE_WINDOW_MS`.
+const MOVE_WINDOW: Duration = Duration::from_secs(15);
 /// How long an earlier stay's `voice_leave` may trail the token of a later
 /// join (the current client's `joinRequest.ts`).
 const LEAVE_ECHO_WAIT: Duration = Duration::from_secs(10);
@@ -557,8 +561,9 @@ struct SessionVoice {
     /// `voice_leave`.
     leave_on_teardown: bool,
     /// The server ended the held call in this channel with a `voice_leave`
-    /// broadcast; a `voice_moved` that follows rejoins. Cleared by any join.
-    server_left: Option<ChannelId>,
+    /// broadcast; a `voice_moved` that follows within [`MOVE_WINDOW`]
+    /// rejoins. Cleared by any join.
+    server_left: Option<(ChannelId, Instant)>,
     /// A `voice_leave` found the command queue full and is still to be
     /// queued.
     leave_unsent: bool,
@@ -672,6 +677,13 @@ struct State {
 }
 
 impl SessionVoice {
+    /// Takes the channel the server just ended the call in, if that was not
+    /// longer than [`MOVE_WINDOW`] ago.
+    fn take_server_left(&mut self) -> Option<ChannelId> {
+        let (channel, at) = self.server_left.take()?;
+        (at.elapsed() <= MOVE_WINDOW).then_some(channel)
+    }
+
     /// Queues `cmd`, in `room` when one was reserved on this session.
     fn command(&self, room: Option<&mut CommandRoom<'_>>, cmd: SessionCommand) -> Result<(), Busy> {
         match room {
@@ -1987,7 +1999,7 @@ impl VoiceOrchestrator {
         self.rejoin(st, session, Some(owner), channel, JoinWhy::Lost);
         // A kick or a move told only now is about this call.
         if let Some(s) = st.sessions.get_mut(&session) {
-            s.server_left = Some(channel);
+            s.server_left = Some((channel, Instant::now()));
         }
     }
 
@@ -2600,7 +2612,7 @@ impl VoiceOrchestrator {
                 let left = st
                     .sessions
                     .get_mut(&session)
-                    .and_then(|s| s.server_left.take());
+                    .and_then(SessionVoice::take_server_left);
                 let outstanding = st
                     .sessions
                     .get(&session)
@@ -2635,7 +2647,7 @@ impl VoiceOrchestrator {
                 let left = st
                     .sessions
                     .get_mut(&session)
-                    .and_then(|s| s.server_left.take());
+                    .and_then(SessionVoice::take_server_left);
                 let Some(of) = held_here.map(|o| o.channel).or(left) else {
                     return;
                 };
@@ -2803,7 +2815,7 @@ impl VoiceOrchestrator {
                 };
                 self.end_by_server(st, session, owner, reason, CallOwnership::None);
                 if let Some(s) = st.sessions.get_mut(&session) {
-                    s.server_left = Some(channel);
+                    s.server_left = Some((channel, now));
                 }
                 return;
             }

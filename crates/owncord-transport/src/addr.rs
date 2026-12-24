@@ -49,7 +49,8 @@ impl fmt::Display for ServerKey {
 /// Address parsing options.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AddrPolicy {
-    /// Developer setting (NET-2): allow `http://` to a loopback IP literal.
+    /// Tests only (NET-2): allow `http://` to a loopback IP literal. Such an
+    /// address has the same [`ServerKey`] as its `https://` twin.
     pub allow_plain_loopback: bool,
 }
 

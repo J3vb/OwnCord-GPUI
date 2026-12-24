@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile,
+    AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistError,
     PersistWriter, PinFile, ProfileFile, SettingsFile, ThemePictureDir, ThemesFile,
     TrustedSitesFile, WriterHandle,
 };
@@ -369,21 +369,32 @@ impl Persistence {
     /// Must be called inside a tokio runtime.
     #[must_use]
     pub fn open(root: &PersistRoot) -> Self {
-        Self::open_with(root, true)
+        Self::open_with(
+            match root {
+                PersistRoot::Discover => AppPaths::discover(),
+                PersistRoot::At(dir) => Ok(AppPaths::from_root(dir)),
+            },
+            true,
+        )
     }
 
     /// As [`Self::open`]; `pins_behind: false` opens the voice peer pins
     /// without their write-behind task (tests: only the quit step writes).
-    fn open_with(root: &PersistRoot, pins_behind: bool) -> Self {
-        let paths = match root {
-            PersistRoot::Discover => AppPaths::discover(),
-            PersistRoot::At(dir) => Ok(AppPaths::from_root(dir)),
-        };
+    fn open_with(paths: Result<AppPaths, PersistError>, pins_behind: bool) -> Self {
         let paths = match paths {
             Ok(p) => p,
+            // The files may be there all the same (a network share that is
+            // away), so this is told like a folder that can't be used.
             Err(e) => {
-                tracing::error!(error = %e, "no data directory: nothing is saved this run");
-                return Self::in_memory();
+                tracing::error!(error = %e, "no data directory: nothing is loaded");
+                return Self {
+                    problems: vec![problem(
+                        SavedDoc::Folders,
+                        LoadIssue::Unreadable,
+                        AppPaths::usual_place(),
+                    )],
+                    ..Self::in_memory()
+                };
             }
         };
         match paths.ensure_dirs() {
@@ -939,8 +950,7 @@ mod tests {
     async fn the_stop_step_flushes_peer_pins_before_the_writer_stops() {
         use owncord_voice_api::PinWrite;
         let dir = Scratch::new("peer-pins-order");
-        let root = PersistRoot::At(dir.path().to_owned());
-        let p = Persistence::open_with(&root, false);
+        let p = Persistence::open_with(Ok(AppPaths::from_root(dir.path())), false);
         let book = p.peer_pins.book("chat.example.org");
         assert!(matches!(
             book.write(uid(2), None, Arc::from("QUJD")),
@@ -1025,6 +1035,15 @@ mod tests {
         assert!(p.disk().is_none());
         assert_eq!(p.problems()[0].doc, SavedDoc::Folders);
         assert_eq!(p.problems()[0].path, dir.path().join("data"));
+    }
+
+    /// No folder named by the system is told like a folder that can't be used.
+    #[test]
+    fn no_folder_from_the_system_blocks_sign_in() {
+        let p = Persistence::open_with(Err(PersistError::NoHome), true);
+        assert!(p.pins_blocked());
+        assert_eq!(p.problems()[0].doc, SavedDoc::Folders);
+        assert_eq!(p.problems()[0].path, AppPaths::usual_place());
     }
 
     /// A corrupt file is never replaced: its store runs in memory and the
