@@ -115,6 +115,9 @@ pub enum VoiceDirective {
         devices: DeviceSelection,
         /// E2EE identity and pins for this call.
         security: CallSecurity,
+        /// The call goes on after it was lost with the connection: its room
+        /// may take as long to come up as after a loss.
+        rejoin: bool,
     },
     /// Signalling for the current call.
     Signal {

@@ -357,10 +357,12 @@ impl VoiceCall {
         &self.status
     }
 
-    /// The user's own camera in the held call.
+    /// The user's own camera in the held call, or in the lost one that is
+    /// joined again.
     pub fn camera(&self) -> CameraState {
         match &self.status {
             CallStatus::Held { media, .. } => media.camera,
+            CallStatus::Joining { resumes, .. } if resumes.camera => CameraState::Starting,
             _ => CameraState::Off,
         }
     }

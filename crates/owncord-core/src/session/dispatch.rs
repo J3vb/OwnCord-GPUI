@@ -896,6 +896,7 @@ impl Task {
                     request: req,
                     code,
                     sent: true,
+                    retry_after,
                 });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
@@ -928,6 +929,7 @@ impl Task {
                 request: req,
                 code: Some(c),
                 sent: true,
+                retry_after: e.retry_after_ms.map(Duration::from_millis),
             });
         } else if code == Some(WsErrorCode::Forbidden) {
             self.voice(VoiceSignal::Forbidden);

@@ -152,6 +152,8 @@ pub enum VoiceSignal {
         code: Option<WsErrorCode>,
         /// It went out, so that the server may have taken it.
         sent: bool,
+        /// How long the server wants no other one.
+        retry_after: Option<Duration>,
     },
     /// `voice_e2ee_announce` of a peer in this user's voice channel (live
     /// or from `voice_roster`). Core keeps the latest per peer for
@@ -283,11 +285,13 @@ impl std::fmt::Debug for VoiceSignal {
                 request,
                 code,
                 sent,
+                retry_after,
             } => f
                 .debug_struct("JoinFailed")
                 .field("request", request)
                 .field("code", code)
                 .field("sent", sent)
+                .field("retry_after", retry_after)
                 .finish(),
             Self::Announce(a) => f
                 .debug_struct("Announce")

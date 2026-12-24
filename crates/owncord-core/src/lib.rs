@@ -86,9 +86,10 @@ pub mod actions {
     pub use crate::session::{ActionOutcome, CallAction, MessageAction};
 }
 
-/// The future the source traits return.
+/// The future the source traits return, and the random part of a wait.
 pub mod connection {
     pub use crate::api::BoxFuture;
+    pub use crate::session::jitter;
 }
 
 /// Forum boards, their posts and the outcome of a new one.

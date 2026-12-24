@@ -180,6 +180,7 @@ impl Task {
             request,
             code: None,
             sent: false,
+            retry_after: None,
         });
     }
 

@@ -6,6 +6,7 @@ use owncord_proto::{ChannelId, SessionId};
 use owncord_voice_api::{CallOwnership, DisconnectReason, VoiceOwner};
 use tokio::time::Instant;
 
+use super::join_refused::Failure;
 use super::{Outstanding, REPLAY_WINDOW, SessionVoice, State, VoiceOrchestrator};
 
 /// How long a switch whose answer went with the connection can still show in
@@ -13,8 +14,8 @@ use super::{Outstanding, REPLAY_WINDOW, SessionVoice, State, VoiceOrchestrator};
 /// seconds. The user can be in that channel on another device after that.
 pub(super) const CUT_WITHIN: Duration = Duration::from_secs(30);
 
-/// A switch whose connection dropped before the answer came: the server may
-/// have made it.
+/// A switch whose connection dropped before the answer came, or a join of the
+/// lost call that got no answer: the server may have made it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CutSwitch {
     pub(super) join: Outstanding,
@@ -80,7 +81,7 @@ impl VoiceOrchestrator {
             if let Some(s) = st.sessions.get_mut(&session) {
                 Self::queue_leave(s, None, None);
             }
-            self.notify_user(Self::refusal(session, join, None));
+            self.join_over(st, session, join, Failure::UNANSWERED);
         }
     }
 }
