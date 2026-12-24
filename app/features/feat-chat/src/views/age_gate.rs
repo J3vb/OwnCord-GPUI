@@ -55,7 +55,7 @@ impl ServerShell {
     }
 
     /// The dialog `view` shows something of `channel` (or a thread): it
-    /// closes when the channel does.
+    /// closes when the channel does, and when another server is shown.
     pub(super) fn dialog_shows(&mut self, session: SessionId, channel: ChannelId, view: EntityId) {
         self.age_gate.dialog = Some(((session, channel), view));
     }
@@ -80,7 +80,7 @@ impl ServerShell {
             self.replace_search_panel(window, cx);
         }
         if let Some((place, view)) = self.age_gate.dialog
-            && self.is_age_gated(place, cx)
+            && (self.session(cx) != Some(place.0) || self.is_age_gated(place, cx))
         {
             self.age_gate.dialog = None;
             (self.overlay.clone()).update(cx, |o, cx| o.close(view, window, cx));

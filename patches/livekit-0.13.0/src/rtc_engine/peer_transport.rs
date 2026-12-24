@@ -27,7 +27,7 @@ use livekit_protocol as proto;
 use parking_lot::Mutex;
 use tokio::sync::Mutex as AsyncMutex;
 
-use super::EngineResult;
+use super::{EngineError, EngineResult};
 
 pub type OnOfferCreated = Box<dyn FnMut(SessionDescription) + Send + Sync>;
 
@@ -214,6 +214,26 @@ impl PeerTransport {
     }
 
     pub async fn create_anwser(
+        &self,
+        offer: SessionDescription,
+        options: AnswerOptions,
+    ) -> EngineResult<SessionDescription> {
+        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as `answer` below.
+        // With another ssrc a running section gets a new stream. It is switched off first, on
+        // this side only, and the offer brings it back as a new track: the stream then has its
+        // cryptor from `on_track` before the answer lets packets into it.
+        if let Some(current) = self.peer_connection.current_remote_description() {
+            let held = Self::hold_replaced_streams(&current.to_string(), &offer.to_string());
+            if let Some(held) = held {
+                let held = SessionDescription::parse(&held, SdpType::Offer)
+                    .map_err(|err| EngineError::Internal(err.to_string().into()))?;
+                self.answer(held, options.clone()).await?;
+            }
+        }
+        self.answer(offer, options).await
+    }
+
+    async fn answer(
         &self,
         offer: SessionDescription,
         options: AnswerOptions,
@@ -462,6 +482,36 @@ impl PeerTransport {
         })
     }
 
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    /// `current` with each section inactive that is received now and gets other ssrcs from
+    /// `offer`. Returns `None` if there is none.
+    fn hold_replaced_streams(current: &str, offer: &str) -> Option<String> {
+        let (lines, offer): (Vec<&str>, Vec<&str>) =
+            (current.split_inclusive('\n').collect(), offer.split_inclusive('\n').collect());
+        let offer: Vec<SdpSection> = SdpSection::split(&offer).collect();
+        let mut held = String::with_capacity(current.len());
+        let mut changed = false;
+
+        for (place, section) in SdpSection::split(&lines).enumerate() {
+            let replaced = section.sends()
+                && offer.iter().enumerate().any(|(offer_place, offered)| {
+                    // Without a mid, written as an empty one, it is the one that was at its place.
+                    let same = match offered.mid() {
+                        None | Some("") => offer_place == place,
+                        mid => section.mid() == mid,
+                    };
+                    same && offered.sends() && offered.ssrcs() != section.ssrcs()
+                });
+            changed |= replaced;
+            for &line in section.lines {
+                let direction = replaced && SENDS.contains(&line.trim_end());
+                held.push_str(if direction { "a=inactive\r\n" } else { line });
+            }
+        }
+
+        changed.then_some(held)
+    }
+
     /// Check if a codec string represents a video codec that should get start bitrate hint.
     fn is_video_codec(codec: &str) -> bool {
         codec.starts_with("VP8/90000")
@@ -700,6 +750,10 @@ impl PeerTransport {
     }
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+/// The directions in which the side a description is from sends.
+const SENDS: [&str; 2] = ["a=sendonly", "a=sendrecv"];
+
 /// A section of an SDP, the session part or one m-section, as lines with their line endings.
 /// `'s` borrows the lines and `'a` the SDP text.
 #[derive(Clone, Copy)]
@@ -726,6 +780,22 @@ impl<'s, 'a> SdpSection<'s, 'a> {
     /// The value of the `a=mid` line.
     fn mid(self) -> Option<&'a str> {
         self.attributes().find_map(|attribute| attribute.strip_prefix("mid:"))
+    }
+
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as `ssrcs` below.
+    /// Whether the side this section is from sends in it.
+    fn sends(self) -> bool {
+        self.lines.iter().any(|line| SENDS.contains(&line.trim_end()))
+    }
+
+    /// The ssrcs of the `a=ssrc` lines, in their order.
+    fn ssrcs(self) -> Vec<&'a str> {
+        let mut ssrcs: Vec<&str> = self
+            .attributes()
+            .filter_map(|attribute| attribute.strip_prefix("ssrc:")?.split_whitespace().next())
+            .collect();
+        ssrcs.dedup();
+        ssrcs
     }
 
     /// The Opus payload types, from the `a=rtpmap` lines.
@@ -1411,6 +1481,43 @@ a=rtpmap:0 PCMU/8000\r\n"
         let offer = sdp(&[audio_section("0", "sendonly", "")]);
         let answer = sdp(&[audio_section("0", "recvonly", "")]);
         assert_eq!(PeerTransport::munge_opus_nack_for_answer(&answer, &offer), None);
+    }
+
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    /// Only a section that is received now and goes on with other ssrcs is switched off first:
+    /// not one that is new, ends, starts, moves or stays as it is.
+    #[test]
+    fn only_a_running_section_with_other_ssrcs_is_held() {
+        let ssrcs = |ssrcs: &[u32]| -> String {
+            let lines = |ssrc| format!("a=ssrc:{ssrc} cname:c\r\na=ssrc:{ssrc} msid:s t\r\n");
+            ssrcs.iter().map(lines).collect()
+        };
+        let section = |mid, direction, list: &[u32]| audio_section(mid, direction, &ssrcs(list));
+        let current = [
+            section("0", "sendonly", &[1, 2]),
+            section("1", "sendonly", &[3]),
+            section("2", "inactive", &[4]),
+        ];
+        let held =
+            |offer: &[String]| PeerTransport::hold_replaced_streams(&sdp(&current), &sdp(offer));
+        let [first, second, third] = &current;
+
+        for offer in [
+            vec![first.clone(), second.clone(), third.clone(), section("3", "sendonly", &[5])],
+            vec![second.clone(), first.clone(), third.clone()],
+            vec![section("0", "inactive", &[]), second.clone(), section("2", "sendonly", &[6])],
+            vec![section("4", "sendonly", &[7]), second.clone(), third.clone()],
+        ] {
+            assert_eq!(held(&offer), None, "{offer:?}");
+        }
+        let expected = sdp(&[section("0", "inactive", &[1, 2]), second.clone(), third.clone()]);
+        for list in [&[8, 9][..], &[1, 9], &[2, 1], &[]] {
+            let offer = [section("0", "sendrecv", list), second.clone(), third.clone()];
+            assert_eq!(held(&offer).as_ref(), Some(&expected), "{list:?}");
+            // As libwebrtc reads it, a section without a mid is the one that was at its place.
+            let unnamed = offer.map(|section| section.replace("a=mid:0\r\n", "a=mid:\r\n"));
+            assert_eq!(held(&unnamed).as_ref(), Some(&expected), "{list:?}");
+        }
     }
 
     // The tests below run the munges on SDP that libwebrtc writes and parses. They are adapted

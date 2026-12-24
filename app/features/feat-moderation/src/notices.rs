@@ -275,7 +275,10 @@ impl Render for Notices {
             let Some(own) = self.own.get(&session) else {
                 continue;
             };
-            let name = several.then(|| streamer::server_name(&e.name, &e.key, cx));
+            let name = several.then(|| {
+                let name = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
+                UserText::new(name).0
+            });
             let changes = signals.changes(session);
             if let Some(alarm) = changes.alarm.filter(|_| changes.alarms > own.dismissed) {
                 alarms.push((session, name.clone(), (changes.alarms, alarm), own.lock));

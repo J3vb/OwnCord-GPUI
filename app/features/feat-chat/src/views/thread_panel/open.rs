@@ -7,7 +7,7 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{MessageList, MessageListEvent, Theme};
-use owncord_viewmodel::DraftKey;
+use owncord_viewmodel::{DraftKey, ShownAgain};
 
 use super::super::cached;
 use super::super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
@@ -68,6 +68,7 @@ impl ThreadPanel {
             list,
             pane,
             starter_open: StarterOpen::default(),
+            shown_again: ShownAgain::default(),
             _reading: reading,
             _events: events,
             _media: media,

@@ -51,7 +51,7 @@ impl ConnectView {
         }
         Some(
             Text::new(Key::ErrorOpenAsAnother)
-                .arg("server", streamer::server_name(&entry.name, &entry.key, cx))
+                .arg("server", streamer::server_text(&entry.key, &entry.name, cx))
                 .arg("user", UserText::new(user.to_owned()).0)
                 .resolve(),
         )

@@ -108,6 +108,26 @@ pub fn card(code: Option<&QrCode>, side: Pixels, cx: &App) -> impl IntoElement +
         .children(code.map(|c| c.render(side - edge * 2.)))
 }
 
+/// In place of a [`card`] that must not be seen now, with the reason in
+/// `text`.
+pub fn covered(text: Key, side: Pixels, cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "qr-covered".into())
+        .flex_none()
+        .size(side)
+        .p(t.space.s4)
+        .rounded(t.radius.md)
+        .bg(t.colors.bg_tertiary)
+        .flex()
+        .items_center()
+        .text_center()
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_muted)
+        // As wide as the box, or it would stay one line.
+        .child(div().w_full().child(Text::new(text).resolve()))
+}
+
 /// The sentence `key` about a code, with the phone's button in it standing
 /// out.
 pub fn steps(key: Key, cx: &App) -> StyledText {

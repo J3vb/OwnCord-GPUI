@@ -2,9 +2,10 @@
 //! result, the preview in a dialog.
 
 use gpui::{App, EntityId, SharedString};
-use owncord_ui::{Key, Text, TimestampStyle, timestamp_text};
+use owncord_ui::{Key, RichText, Text, TimestampStyle, invite_text, timestamp_text};
 use owncord_viewmodel::autocomplete::named_mentions;
-use owncord_viewmodel::{ViewModels, now_unix, plain_line, told_times};
+use owncord_viewmodel::search::plain_lines;
+use owncord_viewmodel::{StandIns, ViewModels, now_unix, one_plain_line, plain_line, told_times};
 
 use super::rich::{NameIndex, RelativeClock, relative_lasts};
 
@@ -30,14 +31,44 @@ pub(super) fn say_time<'a>(
     }
 }
 
+/// What `line` makes of the words that stand for a spoiler and, while the
+/// viewer is `streaming`, for a pasted invite: that one names its server, and
+/// reads as the message then shows it.
+fn with_words<R>(streaming: bool, line: impl FnOnce(StandIns<'_>) -> R) -> R {
+    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
+    let invite = streaming.then(|| invite_text(None));
+    line(StandIns {
+        spoiler: &spoiler,
+        invite: invite.as_deref(),
+    })
+}
+
 /// `content` (markup) as one line of words, with its mentions by name.
-pub(super) fn plain_text(content: &str, names: &NameIndex, time: SayTime<'_>) -> String {
-    worded(&one_line(content), names, time)
+pub(super) fn plain_text(
+    content: &str,
+    names: &NameIndex,
+    streaming: bool,
+    time: SayTime<'_>,
+) -> String {
+    worded(&line_of(content, streaming), names, time)
 }
 
 /// `content` (markup) as one line of words; mentions and times stay tokens.
-pub(super) fn one_line(content: &str) -> String {
-    plain_line(content, &Text::new(Key::NoticeSpoiler).resolve())
+pub(super) fn line_of(content: &str, streaming: bool) -> String {
+    with_words(streaming, |words| plain_line(content, words))
+}
+
+/// [`line_of`] for a text that is parsed already.
+pub(super) fn one_line(rich: &RichText, streaming: bool) -> String {
+    with_words(streaming, |words| one_plain_line(rich, words))
+}
+
+/// `content` (markup) as lines of words, without its spoilers.
+pub(super) fn lines(content: &str, streaming: bool) -> String {
+    with_words(streaming, |words| {
+        let spoiler = "";
+        plain_lines(content, StandIns { spoiler, ..words })
+    })
 }
 
 /// `line` with its mentions by name.
@@ -59,8 +90,24 @@ mod tests {
         let names = NameIndex::for_tests(None, &[(7, "Ana")]);
         let time = |unix, style| format!("[{unix} {style:?}]").into();
         assert_eq!(
-            plain_text("**<@7>** at\n<t:1700000000:R>", &names, &time),
+            plain_text("**<@7>** at\n<t:1700000000:R>", &names, false, &time),
             "@Ana at [1700000000 Relative]"
         );
+    }
+
+    /// While streaming, a preview names no server either.
+    #[test]
+    fn an_invite_names_its_server_unless_streaming() {
+        let text = "||a|| owncord://invite/ab?host=chat.example";
+        assert_eq!(line_of(text, false), text.replace("||a||", "Spoiler"));
+        assert_eq!(line_of(text, true), "Spoiler Join with an invite link");
+        let rich = owncord_ui::parse_markup(text);
+        assert_eq!(one_line(&rich, true), line_of(text, true));
+
+        // As code it stays text, and names no server either.
+        let code = "`owncord://invite/ab?host=chat.example` x";
+        let shown = "owncord://invite/ab?host=chat.example x";
+        assert_eq!(line_of(code, false), shown);
+        assert_eq!(line_of(code, true), "Join with an invite link x");
     }
 }

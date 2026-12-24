@@ -25,6 +25,7 @@ fn hostile_text() -> impl Strategy<Value = String> {
         Just('\u{FEFF}'),
         Just('\u{0301}'),
         Just('\u{0336}'),
+        Just('\u{102C}'),
         Just('\n'),
         Just('\r'),
         Just('\t'),

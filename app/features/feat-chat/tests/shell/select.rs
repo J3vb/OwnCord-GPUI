@@ -169,12 +169,47 @@ fn a_code_block_says_it_copied(cx: &mut TestAppContext) {
     assert!(r.vcx.debug_bounds("code-copied").is_none());
 }
 
-/// Each part of a text has a tooltip area of its own.
+/// What a tooltip says is what the pointer is on, also when the pointer went
+/// from one part straight to the next and stands still there. Only the part
+/// under the pointer has an area, however many there are.
 #[gpui::test]
-fn a_channel_mention_has_its_own_tooltip(cx: &mut TestAppContext) {
-    let mut r = show(cx, &["see #games for more"]);
-    let tip = bounds(&mut r.vcx, "span-tip");
-    let body = bounds(&mut r.vcx, "message-body-0");
-    assert!(tip.left() > body.left() && tip.right() < body.right());
-    assert!(body.contains(&tip.center()));
+fn a_mention_has_its_own_tooltip(cx: &mut TestAppContext) {
+    let many = "#games ".repeat(500);
+    let mut r = show(cx, &[&many, "see #games, <t:0:F> for more"]);
+    let body = bounds(&mut r.vcx, "message-body-1");
+    assert!(r.vcx.debug_bounds("span-tip").is_none());
+
+    let none = Modifiers::default();
+    let mut areas = Vec::new();
+    let mut x = body.left() + px(1.);
+    while x < body.right() {
+        let at = point(x, body.center().y);
+        r.vcx.simulate_mouse_move(at, None, none);
+        r.vcx.run_until_parked();
+        if let Some(area) = r.vcx.debug_bounds("span-tip")
+            && area.contains(&at)
+            && !areas.contains(&area)
+        {
+            areas.push(area);
+        }
+        x += px(4.);
+    }
+    let [channel, time] = areas[..] else {
+        panic!("{areas:?}");
+    };
+    assert!(channel.left() > body.left() && channel.right() < time.left());
+
+    let mut shows = |at: Bounds<Pixels>, tip: &'static str| {
+        r.vcx.simulate_mouse_move(at.center(), None, none);
+        r.vcx.run_until_parked();
+        assert!(r.vcx.debug_bounds(tip).is_none(), "{tip}");
+        r.vcx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        r.vcx.run_until_parked();
+        assert!(r.vcx.debug_bounds(tip).is_some(), "{tip}");
+    };
+    shows(channel, "tooltip: Go to #games");
+    shows(time, "tooltip: Thursday, January 1, 1970 at 00:00");
+    assert!(r.vcx.debug_bounds("tooltip: Go to #games").is_none());
 }

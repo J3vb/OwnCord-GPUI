@@ -108,21 +108,14 @@ impl Progress {
     }
 }
 
-/// A newer version that has to wait for servers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Waits {
-    /// The version as it will be offered.
-    pub offer: Offer,
-    /// Key and name of the servers it would not work with.
-    pub servers: Vec<(String, String)>,
-}
-
 /// What the app knows about newer versions.
 pub struct Updates {
     host: Rc<dyn UpdateHost>,
     offer: Option<Offer>,
-    waits: Option<Waits>,
-    /// It is too long ago that the release channel was heard.
+    /// The user's own check found `offer`, not one in the background.
+    asked_for: bool,
+    /// It is too long ago that the release channel was heard, or what it says
+    /// cannot be remembered.
     overdue: bool,
     answer: Answer,
     progress: Progress,
@@ -145,8 +138,8 @@ pub fn init_updates(host: Rc<dyn UpdateHost>, cx: &mut App) -> Entity<Updates> {
     let updates = cx.new(|_| Updates {
         host,
         offer: None,
-        waits: None,
         overdue: false,
+        asked_for: false,
         answer: Answer::None,
         progress: Progress::None,
         ready: None,
@@ -169,12 +162,6 @@ impl Updates {
     #[must_use]
     pub fn offer(&self) -> Option<&Offer> {
         self.offer.as_ref()
-    }
-
-    /// The newer version that waits for servers.
-    #[must_use]
-    pub fn waits(&self) -> Option<&Waits> {
-        self.waits.as_ref()
     }
 
     /// Whether nothing was heard of newer versions for so long that the app
@@ -219,7 +206,10 @@ impl Updates {
                     };
                     let result = check.await;
                     let ok = result.is_ok();
-                    if this.update(cx, |this, cx| this.learn(result, cx)).is_err() {
+                    if this
+                        .update(cx, |this, cx| this.learn(result, false, cx))
+                        .is_err()
+                    {
                         return;
                     }
                     let wait = if ok || failed == RETRIES {
@@ -236,9 +226,10 @@ impl Updates {
     }
 
     /// Takes in what a check found. One that failed says nothing, so what
-    /// was known stays; so does an offer that is being installed.
-    fn learn(&mut self, result: Result<Verdict, UpdateError>, cx: &mut Context<Self>) {
-        let overdue = result == Err(UpdateError::Expired);
+    /// was known stays; so does an offer that is being installed. `asked`:
+    /// the user's own check.
+    fn learn(&mut self, result: Result<Verdict, UpdateError>, asked: bool, cx: &mut Context<Self>) {
+        let overdue = matches!(result, Err(UpdateError::Expired | UpdateError::State));
         if self.overdue != overdue && (result.is_ok() || overdue) {
             self.overdue = overdue;
             cx.notify();
@@ -247,18 +238,21 @@ impl Updates {
         if self.progress.busy() || self.ready.is_some() {
             return;
         }
-        let (offer, waits) = match verdict {
-            Verdict::Offer(offer) => (Some(offer), None),
-            Verdict::WaitsForServers { offer, servers } => (None, Some(Waits { offer, servers })),
-            Verdict::UpToDate => (None, None),
-            // Not this install's turn: an offer the user asked for stays.
-            Verdict::LaterInRollout => return,
+        let offer = match verdict {
+            Verdict::Offer(offer) => Some(offer),
+            Verdict::UpToDate => None,
+            // Not this install's turn: an offer the user asked for stays, one
+            // found in the background was taken back.
+            Verdict::LaterInRollout if self.asked_for => return,
+            Verdict::LaterInRollout => None,
         };
-        if self.offer != offer {
+        if self.offer == offer {
+            self.asked_for |= asked;
+        } else {
             self.progress = Progress::None;
+            self.asked_for = asked;
         }
         self.offer = offer;
-        self.waits = waits;
         cx.notify();
     }
 
@@ -276,7 +270,7 @@ impl Updates {
                 this.answer = result
                     .as_ref()
                     .map_or_else(|e| Answer::Failed(*e), |_| Answer::Done);
-                this.learn(result, cx);
+                this.learn(result, true, cx);
                 cx.notify();
             })
             .ok();
@@ -336,15 +330,6 @@ impl Updates {
             })
             .ok();
         }));
-    }
-
-    /// Takes the version that waits for servers, for a user whose server
-    /// already refuses this one.
-    pub fn update_anyway(&mut self, cx: &mut Context<Self>) {
-        if let Some(waits) = self.waits.take() {
-            self.offer = Some(waits.offer);
-        }
-        self.update_now(cx);
     }
 
     fn failed(&mut self, why: UpdateError, cx: &mut Context<Self>) {

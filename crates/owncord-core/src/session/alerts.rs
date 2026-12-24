@@ -153,10 +153,11 @@ impl ReplayGate {
             return false;
         };
         let replay = self.resumed_at.is_some_and(|at| {
-            now_ms.saturating_sub(at) < REPLAY_WINDOW_MS && sent < signed(at) - self.skew_ms
+            now_ms.saturating_sub(at) < REPLAY_WINDOW_MS
+                && sent < signed(at).saturating_sub(self.skew_ms)
         });
         if !replay {
-            self.skew_ms = signed(now_ms) - sent;
+            self.skew_ms = signed(now_ms).saturating_sub(sent);
         }
         replay
     }
@@ -224,6 +225,16 @@ mod tests {
         g.auth_ok(true, T0);
         assert!(g.is_replay(&at(T0 + 5_000), T0 + 100));
         assert!(!g.is_replay(&at(T0 + 10_050), T0 + 100));
+    }
+
+    #[test]
+    fn a_clock_offset_past_every_date_is_taken() {
+        for offset in [i64::MIN, i64::MAX] {
+            let mut g = ReplayGate::default();
+            g.server_offset(offset);
+            g.auth_ok(true, T0);
+            let _ = g.is_replay(&at(T0 + 5_000), T0 + 100);
+        }
     }
 
     #[test]

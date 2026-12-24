@@ -28,10 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile,
+    AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistError,
     PersistWriter, PinFile, ProfileFile, SettingsFile, ThemesFile, TrustedSitesFile, WriterHandle,
-    part_file::{self, LeftPart},
-    remove_stale_temps,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -42,8 +40,8 @@ use crate::import::{ImportState, ImportStateSink};
 use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
-use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
-use crate::settings::{SettingsSink, SettingsStore};
+use crate::profiles::{ProfileSink, ProfileStore};
+use crate::settings::{SettingsSink, SettingsStore, registry};
 use crate::themes::{ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
@@ -149,8 +147,8 @@ impl GamesSink for DocSink<GamesFile> {
 }
 
 impl ProfileSink for DocSink<ProfileFile> {
-    fn profiles_changed(&self, servers: &[SavedServer]) {
-        self.changed(ProfileStore::to_file(servers));
+    fn profiles_changed(&self, file: ProfileFile) {
+        self.changed(file);
     }
 }
 
@@ -273,7 +271,8 @@ pub enum SavedDoc {
     /// `identity_pins.json` (voice peer pins). Unreadable: every call
     /// fails closed this run.
     IdentityPins,
-    /// `settings.json`. Unreadable: defaults this run, nothing saved.
+    /// `settings.json`. Unreadable: muted, no game shared and defaults for
+    /// the rest this run, nothing saved.
     Settings,
     /// `notifications.json`. Unreadable: every server follows the global
     /// level.
@@ -286,7 +285,7 @@ pub enum SavedDoc {
     TrustedSites,
     /// `themes.json`. Unreadable: only the built-in themes are there.
     Themes,
-    /// `games.json`. Unreadable: no game was decided about.
+    /// `games.json`. Unreadable: no game is shared this run.
     Games,
     /// A folder the saved files live in. Unreadable: none was loaded.
     Folders,
@@ -393,21 +392,32 @@ impl Persistence {
     /// Must be called inside a tokio runtime.
     #[must_use]
     pub fn open(root: &PersistRoot) -> Self {
-        Self::open_with(root, true)
+        Self::open_with(
+            match root {
+                PersistRoot::Discover => AppPaths::discover(),
+                PersistRoot::At(dir) => Ok(AppPaths::from_root(dir)),
+            },
+            true,
+        )
     }
 
     /// As [`Self::open`]; `pins_behind: false` opens the voice peer pins
     /// without their write-behind task (tests: only the quit step writes).
-    fn open_with(root: &PersistRoot, pins_behind: bool) -> Self {
-        let paths = match root {
-            PersistRoot::Discover => AppPaths::discover(),
-            PersistRoot::At(dir) => Ok(AppPaths::from_root(dir)),
-        };
+    fn open_with(paths: Result<AppPaths, PersistError>, pins_behind: bool) -> Self {
         let paths = match paths {
             Ok(p) => p,
+            // The files may be there all the same (a network share that is
+            // away), so this is told like a folder that can't be used.
             Err(e) => {
-                tracing::error!(error = %e, "no data directory: nothing is saved this run");
-                return Self::in_memory();
+                tracing::error!(error = %e, "no data directory: nothing is loaded");
+                return Self {
+                    problems: vec![problem(
+                        SavedDoc::Folders,
+                        LoadIssue::Unreadable,
+                        AppPaths::usual_place(),
+                    )],
+                    ..Self::in_memory()
+                };
             }
         };
         match paths.ensure_dirs() {
@@ -421,7 +431,6 @@ impl Persistence {
                 };
             }
         }
-        remove_leftovers(&paths);
         let (writer, _task) = PersistWriter::spawn();
         let outbox = Arc::new(Outbox::default());
         let (stop, stop_rx) = mpsc::channel(1);
@@ -560,23 +569,6 @@ impl Persistence {
     }
 }
 
-/// Removes what a crash or a power cut left behind: half-written copies of
-/// the documents, and downloads that broke off. This process holds the
-/// instance lock, so nobody writes them any more.
-fn remove_leftovers(paths: &AppPaths) {
-    for document in paths.documents() {
-        if let Err(e) = remove_stale_temps(&document) {
-            tracing::debug!(error = %e, "half-written files were not removed");
-        }
-    }
-    let left = part_file::track_in(paths.running_downloads_dir());
-    if !left.is_empty() {
-        // The folder may be on another PC: the start does not wait for it.
-        // detached: ends once every part is tried; a panic leaves parts, which the next start removes.
-        tokio::task::spawn_blocking(move || left.into_iter().for_each(LeftPart::remove));
-    }
-}
-
 fn problem(doc: SavedDoc, issue: LoadIssue, path: PathBuf) -> LoadProblem {
     LoadProblem { doc, issue, path }
 }
@@ -675,6 +667,15 @@ fn load_profiles(
     ProfileStore::from_file(value, sink)
 }
 
+/// What holds while the user's settings are not known: nothing of theirs goes
+/// out that they may have kept in. The rest is the default.
+fn settings_unread() -> Map<String, Value> {
+    let kept_in = [(registry::SELF_MUTED, true), (registry::SHARE_GAME, false)];
+    (kept_in.into_iter())
+        .map(|(key, on)| (key.to_owned(), Value::Bool(on)))
+        .collect()
+}
+
 fn load_settings(
     path: PathBuf,
     outbox: &Arc<Outbox>,
@@ -686,13 +687,13 @@ fn load_settings(
     let doc = match SettingsFile::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
-            tracing::error!(error = %e, "settings not loaded; defaults this run, the file is left as it is");
+            tracing::error!(error = %e, "settings not loaded; muted and on defaults this run, the file is left as it is");
             let issue = match e {
                 owncord_persist::PersistError::NewerVersion { .. } => LoadIssue::Newer,
                 _ => LoadIssue::Unreadable,
             };
             problems.push(problem(SavedDoc::Settings, issue, path));
-            return (Map::new(), None);
+            return (settings_unread(), None);
         }
     };
     let global = doc.value.global.clone();
@@ -852,26 +853,6 @@ mod tests {
         }
     }
 
-    /// A crash leaves half-written copies beside the documents: the next
-    /// start removes them, and nothing else in the folder.
-    #[tokio::test]
-    async fn half_written_copies_go_at_the_next_start() {
-        let dir = Scratch::new("leftovers");
-        let paths = AppPaths::from_root(dir.path());
-        paths.ensure_dirs().unwrap();
-        let config = |name: &str| paths.config_dir().join(name);
-        let data = |name: &str| paths.data_dir().join(name);
-        let gone = [config(".settings.json.a1b2.tmp"), data(".pins.json.c3.tmp")];
-        let stays = [config(".settings.json.swp"), data("notes.tmp")];
-        for file in gone.iter().chain(&stays) {
-            std::fs::write(file, b"{").unwrap();
-        }
-        let p = Persistence::open(&PersistRoot::At(dir.path().to_owned()));
-        assert!(gone.iter().all(|f| !f.exists()));
-        assert!(stays.iter().all(|f| f.exists()));
-        p.stop().await;
-    }
-
     /// The quit step's own flush, alone: with no write-behind task, a pin
     /// stored right before the step reaches the disk only because the step
     /// flushes the pins before it stops the writer.
@@ -879,8 +860,7 @@ mod tests {
     async fn the_stop_step_flushes_peer_pins_before_the_writer_stops() {
         use owncord_voice_api::PinWrite;
         let dir = Scratch::new("peer-pins-order");
-        let root = PersistRoot::At(dir.path().to_owned());
-        let p = Persistence::open_with(&root, false);
+        let p = Persistence::open_with(Ok(AppPaths::from_root(dir.path())), false);
         let book = p.peer_pins.book("chat.example.org");
         assert!(matches!(
             book.write(uid(2), None, Arc::from("QUJD")),
@@ -967,6 +947,15 @@ mod tests {
         assert_eq!(p.problems()[0].path, dir.path().join("data"));
     }
 
+    /// No folder named by the system is told like a folder that can't be used.
+    #[test]
+    fn no_folder_from_the_system_blocks_sign_in() {
+        let p = Persistence::open_with(Err(PersistError::NoHome), true);
+        assert!(p.pins_blocked());
+        assert_eq!(p.problems()[0].doc, SavedDoc::Folders);
+        assert_eq!(p.problems()[0].path, AppPaths::usual_place());
+    }
+
     /// A corrupt file is never replaced: its store runs in memory and the
     /// bytes on disk stay as they were.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -997,6 +986,55 @@ mod tests {
             std::fs::read(paths.pins_file()).unwrap(),
             br#"{"version":1,"certs":{"h":"zz"}}"#
         );
+    }
+
+    /// Edge case: whether the user was muted or shared their game is not known.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn unread_settings_start_muted_and_share_no_game() {
+        let dir = Scratch::new("settings-bad");
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        let on = |p: &Persistence, key| {
+            let store = SettingsStore::new();
+            p.attach_settings(&store);
+            store.bool(key)
+        };
+        for (body, muted) in [(&b"{not json"[..], true), (br#"{"version":1}"#, false)] {
+            std::fs::write(paths.settings_file(), body).unwrap();
+            let p = Persistence::open(&PersistRoot::At(dir.path().to_owned()));
+            assert_eq!(on(&p, registry::SELF_MUTED), muted);
+            assert_eq!(on(&p, registry::SHARE_GAME), !muted);
+            assert_eq!(p.problems().is_empty(), !muted);
+            p.stop().await;
+            assert_eq!(std::fs::read(paths.settings_file()).unwrap(), body);
+        }
+    }
+
+    /// Which games the user hid is not known then: none is shared.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn no_game_is_shared_when_the_games_cannot_be_read() {
+        let dir = Scratch::new("games");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        let found = crate::games::RunningGame {
+            name: "Hades".into(),
+            source: crate::games::GameSource::Manual,
+            started_at_ms: 0,
+        };
+        let body = br#"{"version":1,"hidden":["Doom"],"seen":[5]}"#;
+        for (body, shared) in [
+            (&body[..], false),
+            (br#"{"version":1,"hidden":["Doom"]}"#, true),
+        ] {
+            std::fs::write(paths.games_file(), body).unwrap();
+            let p = Persistence::open(&root);
+            assert_eq!(p.games.to_share(&found).is_some(), shared);
+            let named = p.problems().iter().any(|x| x.doc == SavedDoc::Games);
+            assert_eq!(named, !shared);
+            p.stop().await;
+            assert_eq!(std::fs::read(paths.games_file()).unwrap(), body);
+        }
     }
 
     /// A file from a newer version is read, named as a problem, and never

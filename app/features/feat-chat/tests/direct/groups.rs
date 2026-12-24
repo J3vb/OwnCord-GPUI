@@ -11,7 +11,7 @@ use gpui::{AppContext as _, TestAppContext, WeakEntity, px, size};
 use owncord_client::DmError;
 use owncord_client::types::{
     ChatMessageKind, DeltaGroup, DeltaKind, DmRow, GroupEvent, MessageRow, PicturePlace, Rev,
-    UserId, WindowKey,
+    SessionId, UserId, WindowKey,
 };
 use owncord_ui::MenuItem;
 use owncord_viewmodel::fixtures;
@@ -916,4 +916,40 @@ fn an_open_dm_that_goes_away_says_why(cx: &mut TestAppContext) {
     gone(&mut r, DM);
     r.answer(Ok(()));
     assert!(r.toasts().is_empty());
+}
+
+/// A menu that is still open when another server comes on screen does nothing
+/// there: the same number is another chat.
+#[gpui::test]
+fn a_dm_menu_acts_on_its_own_server_only(cx: &mut TestAppContext) {
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(2), "Trip", &[2, 3]),
+    );
+    let other = SessionId::new(2).unwrap();
+    let rows = vec![group(Some(1), "Staff", &[4, 5])];
+    let models = r.models.clone();
+    (r.vcx).update(|_, cx| fixtures::set_dms(&models, other, rows, cx));
+    let menu = r.dm_menu(GROUP);
+    let go = |r: &mut Rig, to| {
+        let navigator = r.vcx.read(|cx| r.models.read(cx).navigator.clone());
+        r.vcx.update(|_, cx| {
+            navigator.update(cx, |n, cx| {
+                n.open_server(to);
+                cx.notify();
+            });
+        });
+        r.vcx.run_until_parked();
+    };
+    go(&mut r, other);
+    r.pick(&menu, "Leave group");
+    assert!(!r.drawn("dm-leave-confirm"));
+    r.pick(&menu, "Rename group");
+    assert_eq!(r.rename(), None);
+    assert!(r.asked().is_empty());
+
+    go(&mut r, session());
+    r.pick(&menu, "Leave group");
+    assert!(r.drawn("dm-leave-confirm"));
 }

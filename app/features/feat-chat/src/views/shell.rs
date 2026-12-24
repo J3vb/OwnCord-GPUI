@@ -545,6 +545,7 @@ impl ServerShell {
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe_in(&blocks, window, |this, _, window, cx| {
+            this.follow_blocks_in_pins(cx);
             this.update_placeholder(window, cx);
             cx.notify();
         }));

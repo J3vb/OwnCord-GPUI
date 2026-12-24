@@ -25,7 +25,7 @@ use owncord_client::SettingsStore;
 use owncord_client::last_run::{Ending, LastRun};
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::support::ReportParts;
-use owncord_client::updater::{Offer, Package, UpdateError, Verdict, Version};
+use owncord_client::updater::{Offer, Package, ServerEpoch, UpdateError, Verdict, Version};
 use owncord_services::updates::{Progress, Updates, init_updates};
 use owncord_services::{SupportDesk, init_support};
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
@@ -43,6 +43,7 @@ fn offer(package: bool) -> Offer {
             sha256: String::new(),
         }),
         until: 0,
+        strangers: Vec::new(),
     }
 }
 
@@ -140,6 +141,23 @@ fn the_card_link_opens_from_the_keyboard(cx: &mut TestAppContext) {
     common::press(&mut vcx, "tab");
     common::press(&mut vcx, "enter");
     assert_eq!(vcx.opened_url().as_deref(), Some(PAGE));
+}
+
+/// Edge case: a saved server does not work with the version yet. The card
+/// says so before the user takes it, and not once it is on its way.
+#[gpui::test]
+fn the_card_warns_of_a_server_left_behind(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
+    let mut leaves = offer(true);
+    leaves.strangers = vec![stranger("Old club")];
+    found(&host, &all, Ok(Verdict::Offer(leaves)), &mut vcx);
+    click(&mut vcx, "update-button");
+    assert!(shows(&mut vcx, "update-strangers"));
+    click(&mut vcx, "update-now");
+    assert!(vcx.update(|_, cx| all.read(cx).progress().busy()));
+    assert!(!shows(&mut vcx, "update-strangers"));
 }
 
 /// Edge cases: a download that fails while the card is closed waits in it,
@@ -266,7 +284,7 @@ fn a_narrow_window_has_the_first_start_on_the_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_about_page_asks_offers_and_says_what_waits(cx: &mut TestAppContext) {
+fn the_about_page_asks_and_offers(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::About);
     assert!(shows(&mut vcx, "about-version"));
@@ -286,21 +304,28 @@ fn the_about_page_asks_offers_and_says_what_waits(cx: &mut TestAppContext) {
     let (host, all) = vcx.update(|_, cx| updates(cx));
     open_tab(&mut vcx, &models, SettingsTab::Logs);
     open_tab(&mut vcx, &models, SettingsTab::About);
-    let waits = Verdict::WaitsForServers {
-        offer: offer(true),
-        servers: vec![
-            ("home.example".into(), "Home".into()),
-            ("club.example".into(), "Club".into()),
-        ],
-    };
-    found(&host, &all, Ok(waits), &mut vcx);
-    assert!(shows(&mut vcx, "about-update-waits"));
-    assert!(!shows(&mut vcx, "about-update"));
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    assert!(!shows(&mut vcx, "update-strangers"));
+    let mut leaves = offer(true);
+    leaves.strangers = (0..100).map(|n| stranger(&format!("Server {n}"))).collect();
+    found(&host, &all, Ok(Verdict::Offer(leaves)), &mut vcx);
+    assert!(shows(&mut vcx, "about-update"));
+    let warning = vcx.debug_bounds("update-strangers").unwrap();
+    assert!(warning.size.height < px(200.), "{warning:?}");
     found(&host, &all, Err(UpdateError::Expired), &mut vcx);
     assert!(shows(&mut vcx, "about-update-overdue"));
 
     click(&mut vcx, "settings-update_checks-off");
     assert!(!fake.store.bool(registry::UPDATE_CHECKS));
+}
+
+fn stranger(name: &str) -> ServerEpoch {
+    ServerEpoch {
+        key: name.to_lowercase(),
+        name: name.into(),
+        epoch: None,
+        last_used: None,
+    }
 }
 
 const NOTES: &str = "## v1.1.0\n\nNew things.\n\n### Added\n- One\n\n## v1.0.0\n\nFirst.\n";

@@ -70,6 +70,8 @@ pub struct CallPerson {
     pub live: bool,
     /// They share music.
     pub music: bool,
+    /// The user blocked them: their camera waits for a click.
+    pub blocked: bool,
 }
 
 /// What the user chose in the View menu, kept over calls.
@@ -85,7 +87,7 @@ pub struct CallViewChoices {
     pub chat: bool,
     /// The width of that chat, in pixels.
     pub chat_width: u32,
-    /// Cameras play by themselves; else each waits for a click.
+    /// Cameras play by themselves, save of blocked people; else on a click.
     pub auto_play: bool,
     /// The user sees their own camera as in a mirror.
     pub mirror: bool,
@@ -377,13 +379,12 @@ impl CallGrid {
 
     /// Whether `source` plays, or waits for a click.
     pub fn plays(&self, source: VideoSource) -> bool {
-        let user = source.user;
-        if self.own(source) {
-            return true;
-        }
+        let (user, person) = (source.user, self.person(source.user));
+        let is = |what: fn(&CallPerson) -> bool| person.is_some_and(what);
         match source.kind {
+            _ if is(|p| p.me) => true,
             VideoKind::Screen => self.watched.contains(&user),
-            _ if self.choices.auto_play => !self.stopped.contains(&user),
+            _ if self.choices.auto_play && !is(|p| p.blocked) => !self.stopped.contains(&user),
             _ => self.started.contains(&user),
         }
     }
@@ -773,6 +774,7 @@ mod tests {
             camera,
             live,
             music: false,
+            blocked: false,
         }
     }
 
@@ -900,6 +902,26 @@ mod tests {
         assert!(g.plays(camera(2)) && !g.plays(camera(3)));
         g.play(camera(2), false);
         assert!(!g.plays(camera(2)));
+    }
+
+    /// Whom the user blocked shows no picture by itself; a click still does.
+    #[test]
+    fn a_blocked_persons_camera_waits_for_a_click() {
+        let mut g = grid();
+        assert!(g.plays(camera(2)) && g.plays(camera(3)));
+        let mut people = g.people().to_vec();
+        for p in &mut people {
+            p.blocked = p.user == uid(2);
+        }
+        g.set_people(place(10), people.clone());
+        assert!(!g.plays(camera(2)) && g.plays(camera(3)));
+        assert!(g.play(camera(2), true) && g.plays(camera(2)));
+        assert!(g.play(camera(2), false) && !g.plays(camera(2)));
+        // Unblocked, it plays unless the user stopped it.
+        assert!(g.play(camera(2), true));
+        people.iter_mut().for_each(|p| p.blocked = false);
+        g.set_people(place(10), people);
+        assert!(g.plays(camera(2)));
     }
 
     #[test]

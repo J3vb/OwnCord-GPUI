@@ -11,7 +11,7 @@ use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 
 use super::super::{BoxFuture, LocalMic, LocalSound};
-use super::{Checked, withdraw};
+use super::{Gate, withdraw};
 use crate::app_sound::{Block, SoundSink};
 use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 
@@ -51,7 +51,7 @@ impl LocalMic for LiveKitMic {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            withdraw(&self.room, &self.sink.checked, self.track.sid()).await;
+            withdraw(&self.room, &self.sink.gate, self.track.sid()).await;
         })
     }
 }
@@ -71,6 +71,7 @@ pub(super) fn sound_options() -> TrackPublishOptions {
 /// A published shared sound.
 pub(super) struct LiveKitSound {
     pub(super) room: Arc<Room>,
+    pub(super) track: LocalAudioTrack,
     pub(super) sink: Arc<SourceSink>,
 }
 
@@ -83,22 +84,20 @@ impl LocalSound for LiveKitSound {
         self.room
             .local_participant()
             .track_publications()
-            .contains_key(&self.sink.track.sid())
+            .contains_key(&self.track.sid())
     }
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let SourceSink { track, checked, .. } = &*self.sink;
-            withdraw(&self.room, checked, track.sid()).await;
+            withdraw(&self.room, &self.sink.gate, self.track.sid()).await;
         })
     }
 }
 
-/// Feeds an audio track's source while its publication is a checked one.
+/// Feeds an audio track's source while its [`Gate`] is open.
 pub(super) struct SourceSink {
-    pub(super) track: LocalAudioTrack,
     pub(super) source: NativeAudioSource,
-    pub(super) checked: Checked,
+    pub(super) gate: Gate,
 }
 
 impl FrameSink for SourceSink {
@@ -116,7 +115,7 @@ impl SoundSink for SourceSink {
 impl SourceSink {
     /// Sends 10 ms with `channels` samples a frame.
     fn feed(&self, samples: &[i16], channels: u32) {
-        if !self.checked.contains(&self.track.sid()) {
+        if !self.gate.is_open() {
             return;
         }
         let frame = AudioFrame {

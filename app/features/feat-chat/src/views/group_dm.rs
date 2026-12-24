@@ -26,6 +26,7 @@ use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
     ButtonKind, ConfirmDialog, Key, RowFocus, Text, Theme, Toast, ToastKind, opens_person,
+    streamer,
 };
 use owncord_viewmodel::ViewModels;
 
@@ -590,6 +591,23 @@ impl ServerShell {
     }
 }
 
+/// Runs `act` while `session` is still the server on screen: a menu can stay
+/// open while a notice brings another one, where the same number is another
+/// chat.
+fn on_server(
+    shell: &WeakEntity<ServerShell>,
+    session: SessionId,
+    cx: &mut App,
+    act: impl FnOnce(&mut ServerShell, &mut Context<ServerShell>),
+) {
+    let acted = shell.update(cx, |s, cx| {
+        if s.session(cx) == Some(session) {
+            act(s, cx);
+        }
+    });
+    drop(acted);
+}
+
 /// The menu of a DM's tab and its row in the Direct panel's Chats list: for
 /// a group Rename Group, its icon and Leave Group, for a 1:1 DM what there is
 /// to do with that person and Close DM.
@@ -613,13 +631,17 @@ pub(crate) fn dm_menu_items(
         let mut items = vec![MenuItem::new(
             Text::new(Key::DmRenameGroup),
             move |window, cx| {
-                drop(rename.update(cx, |s, cx| s.open_rename(channel, window, cx)));
+                on_server(&rename, session, cx, |s, cx| {
+                    s.open_rename(channel, window, cx);
+                });
             },
         )];
         items.extend(icon_items(shell, session, &entry.row));
         items.push(
             MenuItem::new(Text::new(Key::DmLeaveGroup), move |window, cx| {
-                drop(leave.update(cx, |s, cx| s.ask_leave(channel, window, cx)));
+                on_server(&leave, session, cx, |s, cx| {
+                    s.ask_leave(channel, window, cx);
+                });
             })
             .danger(),
         );
@@ -631,7 +653,7 @@ pub(crate) fn dm_menu_items(
             .unwrap_or_default();
         items.push(
             MenuItem::new(Text::new(Key::DmCloseDm), move |_, cx| {
-                drop(close.update(cx, |s, cx| s.close_dm(channel, cx)));
+                on_server(&close, session, cx, |s, cx| s.close_dm(channel, cx));
             })
             .danger(),
         );
@@ -765,7 +787,7 @@ pub(crate) fn group_panel(
                                     .truncate()
                                     .text_size(t.text.sm)
                                     .text_color(c.text_muted)
-                                    .child(line),
+                                    .child(streamer::line(&line, cx).0),
                             )
                         }),
                 )

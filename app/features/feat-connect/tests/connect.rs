@@ -346,7 +346,6 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         username: username.into(),
         last_connected: None,
         accounts: Vec::new(),
-        unremoved: Vec::new(),
         remembered: None,
         session_only: false,
         auto_login: false,
@@ -742,9 +741,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
 #[gpui::test]
 fn add_server_reports_a_duplicate_and_picks_a_new_one(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
-    fake.servers
-        .borrow_mut()
-        .push(saved("home", "Home", "alice"));
+    (fake.servers.borrow_mut()).push(saved("home", "Home", "alice"));
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.update(|w, cx| view.update(cx, |v, cx| v.open_add_server(w, cx)));
     // The name field has the focus.
@@ -1821,7 +1818,8 @@ fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
 
 /// What an invite link names for its server's certificate is handed on
 /// before anything asks that server, from a link that opened the screen and
-/// from one pasted in the register dialog.
+/// from one pasted in the register dialog. A link to a server the user has an
+/// account on only picks that server.
 #[gpui::test]
 fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
@@ -1834,8 +1832,10 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
         format!("owncord://invite/abc123?host={host}&fp={}", byte.repeat(32))
     };
     go_to(&models, &mut vcx, invite(&with("home:8443", "ab")));
-    assert_eq!(fake.vouched.borrow().as_slice(), ["home:8443 ab:ab"]);
+    assert!(fake.vouched.borrow().is_empty());
 
+    go_to(&models, &mut vcx, invite(&with("new.example", "ab")));
+    assert_eq!(fake.vouched.borrow().as_slice(), ["new.example ab:ab"]);
     go_to(&models, &mut vcx, invite("owncord://invite/abc123?host=x"));
     assert_eq!(fake.vouched.borrow().len(), 1, "this link names none");
     let dialog = vcx
@@ -1849,7 +1849,7 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     assert!(!asked(&fake));
     assert_eq!(
         fake.vouched.borrow().as_slice(),
-        ["home:8443 ab:ab", "chat.example cd:cd"]
+        ["new.example ab:ab", "chat.example cd:cd"]
     );
 }
 
@@ -2428,32 +2428,8 @@ fn a_server_the_launch_opened_first_is_shown(cx: &mut TestAppContext) {
     assert_eq!(main_session(&models, &mut vcx), Some(1));
 }
 
-/// While streaming the address of a saved server is under a bar and the field
-/// shows dots; what goes to the server is the address itself.
-#[gpui::test]
-fn streamer_mode_covers_the_addresses(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake::default());
-    fake.servers
-        .borrow_mut()
-        .push(saved("chat.example", "Friends", "alice"));
-    let (_, _, mut vcx) = open(cx, Rc::clone(&fake));
-    assert!(vcx.debug_bounds("streamer-cover").is_none());
-    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("streamer-cover").is_some());
-
-    vcx.simulate_input("new.example");
-    vcx.simulate_keystrokes("tab");
-    vcx.simulate_input("bob");
-    vcx.simulate_keystrokes("tab");
-    vcx.simulate_input("p");
-    vcx.simulate_keystrokes("enter");
-    vcx.run_until_parked();
-    assert_eq!(
-        fake.calls.borrow().first().map(String::as_str),
-        Some("sign_in new.example bob p")
-    );
-}
+#[path = "connect/streamer.rs"]
+mod streamer;
 
 fn click(vcx: &mut VisualTestContext, name: &'static str) {
     let at = vcx.debug_bounds(name).expect(name).center();

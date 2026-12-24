@@ -699,6 +699,38 @@ mod tests {
         assert!(!dir.file().with_file_name(aside).exists());
     }
 
+    /// A folder in the file's place gives the read an error of the disk.
+    fn block(dir: &Scratch) -> PathBuf {
+        let kept = dir.file().with_extension("kept");
+        std::fs::rename(dir.file(), &kept).unwrap();
+        std::fs::create_dir(dir.file()).unwrap();
+        kept
+    }
+
+    fn unblock(dir: &Scratch, kept: &Path) {
+        std::fs::remove_dir(dir.file()).unwrap();
+        std::fs::rename(kept, dir.file()).unwrap();
+    }
+
+    /// Edge case: another program holds the file at start and lets it go
+    /// while it is asked for again.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_is_let_go_in_time_comes_back() {
+        let (dir, k) = (Scratch::new("held-a-moment"), keychain());
+        let first = open(&dir, &k).await;
+        first.for_session().sink.save(vec![send("old")]);
+        first.finish().await;
+
+        let kept = block(&dir);
+        let release = async {
+            tokio::time::sleep(READ_WAIT / 2).await;
+            unblock(&dir, &kept);
+        };
+        let (again, ()) = tokio::join!(open(&dir, &k), release);
+        assert_eq!(again.trouble(), None);
+        assert_eq!(again.for_session().seed, [send("old")]);
+    }
+
     /// The disk refuses the file: that is said until it takes it, or until
     /// the session with that text is over.
     #[tokio::test]

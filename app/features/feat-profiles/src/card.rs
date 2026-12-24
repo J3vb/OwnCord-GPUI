@@ -25,6 +25,7 @@ use owncord_ui::components::status_label;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
 use owncord_ui::status_end::status_clears;
+use owncord_ui::streamer;
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
 use owncord_viewmodel::{Audience, Member, ViewModels, now_unix_ms};
@@ -296,7 +297,7 @@ impl Render for ProfileCard {
                     .py(px(6.))
                     .rounded(t.radius.sm)
                     .bg(c.bg_tertiary)
-                    .child(words(status))
+                    .child(streamer::line(status, cx).0)
                     .children(self.clears(member, cx).map(|clears| {
                         div()
                             .debug_selector(|| "profile-status-clears".into())
@@ -313,7 +314,7 @@ impl Render for ProfileCard {
                     .flex_col()
                     .gap(px(4.))
                     .child(eyebrow(Key::PersonAbout, &t))
-                    .child(div().child(words(about)))
+                    .child(div().child(streamer::written(about, cx)))
             }))
             .children(self.note.clone().map(|note| {
                 div()

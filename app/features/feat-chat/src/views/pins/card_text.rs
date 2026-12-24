@@ -29,6 +29,7 @@ pub(super) fn card_text(
         times: m.times.read(cx),
         now: now_unix(),
         emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+        streaming: owncord_ui::streamer::on(cx),
         soonest: std::cell::Cell::default(),
     };
     let text = RichTextView::new(
@@ -37,14 +38,16 @@ pub(super) fn card_text(
         &row.mentions,
         &resolve,
     );
-    let open = (list.revealed.borrow().get(&row.key).cloned()).unwrap_or_default();
+    let open = (list.revealed.borrow().get(&row.key))
+        .map(|o| o.in_text(&row.rich))
+        .unwrap_or_default();
     let (key, revealed, rich) = (row.key, Rc::clone(&list.revealed), Arc::clone(&row.rich));
     let (me, models) = (cx.entity().downgrade(), shell.models.clone());
     text.revealed(open)
         .on_action(move |action, window, cx| match action {
             RichAction::Spoiler(id) => {
                 let mut all = revealed.borrow_mut();
-                Rc::make_mut(all.entry(key).or_default()).insert(id);
+                all.entry(key).or_default().open_spoiler(&rich, id);
                 window.refresh();
             }
             action => {

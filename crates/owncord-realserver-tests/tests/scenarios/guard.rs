@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 /// Client actions that never reach the server, or that another scenario
 /// cannot drive without a second machine.
 const NOT_A_SERVER_ACTION: &[&str] = &[
+    "certificate_forgotten",
     "keep_draft",
     "drafts",
     "retry_message",
@@ -43,6 +44,10 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "resume_after_certificate",
     // The connection test calls it.
     "ping",
+    // They read what this client holds, or what its PC tells it.
+    "unsent_unwritten",
+    "lacks_identity_key",
+    "follow_network",
 ];
 
 /// How the scenarios call the functions of a trait: by a receiver that says

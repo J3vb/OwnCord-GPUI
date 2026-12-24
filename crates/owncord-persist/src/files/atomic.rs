@@ -3,7 +3,7 @@
 //! Unix so the rename itself survives a power loss.
 //!
 //! A crash before the rename leaves the old file intact plus a stale temp
-//! file, which [`remove_stale_temps`] deletes on the next start.
+//! file, which [`crate::clean_up`] deletes on the next start.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -180,19 +180,32 @@ pub fn remove_account_dirs(dirs: &[PathBuf]) -> bool {
     all
 }
 
-/// Deletes temp files left next to `target` by an interrupted write.
-/// Returns how many were removed.
+/// Whether `name` is one [`StagedWrite`] gives a temp file:
+/// `.<target>.<random>.tmp`.
+fn is_temp_name(name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_suffix(TEMP_SUFFIX))
+        .and_then(|n| n.rsplit_once('.'))
+        .is_some_and(|(target, random)| !target.is_empty() && is_random_part(random))
+}
+
+/// Whether `text` is what `tempfile` puts into a name.
+pub(crate) fn is_random_part(text: &str) -> bool {
+    text.len() == 6 && text.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Deletes the temp files interrupted writes left in `dir`, one of our own
+/// folders. Those of a write under way look the same, so nothing may write
+/// there yet. Returns how many were removed.
 ///
 /// # Errors
 ///
 /// [`PersistError::Io`] when the directory cannot be listed.
-pub fn remove_stale_temps(target: &Path) -> Result<usize, PersistError> {
-    let dir = parent_dir(target);
-    let prefix = temp_prefix(target);
+pub fn remove_stale_temps(dir: &Path) -> Result<usize, PersistError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(io_err(target)(e)),
+        Err(e) => return Err(io_err(dir)(e)),
     };
     let mut removed = 0usize;
     for entry in entries.flatten() {
@@ -202,11 +215,7 @@ pub fn remove_stale_temps(target: &Path) -> Result<usize, PersistError> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let is_file = entry.file_type().is_ok_and(|t| t.is_file());
-        if is_file
-            && name.starts_with(&prefix)
-            && name.ends_with(TEMP_SUFFIX)
-            && std::fs::remove_file(entry.path()).is_ok()
-        {
+        if is_file && is_temp_name(&name) && std::fs::remove_file(entry.path()).is_ok() {
             removed = removed.saturating_add(1);
         }
     }
@@ -250,7 +259,7 @@ mod tests {
 
         assert!(leftover.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
-        assert_eq!(remove_stale_temps(&target).unwrap(), 1);
+        assert_eq!(remove_stale_temps(dir.path()).unwrap(), 1);
         assert!(!leftover.exists());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
     }
@@ -258,11 +267,23 @@ mod tests {
     #[test]
     fn stale_cleanup_ignores_other_files() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("pins.json");
-        std::fs::write(dir.path().join(".settings.json.abc.tmp"), b"x").unwrap();
-        std::fs::write(dir.path().join("pins.json.tmp"), b"x").unwrap();
-        assert_eq!(remove_stale_temps(&target).unwrap(), 0);
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        let others = [
+            ".settings.json.abc.tmp",
+            ".settings.json.abc123",
+            ".abc123.tmp",
+            "pins.json.tmp",
+            "pins.json.abc123.tmp",
+        ];
+        for name in others {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.path().join(".pins.json.abc123.tmp")).unwrap();
+        assert_eq!(remove_stale_temps(dir.path()).unwrap(), 0);
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            others.len() + 1
+        );
+        assert_eq!(remove_stale_temps(&dir.path().join("none")).unwrap(), 0);
     }
 
     #[test]

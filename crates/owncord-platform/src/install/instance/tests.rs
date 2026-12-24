@@ -133,6 +133,28 @@ fn a_lock_without_a_listener_is_no_answer_not_a_second_instance() {
     assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
 }
 
+/// Launches that look in different places still meet at the files they would
+/// both write.
+#[test]
+fn one_data_folder_has_one_instance_wherever_its_lock_is() {
+    let data = std::env::temp_dir().join(format!("oc-data-{}", std::process::id()));
+    let elsewhere = || InstanceOptions {
+        data: Some(data.clone()),
+        shutdown_wait: Duration::from_millis(300),
+        ..options()
+    };
+    let Startup::Primary(first) = start(elsewhere(), &activate()).unwrap() else {
+        panic!("first launch");
+    };
+    let late = elsewhere();
+    let got = second(&late, activate());
+    assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
+    drop(first);
+    let got = second(&late, activate()).unwrap();
+    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
+    std::fs::remove_dir_all(&data).unwrap();
+}
+
 /// A primary that stops listening (it is past its quit step, or died)
 /// frees the lock soon after: the launch that found no listener takes it.
 #[test]
@@ -281,29 +303,6 @@ fn a_directory_others_can_enter_is_refused() {
         start(opts, &activate()),
         Err(InstanceError::InsecureDir)
     ));
-}
-
-/// Started from a shell without the session's runtime directory, a second
-/// launch has a lock of its own there: the lock in the data folder keeps it
-/// from writing the same files, until the first one ends.
-#[cfg(unix)]
-#[test]
-fn two_runtime_directories_still_mean_one_instance_per_data_folder() {
-    let root = options();
-    let data = root.dir.clone().unwrap().join("data");
-    let with_data = || InstanceOptions {
-        data: Some(data.clone()),
-        shutdown_wait: Duration::from_millis(300),
-        ..options()
-    };
-    let Startup::Primary(lock) = start(with_data(), &activate()).unwrap() else {
-        panic!("first launch");
-    };
-    let got = second(&with_data(), activate());
-    assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
-    drop(lock);
-    let got = second(&with_data(), activate()).unwrap();
-    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
 }
 
 /// A data folder that takes no lock keeps nobody from starting.

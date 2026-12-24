@@ -374,7 +374,7 @@ fn a_near_time_counts_on_in_a_quote_and_a_result(cx: &mut TestAppContext) {
             author_name: Arc::from("badger"),
             byline: owncord_client::types::Byline::Member,
             avatar: None,
-            text: Arc::from(text(40)),
+            text: Arc::new(owncord_ui::parse_markup(&text(40))),
             has_attachments: false,
         }),
     }));

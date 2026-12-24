@@ -10,7 +10,6 @@
 //! being converted) land where they were meant to.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -25,11 +24,11 @@ use gpui::{
 use owncord_client::types::{MAX_MESSAGE_CHARS, PostingLock, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
     LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
+    UploadItem, UploadState, is_spoiler_name, plain_name, takes_long_text,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
 use owncord_viewmodel::{DraftKey, ViewModels, now_unix_ms};
 
@@ -530,7 +529,7 @@ impl UploadTray {
 
     /// Takes the files or the picture of a paste; `false` leaves it to the
     /// message box.
-    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let desk = UploadDesk::get(cx).is_some() && !self.locked();
         let Some(at) = self.at.filter(|_| desk) else {
             return false;
@@ -541,9 +540,6 @@ impl UploadTray {
                 return text.is_some_and(|t| self.paste_long_text(t, cx));
             }
             Some(Pasted::Files(paths)) => take(&self.models, at, files_at(paths), cx),
-            Some(Pasted::Addresses(paths, text)) => {
-                self.paste_addresses(at, paths, text, window, cx);
-            }
             Some(Pasted::Picture(image)) => {
                 take(&self.models, at, vec![picture_file(image)], cx);
             }
@@ -592,37 +588,6 @@ impl UploadTray {
         after > MAX_MESSAGE_CHARS && self.attach_text(text, cx)
     }
 
-    /// Attaches what `text` names if all of it are files here, else pastes
-    /// the text.
-    fn paste_addresses(
-        &self,
-        at: DraftKey,
-        paths: Vec<PathBuf>,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let checked = cx
-            .background_executor()
-            .spawn(async move { are_files(&paths).then_some(paths) });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = checked.await;
-            drop(this.update_in(cx, |t, window, cx| match files {
-                Some(paths) => take(&t.models, at, files_at(paths), cx),
-                None if t.at == Some(at) => t.composer.insert(&text, window, cx),
-                None => {
-                    let drafts = t.models.read(cx).drafts.clone();
-                    drafts.update(cx, |d, _| {
-                        let mut draft = d.take(at);
-                        draft.text.push_str(&text);
-                        d.set(at, draft);
-                    });
-                }
-            }));
-        })
-        .detach();
-    }
-
     /// The id of one of this box's controls.
     pub(super) fn name(&self, part: &str) -> String {
         format!("{}{part}", self.pane.prefix())
@@ -635,7 +600,7 @@ impl UploadTray {
             return format!("@{title}").into();
         }
         if let Some(t) = m.threads.read(cx).get(at.session, at.channel) {
-            return t.name.to_string().into();
+            return streamer::line(&t.name, cx).0;
         }
         let name = m
             .shown_tree()
@@ -985,12 +950,9 @@ impl Render for UploadTray {
         let start = if plus.is_some() { BUTTON } else { 0. };
         let room = (px(start), px(end));
         let me: WeakEntity<Self> = cx.entity().downgrade();
-        let field = self
-            .composer
-            .render_with(id, room, move |item, window, cx| {
-                me.update(cx, |t, cx| t.paste(item, window, cx))
-                    .unwrap_or(false)
-            });
+        let field = self.composer.render_with(id, room, move |item, _, cx| {
+            me.update(cx, |t, cx| t.paste(item, cx)).unwrap_or(false)
+        });
         div()
             .w_full()
             .flex()

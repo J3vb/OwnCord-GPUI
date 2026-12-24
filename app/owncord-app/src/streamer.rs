@@ -12,6 +12,7 @@ use owncord_client::settings::registry;
 use owncord_client::streamer::{
     Automatic, OBS_POLL, Reasons, SEES_PROGRAMS, streaming_program_runs,
 };
+use owncord_client::types::ScreenShareState;
 use owncord_client::{SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, streamer};
 use owncord_viewmodel::ViewModels;
@@ -66,6 +67,8 @@ fn start_with(settings: Arc<SettingsStore>, models: &Entity<ViewModels>, look: L
     .detach();
     let call = models.read(cx).call_grid.clone();
     cx.observe(&call, |_, cx| follow(cx)).detach();
+    let voice = models.read(cx).voice.clone();
+    cx.observe(&voice, |_, cx| follow(cx)).detach();
     follow(cx);
 }
 
@@ -84,8 +87,11 @@ fn follow(cx: &mut App) {
         state.found = false;
     }
     let state = cx.global::<Streamer>();
+    let models = state.models.read(cx);
+    // What this app sends counts, also before or without the server's word.
+    let sends = models.voice.read(cx).screen() != ScreenShareState::Off;
     let reasons = Reasons {
-        sharing: state.models.read(cx).call_grid.read(cx).sharing().0,
+        sharing: sends || models.call_grid.read(cx).sharing().0,
         on_share: group.bool(registry::STREAMER_ON_SHARE),
         obs: state.found,
         on_obs,
@@ -226,6 +232,38 @@ mod tests {
         assert_eq!(computer.1.get(), looked);
         set(&store, registry::STREAMER_ON_OBS, true);
         assert!(on(cx), "it looks at once");
+    }
+
+    /// The app's own share counts before a server says that it runs.
+    #[gpui::test]
+    fn it_follows_the_share_of_this_app(cx: &mut TestAppContext) {
+        use std::time::Instant;
+
+        use owncord_client::types::{ChannelId, SessionId};
+        use owncord_client::voice::{CallStatus, Resumes};
+
+        let (_store, _) = started(cx);
+        let models = cx.update(|cx| cx.global::<Streamer>().models.clone());
+        let joining = |screen| CallStatus::Joining {
+            session: SessionId::new(1).unwrap(),
+            channel: ChannelId::new(2).unwrap(),
+            moved: false,
+            resumes: Resumes {
+                screen,
+                ..Resumes::default()
+            },
+        };
+        for screen in [false, true] {
+            models.update(cx, |m, cx| {
+                m.set_call_status(joining(screen), Instant::now(), cx);
+            });
+            assert_eq!(on(cx), screen);
+        }
+        models.update(cx, |m, cx| {
+            m.set_call_status(CallStatus::Idle, Instant::now(), cx)
+        });
+        cx.executor().advance_clock(HOLD);
+        assert!(!on(cx));
     }
 
     #[gpui::test]

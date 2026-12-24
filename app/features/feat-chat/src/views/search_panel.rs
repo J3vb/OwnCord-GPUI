@@ -24,7 +24,7 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_time,
     is_searchable, remove_filter,
@@ -134,7 +134,8 @@ impl ServerShell {
         let words = |i: usize| {
             let hit = p.results.hits().get(i)?;
             let names = self.names.borrow();
-            let shown = (p.words).preview(&hit.content, p.results.terms(), &names, &time);
+            let asked = (hit.content.as_ref(), p.results.terms());
+            let shown = p.words.preview(asked, streamer::on(cx), &names, &time);
             Some(shown.text.clone())
         };
         (p.results.groups().into_iter())
@@ -1014,6 +1015,12 @@ fn retry_button(
         .into_any_element()
 }
 
+/// "In thread" with the name of the thread a hit is in.
+fn in_thread(name: &str, cx: &App) -> SharedString {
+    let name = streamer::line(name, cx).0;
+    Text::new(Key::SearchInThread).arg("name", name).resolve()
+}
+
 /// The grouped hits and what sits under them.
 fn hit_list(
     shell: &ServerShell,
@@ -1085,7 +1092,8 @@ fn hit_list(
             let terms = if hidden { &[] } else { terms };
             let on = Some((&panel.clock, shell.search_pane.entity_id()));
             let time = say_time(shell.models.read(cx), on, cx);
-            let preview = (panel.words).preview(content, terms, &names, &time);
+            let streaming = owncord_ui::streamer::on(cx);
+            let preview = (panel.words).preview((content, terms), streaming, &names, &time);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()
@@ -1171,11 +1179,10 @@ fn hit_list(
                                                 .text_color(c.text_muted),
                                         )
                                         .child(
-                                            div().min_w_0().truncate().child(
-                                                Text::new(Key::SearchInThread)
-                                                    .arg("name", hit.channel_name.clone())
-                                                    .resolve(),
-                                            ),
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(in_thread(&hit.channel_name, cx)),
                                         ),
                                 )
                             })

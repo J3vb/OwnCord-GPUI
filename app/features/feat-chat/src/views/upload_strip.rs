@@ -96,6 +96,7 @@ pub(crate) fn strip(
                 .child(
                     div()
                         .truncate()
+                        .text_ellipsis_middle()
                         .child(UserText::new(shown_file_name(&a.filename)).0),
                 )
                 .when(row.state == RowState::Pending, |d| {

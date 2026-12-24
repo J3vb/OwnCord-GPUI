@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::kit::{IconName, icon};
 use crate::theme::{avatar_color, avatar_initial};
-use crate::{Button, ButtonKind, Key, Text, Theme, UserText};
+use crate::{Button, ButtonKind, Key, Text, Theme, UserText, streamer};
 
 /// Rows listed before "+N more".
 pub const SHOWN_ROWS: usize = 5;
@@ -136,17 +136,18 @@ fn server_line(server: &ImportServer, mark: Option<(Key, Hsla)>, cx: &App) -> An
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(t.text.sm)
                         .text_color(c.header_primary)
-                        .child(UserText::new(server.name.clone()).0),
+                        .child(streamer::server_name(
+                            &server.key,
+                            UserText::new(server.name.clone()).0,
+                            cx,
+                        )),
                 )
                 .child(
                     div()
                         .truncate()
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(crate::streamer::cover(
-                            UserText::new(server.address.clone()).0,
-                            cx,
-                        )),
+                        .child(streamer::cover(UserText::new(server.address.clone()).0, cx)),
                 ),
         )
         .when_some(mark, |d, (key, colour)| {

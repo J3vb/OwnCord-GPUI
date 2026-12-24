@@ -103,9 +103,35 @@ fn ranges_of(characters: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
     ranges
 }
 
+/// The most characters of a cluster that are looked at. A real one has a few.
+const MAX_CLUSTER: usize = 32;
+
+/// The different clusters that `texts` begin with. The shaper names a text once
+/// for each glyph it has no picture for, so the same one often comes many times.
+pub(super) fn first_clusters<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut seen: HashMap<&str, ()> = HashMap::default();
+    let mut last = None;
+    let mut clusters = Vec::new();
+    for text in texts {
+        if last.replace(text.len()) == Some(text.len()) {
+            continue;
+        }
+        let cluster = first_cluster(text);
+        if seen.insert(cluster, ()).is_none() {
+            clusters.push(cluster);
+        }
+    }
+    clusters
+}
+
 /// The first cluster of a text as the shaper sees it: a mark belongs to what is
-/// before it, also after a character that takes no marks.
-pub(super) fn first_cluster(text: &str) -> &str {
+/// before it, also after a character that takes no marks. Of a very long one,
+/// the first part.
+fn first_cluster(text: &str) -> &str {
+    let text = match text.char_indices().nth(MAX_CLUSTER) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    };
     let is_mark = |c: char| CanonicalCombiningClassMapBorrowed::new().get_u8(c) != 0;
     let end = text
         .grapheme_indices(true)
@@ -182,7 +208,7 @@ fn is_ignorable(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{covers, first_cluster, ranges_of};
+    use super::{covers, first_cluster, first_clusters, ranges_of, MAX_CLUSTER};
 
     #[test]
     fn neighbours_become_one_range_in_any_order() {
@@ -244,6 +270,22 @@ mod tests {
         assert_eq!(first_cluster("\u{1D178}\u{301}b"), "\u{1D178}\u{301}");
         assert_eq!(first_cluster("\u{1D178}\u{1D178}"), "\u{1D178}");
         assert_eq!(first_cluster(""), "");
+    }
+
+    #[test]
+    fn a_cluster_is_looked_at_once_and_only_its_first_part() {
+        let pile = format!("\u{378}{}", "\u{302E}".repeat(3_999));
+        let clusters = first_clusters((0..4_000).map(|_| pile.as_str()));
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0].chars().count(), MAX_CLUSTER);
+
+        let same = "\u{378}".repeat(4_000);
+        let starts = same.char_indices().map(|(at, _)| &same[at..]);
+        assert_eq!(first_clusters(starts), ["\u{378}"]);
+
+        let text = "\u{378}\u{379}b\u{378}";
+        let starts = text.char_indices().map(|(at, _)| &text[at..]);
+        assert_eq!(first_clusters(starts), ["\u{378}", "\u{379}", "b"]);
     }
 
     #[test]

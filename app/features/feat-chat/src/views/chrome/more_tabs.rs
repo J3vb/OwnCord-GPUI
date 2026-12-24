@@ -9,7 +9,7 @@ use owncord_ui::kit::mention_pill;
 use owncord_ui::{Button, ButtonKind, Ground, Key, MenuItem, Text, Theme, UserText, unread_mark};
 use owncord_viewmodel::{ServerEntry, TabSlot};
 
-use crate::views::server_folders::{folder_name, server_rows};
+use crate::views::server_folders::{all_mentions, folder_name, server_rows};
 use crate::views::shell::ServerShell;
 
 /// `overflow` is the places in `slots` that do not show; `None` when there is
@@ -25,7 +25,7 @@ pub(super) fn more_tabs(
     let c = t.colors;
     let mentions = |slot: &TabSlot| -> u32 {
         let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
-        inside.map(|e| e.mentions).sum()
+        all_mentions(inside.map(|e| e.mentions))
     };
     // Only servers with a session can be opened from the menu.
     let hidden: Vec<(&TabSlot, Vec<MenuItem>)> = overflow
@@ -38,7 +38,7 @@ pub(super) fn more_tabs(
         .collect();
     (!hidden.is_empty()).then(|| {
         let count = hidden.len();
-        let sum: u32 = hidden.iter().map(|(slot, _)| mentions(slot)).sum();
+        let sum = all_mentions(hidden.iter().map(|(slot, _)| mentions(slot)));
         let mut inside = hidden.iter().flat_map(|(slot, _)| slot.servers());
         let unread = sum == 0 && inside.any(|i| entries.get(*i).is_some_and(|e| e.unread));
         let items = hidden

@@ -9,13 +9,12 @@ use gpui::{
 use owncord_client::moderation::{EvidenceRow, EvidenceWithheld, ReportDetail};
 use owncord_client::types::ChannelId;
 use owncord_services::{Spot, member_picture};
-use owncord_ui::components::label_text;
 use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::files;
 
 use super::report_view::Cx;
 use crate::center::ModerationCenter;
 use crate::center::reports::ReportWrite;
+use crate::center::words::file_line;
 use crate::parts::{button, hint, hint_key, written};
 
 impl ModerationCenter {
@@ -95,15 +94,9 @@ impl ModerationCenter {
             let spot = Spot("mod-evidence", e.seq);
             member_picture(names.models.read(cx), names.session, user, spot, cx)
         });
-        let files = e.attachments.iter().map(|f| {
-            let kind = if f.mime.is_empty() { "?" } else { &f.mime };
-            let line = Text::new(Key::ModEvidenceFile)
-                .arg("name", label_text(&f.filename))
-                .arg("type", label_text(kind))
-                .arg("size", files::size_text(f.size));
-            hint(line.resolve(), cx)
-        });
-        let files: Vec<_> = files.collect();
+        let files: Vec<_> = (e.attachments.iter())
+            .map(|f| hint(file_line(f), cx))
+            .collect();
         let seq = e.seq;
         div()
             .debug_selector(move || format!("mod-evidence-{seq}"))

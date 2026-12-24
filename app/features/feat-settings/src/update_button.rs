@@ -4,14 +4,15 @@
 //! there is no newer version.
 
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, AppContext as _, Bounds, Context, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
-    relative,
+    FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseDownEvent, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Window, anchored,
+    canvas, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::updater::{Offer, UpdateError};
 use owncord_services::updates::{Answer, Progress, Updates};
@@ -19,7 +20,8 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, pressable};
+use owncord_ui::streamer::server_text;
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens, pressable};
 
 /// What the app says about an update that did not work.
 #[must_use]
@@ -41,6 +43,66 @@ pub fn progress_text(received: u64, total: u64) -> SharedString {
         .arg("received", mb(received.min(total)))
         .arg("total", mb(total))
         .resolve()
+}
+
+/// The button that takes `offer`.
+#[must_use]
+pub(crate) fn take_label(offer: &Offer) -> Key {
+    if offer.strangers.is_empty() {
+        Key::UpdateNow
+    } else {
+        Key::UpdateAnyway
+    }
+}
+
+/// The most servers named in a warning.
+const NAMED: usize = 4;
+
+/// Which saved servers `offer` does not work with yet (UI-192).
+pub(crate) fn strangers(offer: &Offer, cx: &App) -> Option<AnyElement> {
+    let t = Theme::of(cx);
+    let (first, more) = offer.strangers.split_at(offer.strangers.len().min(NAMED));
+    let first = first.iter().map(|s| server_text(&s.key, &s.name, cx));
+    let mut names = first.collect::<Vec<_>>().join(", ");
+    let key = match offer.strangers.len() {
+        0 => return None,
+        1 => Key::UpdateLeaves,
+        _ => Key::UpdateLeavesMany,
+    };
+    if !more.is_empty() {
+        write!(names, ", +{}", more.len()).ok();
+    }
+    let text = Text::new(key).arg("servers", names.clone()).resolve();
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..HighlightStyle::default()
+    };
+    let named = (text.find(&names)).map(|at| (at..at + names.len(), bold));
+    let c = t.colors;
+    let notice = div()
+        .debug_selector(|| "update-strangers".into())
+        .flex()
+        .gap(t.space.s2)
+        .p(t.space.s2)
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(c.text_warning.opacity(0.3))
+        .bg(c.text_warning.opacity(0.12))
+        .text_size(t.text.sm)
+        .text_color(c.text_warning)
+        .child(
+            icon(IconName::TriangleAlert)
+                .mt(px(2.))
+                .size(px(16.))
+                .flex_none(),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(StyledText::new(text).with_highlights(named)),
+        );
+    Some(notice.into_any_element())
 }
 
 /// Opens the page of the offered version.
@@ -77,6 +139,8 @@ struct Shown {
     link: bool,
     detail: Option<SharedString>,
     failed: bool,
+    /// The user can still leave it.
+    asks: bool,
     buttons: Vec<AnyElement>,
 }
 
@@ -142,6 +206,7 @@ impl UpdateButton {
             .map(|(received, package)| share(received, package.size));
         let t = *Theme::of(cx);
         let c = t.colors;
+        let warning = shown.asks.then(|| strangers(&offer, cx)).flatten();
         let link = shown.link.then(|| {
             pressable(div().id("update-see-new"), cx)
                 .debug_selector(|| "update-see-new".into())
@@ -187,6 +252,7 @@ impl UpdateButton {
                             })),
                     ),
             )
+            .children(warning)
             .children(part.map(|part| {
                 div()
                     .h(px(4.))
@@ -272,13 +338,15 @@ impl UpdateButton {
                 link: true,
                 detail: None,
                 failed: false,
-                buttons: vec![later(Key::UpdateLater), now(Key::UpdateNow)],
+                asks: true,
+                buttons: vec![later(Key::UpdateLater), now(take_label(offer))],
             },
             Progress::None => Shown {
                 title: titled(Key::UpdateAvailable),
                 link: true,
                 detail: None,
                 failed: false,
+                asks: true,
                 buttons: vec![
                     later(Key::UpdateLater),
                     main(Key::UpdateDownload, |u, cx| {
@@ -296,6 +364,7 @@ impl UpdateButton {
                     .zip(offer.package.as_ref())
                     .map(|(received, package)| progress_text(received, package.size)),
                 failed: false,
+                asks: false,
                 buttons: Vec::new(),
             },
             Progress::Waiting => Shown {
@@ -303,13 +372,15 @@ impl UpdateButton {
                 link: true,
                 detail: None,
                 failed: false,
-                buttons: vec![now(Key::UpdateNow)],
+                asks: true,
+                buttons: vec![now(take_label(offer))],
             },
             Progress::Restarting => Shown {
                 title: Text::new(Key::UpdateRestarting).resolve(),
                 link: false,
                 detail: None,
                 failed: false,
+                asks: false,
                 buttons: Vec::new(),
             },
             Progress::Failed(why) => Shown {
@@ -325,6 +396,7 @@ impl UpdateButton {
                     .resolve(),
                 ),
                 failed: true,
+                asks: true,
                 buttons: vec![
                     later(Key::UpdateDismiss),
                     // The same offer would be too old again.
@@ -385,7 +457,7 @@ fn share(received: u64, total: u64) -> f32 {
 }
 
 /// The picture beside an offer.
-pub(crate) fn tile(failed: bool, t: &owncord_ui::ThemeTokens) -> AnyElement {
+pub(crate) fn tile(failed: bool, t: &ThemeTokens) -> AnyElement {
     let c = t.colors;
     let (picture, color) = if failed {
         (IconName::TriangleAlert, c.text_danger)

@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use owncord_persist::PartFile;
-use owncord_persist::part_file::is_part_file;
+use owncord_persist::{PartFile, is_part_file};
 use owncord_proto::SessionId;
 use owncord_transport::{MediaDownload, TransportError};
 
@@ -352,7 +351,7 @@ mod tests {
     async fn the_open_folder_keeps_the_newest_few() {
         let d = dir("open").join("videos");
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join(".owncord-abc.part"), b"x").unwrap();
+        std::fs::write(d.join(".owncord-abc123.part"), b"x").unwrap();
         for n in 0..5 {
             std::fs::write(d.join(format!("f{n}")), b"x").unwrap();
             let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + n);
@@ -371,7 +370,7 @@ mod tests {
         left.sort();
         assert_eq!(
             left,
-            [".owncord-abc.part", "f0", "f3", "f4"],
+            [".owncord-abc123.part", "f0", "f3", "f4"],
             "the next file, the newest others and a download still running"
         );
         let fresh = d.join("new");

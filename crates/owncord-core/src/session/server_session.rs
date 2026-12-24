@@ -4,6 +4,7 @@ use crate::accumulator::DeltaSink;
 use crate::asset_api::AssetSource;
 use crate::dm_api::DmSource;
 use crate::history::HistorySource;
+use crate::session::failure::FailureWatch;
 use crate::session::{
     AlertSink, AttemptId, COMMAND_QUEUE, ConnectionState, Connector, KILL_GRACE, SessionCommand,
     SessionConfig, SessionCounters, SessionExit, SessionHandle, Task, VisiblePanes, VoiceSignal,
@@ -112,7 +113,7 @@ impl ServerSession {
             counters: Arc::clone(&counters),
         };
         let kill = CancellationToken::new();
-        let closed = super::signals::ClosedByPanic(state_tx.clone());
+        let watch = FailureWatch::new(state_tx.clone());
         let task = Task::new(
             params,
             cmd_rx,
@@ -126,7 +127,7 @@ impl ServerSession {
             stop,
             kill,
             task: Some(tokio::spawn(async move {
-                let _closed = closed;
+                let _watch = watch;
                 task.run().await
             })),
         }

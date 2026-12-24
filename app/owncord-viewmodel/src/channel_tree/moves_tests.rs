@@ -166,3 +166,24 @@ fn another_category_shows_at_once() {
     let row = &t.groups()[3].channels[0];
     assert_eq!(row.category.as_deref(), Some("B"));
 }
+
+/// Edge case: positions at the top of what there is. The group starts again
+/// at 0.
+#[test]
+fn a_channel_moves_below_the_highest_position() {
+    let top = |id, category| row(id, "top", ChannelKind::Text, category, i64::MAX);
+    let mut t = ChannelTree::new();
+    channels(
+        &mut t,
+        vec![
+            row(1, "loose", ChannelKind::Text, None, 0),
+            top(2, A),
+            top(3, A),
+        ],
+    );
+    let step = places(t.channel_step(ch(2), true, &SidebarPins::new(), |_| false));
+    assert_eq!(step, Some(vec![(3, 0), (2, 1)]));
+    let into = at(GroupKey::Category(cat(4)), 2, true);
+    let drop = places(t.channel_drop(ch(1), &into, &SidebarPins::new()));
+    assert_eq!(drop, Some(vec![(1, 0), (2, 1), (3, 2)]));
+}

@@ -16,7 +16,7 @@ use livekit::webrtc::prelude::{I420Buffer, RtcVideoSource, VideoFrame, VideoReso
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use owncord_voice_api::{PictureSize, ShareMode, VideoFormat};
 
-use super::livekit::{Checked, withdraw};
+use super::livekit::{Checked, Gate, withdraw};
 use super::stream_stats::{self, StreamCounters};
 use super::{BoxFuture, LocalVideo};
 use crate::outlets::PictureSink;
@@ -188,10 +188,11 @@ impl LiveKitVideo {
         source: NativeVideoSource,
         checked: Checked,
     ) -> Self {
+        let gate = Gate::new(&room, checked, track.rtc_track().id());
         let sink = Arc::new(VideoSink {
             track,
             source,
-            checked,
+            gate,
         });
         Self { room, sink }
     }
@@ -249,22 +250,22 @@ impl LocalVideo for LiveKitVideo {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let VideoSink { track, checked, .. } = &*self.sink;
-            withdraw(&self.room, checked, track.sid()).await;
+            let VideoSink { track, gate, .. } = &*self.sink;
+            withdraw(&self.room, gate, track.sid()).await;
         })
     }
 }
 
-/// Feeds the track's source while its publication is a checked one.
+/// Feeds the track's source while its [`Gate`] is open.
 struct VideoSink {
     track: LocalVideoTrack,
     source: NativeVideoSource,
-    checked: Checked,
+    gate: Gate,
 }
 
 impl PictureSink for VideoSink {
     fn picture(&self, frame: &VideoFrame<I420Buffer>) {
-        if self.checked.contains(&self.track.sid()) {
+        if self.gate.is_open() {
             // Whether the encoder wants this one is its own affair.
             let _ = self.source.capture_frame(frame);
         }

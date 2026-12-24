@@ -23,6 +23,7 @@ use owncord_ui::{
 
 use crate::StandingActions;
 use crate::actions::ask;
+use crate::center::words::file_name;
 
 /// One of the things a report can be about, and its name in the choice.
 pub type Subject = (Reported, SharedString);
@@ -71,7 +72,7 @@ impl ReportDialog {
         let whole = Text::new(Key::ReportThisMessage).resolve();
         let mut subjects = vec![(Reported::Message(message), whole)];
         subjects.extend(files.into_iter().map(|(id, name)| {
-            let name = Text::new(Key::ReportFile).arg("name", label_text(&name));
+            let name = Text::new(Key::ReportFile).arg("name", file_name(&name));
             (Reported::File(id), name.resolve())
         }));
         let title = Text::new(Key::ReportMessageTitle);

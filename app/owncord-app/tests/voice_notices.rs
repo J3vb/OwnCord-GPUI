@@ -211,7 +211,7 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
         ),
         (
             ended(CallEnd::OtherDevice),
-            Some((Info, "Your call goes on on another device.")),
+            Some((Info, "Your call moved to another device.")),
         ),
         (
             VoiceNotice::EndedWhileAway {

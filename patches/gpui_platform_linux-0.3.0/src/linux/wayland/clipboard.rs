@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
 use std::{
     fs::File,
     io::{ErrorKind, Write},
@@ -10,7 +11,9 @@ use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+use crate::linux::platform::{
+    COPIED_FILES_MIME_TYPES, PIPE_READ_TIMEOUT, copied_files, read_fd_with_timeout,
+};
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
@@ -93,6 +96,13 @@ impl<T: ReceiveData> DataOffer<T> {
                 None
             }
         }
+    }
+
+    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
+        let mime_type = COPIED_FILES_MIME_TYPES
+            .into_iter()
+            .find(|mime_type| self.has_mime_type(mime_type))?;
+        copied_files(&self.read_bytes(connection, mime_type)?)
     }
 
     fn read_text(&self, connection: &Connection) -> Option<ClipboardItem> {
@@ -201,7 +211,8 @@ impl Clipboard {
         }
 
         let item = offer
-            .read_text(&self.connection)
+            .read_files(&self.connection)
+            .or_else(|| offer.read_text(&self.connection))
             .or_else(|| offer.read_image(&self.connection))?;
 
         self.cached_read = Some(item.clone());

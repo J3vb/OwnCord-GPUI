@@ -15,6 +15,7 @@ mod capped_rows;
 pub mod certificate;
 mod channel_icon;
 pub mod chrome;
+mod clean;
 pub mod color_field;
 pub mod components;
 pub mod confirm;
@@ -29,6 +30,7 @@ pub mod forum_tag;
 pub mod import_card;
 mod kept_text;
 pub mod kit;
+pub mod left_out;
 mod link_stops;
 mod list_focus;
 pub mod logo;
@@ -72,6 +74,7 @@ pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
     MenuHandler, MenuItem, MenuKey, MenuMark, MenuSide, MenuTile, SliderField, TextField, Toggle,
 };
+pub use left_out::{LeftOut, left_out, word_button};
 pub use link_stops::{PressLink, link_stops, pressed_at};
 pub use list_focus::{ListFocus, Stops};
 pub use logo::{KlipyMark, OcLogo};
@@ -84,7 +87,8 @@ pub use popover::popover;
 pub use reveal::Reveal;
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
-    OnAction, Resolve, RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
+    OnAction, Resolve, RichAction, RichTextView, invite_text, is_jumbo, link_to_open, one_line,
+    selected_in,
 };
 pub use row_focus::{
     RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, with_stops,

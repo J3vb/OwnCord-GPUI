@@ -5,7 +5,7 @@ use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_voice_api::{CallOwnership, DisconnectReason, VoiceOwner};
 use tokio::time::Instant;
 
-use super::{JoinWhy, SAME_EVICTION, State, VoiceNotice, VoiceOrchestrator};
+use super::{JoinWhy, SAME_EVICTION, SessionVoice, State, VoiceNotice, VoiceOrchestrator};
 
 impl VoiceOrchestrator {
     /// `voice_disconnected`.
@@ -22,8 +22,7 @@ impl VoiceOrchestrator {
         let left = st
             .sessions
             .get_mut(&session)
-            .and_then(|s| s.server_left.take())
-            .map(|(channel, _)| channel);
+            .and_then(SessionVoice::take_server_left);
         let Some(of) = held_here.map(|o| o.channel).or(left) else {
             return;
         };

@@ -33,7 +33,7 @@ use owncord_viewmodel::{Layout, ServerList};
 use notice::notice;
 
 /// Runs `step` on the runtime and tells the user what it found about the
-/// server with this key and name.
+/// server `key`, shown as `name`.
 fn show_notes(
     (key, name): (String, String),
     step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
@@ -45,7 +45,7 @@ fn show_notes(
             return;
         };
         cx.update(|cx| {
-            let name = owncord_ui::streamer::server_name(&name, &key, cx);
+            let name = owncord_ui::streamer::server_text(&key, &name, cx);
             for note in notes {
                 note.toast(&name).show(cx);
             }
@@ -159,7 +159,8 @@ impl ClientConnect {
         self.sign_ins.end_run_sessions().await;
     }
 
-    /// Removes what earlier log outs could not, once per start.
+    /// Removes what earlier log outs, removed servers and replaced accounts
+    /// left, at the start.
     pub fn retry_removals(&self, cx: &mut App) {
         if let Some(removals) = self.sign_ins.retry_removals() {
             spawn_tokio(cx, removals).detach();
@@ -207,6 +208,8 @@ impl ClientConnect {
         if let Some(import) = &self.import {
             import.forget_drafts(&server.key);
         }
+        crate::alerts::server_removed(&server.key, cx);
+        crate::server_choices::removed(&server.key, &self.client, cx);
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
@@ -592,6 +595,8 @@ fn import_rows(offered: &[SavedServer], before: &[String], added: &[String]) -> 
 
 #[cfg(test)]
 mod tests {
+    mod launch;
+
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::rc::Rc;
@@ -606,10 +611,10 @@ mod tests {
     use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
 
-    use owncord_client::flow::{KeepChoice, StepFuture};
+    use owncord_client::flow::{KeepChoice, Removed, StepFuture};
     use owncord_client::types::ServerInfo;
     use owncord_client::{
-        ClientError, ClientHandle, Connected, FlowError, RegisterStep, Retry, SavedPassword,
+        ClientError, ClientHandle, Connected, FlowError, Parts, RegisterStep, Retry, SavedPassword,
         ServerHealth, SignInFlow, SignInStep, SignedIn, Target, TotpChallenge,
     };
 
@@ -955,15 +960,7 @@ mod tests {
             })
         }
 
-        fn forget_token<'a>(&'a self, _key: &'a str, _user: UserId) -> StepFuture<'a, bool> {
-            Box::pin(std::future::ready(true))
-        }
-
-        fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-            let mut run_only = self.run_only.lock().unwrap();
-            run_only.push((key.to_owned(), user.get()));
-            Box::pin(std::future::ready(true))
-        }
+        fn drop_held(&self, _key: &str, _user: UserId) {}
 
         fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
             let mut run_only = self.run_only.lock().unwrap();
@@ -975,6 +972,26 @@ mod tests {
             ))
         }
 
+        fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+            let account = (key.to_owned(), user.get());
+            self.kept.lock().unwrap().remove(&account);
+            Box::pin(std::future::ready(true))
+        }
+
+        fn remove_login<'a>(
+            &'a self,
+            key: &'a str,
+            user: UserId,
+            live: bool,
+        ) -> StepFuture<'a, Removed> {
+            let account = (key.to_owned(), user.get());
+            self.kept.lock().unwrap().remove(&account);
+            if live {
+                self.run_only.lock().unwrap().push(account);
+            }
+            Box::pin(std::future::ready(Removed::All))
+        }
+
         fn end_run_sessions(&self) -> StepFuture<'_, ()> {
             Box::pin(std::future::ready(()))
         }
@@ -984,22 +1001,24 @@ mod tests {
             Box::pin(std::future::ready(()))
         }
 
-        fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-            let mut removed = self.removed.lock().unwrap();
-            removed.push((key.to_owned(), user.get()));
-            Box::pin(std::future::ready(true))
+        fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, Removed> {
+            let account = (key.to_owned(), user.get());
+            self.kept.lock().unwrap().remove(&account);
+            self.removed.lock().unwrap().push(account);
+            Box::pin(std::future::ready(Removed::All))
         }
 
         fn forget_accounts<'a>(
             &'a self,
             key: &'a str,
             users: &'a [UserId],
-        ) -> StepFuture<'a, bool> {
-            self.forgotten
-                .lock()
-                .unwrap()
-                .push((key.to_owned(), users.iter().map(|u| u.get()).collect()));
-            Box::pin(std::future::ready(true))
+        ) -> StepFuture<'a, Removed> {
+            let users: Vec<i64> = users.iter().map(|u| u.get()).collect();
+            for &user in &users {
+                self.kept.lock().unwrap().remove(&(key.to_owned(), user));
+            }
+            self.forgotten.lock().unwrap().push((key.to_owned(), users));
+            Box::pin(std::future::ready(Removed::All))
         }
 
         fn health<'a>(&'a self, _: &'a str) -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)> {
@@ -1049,14 +1068,6 @@ mod tests {
             );
             Box::pin(std::future::ready(true))
         }
-
-        fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-            self.kept
-                .lock()
-                .unwrap()
-                .remove(&(key.to_owned(), user.get()));
-            Box::pin(std::future::ready(true))
-        }
     }
 
     struct Setup {
@@ -1066,10 +1077,9 @@ mod tests {
     }
 
     fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
-        setup_with(cx, steps, ProfileStore::new(None))
+        setup_with(cx, steps, owncord_client::test_support::saved_profiles())
     }
 
-    /// The app with these saved servers.
     fn setup_with(cx: &mut TestAppContext, steps: Arc<FakeSteps>, profiles: ProfileStore) -> Setup {
         // Real runtime threads wake test tasks: allowed once parking is.
         cx.executor().allow_parking();
@@ -1604,15 +1614,33 @@ mod tests {
         assert_eq!(*s.steps.remembered.lock().unwrap(), [false, true]);
     }
 
+    /// Edge case: the list of servers cannot be saved (a newer version wrote
+    /// its file). Nothing could remove a remembered sign-in later, so it
+    /// lasts for this run, and the user hears that.
+    #[gpui::test]
+    fn without_a_saved_list_the_sign_in_lasts_this_run(cx: &mut TestAppContext) {
+        let steps = FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]);
+        let s = setup_with(cx, steps, ProfileStore::new(None));
+        let b = s.backend.clone();
+        let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx))
+        else {
+            panic!("not connected");
+        };
+        assert!(info.notes.contains(&SignInNote::PasswordNotSaved));
+        assert_eq!(*s.steps.remembered.lock().unwrap(), [false]);
+        assert!(kept(&s).is_empty());
+        assert_eq!(s.backend.saved_servers()[0].remembered, None);
+    }
+
     #[gpui::test]
     fn a_log_out_left_over_is_removed_at_the_next_start(cx: &mut TestAppContext) {
         let s = setup(cx, FakeSteps::new(Vec::new(), Vec::new()));
         let user = UserId::new(7).unwrap();
         let key = s.backend.profiles.add("Chat", "chat.example").unwrap();
-        s.backend.profiles.set_unremoved(&key, user, true).unwrap();
+        s.backend.profiles.leave(&key, user, Parts::SIGN_IN);
         let b = s.backend.clone();
         cx.update(|cx| b.retry_removals(cx));
-        wait_for(cx, |_| s.backend.saved_servers()[0].unremoved.is_empty());
+        wait_for(cx, |_| s.backend.profiles.leftovers().is_empty());
         assert_eq!(*s.steps.removed.lock().unwrap(), [(key, 7)]);
     }
 
@@ -2266,6 +2294,78 @@ mod tests {
         assert!(s.backend.saved_servers().is_empty());
     }
 
+    #[derive(Default)]
+    struct TakenBack(std::sync::Mutex<Vec<Arc<str>>>);
+
+    impl owncord_client::platform::Notifier for TakenBack {
+        fn show(&self, _: owncord_client::platform::Notice) {}
+        fn withdraw(&self, _: &owncord_client::platform::NoticeTag) {}
+        fn withdraw_server(&self, server: &Arc<str>) {
+            self.0.lock().unwrap().push(Arc::clone(server));
+        }
+    }
+
+    /// Edge case: nobody signed in to it in this run.
+    #[gpui::test]
+    fn a_removed_server_takes_its_notices_along(cx: &mut TestAppContext) {
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let taken = Arc::new(TakenBack::default());
+        let notifier = Arc::clone(&taken);
+        cx.update(|cx| crate::alerts::install(notifier, cx));
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        cx.update(|cx| s.backend.forget_server("other.example", cx));
+        assert!(taken.0.lock().unwrap().is_empty(), "not in the list");
+        cx.update(|cx| s.backend.forget_server(&key, cx));
+        assert_eq!(*taken.0.lock().unwrap(), [Arc::from(key)]);
+    }
+
+    /// What the user chose for a server goes with it, and nothing else does.
+    #[gpui::test]
+    fn a_removed_server_takes_its_choices_along(cx: &mut TestAppContext) {
+        use owncord_client::notify::Level;
+        use owncord_client::types::ChannelId;
+
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let volumes = Arc::new(owncord_client::PeerVolumeStore::default());
+        s.backend.client.set_peer_volumes(Arc::clone(&volumes));
+        let models = cx.update(|cx| {
+            cx.new(|cx| {
+                owncord_viewmodel::ViewModels::new(
+                    cx,
+                    owncord_viewmodel::TimeZone::UTC,
+                    Rc::new(|_| {}),
+                )
+            })
+        });
+        cx.update(|cx| crate::server_choices::follow(&models, cx));
+        let (levels, layout) =
+            models.read_with(cx, |m, _| (m.notify_levels.clone(), m.layout.clone()));
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        let (channel, user) = (ChannelId::new(3).unwrap(), UserId::new(7).unwrap());
+        let quiet = owncord_client::PeerSound {
+            muted: true,
+            ..owncord_client::PeerSound::DEFAULT
+        };
+        for server in [key.as_str(), "other.example"] {
+            levels.update(cx, |l, cx| {
+                l.set_server_level(server, Some(Level::All), cx);
+                l.mute(server, channel, None, cx);
+            });
+            layout.update(cx, |l, _| l.close_welcome(server, "Welcome!"));
+            volumes.server(server).set(user, quiet);
+        }
+        let kept = |server: &str, cx: &mut TestAppContext| {
+            let level = levels.read_with(cx, |l, _| {
+                l.choices().server_level(server).is_some() || !l.mutes(server).is_empty()
+            });
+            let closed = layout.read_with(cx, |l, _| l.welcome_closed(server, "Welcome!"));
+            [level, closed, !volumes.server(server).all().is_empty()]
+        };
+        cx.update(|cx| s.backend.forget_server(&key, cx));
+        assert_eq!(kept(&key, cx), [false; 3]);
+        assert_eq!(kept("other.example", cx), [true; 3]);
+    }
+
     /// A certificate accepted while signed in is pinned as it was shown; a
     /// session that is gone by then is left alone.
     #[gpui::test]
@@ -2362,176 +2462,6 @@ mod tests {
         assert!(s.backend.launch_servers().is_empty());
     }
 
-    /// A saved server that signs in at launch.
-    fn to_launch(s: &Setup) -> String {
-        let profiles = &s.backend.profiles;
-        let key = profiles.add("", "chat.example").unwrap();
-        let user = UserId::new(7);
-        profiles
-            .remember(&key, "chat.example", "me", user, 5)
-            .unwrap();
-        profiles.set_login(&key, user, true).unwrap();
-        key
-    }
-
-    /// Runs `other` while the launch of the server waits in `step`; the
-    /// answers of the launch and of `other`.
-    fn during_launch(
-        cx: &mut TestAppContext,
-        s: &Setup,
-        step: &'static str,
-        other: impl FnOnce(&ClientConnect, &str, &mut App) -> StepTask,
-    ) -> (Option<StepResult>, StepResult) {
-        let key = to_launch(s);
-        let release = s.steps.hold(step);
-        let done = Rc::new(RefCell::new(None));
-        let d = Rc::clone(&done);
-        cx.update(|cx| {
-            let launch = s.backend.launch(&key, cx);
-            cx.spawn(async move |_| *d.borrow_mut() = Some(launch.await))
-                .detach();
-        });
-        wait_for(cx, |_| s.steps.held.lock().unwrap().is_empty());
-        let task = cx.update(|cx| other(&s.backend, &key, cx));
-        // Once its session starts, `other` waits for the launch.
-        let mut release = Some(release);
-        if step == "connect" {
-            release.take();
-        }
-        let answer = run(cx, |_| task);
-        drop(release);
-        wait_for(cx, |_| done.borrow().is_some());
-        let launched = done.borrow_mut().take().unwrap();
-        (launched, answer)
-    }
-
-    /// A server that gives no answer at launch gets its session with the
-    /// token kept, which waits for it; nothing says it connected. Without a
-    /// token there is nothing to wait with.
-    #[gpui::test]
-    fn a_launch_does_not_wait_for_a_server_that_is_away(cx: &mut TestAppContext) {
-        let s = setup(cx, FakeSteps::new(vec![], vec![Connect::Ok]));
-        let key = to_launch(&s);
-        let launch = |cx: &mut TestAppContext, s: &Setup| {
-            let backend = s.backend.clone();
-            let key = key.clone();
-            run(cx, |cx| {
-                let launch = backend.launch(&key, cx);
-                cx.background_executor()
-                    .spawn(async move { launch.await.unwrap() })
-            })
-        };
-        s.steps
-            .sessions
-            .lock()
-            .unwrap()
-            .extend([Session::Unreachable, Session::Unreachable]);
-        assert_eq!(
-            launch(cx, &s),
-            Err(FailureKind::Unreachable(Unreached::Down).into())
-        );
-
-        *s.steps.has_token.lock().unwrap() = true;
-        let Ok(BackendStep::Connected(info)) = launch(cx, &s) else {
-            panic!("the session starts");
-        };
-        assert!(info.waiting);
-        assert_eq!(s.backend.saved_servers()[0].last_connected, Some(5));
-        assert!(s.steps.typed.lock().unwrap().is_empty());
-    }
-
-    /// A server that is there but says nothing is not waited for either.
-    #[gpui::test]
-    fn a_launch_gives_a_silent_server_a_few_seconds(cx: &mut TestAppContext) {
-        let s = setup(cx, FakeSteps::new(vec![], vec![Connect::Ok]));
-        let key = to_launch(&s);
-        *s.steps.has_token.lock().unwrap() = true;
-        let _silent = s.steps.hold("session");
-        let backend = s.backend.clone();
-        let answer = run(cx, |cx| {
-            let launch = backend.launch(&key, cx);
-            cx.background_executor()
-                .spawn(async move { launch.await.unwrap() })
-        });
-        assert!(matches!(answer, Ok(BackendStep::Connected(i)) if i.waiting));
-    }
-
-    /// The user signs in to a server the launch still works on: theirs goes
-    /// on and the other leaves nothing behind.
-    #[gpui::test]
-    fn the_user_takes_over_from_a_launch(cx: &mut TestAppContext) {
-        let s = setup(
-            cx,
-            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
-        );
-        s.steps.sessions.lock().unwrap().push_back(Session::Live);
-        let (launched, answer) =
-            during_launch(cx, &s, "session", |b, _, cx| b.sign_in(request(), cx));
-        assert_eq!(launched, None);
-        assert!(matches!(answer, Ok(BackendStep::Connected(_))));
-        assert_eq!(*s.steps.typed.lock().unwrap(), ["password"]);
-    }
-
-    /// Too late to take over: the session of the launch is the one there is.
-    #[gpui::test]
-    fn a_session_of_the_launch_that_starts_already_stays(cx: &mut TestAppContext) {
-        let s = setup(
-            cx,
-            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
-        );
-        s.steps.sessions.lock().unwrap().push_back(Session::Live);
-        let (launched, answer) =
-            during_launch(cx, &s, "connect", |b, key, cx| b.come_back(key, None, cx));
-        assert!(matches!(launched, Some(Ok(BackendStep::Connected(_)))));
-        let key = SharedString::from("chat.example");
-        assert_eq!(answer, Ok(BackendStep::OpenAlready(key)));
-        assert!(s.steps.typed.lock().unwrap().is_empty());
-    }
-
-    /// A server removed while the launch signs in to it does not come back.
-    #[gpui::test]
-    fn a_server_removed_during_the_launch_stays_away(cx: &mut TestAppContext) {
-        let s = setup(cx, FakeSteps::new(vec![], vec![Connect::Ok]));
-        s.steps.sessions.lock().unwrap().push_back(Session::Live);
-        let (launched, _) = during_launch(cx, &s, "session", |b, key, cx| {
-            b.forget_server(key, cx);
-            gpui::Task::ready(Err(FailureKind::Session.into()))
-        });
-        assert_eq!(launched, None);
-        assert!(s.backend.saved_servers().is_empty());
-
-        // Also when its session starts already.
-        let s = setup(cx, FakeSteps::new(vec![], vec![Connect::Ok]));
-        s.steps.sessions.lock().unwrap().push_back(Session::Live);
-        let _ = during_launch(cx, &s, "connect", |b, key, cx| {
-            b.forget_server(key, cx);
-            gpui::Task::ready(Err(FailureKind::Session.into()))
-        });
-        wait_for(cx, |_| s.backend.client.live_sign_ins() == 0);
-        assert!(s.backend.saved_servers().is_empty());
-    }
-
-    /// A server the user signs in to while the launch waits for its next try
-    /// is theirs: the launch does not come after it.
-    #[gpui::test]
-    fn a_launch_leaves_a_server_that_was_taken_over(cx: &mut TestAppContext) {
-        let s = setup(cx, FakeSteps::new(vec![Password::Totp], vec![]));
-        let key = to_launch(&s);
-        let b = s.backend.clone();
-        let step = run(cx, |cx| b.sign_in(request(), cx));
-        assert_eq!(step, Ok(BackendStep::NeedsTotp));
-        let done = Rc::new(RefCell::new(None));
-        let d = Rc::clone(&done);
-        cx.update(|cx| {
-            let launch = b.launch(&key, cx);
-            cx.spawn(async move |_| *d.borrow_mut() = Some(launch.await))
-                .detach();
-        });
-        wait_for(cx, |_| done.borrow().is_some());
-        assert_eq!(done.take(), Some(None));
-        assert_eq!(s.steps.typed.lock().unwrap().len(), 1);
-    }
-
     /// The saved password belongs to the saved username: another username
     /// gets nothing from the keychain.
     #[gpui::test]
@@ -2567,7 +2497,6 @@ mod tests {
             username: String::new(),
             last_connected: None,
             accounts: Vec::new(),
-            unremoved: Vec::new(),
             remembered: None,
             session_only: false,
             auto_login: false,

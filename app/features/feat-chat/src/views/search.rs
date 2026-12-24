@@ -183,14 +183,14 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             people.push((rank, item));
         }
     }
-    let mut servers: Vec<(u8, JumpItem)> = Vec::new();
+    let mut servers = Vec::new();
     for e in m.servers.read(cx).entries() {
         let session = (e.session).filter(|s| !query.is_empty() || open != Some(*s));
         let (Some(session), Some(rank)) = (session, rank(&e.name, &query)) else {
             continue;
         };
         let item = JumpItem {
-            label: streamer::server_name(&e.name, &e.key, cx),
+            label: streamer::server_text(&e.key, &e.name, cx),
             detail: None,
             unread: e.unread,
             mentions: e.mentions,
@@ -201,10 +201,8 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     if let Some(session) = open.filter(|_| query.is_empty()) {
         let navigator = m.navigator.read(cx);
         let here = navigator.main_channel();
-        let recent: Vec<ChannelId> = (navigator.recent(session).iter())
-            .copied()
-            .filter(|c| Some(*c) != here)
-            .collect();
+        let recent = navigator.recent(session).iter().copied();
+        let recent: Vec<_> = recent.filter(|c| Some(*c) != here).collect();
         for (rank, item) in &mut places {
             let channel = match item.target {
                 JumpTarget::Channel(_, c, _) | JumpTarget::Dm(_, c, _) => c,
@@ -227,21 +225,20 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     all.map(|(_, i)| i).collect()
 }
 
-/// The list as it stands under the field: kept while the words and the
-/// server stay the same, so that a new message cannot move a row away from
-/// the pick or the pointer.
+/// The list as it stands under the field: kept while its key stays the same,
+/// so that a new message cannot move a row away from the pick or the pointer.
 #[derive(Default)]
 pub(crate) struct JumpList(RefCell<Option<(JumpKey, Rc<Vec<JumpItem>>)>>);
 
-/// The field's text, the open server, and whether names are masked.
+/// The words, the server and streamer mode.
 type JumpKey = (SharedString, Option<SessionId>, bool);
 
 impl ServerShell {
     /// The results for the field's text.
     pub fn jump_results(&self, cx: &App) -> Rc<Vec<JumpItem>> {
         let m = self.models.read(cx);
-        let open = m.shown_tree().read(cx).session();
-        let key = (self.search.value(cx), open, streamer::on(cx));
+        let session = m.shown_tree().read(cx).session();
+        let key = (self.search.value(cx), session, streamer::on(cx));
         let mut kept = self.jump_list.0.borrow_mut();
         match &*kept {
             Some((k, items)) if *k == key => Rc::clone(items),

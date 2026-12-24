@@ -9,23 +9,17 @@ use owncord_services::updates::{Answer, Updates};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::SessionEnd;
 
-/// The newer version there is for a server that wants one: also one that
-/// other servers do not take yet, as this server is lost without.
-fn newer(u: &Updates) -> Option<&Offer> {
-    u.offer().or(u.waits().map(|w| &w.offer))
-}
-
 /// The way to the newer app, on the page of a server that wants one.
 pub(super) fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
     let updates = Updates::global(cx).filter(|_| end == SessionEnd::AppTooOld)?;
     let u = updates.read(cx);
     let asking = u.answer() == Answer::Checking;
-    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match newer(u) {
-        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_anyway),
+    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match u.offer() {
+        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_now),
         Some(offer) => {
             offer.page()?;
             (Key::UpdateDownload, |u, cx| {
-                if let Some(page) = newer(u).and_then(Offer::page) {
+                if let Some(page) = u.offer().and_then(Offer::page) {
                     cx.open_url(page);
                 }
             })
@@ -56,8 +50,8 @@ fn update_answer(end: SessionEnd, cx: &App) -> Option<Key> {
     let u = updates.read(cx);
     match u.answer() {
         Answer::Checking => Some(Key::UpdatesChecking),
-        Answer::Failed(_) if newer(u).is_none() => Some(Key::UpdatesFailed),
-        Answer::Done if newer(u).is_none() => Some(Key::UpdatesUpToDate),
+        Answer::Failed(_) if u.offer().is_none() => Some(Key::UpdatesFailed),
+        Answer::Done if u.offer().is_none() => Some(Key::UpdatesUpToDate),
         _ => None,
     }
 }

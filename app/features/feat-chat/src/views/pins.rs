@@ -3,35 +3,37 @@
 //! shows the author, the date, Unpin (where the viewer
 //! may pin) and the text. The list is read when the panel opens, again on
 //! every pin change in the channel and after a reconnect. A thread's pinned
-//! messages drop down over the thread (UI-76), with the same cards.
+//! messages drop down over the thread (UI-76), with the same cards. Both leave
+//! out the messages of blocked people and say so (UI-190).
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
-use owncord_services::Spot;
-use owncord_ui::Avatar;
-use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout};
+use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::{ConnectionBadge, Popout, ShownAgain};
 
-use super::messages::{Revealed, author_names};
+use super::messages::Revealed;
 use super::popout::{Body, Frame, most_height, popout};
 use super::shell::ServerShell;
 
+mod blocked;
+mod card;
 mod card_text;
 mod in_view;
 mod retry;
 
+use blocked::Shown;
+use card::card;
 pub(super) use in_view::PinLine;
-use in_view::{LEAST_CARD, cards_in_view, lines, thread_pins_title};
+use in_view::{LEAST_CARD, cards_in_view, thread_pins_title};
 
 /// The most height of a thread's pinned messages.
 const THREAD_PINS: f32 = 440.;
@@ -43,6 +45,8 @@ pub(crate) struct PinsList {
     channel: ChannelId,
     /// `None` until the first read lands.
     rows: Option<Rc<[Arc<MessageRow>]>>,
+    /// The blocked people whose messages show all the same.
+    shown_again: ShownAgain,
     /// The last read failed.
     failed: bool,
     /// Spoilers opened in the list.
@@ -217,16 +221,17 @@ impl ServerShell {
             .ok();
         });
         let list = self.slot(slot);
-        let (rows, revealed) = list
+        let (rows, revealed, shown_again) = list
             .take()
             .filter(|p| p.session == session && p.channel == channel)
-            .map(|p| (p.rows, p.revealed))
+            .map(|p| (p.rows, p.revealed, p.shown_again))
             .unwrap_or_default();
         *list = Some(PinsList {
             slot,
             session,
             channel,
             rows,
+            shown_again,
             failed: false,
             revealed,
             seen,
@@ -257,32 +262,34 @@ pub(crate) fn pins_popout(
     // The arrows have no row to go to here: a card has buttons.
     held.keys.begin();
     held.keys.end(None);
-    let rows = list.rows.clone().unwrap_or_default();
-    let fill = px(LEAST_CARD) * rows.len() >= most_height(window, cx);
-    let lines = || lines(&rows, false);
+    let shown = list.shown(shell.models.read(cx).blocks.read(cx));
+    let count = shown.rows.len();
+    let fill = px(LEAST_CARD) * count >= most_height(window, cx);
+    let lines = || shown.lines(Slot::Channel);
     let in_view = (held.pins).in_view(fill, lines, held.keys.scroll(), window, cx);
     let body = match in_view {
         Some(drawn) => {
             let edge = Theme::of(cx).space.s2;
-            cards_in_view(drawn, list.slot, Rc::clone(&rows), edge, cx)
+            cards_in_view(drawn, list.slot, shown, edge, cx)
         }
-        None => Body::Whole(cards(shell, list, window.scale_factor(), cx)),
+        None => Body::Whole(cards(shell, list, shown, window, cx)),
     };
     let frame = Frame {
         id: "pins-panel",
         icon: IconName::Pin,
         title: Key::PinsTitle,
         close: Key::PinsClose,
-        count: list.rows.as_ref().map(|r| r.len()),
+        count: list.rows.as_ref().map(|_| count),
     };
     Some(popout(shell, frame, body, window, cx))
 }
 
-/// The cards of `list`, or the line that stands for them.
+/// The cards of `shown` in `list`, or the line that stands for them.
 fn cards(
     shell: &ServerShell,
     list: &PinsList,
-    scale: f32,
+    shown: Shown,
+    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> Vec<AnyElement> {
     let t = *Theme::of(cx);
@@ -295,20 +302,22 @@ fn cards(
             .text_size(t.text.sm)
             .text_color(c.text_muted)
             .child(Text::new(key).resolve())
+            .into_any_element()
     };
-    match &list.rows {
-        Some(rows) if !rows.is_empty() => rows
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| card(shell, list, row, ix, scale, cx))
-            .collect(),
-        Some(_) => vec![note(Key::PinsEmpty, "pins-empty").into_any_element()],
+    let mut body = match &list.rows {
+        Some(rows) if rows.is_empty() => vec![note(Key::PinsEmpty, "pins-empty")],
+        Some(_) => Vec::new(),
         None if list.failed => {
-            let failed = note(Key::PinsLoadFailed, "pins-failed").into_any_element();
+            let failed = note(Key::PinsLoadFailed, "pins-failed");
             vec![failed, retry::retry_button(list.slot, cx)]
         }
         None => vec![retry::loading(cx)],
+    };
+    for (ix, row) in shown.rows.iter().enumerate() {
+        body.push(card(shell, list, row, ix, window.scale_factor(), cx));
     }
+    body.extend(blocked::line(list.slot, shown.left_out, cx));
+    body
 }
 
 /// The open thread's pinned messages, dropped down under its header over the
@@ -322,14 +331,14 @@ pub(crate) fn thread_pins(
     let t = *Theme::of(cx);
     let c = t.colors;
     let held = &shell.popout_rows;
-    let rows = list.rows.clone().unwrap_or_default();
-    let fill = px(LEAST_CARD) * rows.len() >= px(THREAD_PINS);
-    let lines = || lines(&rows, true);
+    let shown = list.shown(shell.models.read(cx).blocks.read(cx));
+    let fill = px(LEAST_CARD) * shown.rows.len() >= px(THREAD_PINS);
+    let lines = || shown.lines(Slot::Thread);
     let scroll = &held.thread_pins_scroll;
     let in_view = (held.thread_pins).in_view(fill, lines, scroll, window, cx);
     let body = match in_view {
-        Some(drawn) => cards_in_view(drawn, list.slot, rows, t.space.s3, cx),
-        None => Body::Whole(cards(shell, list, window.scale_factor(), cx)),
+        Some(drawn) => cards_in_view(drawn, list.slot, shown, t.space.s3, cx),
+        None => Body::Whole(cards(shell, list, shown, window, cx)),
     };
     Some(
         div()
@@ -379,119 +388,4 @@ pub(crate) fn thread_pins(
             )
             .into_any_element(),
     )
-}
-
-fn card(
-    shell: &ServerShell,
-    list: &PinsList,
-    row: &Arc<MessageRow>,
-    ix: usize,
-    scale: f32,
-    cx: &mut Context<ServerShell>,
-) -> AnyElement {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let m = shell.models.read(cx);
-    let date = card_text::written_at(row, m, cx);
-    let can_unpin = shell.affordances_for(row, cx).pin;
-    let index = Rc::clone(&shell.names.borrow());
-    let author = author_names(row, &index).0;
-    let text = card_text::card_text(shell, list, row, ix, scale, cx);
-    let jump = row.server_id().map(|message| {
-        let (me, channel) = (cx.entity().downgrade(), row.channel);
-        div()
-            .flex_none()
-            .debug_selector(move || format!("pin-jump-{ix}"))
-            .child(
-                Button::new(
-                    ElementId::NamedInteger("pin-jump".into(), ix as u64),
-                    ButtonKind::Secondary,
-                    Text::new(Key::PinsJump),
-                )
-                .small()
-                .on_click(move |_, cx| {
-                    drop(me.update(cx, |s, cx| s.jump_to_pin(channel, message, cx)));
-                }),
-            )
-    });
-    let unpin = can_unpin.then(|| {
-        let (me, row) = (cx.entity().downgrade(), Arc::clone(row));
-        div()
-            .debug_selector(move || format!("pin-unpin-{ix}"))
-            .child(
-                Button::icon(
-                    ElementId::NamedInteger("pin-unpin".into(), ix as u64),
-                    IconName::X,
-                    Text::new(Key::PinsUnpin),
-                )
-                .small()
-                .on_click(move |_, cx| {
-                    drop(me.update(cx, |s, cx| s.unpin(&row, cx)));
-                }),
-            )
-    });
-    div()
-        .debug_selector(move || format!("pin-card-{ix}"))
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .gap(t.space.s1)
-        .p(t.space.s3)
-        .rounded(t.radius.md)
-        .bg(c.bg_primary)
-        .border_1()
-        .border_color(c.border)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space.s2)
-                .min_w_0()
-                .child(Avatar::new(author.clone(), px(24.)).picture(
-                    index.author_picture(row, Spot("pin", i64::try_from(ix).unwrap_or(0))),
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.space.s1)
-                                .child(
-                                    div()
-                                        .debug_selector(move || format!("pin-author-{ix}"))
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c.header_primary)
-                                        .child(UserText::new(author).0),
-                                )
-                                .children(AuthorTag::of(&row.byline, ("pin-author-tag", ix))),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(t.text.xs)
-                                .text_color(c.text_muted)
-                                .child(date),
-                        ),
-                )
-                .children(jump)
-                .children(unpin),
-        )
-        .child(text)
-        .when(row.content.is_empty() && !row.attachments.is_empty(), |d| {
-            d.child(
-                div()
-                    .text_size(t.text.sm)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::ReplyAttachment).resolve()),
-            )
-        })
-        .into_any_element()
 }

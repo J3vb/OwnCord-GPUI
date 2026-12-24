@@ -225,7 +225,7 @@ keys! {
         "Couldn't read the saved voice security keys from {path}. Voice calls are off this run. Fix that file, then restart OwnCord.";
     /// The settings file did not load; defaults this run (`{path}`).
     SavedSettingsUnreadable =
-        "Couldn't read the settings from {path}. OwnCord uses its defaults this run and changes are not saved until the file is fixed or removed.";
+        "Couldn't read the settings from {path}. OwnCord uses its defaults this run, you start muted, no game is shown to others, and changes are not saved until the file is fixed or removed.";
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer =
         "{path} was saved by a newer version of OwnCord. Changes are not saved this run.";

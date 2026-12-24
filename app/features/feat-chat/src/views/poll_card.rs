@@ -16,11 +16,13 @@ use gpui::{
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{
-    ActionOutcome, MessageId, PollAction, PollAnswerRow, PollRow, SessionId, TimeLeft, WsErrorCode,
+    ActionOutcome, MAX_POLL_QUESTION_CHARS, MessageId, PollAction, PollAnswerRow, PollRow,
+    SessionId, TimeLeft, WsErrorCode,
 };
 use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::streamer;
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, pressable};
 use owncord_viewmodel::now_unix_ms;
 
@@ -236,7 +238,11 @@ pub(super) fn poll_card(
                 .text_size(t.text.md)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_primary)
-                .child(label_text(&poll.question)),
+                .child(streamer::one_line(
+                    &poll.question,
+                    MAX_POLL_QUESTION_CHARS,
+                    cx,
+                )),
         )
         .children(hint.map(|key| {
             div()
@@ -275,7 +281,7 @@ fn words(a: &PollAnswerRow, place: &Place<'_>, cx: &App) -> Vec<AnyElement> {
             .child(emoji_or_text(picture, label_text(e), px(18.)))
             .into_any_element()
     });
-    let text = div().min_w_0().child(label_text(&a.text));
+    let text = div().min_w_0().child(streamer::label(&a.text, cx));
     emoji.into_iter().chain([text.into_any_element()]).collect()
 }
 
@@ -574,7 +580,20 @@ type Act = Box<dyn Fn(&mut ServerShell, &mut Window, &mut Context<ServerShell>)>
 
 #[cfg(test)]
 mod tests {
+    use owncord_ui::components::line_text;
+
     use super::*;
+
+    #[test]
+    fn a_long_question_is_shown_whole() {
+        let question = |text: &str| line_text(text, MAX_POLL_QUESTION_CHARS);
+        let longest: String = "Shall we go? ".chars().cycle().take(300).collect();
+        assert_eq!(question(&longest), longest);
+        let turned = question("one\n\u{202e}two");
+        assert_eq!(turned, "one two");
+        assert_eq!(question("တော် ညား? ញ៉ាំ?"), "တော် ညား? ញ៉ាំ?");
+        assert_eq!(question(&longest.repeat(2)).chars().count(), 300);
+    }
 
     #[test]
     fn a_vote_that_failed_says_why_and_the_words_count() {

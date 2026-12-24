@@ -35,7 +35,7 @@ impl DomainState {
             return false;
         }
         let before = self.voice.len();
-        self.voice.retain(|_, v| v.channel_id != channel);
+        self.voice.edit().retain(|_, v| v.channel_id != channel);
         let forgot = self.voice.len() != before;
         if forgot {
             self.retain_voice_keys();

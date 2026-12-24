@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use gpui::SharedString;
-use owncord_ui::{AwaySign, Key, Text};
+use gpui::{App, SharedString};
+use owncord_ui::{AwaySign, Key, Text, streamer};
 use owncord_viewmodel::{Lost, ServerEntry, SessionEnd};
 
 /// The sign on the icon of `entry`. The server `shown` has none: its state is
@@ -21,13 +21,16 @@ pub(super) fn sign(entry: &ServerEntry, shown: Option<&Arc<str>>) -> Option<Away
 }
 
 /// What to say about `entry` while it has a sign.
-pub(super) fn why(entry: &ServerEntry) -> SharedString {
+pub(super) fn why(entry: &ServerEntry, cx: &App) -> SharedString {
     match entry.ended {
         None if entry.certificate.is_some() => Text::new(Key::TabCertificate),
         None => Text::new(Key::TabOffline),
         Some(SessionEnd::SignedOut) => Text::new(Key::TabSignedOut),
         // The title of the page a click opens.
-        Some(end) => Text::new(super::ended::title(end)).arg("server", entry.name.to_string()),
+        Some(end) => {
+            let name = streamer::server_text(&entry.key, &entry.name, cx);
+            Text::new(super::ended::title(end)).arg("server", name)
+        }
     }
     .resolve()
 }
@@ -52,8 +55,10 @@ mod tests {
 
     /// Only what comes back by itself says so. Edge cases: a restart that is
     /// announced is no lost connection yet, and the server shown has no sign.
-    #[test]
-    fn a_sign_says_what_a_click_does() {
+    #[gpui::test]
+    fn a_sign_says_what_a_click_does(cx: &mut gpui::TestAppContext) {
+        cx.update(owncord_ui::init);
+        let why = |entry: &ServerEntry| cx.read(|cx| why(entry, cx));
         let now = std::time::Instant::now();
         let restart = entry(None, Some(Lost::Restarting { at: now }));
         assert_eq!(sign(&restart, None), None);

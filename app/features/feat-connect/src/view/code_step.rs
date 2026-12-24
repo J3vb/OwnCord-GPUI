@@ -19,10 +19,10 @@ impl ConnectView {
     /// The name of the server that asks for the code.
     pub fn code_server(&self, cx: &App) -> SharedString {
         match self.servers.iter().find(|s| self.is_about(&s.key, cx)) {
-            Some(s) => streamer::server_name(s.shown_name(), &s.key, cx),
+            Some(s) => streamer::server_text(&s.key, s.shown_name(), cx),
             None => {
                 let host = self.host.value(cx);
-                streamer::server_name(&host, &host, cx)
+                streamer::server_text(&host, &host, cx)
             }
         }
     }

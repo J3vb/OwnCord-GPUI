@@ -12,6 +12,7 @@ use owncord_viewmodel::{Right, ViewModels, now_unix};
 use crate::member::{
     Member, MemberActions, ask_sign_out, ask_time_out, ask_warn, end_timeout, set_role,
 };
+use crate::parts::both_names;
 use crate::{BanDialog, NicknameDialog, ReportDialog};
 
 type Ask = fn(&Entity<OverlayHost>, Rc<dyn MemberActions>, Member, &mut Window, &mut App);
@@ -26,7 +27,7 @@ fn listed<'a>(
 ) -> Option<(Member, &'a owncord_viewmodel::Member)> {
     let row = m.members_of(session, cx)?.member(user)?;
     let me = m.servers.read(cx).user(session)?;
-    let name = UserText::new(row.name.to_string()).0;
+    let name = both_names(&row.row.name, &row.row.username);
     let member = Member {
         session,
         user,

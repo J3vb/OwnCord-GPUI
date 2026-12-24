@@ -13,7 +13,6 @@ use secrecy::SecretString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use tokio::sync::watch;
 
 /// One connection attempt within a session (section 3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -66,18 +65,6 @@ pub enum ConnectionState {
     Closed,
 }
 
-/// Says that the session is over when its task panics, so that nobody is shown
-/// a connection that does nothing any more.
-pub(super) struct ClosedByPanic(pub(super) watch::Sender<ConnectionState>);
-
-impl Drop for ClosedByPanic {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0.send_replace(ConnectionState::Closed);
-        }
-    }
-}
-
 /// Voice signalling from core to the client's voice orchestrator (section
 /// 9.2), ordered and lossless: when the queue is full the session sends a
 /// [`VoiceSignal::Resync`] with the whole roster once there is room again.
@@ -127,9 +114,10 @@ pub enum VoiceSignal {
         /// Initial E2EE role.
         key_holder: bool,
     },
-    /// `voice_state`.
+    /// `voice_state`, or whatever else put somebody in a voice channel.
     State(VoiceStateRow),
-    /// `voice_leave` broadcast.
+    /// `voice_leave` broadcast, or whatever else took somebody out of a
+    /// voice channel: the signals always add up to the roster on the screen.
     Left {
         /// The channel.
         channel: ChannelId,

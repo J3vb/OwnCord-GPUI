@@ -18,7 +18,7 @@ pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
 /// Most characters in the about text.
 pub const MAX_ABOUT_CHARS: usize = 300;
 
-/// Most combining marks the server accepts in a row.
+/// Most stacking marks the server accepts in a row.
 const MAX_COMBINING_RUN: usize = 2;
 
 /// The zero-width joiner.
@@ -208,6 +208,8 @@ mod tests {
             check_display_name("e\u{301}\u{302}\u{303}"),
             Err(DisplayNameError::TooManyMarks)
         );
+        // A Burmese syllable of three marks, two of them beside the letter.
+        assert!(check_display_name("\u{1010}\u{1031}\u{102c}\u{103a}").is_ok());
         // A base character between the marks resets the run.
         assert!(check_display_name("e\u{301}\u{302}e\u{301}\u{302}").is_ok());
     }

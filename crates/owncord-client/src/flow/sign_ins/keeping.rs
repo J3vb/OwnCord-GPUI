@@ -6,7 +6,8 @@ use std::future::Future;
 use owncord_proto::UserId;
 use secrecy::SecretString;
 
-use super::{KeepChoice, SavedPassword, SignInSteps, SignIns, Target};
+use super::{KeepChoice, Removed, SavedPassword, SignInSteps, SignIns, Target};
+use crate::leftovers::Parts;
 
 /// The Remember password and Auto connect choice of an attempt.
 #[derive(Default)]
@@ -58,9 +59,9 @@ impl SignIns {
         async move {
             let Some(server) = server else { return now };
             match (server.remembered, server.accounts.last()) {
+                // The list names it now: what does not go is tried again.
                 (Some(user), _) if server.session_only && !now => {
-                    let flow = this.flow().await;
-                    this.keep_no_longer(&*flow, &key, user).await;
+                    this.remove_left(vec![(key, user)]).await;
                 }
                 (None, Some(&user)) if on => return this.keep_session(&key, user).await,
                 _ => {}
@@ -69,56 +70,60 @@ impl SignIns {
         }
     }
 
-    /// Nothing kept for `user` at `key` outlasts this run. What the keychain
-    /// holds on to is marked, as by a log out, and goes at the next start.
-    pub(in crate::flow) async fn keep_no_longer(
-        &self,
-        flow: &dyn SignInSteps,
-        key: &str,
-        user: UserId,
-    ) {
-        // Marked before anything runs, so a quit in between is caught up on.
-        let _ = self.profiles.set_unremoved(key, user, true);
-        let password = flow.drop_password(key, user).await;
-        if flow.keep_for_run(key, user).await && password {
-            let _ = self.profiles.set_unremoved(key, user, false);
-        }
-    }
-
     /// Keeps the session of `user` at `key`, which was to end with this run.
+    /// A list that is not saved could never name it to remove it again.
     async fn keep_session(&self, key: &str, user: UserId) -> bool {
+        if !self.profiles.is_saved() {
+            return false;
+        }
         let flow = self.flow().await;
+        let _keeping = self.removals.read().await;
         if !flow.keep_session(key, user).await {
             return false;
         }
         // A log out meanwhile must not leave it behind.
-        if !self.client.is_signed_in_to(key) {
-            flow.forget_token(key, user).await;
-            return false;
+        let live = self.client.is_signed_in_as(key, user);
+        if live && self.profiles.set_session_login(key, user).is_ok() {
+            return true;
         }
-        if self.profiles.set_session_login(key, user).is_err() {
-            flow.keep_for_run(key, user).await;
-            return false;
+        self.take_login(&*flow, key, user, live).await;
+        false
+    }
+
+    /// Removes the login of `user` at `key`, which is not kept after all;
+    /// with a `live` session its token lasts for this run. What stays is
+    /// noted, to be tried again.
+    async fn take_login(&self, flow: &dyn SignInSteps, key: &str, user: UserId, live: bool) {
+        match flow.remove_login(key, user, live).await {
+            Removed::All => self.profiles.removed(key, user, Parts::LOGIN),
+            // Nothing was saved now, and what was is noted.
+            Removed::Unasked => {}
+            Removed::Failed => self.profiles.leave(key, user, Parts::LOGIN),
         }
-        true
     }
 
     /// Whether the sign-in of `user` is to outlive this run: Remember
     /// password or Auto connect was ticked, now or when the account was
-    /// saved.
+    /// saved. A list that is not saved could never name it to remove it
+    /// again, so then only an account the list on the disk has counts.
     pub(super) fn keeps(&self, target: &Target, user: Option<UserId>) -> bool {
+        let known = || {
+            (self.profiles.list().iter())
+                .any(|p| p.key == target.key().as_str() && p.remembered == user)
+        };
         self.with(|s| match s.keep {
-            Keep::Password { .. } | Keep::Saved { .. } | Keep::Session => true,
+            Keep::Password { .. } | Keep::Session => self.profiles.is_saved() || known(),
+            Keep::Saved { .. } => true,
             Keep::Nothing => false,
-            Keep::AsItWas => (self.profiles.list().iter())
-                .any(|p| p.key == target.key().as_str() && p.remembered == user),
+            Keep::AsItWas => known(),
         })
     }
 
     /// Remembers (or forgets) the password of the account that just
     /// connected, after `connect` returned `Ok` (section 3.5), and records
-    /// the choice on the saved server. What was kept before for another
-    /// account of the server is kept no longer.
+    /// the choice on the saved server. It is remembered only with `keeps`
+    /// ([`Self::keeps`]). The login of another account kept before is noted,
+    /// to be removed after this sign-in.
     /// When the server did not name the account, nothing is remembered.
     /// A save that failed (or timed out and may still land) is followed by
     /// a delete, which the keychain's per-account lock orders after it.
@@ -131,7 +136,7 @@ impl SignIns {
         key: &str,
         user: Option<UserId>,
         keep: Keep,
-        token_saved: bool,
+        (keeps, token_saved): (bool, bool),
     ) -> bool {
         if matches!(keep, Keep::AsItWas) {
             return true;
@@ -139,8 +144,9 @@ impl SignIns {
         let wanted = !matches!(keep, Keep::Nothing);
         let session_only = matches!(keep, Keep::Session);
         let (saved, auto) = match (user, keep) {
-            (Some(_), Keep::Session) => (token_saved, true),
-            (Some(u), Keep::Password { password, auto }) => {
+            // Not with a password that stays behind.
+            (Some(u), Keep::Session) if token_saved => (flow.drop_password(key, u).await, true),
+            (Some(u), Keep::Password { password, auto }) if keeps => {
                 (flow.save_password(key, u, password).await, auto)
             }
             // A sign-out may have removed it while this sign-in ran.
@@ -150,40 +156,18 @@ impl SignIns {
             }
             _ => (false, false),
         };
-        if let (true, Some(u)) = (!saved || session_only, user) {
-            flow.drop_password(key, u).await;
-        }
         let remembered = user.filter(|_| saved);
-        let set = match remembered {
+        let recorded = match remembered {
             Some(u) if session_only => self.profiles.set_session_login(key, u),
             _ => self.profiles.set_login(key, remembered, auto),
         };
-        match set {
-            Ok(Some(before)) if Some(before) != user => {
-                self.keep_no_longer(flow, key, before).await;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, "the sign-in choice was not saved");
-                if let Some(u) = remembered {
-                    flow.drop_password(key, u).await;
-                }
-                if wanted && let Some(u) = user {
-                    flow.keep_for_run(key, u).await;
-                }
-                return !wanted;
-            }
+        if let Err(e) = recorded {
+            tracing::warn!(error = %e, "the sign-in choice was not saved");
         }
-        if wanted
-            && !saved
-            && let Some(u) = user
-        {
-            // Not remembered after all: the token lasts this run only.
-            if token_saved {
-                self.keep_no_longer(flow, key, u).await;
-            } else {
-                flow.keep_for_run(key, u).await;
-            }
+        let saved = saved && recorded.is_ok();
+        if let (false, Some(u)) = (saved, user) {
+            // Not remembered: the token lasts this run only.
+            self.take_login(flow, key, u, true).await;
         }
         saved || !wanted
     }

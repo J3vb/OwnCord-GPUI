@@ -115,6 +115,12 @@ fn look(end: SessionEnd) -> Look {
             Key::EndedNoAnswerBody,
             Key::EndedTryAgain,
         ),
+        SessionEnd::Failed => (
+            IconName::WifiOff,
+            Key::EndedFailedTitle,
+            Key::EndedFailedBody,
+            Key::EndedTryAgain,
+        ),
     };
     Look {
         icon,
@@ -347,7 +353,7 @@ pub(crate) fn page(
 ) -> Option<AnyElement> {
     let entry = shell.shown_server(cx)?;
     let end = entry.ended?;
-    let server = streamer::server_name(&entry.name, &entry.key, cx);
+    let server = streamer::server_text(&entry.key, &entry.name, cx);
     let t = *Theme::of(cx);
     let c = t.colors;
     let look = look(end);

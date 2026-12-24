@@ -64,6 +64,7 @@ mod tests {
                 now: 1_000,
                 soonest: Cell::default(),
                 emoji: None,
+                streaming: false,
             };
             r.timestamp(unix, style);
             r.soonest.get()

@@ -4,6 +4,7 @@
 //! still runs. WinRT calls pump messages, so they run on one worker thread
 //! of their own, never on GPUI's.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
@@ -51,9 +52,6 @@ fn register_app_id(app_id: &str, display_name: &str) -> std::io::Result<()> {
         .map_err(std::io::Error::from)
 }
 
-/// The toast group every notice belongs to.
-const GROUP: &str = "chat";
-
 /// Why the notifier could not start.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -65,7 +63,8 @@ pub enum NotifyError {
 
 enum Command {
     Show(OsNotice),
-    Withdraw(std::sync::Arc<str>),
+    Withdraw(Arc<str>),
+    WithdrawGroup(Arc<str>),
 }
 
 /// Shows toasts from a worker thread. Dropping it stops the worker; toasts
@@ -101,8 +100,14 @@ impl ToastNotifier {
     }
 
     /// Queues the removal of the toast with `tag`.
-    pub fn withdraw(&self, tag: std::sync::Arc<str>) -> bool {
+    pub fn withdraw(&self, tag: Arc<str>) -> bool {
         self.send(Command::Withdraw(tag))
+    }
+
+    /// Queues the removal of every toast of `group`, those that an earlier
+    /// run left in the Action Center too.
+    pub fn withdraw_group(&self, group: Arc<str>) -> bool {
+        self.send(Command::WithdrawGroup(group))
     }
 
     fn send(&self, command: Command) -> bool {
@@ -145,13 +150,13 @@ fn run(options: &NotifyOptions, commands: &Receiver<Command>) {
             return;
         }
     };
-    let group = HSTRING::from(GROUP);
     while let Ok(command) = commands.recv() {
         let done = match command {
             Command::Show(notice) => toast(&notice).and_then(|t| notifier.Show(&t)),
-            Command::Withdraw(tag) => ToastNotificationManager::History().and_then(|h| {
-                h.RemoveGroupedTagWithId(&HSTRING::from(toast_tag(&tag)), &group, &app_id)
-            }),
+            Command::Withdraw(tag) => ToastNotificationManager::History()
+                .and_then(|h| h.RemoveGroupedTagWithId(&short(&tag), &group(&tag), &app_id)),
+            Command::WithdrawGroup(group) => ToastNotificationManager::History()
+                .and_then(|h| h.RemoveGroupWithId(&short(&group), &app_id)),
         };
         if let Err(e) = done {
             tracing::debug!(error = %e, "a toast call failed");
@@ -163,8 +168,8 @@ fn run(options: &NotifyOptions, commands: &Receiver<Command>) {
 /// click launches its link.
 fn toast(notice: &OsNotice) -> WinResult<ToastNotification> {
     let toast = ToastNotification::CreateToastNotification(&toast_xml(notice)?)?;
-    toast.SetTag(&HSTRING::from(toast_tag(&notice.tag)))?;
-    toast.SetGroup(&HSTRING::from(GROUP))?;
+    toast.SetTag(&short(&notice.tag))?;
+    toast.SetGroup(&group(&notice.tag))?;
     Ok(toast)
 }
 
@@ -194,15 +199,21 @@ fn toast_xml(notice: &OsNotice) -> WinResult<XmlDocument> {
     Ok(doc)
 }
 
-/// A toast tag is at most 64 characters (16 before Windows 10 1703): the
-/// notice tag's 64-bit FNV-1a hash, as 16 hex digits.
-fn toast_tag(tag: &str) -> String {
+/// The toast group of the notice with `tag`.
+fn group(tag: &str) -> HSTRING {
+    short(super::group_of(tag))
+}
+
+/// A toast's tag and its group are at most 64 characters each (16 before
+/// Windows 10 1703): the 64-bit FNV-1a hash of `name`, as 16 hex digits.
+/// The same in every run and version, so a later one finds the toasts.
+fn short(name: &str) -> HSTRING {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in tag.bytes() {
+    for byte in name.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("{hash:016x}")
+    HSTRING::from(format!("{hash:016x}"))
 }
 
 #[cfg(test)]
@@ -245,10 +256,20 @@ mod tests {
 
     #[test]
     fn a_toast_tag_is_short_and_stable() {
-        let a = toast_tag("chat.example:8443\u{1f}4");
+        let a = short("chat.example:8443\u{1f}4");
         assert_eq!(a.len(), 16);
-        assert_eq!(a, toast_tag("chat.example:8443\u{1f}4"));
-        assert_ne!(a, toast_tag("chat.example:8443\u{1f}5"));
-        assert_eq!(toast_tag(""), "cbf29ce484222325");
+        assert_eq!(a, short("chat.example:8443\u{1f}4"));
+        assert_ne!(a, short("chat.example:8443\u{1f}5"));
+        assert_eq!(short(""), "cbf29ce484222325");
+    }
+
+    #[test]
+    fn the_toasts_of_a_server_share_a_group_of_their_own() {
+        let one = toast(&notice(None)).unwrap();
+        let server = short("chat.example:8443");
+        assert_eq!(one.Group().unwrap(), server);
+        assert_ne!(one.Tag().unwrap(), server);
+        assert_eq!(group("chat.example:8443\u{1f}5\u{1f}call"), server);
+        assert_ne!(group("chat.example:844\u{1f}4"), server);
     }
 }

@@ -179,7 +179,7 @@ impl Render for OfflineBanner {
         let m = self.models.read(cx);
         let shown = m.navigator.read(cx).session().and_then(|session| {
             let e = m.servers.read(cx).entry(session)?;
-            let name = streamer::server_name(&e.name, &e.key, cx);
+            let name = streamer::server_text(&e.key, &e.name, cx);
             // A server not reached since the app started did not lose a
             // connection (UI-151).
             let missed = e.missed.or((!e.reached).then_some(Unreached::Down));

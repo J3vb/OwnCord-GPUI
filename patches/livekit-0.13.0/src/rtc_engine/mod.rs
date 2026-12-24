@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -32,6 +33,7 @@ use tokio::task::JoinHandle;
 
 pub use self::rtc_session::{SessionStats, INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD};
 use crate::prelude::ParticipantIdentity;
+use crate::{e2ee::manager::ReceiverCryptor, ChatMessage, E2eeManager, TranscriptionSegment};
 use crate::{
     id::ParticipantSid,
     options::TrackPublishOptions,
@@ -43,7 +45,6 @@ use crate::{
     },
     DataPacketKind,
 };
-use crate::{ChatMessage, E2eeManager, TranscriptionSegment};
 
 mod dc_sender;
 pub mod lk_runtime;
@@ -142,6 +143,8 @@ pub enum EngineEvent {
         track: MediaStreamTrack,
         stream: MediaStream,
         transceiver: RtpTransceiver,
+        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+        cryptor: Option<ReceiverCryptor>,
     },
     Data {
         participant_sid: Option<ParticipantSid>,
@@ -788,8 +791,13 @@ impl EngineInner {
             SessionEvent::RpcAck { request_id } => {
                 let _ = self.engine_tx.send(EngineEvent::RpcAck { request_id });
             }
-            SessionEvent::MediaTrack { track, stream, transceiver } => {
-                let _ = self.engine_tx.send(EngineEvent::MediaTrack { track, stream, transceiver });
+            SessionEvent::MediaTrack { track, stream, transceiver, cryptor } => {
+                let _ = self.engine_tx.send(EngineEvent::MediaTrack {
+                    track,
+                    stream,
+                    transceiver,
+                    cryptor,
+                });
             }
             SessionEvent::ParticipantUpdate { updates } => {
                 let _ = self.engine_tx.send(EngineEvent::ParticipantUpdate { updates });

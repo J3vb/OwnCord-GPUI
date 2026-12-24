@@ -339,6 +339,14 @@ impl Layout {
         self.replace(next)
     }
 
+    /// Drops how `server` was left: the user removed it. Returns whether
+    /// anything changed.
+    pub fn forget_server(&mut self, server: &str) -> bool {
+        let mut next = self.file.clone();
+        next.servers.remove(server);
+        self.replace(next)
+    }
+
     /// Takes over `next` and saves it, unless nothing changed or it would
     /// not fit the file.
     fn replace(&mut self, next: LayoutFile) -> bool {

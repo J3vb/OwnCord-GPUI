@@ -16,37 +16,10 @@ impl SignInFlow {
         held.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Drops the sign-in token of `user` at the server `key`, from memory
-    /// and the keychain. Returns whether it is gone.
-    pub async fn forget_token(&self, key: &str, user: UserId) -> bool {
+    /// Drops the token of `user` at the server `key` that is held for this
+    /// run: its session ends.
+    pub fn drop_held(&self, key: &str, user: UserId) {
         self.session_tokens().remove(&(key.to_owned(), user));
-        let Some(keychain) = self.keychain() else {
-            return true;
-        };
-        match KeychainAccount::new(AccountKind::Token, user, key) {
-            Ok(account) => keychain.delete(&account).await.is_ok(),
-            Err(_) => false,
-        }
-    }
-
-    /// Takes the token of `user` out of the keychain and keeps it for this
-    /// run only. Returns whether the keychain has it no more; without one
-    /// nothing can be said, so `false`.
-    pub async fn keep_for_run(&self, key: &str, user: UserId) -> bool {
-        let Some(keychain) = self.opened_keychain().await else {
-            return false;
-        };
-        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
-            return false;
-        };
-        if let Ok(Some(token)) = keychain.get(&account).await {
-            self.session_tokens().insert((key.to_owned(), user), token);
-        }
-        let gone = keychain.delete(&account).await;
-        if let Err(e) = &gone {
-            tracing::warn!(error = %e, "the token was not removed from the keychain");
-        }
-        gone.is_ok()
     }
 
     /// Puts the token of `user` that was to last this run only into the
@@ -71,28 +44,36 @@ impl SignInFlow {
     }
 
     /// Files the token of the sign-in of `user` that just connected: it is
-    /// held for this run unless the keychain has it, which is what comes
-    /// back. A sign-in held for this run that it replaces is ended.
-    pub(super) async fn file_token<F: Future<Output = ()>>(
+    /// held for this run unless the keychain has it (`token_saved` now, or
+    /// because it is the remembered one), which is what comes back. The
+    /// sign-in it replaces is ended, held for this run or in the keychain
+    /// `before`.
+    pub(super) async fn file_token(
         &self,
         key: &str,
         user: UserId,
         token: SecretString,
-        token_saved: bool,
-        kept_as_remembered: bool,
-        logout: impl FnOnce(SecretString) -> F,
+        (token_saved, kept_as_remembered): (bool, bool),
+        before: Option<SecretString>,
+        end: impl Fn(SecretString),
     ) -> bool {
         let id = (key.to_owned(), user);
         let held = self.session_tokens().remove(&id);
         // A token that was held was never in the keychain.
         let in_keychain = token_saved || (kept_as_remembered && held.is_none());
-        let replaced = held.filter(|old| !same_secret(old, &token));
-        if !in_keychain {
-            self.forget_token(key, user).await;
-            self.session_tokens().insert(id, token);
+        for old in held.into_iter().chain(before) {
+            if !same_secret(&old, &token) {
+                end(old);
+            }
         }
-        if let Some(old) = replaced {
-            let _ = tokio::time::timeout(FORGET_LOGOUT, logout(old)).await;
+        if !in_keychain {
+            if let Some(keychain) = self.keychain()
+                && let Ok(entry) = KeychainAccount::new(AccountKind::Token, user, key)
+                && let Err(e) = keychain.delete(&entry).await
+            {
+                tracing::warn!(error = %e, "the token was not removed from the keychain");
+            }
+            self.session_tokens().insert(id, token);
         }
         in_keychain
     }

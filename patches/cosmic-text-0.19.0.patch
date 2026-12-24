@@ -89,7 +89,7 @@ diff -ruN a/cosmic-text-0.19.0/Cargo.toml b/cosmic-text-0.19.0/Cargo.toml
 diff -ruN a/cosmic-text-0.19.0/src/font/coverage.rs b/cosmic-text-0.19.0/src/font/coverage.rs
 --- a/cosmic-text-0.19.0/src/font/coverage.rs
 +++ b/cosmic-text-0.19.0/src/font/coverage.rs
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,307 @@
 +// Modified for OwnCord-GPUI: this file is ours (D-581).
 +
 +//! Which characters each font has, without loading the fonts.
@@ -195,9 +195,35 @@ diff -ruN a/cosmic-text-0.19.0/src/font/coverage.rs b/cosmic-text-0.19.0/src/fon
 +    ranges
 +}
 +
++/// The most characters of a cluster that are looked at. A real one has a few.
++const MAX_CLUSTER: usize = 32;
++
++/// The different clusters that `texts` begin with. The shaper names a text once
++/// for each glyph it has no picture for, so the same one often comes many times.
++pub(super) fn first_clusters<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
++    let mut seen: HashMap<&str, ()> = HashMap::default();
++    let mut last = None;
++    let mut clusters = Vec::new();
++    for text in texts {
++        if last.replace(text.len()) == Some(text.len()) {
++            continue;
++        }
++        let cluster = first_cluster(text);
++        if seen.insert(cluster, ()).is_none() {
++            clusters.push(cluster);
++        }
++    }
++    clusters
++}
++
 +/// The first cluster of a text as the shaper sees it: a mark belongs to what is
-+/// before it, also after a character that takes no marks.
-+pub(super) fn first_cluster(text: &str) -> &str {
++/// before it, also after a character that takes no marks. Of a very long one,
++/// the first part.
++fn first_cluster(text: &str) -> &str {
++    let text = match text.char_indices().nth(MAX_CLUSTER) {
++        Some((end, _)) => &text[..end],
++        None => text,
++    };
 +    let is_mark = |c: char| CanonicalCombiningClassMapBorrowed::new().get_u8(c) != 0;
 +    let end = text
 +        .grapheme_indices(true)
@@ -274,7 +300,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/coverage.rs b/cosmic-text-0.19.0/src/fon
 +
 +#[cfg(test)]
 +mod tests {
-+    use super::{covers, first_cluster, ranges_of};
++    use super::{covers, first_cluster, first_clusters, ranges_of, MAX_CLUSTER};
 +
 +    #[test]
 +    fn neighbours_become_one_range_in_any_order() {
@@ -339,6 +365,22 @@ diff -ruN a/cosmic-text-0.19.0/src/font/coverage.rs b/cosmic-text-0.19.0/src/fon
 +    }
 +
 +    #[test]
++    fn a_cluster_is_looked_at_once_and_only_its_first_part() {
++        let pile = format!("\u{378}{}", "\u{302E}".repeat(3_999));
++        let clusters = first_clusters((0..4_000).map(|_| pile.as_str()));
++        assert_eq!(clusters.len(), 1);
++        assert_eq!(clusters[0].chars().count(), MAX_CLUSTER);
++
++        let same = "\u{378}".repeat(4_000);
++        let starts = same.char_indices().map(|(at, _)| &same[at..]);
++        assert_eq!(first_clusters(starts), ["\u{378}"]);
++
++        let text = "\u{378}\u{379}b\u{378}";
++        let starts = text.char_indices().map(|(at, _)| &text[at..]);
++        assert_eq!(first_clusters(starts), ["\u{378}", "\u{379}", "b"]);
++    }
++
++    #[test]
 +    fn a_mark_is_covered_by_the_character_it_makes() {
 +        assert!(covers(&[(0xE2, 0xE2)], "a\u{302}"));
 +        assert!(covers(&[(0x304C, 0x304C)], "\u{304B}\u{3099}"));
@@ -369,7 +411,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
  use fontdb::Family;
  use unicode_script::Script;
  
-+use super::coverage::first_cluster;
++use super::coverage::first_clusters;
  use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
  
  #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
@@ -392,7 +434,7 @@ diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src
 +    /// Says which clusters no font so far could draw, so that the fonts left
 +    /// over are only loaded for what they have.
 +    pub fn still_missing(&mut self, texts: impl Iterator<Item = &'a str>) {
-+        self.missing = Some(texts.map(first_cluster).collect());
++        self.missing = Some(first_clusters(texts));
 +    }
 +
      pub fn check_missing(&self, word: &str) {
@@ -664,7 +706,7 @@ diff -ruN a/cosmic-text-0.19.0/src/shape.rs b/cosmic-text-0.19.0/src/shape.rs
 +++ b/cosmic-text-0.19.0/src/shape.rs
 @@ -1,3 +1,5 @@
 +// Modified for OwnCord-GPUI: the font fallback is told which clusters are still
-+// missing (D-581).
++// missing, and a very long word is shaped in parts (D-581).
  // SPDX-License-Identifier: MIT OR Apache-2.0
  
  #![allow(clippy::too_many_arguments)]
@@ -676,3 +718,83 @@ diff -ruN a/cosmic-text-0.19.0/src/shape.rs b/cosmic-text-0.19.0/src/shape.rs
          let Some(font) = font_iter.next() else {
              break;
          };
+@@ -748,6 +751,23 @@
+     glyphs
+ }
+ 
++/// The most characters that are shaped together. The work grows with the square
++/// of their number when they need other fonts.
++const MAX_PIECE: usize = 256;
++
++/// The part of a word that is shaped as one: all of it, or for a very long word
++/// as many whole graphemes as fit.
++fn first_piece(word: &str) -> &str {
++    let Some((end, _)) = word.char_indices().nth(MAX_PIECE) else {
++        return word;
++    };
++    let whole = word[..end]
++        .grapheme_indices(true)
++        .next_back()
++        .map_or(0, |(start, _)| start);
++    &word[..if whole == 0 { end } else { whole }]
++}
++
+ /// A shaped word (for word wrapping)
+ #[derive(Clone, Debug)]
+ pub struct ShapeWord {
+@@ -1047,18 +1067,20 @@
+                     break;
+                 }
+             }
+-            if start_word < start_lb {
++            while start_word < start_lb {
++                let end_piece = start_word + first_piece(&span[start_word..start_lb]).len();
+                 let mut word = cached_words.pop().unwrap_or_else(ShapeWord::empty);
+                 word.build(
+                     font_system,
+                     line,
+                     attrs_list,
+-                    (span_range.start + start_word)..(span_range.start + start_lb),
++                    (span_range.start + start_word)..(span_range.start + end_piece),
+                     level,
+                     false,
+                     shaping,
+                 );
+                 words.push(word);
++                start_word = end_piece;
+             }
+             if start_lb < end_lb {
+                 for (i, c) in span[start_lb..end_lb].char_indices() {
+@@ -3057,3 +3079,32 @@
+         scratch.glyph_sets = cached_glyph_sets;
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{first_piece, MAX_PIECE};
++
++    fn pieces(mut word: &str) -> Vec<usize> {
++        let mut lengths = Vec::new();
++        while !word.is_empty() {
++            let piece = first_piece(word);
++            lengths.push(piece.chars().count());
++            word = &word[piece.len()..];
++        }
++        lengths
++    }
++
++    #[test]
++    fn a_long_word_is_shaped_in_pieces_of_whole_graphemes() {
++        assert_eq!(pieces("word"), [4]);
++        assert_eq!(pieces(&"a".repeat(MAX_PIECE)), [MAX_PIECE]);
++        assert_eq!(pieces(&"\u{628}".repeat(600)), [255, 255, 90]);
++        assert_eq!(pieces(&"e\u{301}\u{302}".repeat(200)), [255, 255, 90]);
++    }
++
++    #[test]
++    fn a_grapheme_longer_than_a_piece_is_cut() {
++        let pile = format!("ab{}", "\u{302E}".repeat(600));
++        assert_eq!(pieces(&pile), [1, MAX_PIECE, MAX_PIECE, 89]);
++    }
++}

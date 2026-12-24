@@ -28,8 +28,8 @@ use secrecy::SecretString;
 use tokio::sync::{OnceCell, RwLock};
 
 use super::{
-    Connected, FlowError, RefusalText, Retry, SavedPassword, SecretStore, SignInFlow, SignInSteps,
-    Target,
+    Connected, FlowError, RefusalText, Removed, Retry, SavedPassword, SecretStore, SignInFlow,
+    SignInSteps, Target,
 };
 use crate::client::{ClientHandle, TeardownKind};
 use crate::device_codes::sign_in::{PhoneStep, Waiting};
@@ -43,7 +43,7 @@ use keeping::Keep;
 
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
-const RESUME_RETRY: Duration = Duration::from_millis(100);
+pub(crate) const RESUME_RETRY: Duration = Duration::from_millis(100);
 
 /// How long a server may take at launch to say whether the kept session
 /// still runs, before its tab opens without the answer.
@@ -314,7 +314,7 @@ pub struct SignIns {
     launches: Arc<Mutex<Launches>>,
     /// Held to remove what a log out left behind, shared by sign-ins: a
     /// removal never takes what a new one just saved.
-    removals: Arc<RwLock<()>>,
+    pub(super) removals: Arc<RwLock<()>>,
     /// The last account signed in here was deleted: the sign-in screen says
     /// so until the next attempt.
     pub(super) deleted: Arc<AtomicBool>,
@@ -784,33 +784,6 @@ impl SignIns {
         }
     }
 
-    /// Removes what earlier log outs could not, once per start; `None` when
-    /// nothing is left.
-    pub fn retry_removals(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
-        let left: Vec<(String, UserId)> = (self.profiles.list().into_iter())
-            .flat_map(|s| {
-                let key = s.key;
-                (s.unremoved.into_iter()).map(move |user| (key.clone(), user))
-            })
-            .collect();
-        if left.is_empty() {
-            return None;
-        }
-        let this = self.clone();
-        Some(async move {
-            let flow = this.flow().await;
-            for (key, user) in left {
-                let _alone = this.removals.write().await;
-                // A sign-in since the log out owns the entries again.
-                let still = (this.profiles.list().iter())
-                    .any(|s| s.key == key && s.unremoved.contains(&user));
-                if still && flow.remove_sign_in(&key, user).await {
-                    let _ = this.profiles.set_unremoved(&key, user, false);
-                }
-            }
-        })
-    }
-
     /// Logs out of `session` (UI-17): this account's remembered password
     /// and Auto connect for its server are cleared first, so no later
     /// launch signs in with them. The call returned tears the session down
@@ -839,54 +812,44 @@ impl SignIns {
             .map_or_else(|| key.to_owned(), |s| s.shown_name().to_owned())
     }
 
-    /// Takes `session` off the live sign-ins and clears its account's saved
-    /// sign-in; `None` when it is not live any more.
+    /// Takes `session` off the live sign-ins, clears its account's saved
+    /// sign-in and notes what is to be removed; `None` when it is not live
+    /// any more.
     pub(super) fn forget_login(&self, session: SessionId) -> Option<Live> {
         let account = self.client.take_sign_in(session)?;
-        if self.remembers(&account)
-            && let Err(e) = self.profiles.set_login(&account.key, None, false)
-        {
-            tracing::warn!(error = %e, "the saved sign-in was not cleared");
+        // Noted before anything runs, so a quit in between is caught up on.
+        if let Some(user) = account.user {
+            self.profiles.log_out(&account.key, user);
         }
         Some(account)
     }
 
-    /// Whether this PC keeps the sign-in of `account`.
-    fn remembers(&self, account: &Live) -> bool {
-        account.user.is_some()
-            && (self.profiles.list().iter())
-                .any(|s| s.key == account.key && s.remembered == account.user)
-    }
-
-    /// Whether this PC remembers the password of `account` too.
+    /// Whether this PC remembers the password of `account`.
     pub(super) fn remembers_password(&self, account: &Live) -> bool {
         account.user.is_some()
             && (self.profiles.list().iter())
                 .any(|s| s.key == account.key && s.password_of() == account.user)
     }
 
-    /// Ends the sign-in of `session` and returns what the user should know.
+    /// Ends the sign-in of `session`, which [`Self::forget_login`] took, and
+    /// returns what the user should know. The teardown removes what the
+    /// session itself kept; what else is left of the account, or of an
+    /// earlier run, goes after it.
     pub(super) async fn end_sign_in(&self, session: SessionId, account: &Live) -> Vec<SignInNote> {
-        // Marked before anything runs, so a quit in between is caught up on.
-        if let Some(user) = account.user {
-            let _ = self.profiles.set_unremoved(&account.key, user, true);
-        }
-        let token = async {
-            match account.user {
-                Some(user) => {
-                    let flow = self.flow().await;
-                    flow.forget_token(&account.key, user).await
-                }
-                None => true,
+        let held = async {
+            if let Some(user) = account.user {
+                self.flow().await.drop_held(&account.key, user);
             }
         };
         let teardown = self.client.teardown(session, TeardownKind::SignOut);
-        let (report, _) = tokio::join!(teardown, token);
+        let (report, ()) = tokio::join!(teardown, held);
+        let clean = match account.user {
+            Some(user) => self.remove_left(vec![(account.key.clone(), user)]).await,
+            None => !report.cleanup_failed,
+        };
         let mut notes = Vec::new();
-        if report.cleanup_failed {
+        if !clean {
             notes.push(SignInNote::LogOutNotRemoved);
-        } else if let Some(user) = account.user {
-            let _ = self.profiles.set_unremoved(&account.key, user, false);
         }
         if report.logout_failed {
             notes.push(SignInNote::LogOutNotTold);
@@ -930,23 +893,17 @@ impl SignIns {
             }
             for session in sessions {
                 let report = this.client.teardown(session, TeardownKind::Forget).await;
-                if report.cleanup_failed || report.logout_failed {
+                if report.logout_failed {
                     tracing::warn!(?report, "a removed server was not signed out of in full");
                     whole = false;
                 }
             }
-            let mut accounts = server.accounts.clone();
-            for u in server.remembered.iter().chain(&server.unremoved) {
-                if !accounts.contains(u) {
-                    accounts.push(*u);
-                }
-            }
-            if !accounts.is_empty() {
-                let flow = this.flow().await;
-                if !flow.forget_accounts(&server.key, &accounts).await {
-                    tracing::warn!("a removed server's keychain entries were not all deleted");
-                    whole = false;
-                }
+            let left = this.profiles.leftovers().into_iter();
+            let left = left.filter(|l| l.key == server.key);
+            let left = left.map(|l| (l.key, l.user)).collect();
+            if !this.remove_left(left).await {
+                tracing::warn!("a removed server's sign-ins were not all removed");
+                whole = false;
             }
             let note = (!whole).then_some(SignInNote::ServerNotCleared);
             note.into_iter().collect()
@@ -1071,19 +1028,14 @@ impl SignIns {
 
     /// Saves the server that just connected (section 4.9). A list that
     /// cannot take it is logged, not shown: the session runs either way.
-    fn remember(
-        &self,
-        target: &Target,
-        address: &str,
-        username: &str,
-        user: Option<UserId>,
-    ) -> Result<Vec<UserId>, ()> {
+    fn remember(&self, target: &Target, address: &str, username: &str, user: Option<UserId>) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        self.profiles
-            .remember(target.key().as_str(), address, username, user, now)
-            .map_err(|e| tracing::warn!(error = %e, "the server was not added to the saved list"))
+        let key = target.key().as_str();
+        if let Err(e) = (self.profiles).remember(key, address, username, user, now) {
+            tracing::warn!(error = %e, "the server was not added to the saved list");
+        }
     }
 
     /// The account of `username` at the saved server `key`, when its
@@ -1101,6 +1053,7 @@ impl SignIns {
             SavedPassword::Found(p) => Ok(p),
             SavedPassword::Missing => {
                 let _ = self.profiles.set_login(key, None, false);
+                self.catch_up();
                 Err(FailureKind::SavedPasswordGone)
             }
             SavedPassword::Unreadable => Err(FailureKind::Keychain),
@@ -1118,7 +1071,7 @@ impl SignIns {
         {
             let _ = self.profiles.set_login(key, None, false);
         }
-        self.flow().await.drop_password(key, user).await;
+        self.remove_left(vec![(key.to_owned(), user)]).await;
     }
 
     /// A recovery gave `username` at `key` a new password: the one saved
@@ -1395,29 +1348,16 @@ impl SignIns {
                 let listed = || self.profiles.list().iter().any(|s| s.key == key);
                 let who = who.filter(|_| !done.waiting && (!launch || listed()));
                 if let Some((address, username)) = who {
-                    let listed = self.remember(&target, &address, &username, done.user);
-                    let kept = self
-                        .keep_login(&*flow, key, done.user, keep, done.token_saved)
-                        .await;
+                    self.remember(&target, &address, &username, done.user);
+                    // A server that is not listed could never be removed:
+                    // its sign-in lasts this run only.
+                    let keeps = (remembered, done.token_saved);
+                    let kept = self.keep_login(&*flow, key, done.user, keep, keeps).await;
                     if !kept && !session_only {
                         notes.push(SignInNote::PasswordNotSaved);
                     } else if !kept && done.has_keychain {
                         // Without a keychain its own note says it all.
                         notes.push(SignInNote::SessionNotKept);
-                    }
-                    match listed {
-                        // Accounts that no longer fit leave nothing behind.
-                        Ok(dropped) if !dropped.is_empty() => {
-                            flow.forget_accounts(key, &dropped).await;
-                        }
-                        Ok(_) => {}
-                        // A server that is not listed could never be removed:
-                        // its sign-in lasts this run only.
-                        Err(()) => {
-                            if let Some(user) = done.user {
-                                flow.keep_for_run(key, user).await;
-                            }
-                        }
                     }
                 }
                 if !done.has_keychain {
@@ -1431,6 +1371,9 @@ impl SignIns {
                         user: done.user,
                     },
                 );
+                // Behind `_saving`: what this sign-in replaced goes, and what
+                // an earlier removal could not take.
+                self.catch_up();
                 Ok(Step::Connected(Box::new(done), notes))
             }
             Err(retry) => {

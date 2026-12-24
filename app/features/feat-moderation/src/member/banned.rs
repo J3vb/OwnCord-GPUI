@@ -15,13 +15,15 @@ use gpui::{
 use owncord_client::member_actions::BannedMember;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{SessionId, UserId};
-use owncord_ui::components::{label_text, section_label};
+use owncord_ui::components::section_label;
+use owncord_ui::kit::tooltip;
 use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme};
 use owncord_viewmodel::{ConnectionBadge, Right, ViewModels, now_unix, parse_rfc3339};
 
 use crate::MemberActions;
 use crate::actions::ask;
 use crate::member::{Member, unban};
+use crate::parts::both_names;
 
 /// Past this height the list scrolls: the members keep most of the column.
 const MAX_HEIGHT: f32 = 200.;
@@ -283,7 +285,7 @@ impl BannedList {
         };
         let t = *Theme::of(cx);
         let id = row.id;
-        let name = label_text(row.shown_name());
+        let name = both_names(row.shown_name(), &row.username);
         let may = (self.seen).is_some_and(|s| {
             let m = self.models.read(cx);
             m.outranks(s.session, &row.role_ids, cx)
@@ -298,7 +300,7 @@ impl BannedList {
             )
             .small()
             .loading(self.sending.contains(&id))
-            .on_click(move |_, cx| {
+            .on_first_click(move |_, cx| {
                 let name = name.clone();
                 me.update(cx, |this, cx| this.unban(id, name, cx)).ok();
             });
@@ -316,11 +318,13 @@ impl BannedList {
             .gap(t.space.s2)
             .child(
                 div()
+                    .id(("banned-name", at))
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_muted)
+                    .tooltip(tooltip(name.clone()))
                     .child(name),
             )
             .children(button)

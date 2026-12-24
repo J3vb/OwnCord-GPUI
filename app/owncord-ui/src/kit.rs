@@ -3,6 +3,7 @@
 //! breaking gpui-kit release changes one crate.
 
 mod bare_field;
+mod button;
 mod button_ring;
 mod menu_entries;
 mod menu_head;

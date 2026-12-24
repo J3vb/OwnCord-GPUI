@@ -20,13 +20,14 @@ pub struct PlainTextLimits {
     pub max_chars: usize,
     /// Line breaks and tabs become spaces (names, statuses, titles).
     pub single_line: bool,
-    /// Most combining marks kept in a row; further ones are dropped.
+    /// Most stacking marks ([`is_stacking_mark`]) kept in a row; further ones
+    /// are dropped.
     pub max_combining_run: usize,
 }
 
 impl PlainTextLimits {
     /// Display names, statuses, channel and server names: one line, 128
-    /// characters, at most 2 combining marks in a row (the server's own rule
+    /// characters, at most 2 stacking marks in a row (the server's own rule
     /// for names).
     pub const NAME: Self = Self {
         max_chars: 128,
@@ -36,11 +37,12 @@ impl PlainTextLimits {
 
     /// Message bodies and other multi-line server text. 32,000 characters is
     /// well above the server's 4,000 per message, so stored text is never
-    /// cut; 4 marks in a row keeps every script's normal stacking.
+    /// cut. 6 stacking marks in a row: a Hebrew letter can carry a shin dot, a
+    /// dagesh, a vowel, a meteg and an accent.
     pub const TEXT: Self = Self {
         max_chars: 32_000,
         single_line: false,
-        max_combining_run: 4,
+        max_combining_run: 6,
     };
 
     /// Error and notice text the protocol defines as user-visible (section
@@ -60,12 +62,17 @@ pub const FSI: char = '\u{2068}';
 /// Pop Directional Isolate: closes the span opened by [`FSI`].
 pub const PDI: char = '\u{2069}';
 
+/// The characters that set the direction of the text after them, up to one
+/// that ends it: embeddings, overrides and isolates. The marks LRM, RLM and
+/// ALM are not among them: each is a letter that does not show, which orders
+/// the punctuation beside it and cannot turn letters around.
+pub fn is_direction_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Bidi formatting characters that change the direction of text around them.
 pub fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}') || is_direction_control(c)
 }
 
 /// Invisible characters that take no width: kept singly (a zero-width
@@ -77,7 +84,22 @@ pub fn is_zero_width(c: char) -> bool {
     )
 }
 
-/// Marks that stack on the letter before them, as the server counts them. The
+/// Characters that a text system skips, so that a mark after one still stands
+/// on the letter before it. The marks among them, such as the variation
+/// selectors, are not in here: [`is_stacking_mark`] has them.
+fn draws_nothing(c: char) -> bool {
+    is_zero_width(c)
+        || is_bidi_control(c)
+        || matches!(
+            c,
+            '\u{AD}' | '\u{2065}' | '\u{206A}'..='\u{206F}' | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
+}
+
+/// Whether `c` is a mark drawn over, under or around the letter before it, on
+/// no width of its own (Unicode's Mn and Me), as the server counts them. The
 /// vowel signs that take a place of their own (Burmese, Hindi, Khmer) are not
 /// among them: ordinary words have several in a row.
 pub fn is_stacking_mark(c: char) -> bool {
@@ -149,8 +171,8 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
                 if zero_width_run >= 1 {
                     return false;
                 }
+                // The marks after it still stand on the same letter.
                 zero_width_run = 1;
-                combining_run = 0;
             } else if is_stacking_mark(m) {
                 if combining_run >= limits.max_combining_run {
                     return false;
@@ -159,7 +181,9 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
                 zero_width_run = 0;
             } else {
                 zero_width_run = 0;
-                combining_run = 0;
+                if !draws_nothing(m) {
+                    combining_run = 0;
+                }
             }
             true
         });
@@ -184,6 +208,28 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
     match out {
         Some(s) => Cow::Owned(s),
         None => Cow::Borrowed(input),
+    }
+}
+
+/// Appends `text`, a part of a message, to `out` as messages show it: a
+/// direction is not forced on it ([`is_direction_control`]), and a letter has
+/// no more marks than [`PlainTextLimits::TEXT`] allows. Everything else stays,
+/// LRM, RLM, ALM and joiners too: right-to-left scripts and emoji need them.
+/// `marks` counts the marks on the last letter, for text that comes in parts.
+pub(crate) fn push_message_text(out: &mut String, text: &str, marks: &mut usize) {
+    for c in text.chars() {
+        if is_direction_control(c) {
+            continue;
+        }
+        if is_stacking_mark(c) {
+            if *marks >= PlainTextLimits::TEXT.max_combining_run {
+                continue;
+            }
+            *marks = marks.saturating_add(1);
+        } else if !draws_nothing(c) {
+            *marks = 0;
+        }
+        out.push(c);
     }
 }
 
@@ -225,6 +271,8 @@ pub fn isolate(sanitised: &str) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
+    use regex::Regex;
+
     use super::*;
 
     const LONG: PlainTextLimits = PlainTextLimits::TEXT;
@@ -296,8 +344,40 @@ mod tests {
             sanitize_plain(&zalgo, PlainTextLimits::NAME),
             "a\u{0301}\u{0301}b"
         );
+        let joined = format!("a{}b", "\u{0301}\u{200D}".repeat(50));
+        assert_eq!(
+            sanitize_plain(&joined, PlainTextLimits::NAME),
+            "a\u{0301}\u{200D}\u{0301}\u{200D}b"
+        );
         let hidden = format!("a{}b", "\u{200B}".repeat(30));
         assert_eq!(sanitize_plain(&hidden, LONG), "a\u{200B}b");
+    }
+
+    /// Edge case: text systems skip all of these, so no mark after one gets a
+    /// letter of its own. Unicode lists them; a Hangul filler is an empty
+    /// letter to the text systems.
+    #[test]
+    fn a_character_that_draws_nothing_starts_no_new_pile() {
+        let skipped = Regex::new(r"^\p{Default_Ignorable_Code_Point}").unwrap();
+        let mut seen = 0;
+        for c in ('\0'..=char::MAX).filter(|c| skipped.is_match(c.encode_utf8(&mut [0; 4]))) {
+            if is_stacking_mark(c) || matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
+            {
+                continue;
+            }
+            seen += 1;
+            let marks = |s: &str| s.chars().filter(|c| *c == '\u{0301}').count();
+            let pile = format!("a{}", format!("\u{0301}\u{0301}{c}").repeat(20));
+            assert_eq!(
+                marks(&sanitize_plain(&pile, PlainTextLimits::NAME)),
+                2,
+                "{c:?}"
+            );
+            let mut out = String::new();
+            push_message_text(&mut out, &pile, &mut 0);
+            assert_eq!(marks(&out), 6, "{c:?}");
+        }
+        assert!(seen > 3_000, "{seen}");
     }
 
     #[test]

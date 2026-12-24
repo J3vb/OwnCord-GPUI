@@ -323,7 +323,7 @@ impl AccountPage {
             (servers.entries().iter()).find(|e| e.session.is_some() && e.session == self.session);
         entry
             .map(|e| {
-                let server = streamer::server_name(&e.name, &e.key, cx);
+                let server = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
                 match self.models.read(cx).own_name(e, cx) {
                     Some(user) => format!("{} · {server}", UserText::new(&*user).0),
                     None => server.to_string(),

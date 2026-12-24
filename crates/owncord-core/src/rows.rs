@@ -48,6 +48,30 @@ pub fn rich_of(content: &str) -> Arc<RichText> {
     Arc::new(owncord_text::parse(content))
 }
 
+/// The start of the message `content` as a reply quotes it: its first
+/// [`REPLY_SNIPPET_CHARS`] characters, where the server cuts it too. What it
+/// hides stays hidden.
+fn reply_text(content: &str) -> Arc<RichText> {
+    if is_sticker_text(content) {
+        return Arc::new(RichText::plain(content));
+    }
+    let cut: String = content.chars().take(REPLY_SNIPPET_CHARS).collect();
+    Arc::new(owncord_text::parse_cut(&cut, REPLY_SNIPPET_CHARS))
+}
+
+/// Whether `content` is what the server writes as the text of a sticker
+/// message, `[Sticker: name]`. The name is no markup, also when it is
+/// `_wave_`: it has 2 to 30 letters, digits, spaces, `_` and `-`.
+pub fn is_sticker_text(content: &str) -> bool {
+    let name = |s: &str| {
+        (2..=30).contains(&s.len())
+            && (s.bytes()).all(|b| b.is_ascii_alphanumeric() || b" _-".contains(&b))
+    };
+    (content.strip_prefix("[Sticker: "))
+        .and_then(|rest| rest.strip_suffix(']'))
+        .is_some_and(name)
+}
+
 /// Parses a sample that touches every token pattern, so the first real
 /// message does not pay for compiling them (G-282). Call it on a worker.
 pub fn warm_markup() {

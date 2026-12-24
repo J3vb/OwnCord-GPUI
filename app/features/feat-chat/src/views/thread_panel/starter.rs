@@ -1,47 +1,55 @@
-//! The message a thread started from, above its replies.
+//! The message a thread hangs on, over its replies, with their count.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
+    AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{ChannelKind, MessageRow, ThreadRow, WindowKey};
 use owncord_services::Spot;
-use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::tooltip;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Key, RichAction, RichTextView, Text, Theme, UserText, time_text};
-use owncord_viewmodel::{Date, local_time, now_unix, parse_rfc3339};
+use owncord_ui::{Avatar, Key, RichAction, RichTextView, Text, Theme, UserText, time_text};
+use owncord_viewmodel::{Date, ShownAgain, local_time, now_unix, parse_rfc3339};
 
-use super::{Starter, StarterOpen, ThreadPanel, replies};
-use crate::views::messages::{EMOJI_DECODE, author_color, author_names, follow};
-use crate::views::rich::{ChatResolve, physical};
+use super::super::blocked_run::run_line;
+use super::super::messages::{EMOJI_DECODE, author_color, author_names, follow};
+use super::super::rich::{ChatResolve, physical};
+use super::{OpenThread, Starter, ThreadPanel, replies};
 
 /// The most height the starter's text takes above the replies; a longer one
 /// scrolls.
 const STARTER_HEIGHT: gpui::Pixels = px(120.);
 
-/// The starter message above the replies, then their count.
-pub(super) fn starter_view(
+impl ThreadPanel {
+    /// Hides the starter of somebody blocked, or shows it.
+    fn fold_starter(&mut self, fold: bool, cx: &mut Context<Self>) {
+        let blocks = self.models.read(cx).blocks.clone();
+        if let Some(open) = &mut self.open {
+            open.shown_again = ShownAgain::default();
+            if !fold {
+                open.shown_again.show(blocks.read(cx), open.session);
+            }
+            cx.notify();
+        }
+    }
+}
+
+/// The starter, or the line that stands for one that is not to be had: its
+/// name and words.
+fn starter(
     panel: &ThreadPanel,
-    thread: Option<&ThreadRow>,
-    open: &StarterOpen,
-    scale: f32,
+    thread: &ThreadRow,
     cx: &App,
-) -> AnyElement {
-    let (models, names, read) = (&panel.models, &panel.names, &panel.starter);
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let Some(thread) = thread else {
-        return div().into_any_element();
-    };
-    let m = models.read(cx);
+) -> (Option<Arc<MessageRow>>, Option<(&'static str, Key)>) {
+    let read = &panel.starter;
+    let m = panel.models.read(cx);
     let starter: Option<Arc<MessageRow>> = thread.starter.and_then(|id| {
         m.open_window(WindowKey(thread.parent))
             .and_then(|w| w.read(cx).row_by_id(id).map(|r| Arc::clone(&r.row)))
@@ -62,16 +70,41 @@ pub(super) fn starter_view(
     });
     let unavailable =
         !forum && !deleted && starter.is_none() && matches!(read, Starter::Read { .. });
-    let blocks = m.blocks.read(cx);
-    let session = panel.open.as_ref().map(|o| o.session);
-    let blocked = (session.zip(starter.as_ref()))
-        .is_some_and(|(session, r)| blocks.is_blocked(session, r.author));
-    let starter = starter.filter(|_| !blocked);
-    let note = match () {
-        () if blocked => Some(("thread-starter-blocked", Key::BlockedMessage)),
-        () if deleted => Some(("thread-starter-deleted", Key::ThreadStarterDeleted)),
-        () => unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable)),
+    let note = if deleted {
+        Some(("thread-starter-deleted", Key::ThreadStarterDeleted))
+    } else {
+        unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable))
     };
+    (starter, note)
+}
+
+/// The starter message above the replies, then their count. That of somebody
+/// blocked folds as it does in the chat (UI-190).
+pub(super) fn starter_view(
+    panel: &ThreadPanel,
+    thread: Option<&ThreadRow>,
+    open: &OpenThread,
+    scale: f32,
+    cx: &Context<ThreadPanel>,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let Some(thread) = thread else {
+        return div().into_any_element();
+    };
+    let (starter, note) = starter(panel, thread, cx);
+    let blocks = panel.models.read(cx).blocks.read(cx);
+    let blocked = (starter.as_ref())
+        .filter(|r| r.kind.is_none() && blocks.is_blocked(open.session, r.author));
+    let without = open.shown_again.left_out(blocks, open.session);
+    let folded = blocked.is_some_and(|r| without.contains(&r.author));
+    let me = cx.weak_entity();
+    let fold = blocked.map(|_| {
+        run_line("starter", (1, !folded), true, cx, move |cx| {
+            drop(me.update(cx, |p, cx| p.fold_starter(!folded, cx)));
+        })
+    });
+    let starter = starter.filter(|_| !folded);
     div()
         .debug_selector(|| "thread-start".into())
         .flex()
@@ -89,81 +122,8 @@ pub(super) fn starter_view(
                     .child(Text::new(key).resolve()),
             )
         })
-        .when_some(starter, |d, row| {
-            let index = Rc::clone(&names.borrow());
-            let author = author_names(&row, &index).0;
-            let resolve = ChatResolve {
-                index: &index,
-                tz: m.tz(),
-                times: m.times.read(cx),
-                now: now_unix(),
-                emoji: Some((cx, physical(EMOJI_DECODE, scale))),
-                soonest: Cell::default(),
-            };
-            let text = RichTextView::new(
-                ElementId::Name("thread-starter-text".into()),
-                &row.rich,
-                &row.mentions,
-                &resolve,
-            )
-            .revealed(Rc::clone(&open.borrow()));
-            let (open, shell, models, rich) = (
-                Rc::clone(open),
-                panel.shell.clone(),
-                models.clone(),
-                Arc::clone(&row.rich),
-            );
-            let text = text.on_action(move |action, window, cx| match action {
-                RichAction::Spoiler(id) => {
-                    Rc::make_mut(&mut open.borrow_mut()).insert(id);
-                    window.refresh();
-                }
-                other => follow(&shell, &models, &rich, other, window, cx),
-            });
-            let heading = name_line(&row, author.clone(), &resolve, panel.today.get(), cx);
-            let files = row.attachments.iter().map(|a| {
-                div()
-                    .truncate()
-                    .text_size(t.text.sm)
-                    .text_color(c.text_muted)
-                    .child(UserText::new(shown_file_name(&a.filename)).0)
-            });
-            d.child(
-                div()
-                    .debug_selector(|| "thread-starter".into())
-                    .flex()
-                    .gap(t.space.s3)
-                    .child(
-                        Avatar::new(author.clone(), px(40.)).picture(
-                            names
-                                .borrow()
-                                .author_picture(&row, Spot("thread-starter", 0)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(heading)
-                            .child(
-                                div()
-                                    .id("thread-starter-scroll")
-                                    .debug_selector(|| "thread-starter-text".into())
-                                    .max_h(STARTER_HEIGHT)
-                                    .overflow_y_scroll()
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "thread-starter-words".into())
-                                            .child(text),
-                                    )
-                                    .with_bar(Bar::List),
-                            )
-                            .children(files),
-                    ),
-            )
-        })
+        .children(fold)
+        .children(starter.map(|row| message(panel, &row, open, scale, cx)))
         .child(
             div()
                 .debug_selector(|| "thread-count".into())
@@ -173,6 +133,92 @@ pub(super) fn starter_view(
                 .text_size(t.text.sm)
                 .text_color(c.text_muted)
                 .child(replies(thread.replies())),
+        )
+        .into_any_element()
+}
+
+fn message(
+    panel: &ThreadPanel,
+    row: &MessageRow,
+    open: &OpenThread,
+    scale: f32,
+    cx: &App,
+) -> AnyElement {
+    let (models, names) = (&panel.models, &panel.names);
+    let (t, m) = (*Theme::of(cx), models.read(cx));
+    let c = t.colors;
+    let index = Rc::clone(&names.borrow());
+    let author = author_names(row, &index).0;
+    let resolve = ChatResolve {
+        index: &index,
+        tz: m.tz(),
+        times: m.times.read(cx),
+        now: now_unix(),
+        emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+        streaming: owncord_ui::streamer::on(cx),
+        soonest: Cell::default(),
+    };
+    let text = RichTextView::new(
+        ElementId::Name("thread-starter-text".into()),
+        &row.rich,
+        &row.mentions,
+        &resolve,
+    )
+    .revealed(open.starter_open.borrow().in_text(&row.rich));
+    let (open, shell, models, rich) = (
+        Rc::clone(&open.starter_open),
+        panel.shell.clone(),
+        models.clone(),
+        Arc::clone(&row.rich),
+    );
+    let text = text.on_action(move |action, window, cx| match action {
+        RichAction::Spoiler(id) => {
+            open.borrow_mut().open_spoiler(&rich, id);
+            window.refresh();
+        }
+        other => follow(&shell, &models, &rich, other, window, cx),
+    });
+    let heading = name_line(row, author.clone(), &resolve, panel.today.get(), cx);
+    let files = row.attachments.iter().map(|a| {
+        div()
+            .truncate()
+            .text_ellipsis_middle()
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(UserText::new(shown_file_name(&a.filename)).0)
+    });
+    div()
+        .debug_selector(|| "thread-starter".into())
+        .flex()
+        .gap(t.space.s3)
+        .child(
+            Avatar::new(author, px(40.)).picture(
+                names
+                    .borrow()
+                    .author_picture(row, Spot("thread-starter", 0)),
+            ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(heading)
+                .child(
+                    div()
+                        .id("thread-starter-scroll")
+                        .debug_selector(|| "thread-starter-text".into())
+                        .max_h(STARTER_HEIGHT)
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .debug_selector(|| "thread-starter-words".into())
+                                .child(text),
+                        )
+                        .with_bar(Bar::List),
+                )
+                .children(files),
         )
         .into_any_element()
 }

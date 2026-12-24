@@ -11,7 +11,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{FolderSlot, ServerEntry};
 
-use super::FolderLook;
+use super::{FolderLook, all_mentions};
 use crate::views::server_away;
 use crate::views::tabs::TabMode;
 
@@ -60,7 +60,7 @@ pub(super) fn faces(
     let inside: Vec<&ServerEntry> = (folder.servers.iter())
         .filter_map(|i| entries.get(*i))
         .collect();
-    let mentions: u32 = inside.iter().map(|e| e.mentions).sum();
+    let mentions = all_mentions(inside.iter().map(|e| e.mentions));
     let unread = mentions == 0 && inside.iter().any(|e| e.unread);
     let size = if look.mode == TabMode::Full || inside.len() < 2 {
         FOLDER_ICON
@@ -77,7 +77,7 @@ pub(super) fn faces(
         .max_by_key(|s| *s == AwaySign::NeedsUser);
     let icons = shows.map(|(e, away)| {
         let key = e.key.to_string();
-        let name = streamer::server_name(&e.name, &e.key, cx);
+        let name = streamer::server_text(&e.key, &e.name, cx);
         if small {
             return dimmed(ServerIcon::new(key, name, px(size)), away.is_some());
         }

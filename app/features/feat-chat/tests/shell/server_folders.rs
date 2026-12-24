@@ -161,6 +161,31 @@ fn active(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> Option<Se
     })
 }
 
+/// Edge case: servers that each say the highest number of mentions, in one
+/// folder and behind "+N".
+#[gpui::test]
+fn mentions_of_several_servers_have_no_end(cx: &mut TestAppContext) {
+    let (_, mut vcx, models) = open_three(cx, 1280.);
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            for id in [100, 101] {
+                s.set_unread(SessionId::new(id).unwrap(), true, u32::MAX);
+            }
+            cx.notify();
+        });
+    });
+    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
+    assert_eq!(row(&models, &mut vcx), "0 [1 2]");
+    for width in [1280., 420.] {
+        vcx.simulate_resize(size(px(width), px(720.)));
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        bounds(&mut vcx, "server-tab-0");
+    }
+}
+
 /// A folder is one of the tabs for the arrow keys (D-496); Enter opens its
 /// list, and Tab stops at it once its server is the open one.
 #[gpui::test]

@@ -143,7 +143,8 @@ pub enum SavedFileNotice {
     /// The voice peer pins could not be read: voice calls are off this
     /// run (sign-in is not).
     VoicePinsUnreadable(SharedString),
-    /// The settings could not be read: defaults this run, nothing saved.
+    /// The settings could not be read: muted, no game shared and defaults
+    /// for the rest this run, nothing saved.
     SettingsUnreadable(SharedString),
     /// A file from a newer version: read, but not saved this run.
     Newer(SharedString),
@@ -154,6 +155,20 @@ impl SavedFileNotice {
     #[must_use]
     pub fn blocks_sign_in(&self) -> bool {
         matches!(self, Self::PinsUnreadable(_) | Self::FolderUnusable(_))
+    }
+
+    /// What the notice says.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        let (key, path) = match self {
+            Self::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
+            Self::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
+            Self::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
+            Self::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
+            Self::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
+            Self::Newer(p) => (Key::SavedFileNewer, p),
+        };
+        Text::new(key).arg("path", path.clone())
     }
 }
 

@@ -10,8 +10,10 @@
 //! The lock and the channel are separate: the lock is a `flock` (Linux) or a
 //! named mutex (Windows) held until the process exits, so the channel's
 //! listener ending (at shutdown, or on an error) never lets a second full
-//! instance start.
+//! instance start. A third lock is on the data folder (`data.rs`), for
+//! launches that look for the instance in different places.
 
+mod data;
 mod frame;
 #[cfg(unix)]
 mod unix;
@@ -61,9 +63,8 @@ pub struct InstanceOptions {
     /// Unix only: the directory for the lock and the socket. `None` picks
     /// the user's runtime directory.
     pub dir: Option<std::path::PathBuf>,
-    /// Unix only: the folder with the saved files, which one instance at a
-    /// time may use, also when `dir` is another one (a shell without the
-    /// session's variables). `None`: only `dir` counts.
+    /// The folder of the app's files, which only one process may use,
+    /// whatever its instance lock says. `None` leaves that unchecked.
     pub data: Option<std::path::PathBuf>,
     /// How long a second launch keeps trying while the lock is held and a
     /// connected primary does not answer.
@@ -73,17 +74,6 @@ pub struct InstanceOptions {
     /// How long a second launch waits for the lock of a primary that
     /// answers "shutting down" or is not listening.
     pub shutdown_wait: Duration,
-}
-
-impl InstanceOptions {
-    /// The options of the app, whose saved files are in `data`.
-    #[must_use]
-    pub fn over(data: Option<std::path::PathBuf>) -> Self {
-        Self {
-            data,
-            ..Self::default()
-        }
-    }
 }
 
 impl Default for InstanceOptions {
@@ -140,7 +130,30 @@ pub enum Startup {
 #[derive(Debug)]
 pub struct InstanceLock {
     lock: os::Lock,
+    _data: Option<std::fs::File>,
     options: InstanceOptions,
+}
+
+impl InstanceLock {
+    /// Takes both locks; `None` while another process has one of them.
+    fn try_acquire(
+        paths: &os::Paths,
+        options: &InstanceOptions,
+    ) -> Result<Option<Self>, InstanceError> {
+        let Some(lock) = os::Lock::try_acquire(paths)? else {
+            return Ok(None);
+        };
+        let data = match options.data.as_deref().map(data::take) {
+            Some(data::DataFolder::Taken) => return Ok(None),
+            Some(data::DataFolder::Free(file)) => file,
+            None => None,
+        };
+        Ok(Some(Self {
+            lock,
+            _data: data,
+            options: options.clone(),
+        }))
+    }
 }
 
 /// Called for each valid request, on a runtime worker. Must not block: it
@@ -199,8 +212,8 @@ pub fn start(
 ) -> Result<Startup, InstanceError> {
     let payload = request.encode()?;
     let paths = os::Paths::new(&options)?;
-    if let Some(lock) = os::Lock::try_acquire(&paths)? {
-        return Ok(Startup::Primary(InstanceLock { lock, options }));
+    if let Some(lock) = InstanceLock::try_acquire(&paths, &options)? {
+        return Ok(Startup::Primary(lock));
     }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -210,16 +223,8 @@ pub fn start(
         clippy::disallowed_methods,
         reason = "D-41: runs in main before any runtime or window exists; a second launch only waits for the primary's answer"
     )]
-    let outcome = rt.block_on(second_launch(&paths, &options, &payload));
-    match outcome? {
-        Outcome::Forwarded(reply) => Ok(Startup::Forwarded(reply)),
-        Outcome::Primary(lock) => Ok(Startup::Primary(InstanceLock { lock, options })),
-    }
-}
-
-enum Outcome {
-    Forwarded(Reply),
-    Primary(os::Lock),
+    let started = rt.block_on(second_launch(&paths, &options, &payload));
+    started
 }
 
 /// Forwards the request until the running instance answers, or takes the
@@ -231,7 +236,7 @@ async fn second_launch(
     paths: &os::Paths,
     options: &InstanceOptions,
     payload: &[u8],
-) -> Result<Outcome, InstanceError> {
+) -> Result<Startup, InstanceError> {
     let start = tokio::time::Instant::now();
     let mut deadline = start + options.connect_wait;
     let mut quitting = false;
@@ -241,7 +246,7 @@ async fn second_launch(
                 quitting = true;
                 deadline = deadline.max(start + options.shutdown_wait);
             }
-            Ok(reply) => return Ok(Outcome::Forwarded(reply)),
+            Ok(reply) => return Ok(Startup::Forwarded(reply)),
             // No listener while the lock is held (refused, or closed
             // mid-exchange): the primary is still binding, or has stopped
             // serving near the end of its quit and frees the lock soon.
@@ -250,8 +255,8 @@ async fn second_launch(
             Err(InstanceError::NoAnswer) => {}
             Err(e) => return Err(e),
         }
-        if let Some(lock) = os::Lock::try_acquire(paths)? {
-            return Ok(Outcome::Primary(lock));
+        if let Some(lock) = InstanceLock::try_acquire(paths, options)? {
+            return Ok(Startup::Primary(lock));
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(if quitting {
