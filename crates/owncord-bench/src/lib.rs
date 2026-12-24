@@ -5,7 +5,7 @@
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 //!
 //! [`message_text`] is the seeded message mix of the B5 scroll measurement:
 //! mostly short lines, with wrapping paragraphs, mentions, code blocks,

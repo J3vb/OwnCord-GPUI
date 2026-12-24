@@ -1,5 +1,5 @@
 //! Platform events on the UI thread (design note
-//! `docs/architecture-notes/platform.md` section 3): a deep link or a
+//! `docs/architecture/platform.md` section 3): a deep link or a
 //! notification click opens a channel only when the named server is signed
 //! in and the channel is in its tree (DL-2).
 

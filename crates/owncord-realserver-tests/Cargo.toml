@@ -8,7 +8,7 @@ repository.workspace = true
 
 # Everything here is a test: the scenarios are #[ignore]d so a plain
 # `cargo test --workspace` stays hermetic; `scripts/realserver.sh` builds the
-# pinned server and runs them (docs/architecture.md section 12).
+# pinned server and runs them (docs/architecture/12-testing.md section 12).
 
 [dev-dependencies]
 owncord-client.workspace = true

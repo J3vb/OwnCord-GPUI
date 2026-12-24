@@ -1,5 +1,5 @@
 //! The alert inputs of every session, queued for the UI thread (design note
-//! `docs/architecture-notes/platform.md` section 5). Sessions offer from
+//! `docs/architecture/platform.md` section 5). Sessions offer from
 //! their reducers and never wait; the app drains after each pump turn and
 //! runs the per-session [`crate::notify::AlertPolicy`].
 

@@ -1,6 +1,6 @@
 name: Perf
 
-# B5 (docs/architecture.md section 1): the scripted fling over a 10,000-message
+# B5 (docs/architecture/01-goals.md section 1): the scripted fling over a 10,000-message
 # channel with 2,000 members on the real app shell, under Xvfb with Mesa lavapipe. Software
 # Vulkan makes GPU time meaningless, so the gate is the CPU-side draw time
 # per frame (layout, prepaint and paint), p99. Runs nightly and by hand

@@ -1,4 +1,4 @@
-//! Tries the screen share pipeline by hand (`docs/screen-share.md` section 9,
+//! Tries the screen share pipeline by hand (`docs/architecture/screen-share.md` section 9,
 //! step 2): shares a screen a few times, writes the video of each round and
 //! says how it went. Nothing is sent anywhere.
 //!

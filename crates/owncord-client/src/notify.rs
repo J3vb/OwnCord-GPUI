@@ -1,5 +1,5 @@
 //! When to notify: the alert policy of one session (design note
-//! `docs/architecture-notes/platform.md` section 5, D-44).
+//! `docs/architecture/platform.md` section 5, D-44).
 //!
 //! Ported from J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/notifications/notifications.ts`,

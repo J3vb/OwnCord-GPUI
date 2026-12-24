@@ -1,5 +1,5 @@
 //! Platform events on the UI thread (design note
-//! `docs/architecture-notes/platform.md` sections 1-3): later launches,
+//! `docs/architecture/platform.md` sections 1-3): later launches,
 //! deep links, and (with their adapters) tray and notification clicks.
 //! Only this module turns them into window and `Navigator` changes.
 

@@ -7,7 +7,7 @@
 //!
 //! Never: No rendering, no network, no backtracking regexes on user text.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 //!
 //! Entry points: [`parse`] (message markup to [`RichText`]), the [`link`]
 //! policy, the deep-link grammar ([`deep_link`]) and the plain-text

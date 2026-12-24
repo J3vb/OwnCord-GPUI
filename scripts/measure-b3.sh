@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# B3 (docs/architecture.md): idle memory with several live servers, from two
+# B3 (docs/architecture/01-goals.md): idle memory with several live servers, from two
 # measure runs that differ only in MEASURE_SERVERS.
 #
 #   scripts/measure-b3.sh <one server dir> <several servers dir> <output dir>

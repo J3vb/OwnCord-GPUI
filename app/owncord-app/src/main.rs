@@ -21,7 +21,7 @@ fn main() -> ExitCode {
     metrics::mark_start();
     panics::install();
     // First, before the log file is opened: a second launch hands over its
-    // request and exits (design note docs/architecture-notes/platform.md
+    // request and exits (design note docs/architecture/platform.md
     // section 2), so it says what went wrong itself.
     let request = os::launch_request();
     let lock = match os::instance::start(InstanceOptions::default(), &request) {

@@ -1,4 +1,4 @@
-# cargo-nextest profiles (docs/architecture.md section 12).
+# cargo-nextest profiles (docs/architecture/12-testing.md section 12).
 # Local runs use `default`; CI runs `--profile ci`.
 
 [profile.default]

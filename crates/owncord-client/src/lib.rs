@@ -8,8 +8,8 @@
 //!
 //! Never: No GPUI and no LiveKit: it only knows `dyn VoiceEngine`.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
-//! notes: `docs/architecture-notes/session.md`.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4. Concurrency
+//! notes: `docs/architecture/session.md`.
 
 pub mod account;
 pub mod admin_panel;

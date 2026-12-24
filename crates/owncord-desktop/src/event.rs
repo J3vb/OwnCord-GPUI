@@ -1,5 +1,5 @@
 //! `PlatformEvent`: what the OS adapters hand to the app (design note
-//! `docs/architecture-notes/platform.md` section 1).
+//! `docs/architecture/platform.md` section 1).
 //!
 //! Every adapter offers its events to one bounded queue and never waits: a
 //! full queue drops the event and counts it. Events carry validated values

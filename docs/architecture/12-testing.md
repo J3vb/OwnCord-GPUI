@@ -1,0 +1,30 @@
+# 12. Testing and review architecture
+
+| Layer | Tool | Runs |
+| --- | --- | --- |
+| Unit | `cargo nextest`, tokio paused time for every timer | every PR, both OS |
+| Property | `proptest` (addresses, envelopes, markup, seq handling, delta merge vs unmerged, backoff bounds, pin store model) | PR (256 cases), nightly (10k) |
+| Concurrency | `loom` for the mailbox (the accumulator has a property test); fake-server interleaving tests | every PR |
+| Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
+| Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
+| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
+| Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients, both ways, Linux and Windows (`tests/interop`, `.github/workflows/interop.yml`, D-58: path-filtered PR, nightly, manual gate) | as listed |
+| UI | `#[gpui::test]`: wiring, keyboard paths, list virtualisation counters, VisiblePanes derivation | every PR |
+| Visual | Golden screenshots on lavapipe, perceptual diff | off until the first release (D-461) |
+| Fuzz | markup, server frames, pictures, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
+| Mutation | `cargo-mutants` sharded, score ratchets | off until the first release (D-461) |
+| Perf and memory | the scroll benchmark (`app/owncord-app/examples/scroll.rs`, perf.yml); `budgets.rs` beside it and `scripts/measure-b3.sh`; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that touch what it measures (D-460); nightly release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
+
+CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
+Windows (with the patched crates' tests), cargo-deny, hygiene (xtask checks, the
+protocol copy, workflow lint), secret scan, the real-server scenarios, and the
+performance gate and voice interop when their paths changed (D-460). Coverage
+floors, the duplication baseline, the quarantine list, the mutants score and the
+minimum Rust version job are off until the first release (D-461).
+
+Review roles, each with an explicit approval line: architecture, concurrency,
+security, voice, protocol, performance, design and UX. The independent reviewer
+did not write the code, reads tests first and confirms a regression test fails
+without the fix.
+
+The definition of done is in [contributing](../contributing.md#definition-of-done).

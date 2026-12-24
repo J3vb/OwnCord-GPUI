@@ -1,4 +1,4 @@
-//! OS notification adapters (design note `docs/architecture-notes/platform.md`
+//! OS notification adapters (design note `docs/architecture/platform.md`
 //! section 5, D-40).
 //!
 //! The adapter only shows, replaces and withdraws plain-text notices by tag

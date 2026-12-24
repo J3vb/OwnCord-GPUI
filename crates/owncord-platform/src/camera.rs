@@ -1,4 +1,4 @@
-//! Cameras (design note `docs/architecture-notes/voice.md`, D-282, D-283):
+//! Cameras (design note `docs/architecture/voice-video.md`, D-282, D-283):
 //! lists them and reads frames from one, over GStreamer on Linux and Media
 //! Foundation on Windows. Frames come out as raw 4:2:0 pictures; what is
 //! sent, shown or scaled is up to the caller.

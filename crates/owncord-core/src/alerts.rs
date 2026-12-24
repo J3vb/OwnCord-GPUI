@@ -1,5 +1,5 @@
 //! Live frames the notification policy may alert for (design note
-//! `docs/architecture-notes/platform.md` section 5, D-44): live
+//! `docs/architecture/platform.md` section 5, D-44): live
 //! `chat_message`s, `channel_activity` entries new to the session and
 //! `mention_count` changes. Never `ready`, history or a resume's replayed
 //! frames.

@@ -1,4 +1,4 @@
-//! Alert inputs (design note `docs/architecture-notes/platform.md` section
+//! Alert inputs (design note `docs/architecture/platform.md` section
 //! 5): the session offers live `chat_message`s, new `channel_activity`
 //! entries and `mention_count` changes, never a resume's replayed frames.
 

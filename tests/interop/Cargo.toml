@@ -6,7 +6,7 @@ edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
-# The voice interop test (docs/architecture.md section 12, voice row; D-58):
+# The voice interop test (docs/architecture/12-testing.md section 12, voice row; D-58):
 # the real client stack and LiveKit engine in a process of their own, driven
 # by `harness/run.sh` against the current client. Links libwebrtc, so a
 # build needs the toolchain of ci.yml's `rust` job (G-215).

@@ -1,4 +1,4 @@
-//! The unread badge (design note `docs/architecture-notes/platform.md`
+//! The unread badge (design note `docs/architecture/platform.md`
 //! section 4): what the taskbar and the tray show for the unread count.
 //!
 //! - Windows: an overlay icon on the taskbar button, the count up to 9 and

@@ -5,7 +5,7 @@
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 //!
 //! The fake server ([`FakeServer`]) is reachable two ways: in memory
 //! ([`MemConnector`]) for tests under paused tokio time, and over local TLS

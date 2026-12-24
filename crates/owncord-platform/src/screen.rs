@@ -1,4 +1,4 @@
-//! Shared screens (`docs/screen-share.md`, D-290): the screens and windows
+//! Shared screens (`docs/architecture/screen-share.md`, D-290): the screens and windows
 //! that can be shared, and a [`Share`] that captures one, scales it and gives
 //! it back as H.264 made by the graphics card, or as pictures. What is sent
 //! and at which rate is up to the caller. On Linux there are only pictures

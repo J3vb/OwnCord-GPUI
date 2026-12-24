@@ -1,4 +1,4 @@
-//! Live alerts to notices (design note `docs/architecture-notes/platform.md`
+//! Live alerts to notices (design note `docs/architecture/platform.md`
 //! section 5): what the pump's drain hands the notifier, with a recording
 //! notifier and the sample session of the view-model fixtures.
 

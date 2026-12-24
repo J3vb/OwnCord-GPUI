@@ -41,7 +41,7 @@ pub struct RunConfig {
     /// Called once the window is open (measurements, screenshots).
     pub on_started: Option<OnStarted>,
     /// The single-instance lock this process holds and its own launch
-    /// request (design note `docs/architecture-notes/platform.md` section
+    /// request (design note `docs/architecture/platform.md` section
     /// 2); `None` runs without single-instance handling (tests,
     /// measurements).
     pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,
@@ -112,7 +112,7 @@ fn keep_for_app_lifetime(
 }
 
 /// The smallest window the shell lays out: below 900 px wide it folds the
-/// sidebar away (`docs/design.md` UI-10).
+/// sidebar away (`docs/design/UI-10.md`).
 pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
     width: px(640.),
     height: px(480.),

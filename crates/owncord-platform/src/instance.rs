@@ -1,5 +1,5 @@
 //! Single instance (DL-3, DL-4, D-41; design note
-//! `docs/architecture-notes/platform.md` section 2).
+//! `docs/architecture/platform.md` section 2).
 //!
 //! [`start`] runs first in `main`, before logging, the runtime or the
 //! window. It either takes the process-lifetime lock and returns

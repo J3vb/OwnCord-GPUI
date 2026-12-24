@@ -1,5 +1,5 @@
 //! Live alerts to OS notifications (design note
-//! `docs/architecture-notes/platform.md` section 5, D-44).
+//! `docs/architecture/platform.md` section 5, D-44).
 //!
 //! Sessions queue alert inputs in [`AlertQueue`]; the pump calls [`drain`]
 //! after each turn, when the view models already hold that turn's deltas.

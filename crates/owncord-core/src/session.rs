@@ -5,7 +5,7 @@
 //! attempt it starts a reader task and a writer task (split socket), and
 //! joins both before the next dial, so attempts never overlap. The task
 //! list, queues and ordering guarantees are in
-//! `docs/architecture-notes/session.md`.
+//! `docs/architecture/session.md`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;

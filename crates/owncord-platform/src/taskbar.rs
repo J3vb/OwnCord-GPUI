@@ -1,4 +1,4 @@
-//! The taskbar badge (design note `docs/architecture-notes/platform.md`
+//! The taskbar badge (design note `docs/architecture/platform.md`
 //! section 4): the unread count on the taskbar button (Windows overlay
 //! icon) or on the dock's launcher entry (Linux, Unity `LauncherEntry`).
 //! The adapter draws what it is given; the count, the label and the image

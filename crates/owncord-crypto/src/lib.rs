@@ -7,7 +7,7 @@
 //!
 //! Never: No network, no keychain access, no LiveKit types.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Design: section
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4. Design: section
 //! 7.4 (E2E-1..5) and 9.4.
 //!
 //! Byte-compatible with the current client. Ported from J3vb/OwnCord

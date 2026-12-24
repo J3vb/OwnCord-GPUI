@@ -1,4 +1,4 @@
-//! The tray icon (design note `docs/architecture-notes/platform.md`
+//! The tray icon (design note `docs/architecture/platform.md`
 //! section 4, D-19, D-42). The adapter draws what it is given and reports
 //! clicks and whether a tray host shows it; the menu's content and words
 //! come from `owncord-desktop::tray`.

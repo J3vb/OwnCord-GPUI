@@ -1,6 +1,6 @@
 name: Probes
 
-# The IME probe (docs/architecture.md section 14): builds the binary a human
+# The IME probe (docs/history/roadmap.md section 14): builds the binary a human
 # runs by hand, and runs real input methods against it on Linux (IBus, Fcitx5;
 # X11 and Wayland) and Windows (Microsoft Pinyin and Japanese). It links the
 # patched GPUI crates (D-70), so a FAIL here on a PR that touches them must be
