@@ -9,7 +9,7 @@ use gpui::{
 use owncord_client::types::{ForumTag, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS};
 use owncord_ui::dialog::error_line;
 use owncord_ui::forum_tag::tag_chip;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use super::NewPostDialog;
 
@@ -39,7 +39,7 @@ impl NewPostDialog {
                         .text_color(t.colors.header_primary)
                         .child(Text::new(Key::ForumGuidelines).resolve()),
                 )
-                .child(UserText::new(topic.to_owned()).0)
+                .child(owncord_ui::streamer::written(topic, cx))
                 .into_any_element(),
         )
     }
@@ -197,9 +197,8 @@ impl Render for NewPostDialog {
                     ))
                     .child(self.message.render_area_with(
                         "new-post-message".into(),
-                        move |item, window, cx| {
-                            me.update(cx, |d, cx| d.paste(item, window, cx))
-                                .unwrap_or(false)
+                        move |item, _, cx| {
+                            me.update(cx, |d, cx| d.paste(item, cx)).unwrap_or(false)
                         },
                     )),
             )

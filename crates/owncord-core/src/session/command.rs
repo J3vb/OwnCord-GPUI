@@ -182,6 +182,9 @@ pub enum SessionCommand {
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
+    /// The user no longer trusts the certificate this connection was made
+    /// with: it ends, and the next dial asks.
+    CertForgotten,
     /// The user marked the server as read: every channel, no DM.
     MarkServerRead,
     /// Opens (or creates) the 1:1 DM with a user over REST, then reads the
@@ -437,6 +440,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Playing(_) => "Playing",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
+            Self::CertForgotten => "CertForgotten",
             Self::MarkServerRead => "MarkServerRead",
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",

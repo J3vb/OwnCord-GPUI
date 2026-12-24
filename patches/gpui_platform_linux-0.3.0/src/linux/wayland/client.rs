@@ -1,6 +1,7 @@
 // Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
 // preedit caret is placed at cursor_end; a new window uses an activation
-// token another process handed over.
+// token another process handed over; a dragged link is not logged; programs
+// we start do not get the X11 start-up id either.
 
 use std::{
     cell::{RefCell, RefMut},
@@ -26,7 +27,6 @@ use calloop_wayland_source::WaylandSource;
 use filedescriptor::Pipe;
 use gpui_util::{ResultExt as _, collections::FxHashMap};
 use http_client::Url;
-use smallvec::SmallVec;
 use wayland_backend::client::ObjectId;
 use wayland_backend::protocol::WEnum;
 use wayland_client::event_created_child;
@@ -95,7 +95,7 @@ use crate::linux::{
     DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
     capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
-    open_uri_internal, read_fd_with_timeout, reveal_path_internal,
+    open_uri_internal, paths_in_uri_list, read_fd_with_timeout, reveal_path_internal,
     wayland::{
         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
         cursor::Cursor,
@@ -210,6 +210,8 @@ pub(crate) fn take_startup_activation_token_from_environment() -> Option<String>
     // Per the xdg-activation spec, so that programs we launch don't inherit the token.
     // SAFETY: `LinuxPlatform::new` calls this before it starts any threads.
     unsafe { std::env::remove_var(XDG_ACTIVATION_TOKEN_ENV_VAR) };
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("DESKTOP_STARTUP_ID") };
     token
 }
 
@@ -2974,17 +2976,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 }
                             };
 
-                            let paths: SmallVec<[_; 2]> = file_list
-                                .lines()
-                                .filter_map(|path| Url::parse(path).log_err())
-                                .filter_map(|url| match url.to_file_path() {
-                                    Ok(url) => Some(url),
-                                    Err(()) => {
-                                        log::error!("Failed turn {url:?} into a file path");
-                                        None
-                                    }
-                                })
-                                .collect();
+                            let paths = paths_in_uri_list(&file_list);
                             let position = Point::new(x.into(), y.into());
 
                             // Prevent dropping text from other programs.
@@ -3355,7 +3347,7 @@ mod tests {
             data_offer,
             window,
             Point::default(),
-            gpui::ExternalPaths(SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
+            gpui::ExternalPaths(smallvec::SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
         )
     }
 

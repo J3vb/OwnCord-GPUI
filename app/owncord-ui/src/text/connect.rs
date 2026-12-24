@@ -125,6 +125,10 @@ keys! {
     EndedNoAnswerTitle = "The server did not answer";
     /// Its explanation; `{server}`.
     EndedNoAnswerBody = "{server} did not finish the sign-in in time.";
+    /// The app's own connection stopped on an error.
+    EndedFailedTitle = "The connection stopped";
+    /// Its explanation; `{server}`.
+    EndedFailedBody = "This app ran into a problem with {server}. Try again to go on.";
     /// Closes the server's tab; it stays saved.
     EndedCloseTab = "Close tab";
     /// Removes the server from this app.

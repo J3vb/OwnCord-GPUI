@@ -8,8 +8,9 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::moderation::QueueState;
+use owncord_ui::components::label_text;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use owncord_ui::moderation_words::state_key;
 
@@ -71,13 +72,25 @@ pub(crate) fn wrong(id: &'static str, text: Text, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Text somebody wrote, as they wrote it: nothing in it is a link.
-pub(crate) fn written(text: SharedString, cx: &App) -> AnyElement {
+/// Somebody by the name everyone sees, which another may have too, and the
+/// username, which is theirs alone.
+pub(crate) fn both_names(name: &str, username: &str) -> SharedString {
+    let (name, username) = (label_text(name), label_text(username));
+    if name == username {
+        return name;
+    }
+    let both = Text::new(Key::ModBothNames).arg("name", name);
+    both.arg("username", username).resolve()
+}
+
+/// Text somebody wrote, as they wrote it ([`streamer::written`]): nothing in it
+/// is a link.
+pub(crate) fn written(text: &str, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     div()
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
-        .child(text)
+        .child(streamer::written(text, cx))
         .into_any_element()
 }
 

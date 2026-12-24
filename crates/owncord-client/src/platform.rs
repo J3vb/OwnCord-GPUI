@@ -13,6 +13,7 @@ pub use owncord_desktop::{
     SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayEntry, TrayEntryKind, TrayIcon,
     TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
+use owncord_persist::AppPaths;
 use owncord_platform::autostart::{self, LoginEntry};
 pub use owncord_platform::global_keys;
 pub use owncord_platform::idle::system_idle;
@@ -97,6 +98,26 @@ pub fn notifications_allowed() -> Option<bool> {
 
 /// The system page where the user allows them.
 pub const NOTIFICATION_SETTINGS_URL: &str = "ms-settings:notifications";
+
+/// Where a launch looks for the running app: in its usual place, and at the
+/// lock on the files both would write.
+#[must_use]
+pub fn instance_options() -> InstanceOptions {
+    let paths = AppPaths::discover().ok();
+    InstanceOptions {
+        data: paths.map(|p| p.data_dir().to_path_buf()),
+        ..InstanceOptions::default()
+    }
+}
+
+/// Removes what an earlier run that ended badly left half written. Before
+/// anything is opened, and only with the lock: what another process writes
+/// looks the same.
+pub fn clean_up(_: &InstanceLock) {
+    if let Ok(paths) = AppPaths::discover() {
+        owncord_persist::clean_up(&paths);
+    }
+}
 
 /// This launch's request: the command line (DL-3) and the activation token
 /// the desktop gave it, if any (G-261).

@@ -86,6 +86,22 @@ Check 'and started' (Wait-Until { (Has-Window) -and (App).Id -ne $first } 60)
 Stop-Process -Name owncord-native
 Start-Sleep 2
 
+# A second copy in a folder of its own stays known to Windows when the first
+# one is removed.
+$other = "$env:LOCALAPPDATA\Programs\OwnCord Other"
+Check 'it installs in another folder' ((Run-It $setup @('/S', "/D=$other")) -eq 0 -and (Test-Path "$other\owncord-native.exe"))
+Start-Process "$dir\uninstall.exe" @('/S')
+Check 'the first copy goes away' (Wait-Until { -not (Test-Path $dir) } 60)
+Start-Sleep 2
+Check 'Windows still lists the second' ((Get-ItemProperty $entry).InstallLocation -eq $other)
+$dir = $other
+$exe = "$dir\owncord-native.exe"
+Start-Process $exe
+Check 'the second opens' (Wait-Until { Has-Window } 60)
+Check 'and takes the links' (Wait-Until { (Get-ItemProperty "$scheme\shell\open\command" -ErrorAction SilentlyContinue).'(default)' -like "`"$exe`"*" } 20)
+Stop-Process -Name owncord-native
+Start-Sleep 2
+
 if (-not (Test-Path $run)) { New-Item $run | Out-Null }
 Set-ItemProperty $run OwnCordNative "`"$exe`" --minimized"
 cmdkey /generic:test.com.owncord.native /user:someone /pass:nothing | Out-Null

@@ -15,11 +15,12 @@ pub(crate) fn bar(models: &Entity<ViewModels>, cx: &App) -> Option<AnyElement> {
     let session = m.navigator.read(cx).session()?;
     let text = m.welcome(session, cx)?;
     let entry = m.servers.read(cx).entry(session)?;
-    let title = Text::new(Key::WelcomeTo).arg("server", UserText::new(entry.name.to_string()).0);
+    let name = owncord_ui::streamer::server_text(&entry.key, &entry.name, cx);
+    let title = Text::new(Key::WelcomeTo).arg("server", UserText::new(name).0);
     let (server, layout) = (entry.key.clone(), m.layout.clone());
     let t = *Theme::of(cx);
     let c = t.colors;
-    let shown = UserText::new(text.to_string()).0;
+    let shown = owncord_ui::streamer::written(&text, cx);
     Some(
         div()
             .debug_selector(|| "welcome-bar".into())

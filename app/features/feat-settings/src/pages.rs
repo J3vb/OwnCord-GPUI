@@ -164,6 +164,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
                 Setting::new("", Key::PrivacyAllowDms),
                 Setting::new("", Key::PrivacyRequests),
                 Setting::new("", Key::PrivacyBlockedHeading),
+                Setting::new("", Key::TrustedServers),
             ];
             ROWS
         }

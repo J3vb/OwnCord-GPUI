@@ -499,6 +499,26 @@ pub fn click(vcx: &mut VisualTestContext, name: &'static str) {
     vcx.run_until_parked();
 }
 
+/// A double click at the place of `name`, whatever is there by the second
+/// press.
+pub fn double_click(vcx: &mut VisualTestContext, name: &'static str) {
+    reveal(vcx, name);
+    let position = bounds(vcx, name).center();
+    for click_count in [1, 2] {
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(gpui::MouseUpEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
+}
+
 pub fn open_now(vcx: &mut VisualTestContext, models: &Entity<ViewModels>) -> Option<SettingsTab> {
     vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings())
 }

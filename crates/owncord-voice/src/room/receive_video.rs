@@ -1,17 +1,17 @@
 //! Remote cameras and screens of a LiveKit room: which ones are received,
 //! in what size, and their decoded frames.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::future::ready;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use livekit::e2ee::EncryptionType;
 use livekit::prelude::{
-    RemoteParticipant, RemoteTrackPublication, RemoteVideoTrack, TrackDimension, TrackKind,
-    TrackSource,
+    RemoteParticipant, RemoteTrack, RemoteTrackPublication, TrackDimension, TrackKind, TrackSource,
 };
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use owncord_voice_api::{PictureSize, VideoKind, VideoSource};
@@ -19,7 +19,8 @@ use tokio::task::AbortHandle;
 
 use super::identity_user;
 use super::livekit::{Subscription, classify_subscription};
-use crate::video::Frame;
+use super::newest::{Candidate, Candidates, Turn};
+use crate::video::{Frame, fits};
 
 /// Decoded frames of one remote track; only the newest waits.
 pub(crate) type FrameStream = Pin<Box<dyn Stream<Item = Frame> + Send + 'static>>;
@@ -99,8 +100,8 @@ fn step(
     arrives: bool,
 ) -> Step {
     match wanted {
-        // Paused, not unsubscribed: the SDK never reports a track again
-        // that was unsubscribed once (G-643).
+        // Paused, not unsubscribed: a track that was unsubscribed once may
+        // not be reported again (G-643).
         None if arrives => Step::Draw(None),
         None => Step::Leave,
         Some(_) if encryption != EncryptionType::Gcm => Step::Refuse,
@@ -139,9 +140,12 @@ pub(super) struct VideoReceiver(Arc<Mutex<Receiving>>);
 #[derive(Default)]
 struct Receiving {
     wanted: WantedVideo,
-    /// The newest publication of each source. A sender with more than one
-    /// (it changes its video format) is received once.
-    published: HashMap<VideoSource, RemoteTrackPublication>,
+    /// A sender with more than one publication of a source (it changes its
+    /// video format) is received once.
+    published: HashMap<VideoSource, Candidates<RemoteTrackPublication>>,
+    /// Sources that sent a frame too large to draw: nothing more is received
+    /// of them in this room.
+    too_large: HashSet<VideoSource>,
     /// Sends the settings once more.
     settle: Option<AbortHandle>,
 }
@@ -156,12 +160,8 @@ impl Drop for Receiving {
 
 impl Receiving {
     fn wants(&self, source: VideoSource) -> Option<Option<PictureSize>> {
-        self.wanted.get(&source).copied()
-    }
-
-    fn is_newest(&self, source: VideoSource, publication: &RemoteTrackPublication) -> bool {
-        let newest = self.published.get(&source);
-        newest.is_some_and(|p| p.sid() == publication.sid())
+        let size = self.wanted.get(&source).copied();
+        size.filter(|_| !self.too_large.contains(&source))
     }
 }
 
@@ -177,12 +177,15 @@ impl VideoReceiver {
         let old = std::mem::replace(&mut receiving.wanted, wanted);
         let mut refused = Vec::new();
         let mut drawn = false;
-        for (source, publication) in &receiving.published {
+        for (source, candidates) in &receiving.published {
             let now = receiving.wants(*source);
+            let Some(newest) = candidates.newest() else {
+                continue;
+            };
             if now == old.get(source).copied() {
                 continue;
             }
-            match apply(now, publication) {
+            match apply(now, &newest.publication) {
                 Step::Refuse => refused.push(*source),
                 Step::Draw(_) => drawn = true,
                 Step::Leave | Step::Subscribe => {}
@@ -194,64 +197,149 @@ impl VideoReceiver {
         refused
     }
 
-    /// Treats a new publication as wanted or not, in place of an older one
-    /// of the same source. The signal says it was refused.
+    /// Treats a new publication as wanted or not. The signal says it was
+    /// refused, or that the older one no longer shows.
     pub(super) fn meet(
         &self,
         source: VideoSource,
+        participant: &RemoteParticipant,
         publication: &RemoteTrackPublication,
     ) -> Option<VideoSignal> {
         let mut receiving = self.lock();
-        let old = receiving.published.insert(source, publication.clone());
-        if let Some(old) = old.filter(|old| old.sid() != publication.sid()) {
-            give_up(&old);
-        }
-        let step = apply(receiving.wants(source), publication);
-        (step == Step::Refuse).then_some(VideoSignal::Refused(source))
+        let turn = receiving
+            .published
+            .entry(source)
+            .or_default()
+            .meet(Candidate {
+                sid: publication.sid().to_string(),
+                joined_at: participant.joined_at(),
+                encrypted: publication.encryption_type() == EncryptionType::Gcm,
+                arrived: false,
+                publication: publication.clone(),
+            });
+        let ended = turn.old.as_ref().filter(|old| old.arrived);
+        let ended = ended.map(|old| VideoSignal::Ended {
+            sid: Arc::from(old.sid.as_str()),
+        });
+        self.hand_over(&mut receiving, source, turn).or(ended)
     }
 
-    /// A publication ended.
+    /// A publication ended. The signal says that the source did, or shows
+    /// the older one instead.
     pub(super) fn gone(
         &self,
         source: VideoSource,
         publication: &RemoteTrackPublication,
     ) -> Option<VideoSignal> {
         let mut receiving = self.lock();
-        if !receiving.is_newest(source, publication) {
-            return None;
+        let candidates = receiving.published.get_mut(&source)?;
+        let turn = candidates.gone(publication.sid().as_str());
+        if candidates.is_empty() {
+            receiving.published.remove(&source);
+            return Some(VideoSignal::Gone(source));
         }
-        receiving.published.remove(&source);
-        Some(VideoSignal::Gone(source))
+        self.hand_over(&mut receiving, source, turn)
     }
 
     /// A track that arrives: its frames, when they are really decrypted.
-    /// Also when it is no longer wanted, as it may be again.
+    /// Also when it is no longer wanted, as it may be again. One that a newer
+    /// one replaced meanwhile is paused.
     pub(super) fn arrived(
         &self,
         source: VideoSource,
         publication: &RemoteTrackPublication,
-        track: &RemoteVideoTrack,
         cryptor: bool,
     ) -> Option<VideoSignal> {
         let mut receiving = self.lock();
-        if !receiving.is_newest(source, publication) {
-            give_up(publication);
-            return None;
-        }
+        let sid = publication.sid();
         if classify_subscription(publication.encryption_type(), cryptor) == Subscription::Refuse {
             // Never show media the publisher did not encrypt.
             give_up(publication);
-            return Some(VideoSignal::Refused(source));
+            let candidates = receiving.published.get_mut(&source)?;
+            let newest = candidates.is_newest(sid.as_str());
+            let turn = candidates.refuse(sid.as_str());
+            if turn.new.is_none() {
+                return newest.then_some(VideoSignal::Refused(source));
+            }
+            return self.hand_over(&mut receiving, source, turn);
         }
-        if let Step::Draw(_) = apply(receiving.wants(source), publication) {
+        let candidates = receiving.published.get_mut(&source)?;
+        candidates.arrived(sid.as_str());
+        let newest = candidates.is_newest(sid.as_str());
+        let wanted = if newest {
+            receiving.wants(source)
+        } else {
+            None
+        };
+        if let Step::Draw(_) = apply(wanted, publication) {
             self.settle(&mut receiving);
         }
+        newest.then(|| self.start(source, publication)).flatten()
+    }
+
+    /// Has another publication of `source` received than before. The signal
+    /// shows it, when its track is here already, or says it is refused.
+    fn hand_over(
+        &self,
+        receiving: &mut Receiving,
+        source: VideoSource,
+        turn: Turn<RemoteTrackPublication>,
+    ) -> Option<VideoSignal> {
+        // Paused, not unsubscribed: it may be the newest again (G-643).
+        let mut drawn = turn
+            .old
+            .is_some_and(|old| matches!(apply(None, &old.publication), Step::Draw(_)));
+        let signal = turn.new.and_then(|new| {
+            let step = apply(receiving.wants(source), &new.publication);
+            drawn |= matches!(step, Step::Draw(_));
+            if step == Step::Refuse {
+                return Some(VideoSignal::Refused(source));
+            }
+            let shown = new.arrived && !receiving.too_large.contains(&source);
+            shown.then(|| self.start(source, &new.publication))?
+        });
+        if drawn {
+            self.settle(receiving);
+        }
+        signal
+    }
+
+    /// The frames of a track that is here.
+    fn start(
+        &self,
+        source: VideoSource,
+        publication: &RemoteTrackPublication,
+    ) -> Option<VideoSignal> {
+        let Some(RemoteTrack::Video(track)) = publication.track() else {
+            return None;
+        };
         Some(VideoSignal::Started {
             sid: Arc::from(publication.sid().to_string()),
             source,
             muted: publication.is_muted(),
-            frames: Box::pin(NativeVideoStream::new(track.rtc_track())),
+            frames: Box::pin(until_too_large(
+                NativeVideoStream::new(track.rtc_track()),
+                self.refuse(source, publication),
+            )),
         })
+    }
+
+    /// Stops receiving `source` for good, when called.
+    fn refuse(
+        &self,
+        source: VideoSource,
+        publication: &RemoteTrackPublication,
+    ) -> impl FnOnce() + Send + 'static {
+        let state = Arc::downgrade(&self.0);
+        let publication = publication.clone();
+        move || {
+            tracing::warn!(target: "owncord_voice", "a remote video is too large: no longer received");
+            if let Some(state) = state.upgrade() {
+                let mut receiving = state.lock().unwrap_or_else(PoisonError::into_inner);
+                receiving.too_large.insert(source);
+            }
+            give_up(&publication);
+        }
     }
 
     /// Sends what every track is set to once more when nothing changed for a
@@ -263,7 +351,7 @@ impl VideoReceiver {
             tokio::time::sleep(SETTLED_AFTER).await;
             let Some(state) = state.upgrade() else { return };
             let receiving = state.lock().unwrap_or_else(PoisonError::into_inner);
-            for publication in receiving.published.values() {
+            for publication in receiving.published.values().flat_map(Candidates::iter) {
                 publication.update_video_dimensions(publication.dimension());
             }
         });
@@ -271,6 +359,21 @@ impl VideoReceiver {
             old.abort();
         }
     }
+}
+
+/// `frames` up to the first that is too large to draw; `refuse` runs then.
+fn until_too_large(
+    frames: impl Stream<Item = Frame> + Send + 'static,
+    refuse: impl FnOnce() + Send + 'static,
+) -> impl Stream<Item = Frame> + Send + 'static {
+    let mut refuse = Some(refuse);
+    frames.take_while(move |frame| {
+        let fits = fits(frame);
+        if !fits && let Some(refuse) = refuse.take() {
+            refuse();
+        }
+        ready(fits)
+    })
 }
 
 /// Stops receiving a publication for good (G-643).
@@ -319,8 +422,52 @@ fn apply(wanted: Option<Option<PictureSize>>, publication: &RemoteTrackPublicati
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
+    use owncord_proto::UserId;
+
     use super::*;
+
+    fn frame(width: u32, height: u32) -> Frame {
+        let buffer = I420Buffer::new(width, height);
+        VideoFrame {
+            rotation: VideoRotation::VideoRotation0,
+            timestamp_us: 0,
+            frame_metadata: None,
+            buffer: Box::new(buffer),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_frame_that_is_too_large_ends_a_track() {
+        let refused = Arc::new(AtomicU32::new(0));
+        let count = refused.clone();
+        let frames = [frame(64, 48), frame(9_000, 9_000), frame(64, 48)];
+        let drawn = until_too_large(futures_util::stream::iter(frames), move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(drawn.count().await, 1);
+        assert_eq!(refused.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_source_that_was_too_large_is_not_asked_for_again() {
+        let source = VideoSource {
+            user: UserId::new(5).unwrap(),
+            kind: VideoKind::Screen,
+        };
+        let mut receiving = Receiving::default();
+        receiving.wanted.insert(source, None);
+        assert_eq!(receiving.wants(source), Some(None));
+        receiving.too_large.insert(source);
+        assert_eq!(receiving.wants(source), None);
+    }
 
     #[test]
     fn only_a_wanted_and_encrypted_source_is_received() {

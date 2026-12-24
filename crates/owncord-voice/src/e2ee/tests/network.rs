@@ -40,11 +40,14 @@ struct Node {
 }
 
 /// Relays like the server: announces to everyone else in the call (stored
-/// for late joiners), offers only from the lowest id to a member.
+/// for late joiners), offers only from the lowest id to a member. Who is away
+/// lost the connection and keeps their place: the roster lists them, nothing
+/// reaches or leaves them, and they do not count as the lowest id.
 struct Net {
     now: Instant,
     nodes: BTreeMap<UserId, Node>,
     roster: BTreeSet<UserId>,
+    away: BTreeSet<UserId>,
     stored: BTreeMap<UserId, PeerAnnounce>,
     inbox: VecDeque<(UserId, Input)>,
 }
@@ -55,6 +58,7 @@ impl Net {
             now: t0(),
             nodes: BTreeMap::new(),
             roster: BTreeSet::new(),
+            away: BTreeSet::new(),
             stored: BTreeMap::new(),
             inbox: VecDeque::new(),
         }
@@ -68,7 +72,7 @@ impl Net {
             failed: None,
         });
         self.roster.insert(id);
-        let role = if self.roster.first() == Some(&id) {
+        let role = if self.holder() == Some(id) {
             KeyRole::Holder
         } else {
             KeyRole::Member
@@ -79,10 +83,46 @@ impl Net {
         self.inbox.push_back((id, Input::JoinStarted { role }));
         self.inbox
             .push_back((id, Input::Roster(self.roster.iter().copied().collect())));
+        self.send_stored(id);
+        self.run();
+    }
+
+    /// The lowest id with a connection.
+    fn holder(&self) -> Option<UserId> {
+        self.roster.difference(&self.away).next().copied()
+    }
+
+    /// The announces of the others who have a connection.
+    fn send_stored(&mut self, to: UserId) {
         for (user, a) in &self.stored {
-            if *user != id {
-                self.inbox.push_back((id, Input::Announce(a.clone())));
+            if *user != to && !self.away.contains(user) {
+                self.inbox.push_back((to, Input::Announce(a.clone())));
             }
+        }
+    }
+
+    fn away(&mut self, id: i64) {
+        self.away.insert(uid(id));
+    }
+
+    /// Back within the time the server keeps the place: the client hears who
+    /// came and went, and the stored announces go both ways.
+    fn back(&mut self, id: i64) {
+        let id = uid(id);
+        self.away.remove(&id);
+        self.inbox.push_back((id, Input::Resumed));
+        for user in self.nodes.keys().filter(|user| **user != id) {
+            let input = if self.roster.contains(user) {
+                Input::PeerJoined(*user)
+            } else {
+                Input::PeerLeft(*user)
+            };
+            self.inbox.push_back((id, input));
+        }
+        self.send_stored(id);
+        let own = self.stored[&id].clone();
+        for other in self.roster.iter().filter(|o| **o != id) {
+            self.inbox.push_back((*other, Input::Announce(own.clone())));
         }
         self.run();
     }
@@ -105,14 +145,20 @@ impl Net {
 
     fn run(&mut self) {
         while let Some((to, input)) = self.inbox.pop_front() {
+            let holds = self.holder() == Some(to);
             let Some(node) = self.nodes.get_mut(&to) else {
                 continue;
             };
+            let away = self.away.contains(&to);
+            if away && !matches!(input, Input::Tick) {
+                continue;
+            }
             let out = node.c.m.handle(self.now, input);
             for a in &out {
                 node.keys.apply(a);
                 match a {
                     Action::Failed(why) => node.failed = Some(*why),
+                    Action::Send(_) if away => {}
                     Action::Send(frame @ OutboundSignal::Announce { .. }) => {
                         let pa = as_peer_announce(to, frame);
                         self.stored.insert(to, pa.clone());
@@ -124,7 +170,7 @@ impl Net {
                         target,
                         encrypted_key,
                         iv,
-                    }) if self.roster.first() == Some(&to) && self.roster.contains(target) => {
+                    }) if holds && self.roster.contains(target) => {
                         self.inbox.push_back((
                             *target,
                             Input::Offer(PeerOffer {
@@ -155,11 +201,13 @@ impl Net {
         }
     }
 
-    /// Everyone in the call sends with one and the same key.
+    /// Everyone in the call who has a connection sends with one and the same
+    /// key.
     fn agreed_key(&self) -> Vec<u8> {
-        let mut keys = self.roster.iter().map(|id| {
+        let mut keys = self.roster.difference(&self.away).map(|id| {
             let n = &self.nodes[id];
             assert_eq!(n.failed, None, "{id:?} failed");
+            assert!(n.c.m.is_secured(), "{id:?} waits for a key");
             n.keys.sending().cloned().expect("a key")
         });
         let first = keys.next().unwrap();
@@ -219,4 +267,79 @@ fn a_resumed_holder_keeps_everyone_on_its_key() {
     net.resume(2);
     net.settle();
     assert_eq!(net.agreed_key(), k);
+}
+
+#[test]
+fn somebody_new_has_the_key_in_a_moment_and_a_new_holders_reaches_all_at_once() {
+    let mut net = Net::new();
+    net.join(2);
+    net.join(3);
+    assert!(!net.nodes[&uid(3)].c.m.is_secured());
+    net.advance(SHOWN_BEFORE_KEY);
+    let k = net.agreed_key();
+    // No time passes for the one who brings the key along.
+    net.join(1);
+    assert_eq!(net.nodes[&uid(1)].c.m.role(), Some(KeyRole::Holder));
+    assert_ne!(net.agreed_key(), k);
+}
+
+/// Somebody joins while the holder is away for a moment and makes a key of
+/// their own. Once the holder is back, the lower id of the two holds the key,
+/// and everybody who was given both follows.
+#[test]
+fn everybody_follows_a_holder_that_was_away_for_a_moment() {
+    for (first, meanwhile) in [(1, 2), (2, 1)] {
+        for one_leaves in [false, true] {
+            let mut net = Net::new();
+            for id in [first, 3, 4, 5] {
+                net.join(id);
+            }
+            net.settle();
+            let k1 = net.agreed_key();
+            net.away(first);
+            net.join(meanwhile);
+            net.advance(KEY_SWITCH_DELAY);
+            let k2 = net.agreed_key();
+            assert_ne!(k1, k2);
+            if one_leaves {
+                net.leave(5);
+                net.advance(KEY_SWITCH_DELAY);
+                assert_ne!(net.agreed_key(), k2);
+            }
+            net.back(first);
+            net.settle();
+            let now = net.agreed_key();
+            if one_leaves {
+                assert!(now != k1 && now != k2, "{first}, {meanwhile}");
+            } else {
+                assert_eq!(now, if first < meanwhile { k1 } else { k2 });
+            }
+        }
+    }
+}
+
+/// The holder that comes back need not be the lowest id the others know: that
+/// one can be away itself.
+#[test]
+fn everybody_follows_a_holder_that_is_back_before_a_lower_one() {
+    let mut net = Net::new();
+    for id in [1, 8, 9] {
+        net.join(id);
+    }
+    net.settle();
+    let k1 = net.agreed_key();
+    net.away(1);
+    net.join(2);
+    net.advance(SHOWN_BEFORE_KEY);
+    let k2 = net.agreed_key();
+    net.away(2);
+    net.join(3);
+    net.advance(SHOWN_BEFORE_KEY);
+    assert!(![&k1, &k2].contains(&&net.agreed_key()));
+    net.back(2);
+    net.advance(SHOWN_BEFORE_KEY);
+    assert_eq!(net.agreed_key(), k2);
+    net.back(1);
+    net.settle();
+    assert_eq!(net.agreed_key(), k1);
 }

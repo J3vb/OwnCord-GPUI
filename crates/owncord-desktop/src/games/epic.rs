@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::libraries::GameDir;
+use super::launchers::read_capped;
+use super::libraries::{GameDir, MAX_FILE_BYTES};
 use super::{GameSource, path_key};
 
 #[derive(Deserialize)]
@@ -70,7 +71,7 @@ pub(super) fn read_epic_raw(manifests: &Path) -> Vec<(String, String)> {
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("item"))
         })
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|e| read_capped(&e.path(), MAX_FILE_BYTES))
         .filter_map(|text| parse_epic_raw(&text))
         .collect();
     games.sort();
@@ -89,7 +90,7 @@ pub(super) fn read_epic(manifests: &Path) -> Vec<GameDir> {
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("item"))
         })
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|e| read_capped(&e.path(), MAX_FILE_BYTES))
         .filter_map(|text| parse_epic_item(&text))
         .collect();
     games.sort_by(|a, b| a.name.cmp(&b.name));

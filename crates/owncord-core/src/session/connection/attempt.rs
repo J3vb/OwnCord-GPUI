@@ -63,6 +63,7 @@ impl Task {
             voice_seqs: HashMap::new(),
             unread_kinds: HashSet::new(),
         };
+        self.desk.roster_due = None;
         self.marks_held = true;
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
@@ -183,6 +184,7 @@ impl Task {
                             self.wake(&live, &mut ctx);
                         }
                     }
+                    Some(SessionCommand::CertForgotten) => break AttemptEnd::GapResume,
                     Some(c) => self.handle_command(c, connected.then_some(&live)),
                     None => break AttemptEnd::Stopped,
                 },

@@ -15,8 +15,9 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::streamer;
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Button, ButtonKind, Key, RowHandle, Text, Theme, UserText, relative_text};
+use owncord_ui::{Button, ButtonKind, Key, RowHandle, Text, Theme, relative_text};
 use owncord_viewmodel::thread_pages::{PagesFoot, ThreadPages};
 use owncord_viewmodel::{Popout, now_unix, parse_rfc3339};
 
@@ -329,7 +330,7 @@ fn row(thread: &ThreadRow, place: RowHandle, cx: &Context<ServerShell>) -> AnyEl
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.header_primary)
-                .child(UserText::new(thread.name.to_string()).0),
+                .child(streamer::line(&thread.name, cx).0),
         )
         .child(
             div()

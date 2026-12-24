@@ -1,6 +1,6 @@
 //! The capture against a sound server that is a thread of the test.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -43,6 +43,8 @@ struct Scene {
     closed: bool,
     /// It tells nobody what plays.
     secret: bool,
+    /// The source it links the next recordings to.
+    source: Option<&'static CStr>,
 }
 
 type Shared = Arc<Mutex<Scene>>;
@@ -63,6 +65,7 @@ fn scene(streams: &[(u32, u32, u32, f32)]) -> Shared {
         connections: Vec::new(),
         closed: false,
         secret: false,
+        source: Some(c"main.monitor"),
     }))
 }
 
@@ -131,6 +134,7 @@ fn answer(
                 stream_index: channel,
                 sample_spec: params.sample_spec,
                 channel_map: params.channel_map,
+                sink_name: scene.source.map(CStr::to_owned),
                 ..CreateRecordStreamReply::default()
             };
             protocol::write_reply_message(socket, number, &reply, v)
@@ -365,6 +369,22 @@ fn a_recording_the_server_ends_is_started_again() {
     at(&scene).kill = Some(1);
     until("the second", || seen(&scene).len() == 2);
     assert_eq!(seen(&scene), [Seen::Record(11); 2]);
+}
+
+/// Edge case: the stream ended before the recording was linked, and the server
+/// took the default microphone in its place.
+#[test]
+fn a_recording_that_got_the_microphone_is_given_up() {
+    let scene = scene(&[(1, 11, 1, 400.0)]);
+    at(&scene).source = Some(c"alsa_input.usb-mic");
+    let run = start(&scene, Target::Everything);
+    until("it is given up twice", || seen(&scene).len() >= 4);
+    let first = seen(&scene)[..2].to_vec();
+    assert_eq!(first, [Seen::Record(11), Seen::GiveUp(1)]);
+    assert!(at(&run.blocks).iter().flatten().all(|s| *s == 0));
+    // The next try is linked to what the stream plays into.
+    at(&scene).source = Some(c"main.monitor");
+    until("sound", || run.last(3).iter().any(|s| *s != 0));
 }
 
 #[test]

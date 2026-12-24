@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,7 +31,7 @@ use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, Stream};
 
 use super::{remote_track, TrackInner};
-use crate::{prelude::*, rtc_engine::lk_runtime::LkRuntime};
+use crate::{e2ee::manager::ReceiverCryptor, prelude::*, rtc_engine::lk_runtime::LkRuntime};
 
 pub use libwebrtc::native::packet_trailer::{SubscribeTimingEvent, SubscribeTimingStage};
 
@@ -221,6 +222,15 @@ impl RemoteVideoTrack {
 
     pub(crate) fn set_transceiver(&self, transceiver: Option<RtpTransceiver>) {
         self.inner.info.write().transceiver = transceiver;
+    }
+
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    pub(crate) fn cryptor(&self) -> Option<ReceiverCryptor> {
+        self.inner.info.read().cryptor.clone()
+    }
+
+    pub(crate) fn set_cryptor(&self, cryptor: Option<ReceiverCryptor>) {
+        self.inner.info.write().cryptor = cryptor;
     }
 
     pub(crate) fn update_info(&self, info: proto::TrackInfo) {

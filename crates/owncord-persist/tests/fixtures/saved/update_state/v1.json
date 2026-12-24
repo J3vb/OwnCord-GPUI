@@ -1,5 +1,6 @@
 {
   "version": 1,
   "channels": { "stable": { "sequence": 41, "expires": 1769155200 } },
-  "install_id": "0123456789abcdef"
+  "install_id": "0123456789abcdef",
+  "asking_since": 1766476800
 }

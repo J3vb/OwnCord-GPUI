@@ -79,7 +79,7 @@ pub use owncord_text::slash;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocked_runs::Fold;
-pub use blocks::Blocks;
+pub use blocks::{Blocks, ShownAgain};
 pub use call_grid::{
     CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, StreamEnded, TileKey,
 };
@@ -118,8 +118,8 @@ pub use router::{
 };
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
-    SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
-    plain_line, remove_filter,
+    SearchResults, SearchStatus, SearchTicket, StandIns, filter_chips, hit_preview, hit_time,
+    is_searchable, one_plain_line, plain_line, remove_filter,
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
 pub use settings_tab::{SettingsGroup, SettingsTab};

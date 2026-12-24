@@ -24,10 +24,10 @@ use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{
-    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter,
+    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_time,
+    is_searchable, remove_filter,
 };
 
 use super::memo::Memo;
@@ -70,8 +70,9 @@ pub(crate) struct SearchPanel {
     pub(super) steps: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// The preview of each hit of a search, and of one that is blocked.
-    previews: Memo<(u64, MessageId, bool), Rc<owncord_viewmodel::Preview>>,
+    /// The preview of each hit of a search, of one that is blocked, and as a
+    /// stream shows it.
+    previews: Memo<(u64, MessageId, bool, bool), Rc<owncord_viewmodel::Preview>>,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -973,6 +974,12 @@ fn retry_button(
         .into_any_element()
 }
 
+/// "In thread" with the name of the thread a hit is in.
+fn in_thread(name: &str, cx: &App) -> SharedString {
+    let name = streamer::line(name, cx).0;
+    Text::new(Key::SearchInThread).arg("name", name).resolve()
+}
+
 /// The grouped hits and what sits under them.
 fn hit_list(
     shell: &ServerShell,
@@ -1013,7 +1020,7 @@ fn hit_list(
                 .text_color(c.text_faint)
                 .child(
                     Text::new(Key::SearchGroupHeader)
-                        .arg("name", group.name.clone())
+                        .arg("name", streamer::line(&group.name, cx).0)
                         .arg("count", group.hits.len().to_string())
                         .resolve(),
                 )
@@ -1046,12 +1053,15 @@ fn hit_list(
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let key = (panel.results.generation(), hit.message_id, hidden);
-            let make = || {
-                let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-                Rc::new(hit_preview(content, terms, &spoiler))
-            };
-            let preview = panel.previews.get(&key, |_| true, make);
+            let streaming = owncord_ui::streamer::on(cx);
+            let key = (
+                panel.results.generation(),
+                hit.message_id,
+                hidden,
+                streaming,
+            );
+            let line = || Rc::new(super::plain::hit_line(content, terms, streaming));
+            let preview = panel.previews.get(&key, |_| true, line);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()
@@ -1137,11 +1147,10 @@ fn hit_list(
                                                 .text_color(c.text_muted),
                                         )
                                         .child(
-                                            div().min_w_0().truncate().child(
-                                                Text::new(Key::SearchInThread)
-                                                    .arg("name", hit.channel_name.clone())
-                                                    .resolve(),
-                                            ),
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(in_thread(&hit.channel_name, cx)),
                                         ),
                                 )
                             })

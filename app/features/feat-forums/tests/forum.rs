@@ -8,6 +8,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "forum/blocked.rs"]
+mod blocked;
 #[path = "forum/new_post.rs"]
 mod new_post;
 #[path = "forum/sample.rs"]

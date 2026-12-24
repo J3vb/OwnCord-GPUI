@@ -213,6 +213,14 @@ fn list_item(line: &str) -> Option<(ListItem, Option<u32>)> {
     ))
 }
 
+/// Whether `line` is a quote, a heading, small text or an item of a list.
+pub(crate) fn starts_block(line: &str) -> bool {
+    quote(line).is_some()
+        || subtext(line).is_some()
+        || heading(line).is_some()
+        || list_item(line).is_some()
+}
+
 fn parse_blocks(text: &str) -> Vec<Raw> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out = Vec::new();

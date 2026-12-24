@@ -9,13 +9,22 @@ use crate::session::{
 };
 use crate::state::DomainState;
 use owncord_proto::payloads::Auth;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+
+/// Nothing but what the last run left unsent.
+fn starting_state(unsent: Option<crate::outbox::Unsent>) -> DomainState {
+    let mut domain = DomainState::new();
+    if let Some(unsent) = unsent {
+        domain.outbox_mut().restore(unsent);
+    }
+    domain
+}
 
 impl Task {
     pub(super) fn new(
@@ -36,10 +45,6 @@ impl Task {
         let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
         let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
         let status_timer = seed.and_then(|s| s.status_timer);
-        let mut domain = DomainState::new();
-        if let Some(unsent) = p.unsent {
-            domain.outbox_mut().restore(unsent);
-        }
         Self {
             id: p.session_id,
             token: p.token,
@@ -77,6 +82,7 @@ impl Task {
             alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
+            voice_told: BTreeMap::new(),
             user_away: false,
             voice_lost: false,
             voice_resync_after: false,
@@ -92,7 +98,7 @@ impl Task {
             rng: p
                 .rng_seed
                 .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
-            domain,
+            domain: starting_state(p.unsent),
             subs: Subscriptions::new(),
             seq: SeqState::default(),
             rev: Rev::default(),
@@ -124,6 +130,7 @@ impl Task {
             typing_out: crate::session::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,
+            cert_forgotten: false,
             close_reply: None,
             history_tx,
             history_rx,

@@ -8,8 +8,8 @@ use owncord_proto::UserId;
 use owncord_voice_api::{E2eeFailure, KeyRole};
 
 use super::{
-    Action, E2eeMachine, FrameKey, KEY_STALE_AFTER, KEY_SWITCH_DELAY, KeySource, MAX_MADE_KEYS,
-    ROTATION_INTERVAL, Room, digest, enqueue,
+    Action, E2eeMachine, FrameKey, KEY_STALE_AFTER, KEY_SWITCH_DELAY, KeySource, ROTATION_INTERVAL,
+    Room, digest, enqueue, keep,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
@@ -22,13 +22,19 @@ impl<K: KeySource> E2eeMachine<K> {
     ) {
         let Some(j) = self.join.as_mut() else { return };
         j.serial += 1;
+        // Before there is a key to send with, a new one is used at once.
+        let used = Placement {
+            stage: placement.stage && j.secured,
+            ..placement
+        };
         j.slots
-            .install(now, FrameKey(key.frame_key_material()), placement, out);
+            .install(now, FrameKey(key.frame_key_material()), used, out);
         j.room = Some(Room {
             key,
             placement,
             serial: j.serial,
         });
+        j.left = false;
         j.wait = None;
         j.stale_at = Some(now + KEY_STALE_AFTER);
         if !j.secured {
@@ -55,10 +61,7 @@ impl<K: KeySource> E2eeMachine<K> {
         self.with_join(|j| {
             j.epoch = next;
             j.rotation_due = Some(now + ROTATION_INTERVAL);
-            if j.made.len() >= MAX_MADE_KEYS {
-                j.made.pop_front();
-            }
-            j.made.push_back(digest(&key));
+            keep(&mut j.made, digest(&key));
         });
         self.install(now, key, placement, out);
         true

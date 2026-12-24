@@ -146,7 +146,9 @@ impl ConnectView {
             .sensitive(window, cx);
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
-        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
+        // A recovery code is typed here too.
+        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let on_form = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| {
             if ev == FieldEvent::Submit {
                 this.submit(window, cx);
@@ -515,7 +517,6 @@ impl ConnectView {
             OnConnect::SignIn(to) => self.sign_in_to(&to, window, cx),
             OnConnect::AddServer => self.open_add_server(window, cx),
             OnConnect::Invite(invite) => {
-                self.backend.vouch(&invite);
                 let host = invite.host.as_ref().map_or("", |h| h.as_str());
                 let key = server_key_of(host);
                 let saved = self
@@ -527,6 +528,7 @@ impl ConnectView {
                 if let Some(key) = saved.map(|s| s.key.clone()) {
                     self.pick_server(&key, window, cx);
                 } else {
+                    self.backend.vouch(&invite);
                     self.show_register(host, invite.code.as_str(), window, cx);
                 }
             }
@@ -585,9 +587,10 @@ impl ConnectView {
         if username.is_empty() || username.eq_ignore_ascii_case(user) {
             return None;
         }
+        let server = streamer::server_text(&entry.key, &entry.name, cx);
         Some(
             Text::new(Key::ErrorOpenAsAnother)
-                .arg("server", UserText::new(entry.name.to_string()).0)
+                .arg("server", UserText::new(server).0)
                 .arg("user", UserText::new(user.to_owned()).0)
                 .resolve(),
         )
@@ -696,7 +699,8 @@ impl ConnectView {
     /// The server the user came from: the active one of those signed in to.
     fn way_back(&self, cx: &App) -> Option<(SessionId, SharedString)> {
         let entry = self.models.read(cx).servers.read(cx).active()?;
-        Some((entry.session?, entry.name.to_string().into()))
+        let name = streamer::server_text(&entry.key, &entry.name, cx);
+        Some((entry.session?, name))
     }
 
     /// The Remember password and Auto connect tick boxes (tests).
@@ -1120,6 +1124,11 @@ impl ConnectView {
         }
     }
 
+    /// The field for the sign-in code (tests).
+    pub fn code_field_for_test(&self) -> TextField {
+        self.code.clone()
+    }
+
     /// Replaces the code field's text (tests).
     pub fn set_code_for_test(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.code.set_value(code.to_owned(), window, cx);
@@ -1522,14 +1531,6 @@ impl ConnectView {
             .iter()
             .enumerate()
             .map(|(i, n)| {
-                let (key, path) = match n {
-                    SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
-                    SavedFileNotice::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
-                    SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
-                    SavedFileNotice::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
-                    SavedFileNotice::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
-                    SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
-                };
                 let colour = if n.blocks_sign_in() {
                     t.colors.red
                 } else {
@@ -1546,7 +1547,7 @@ impl ConnectView {
                     .border_color(colour)
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_normal)
-                    .child(Text::new(key).arg("path", path.clone()).resolve())
+                    .child(n.text().resolve())
                     .into_any_element()
             })
             .collect()
@@ -1603,12 +1604,7 @@ impl ConnectView {
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
         // A server without a name goes by its address.
-        let shown = UserText::new(name.clone()).0;
-        let shown = if name == server.address {
-            streamer::cover(shown, cx)
-        } else {
-            shown.into_any_element()
-        };
+        let shown = streamer::server_name(&server.key, UserText::new(name.clone()).0, cx);
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
         let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());
@@ -2326,7 +2322,8 @@ pub(crate) fn put_in_tab(
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
     // After the switch: leaving a server clears the messages about it.
-    let (notes, name) = (info.notes, name.to_owned());
+    let notes = info.notes;
+    let name = streamer::server_text(&info.server, name, cx);
     cx.defer(move |cx| {
         for note in notes {
             note.toast(&name).show(cx);

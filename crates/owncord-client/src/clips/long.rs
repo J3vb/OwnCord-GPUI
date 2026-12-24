@@ -15,11 +15,16 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use super::decode::{ClipError, Pcm, Reader, SharedBytes};
 use super::play::{Jump, OUT_RATE, Playhead, mix};
 
-/// The most channels a long clip may have.
+/// The most channels a clip may have.
 const MAX_CHANNELS: usize = 8;
 
-/// The highest rate a long clip may have; it says how much is decoded ahead.
+/// The highest rate a clip may have; it says how much is decoded ahead, and
+/// how much at a time to play it faster.
 const MAX_RATE: u32 = 384_000;
+
+/// The longest a clip may play, in seconds: a week. Its packets say how long
+/// they last, whatever they hold.
+const MAX_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// How far ahead the thread decodes, in seconds.
 const AHEAD_SECS: usize = 2;
@@ -87,9 +92,12 @@ impl LongClip {
         self.frames
     }
 
-    /// Whether this client plays that many channels at that rate.
+    /// Whether this client plays that many channels at that rate for so long,
+    /// decoded beforehand or not.
     pub(super) fn playable(&self) -> bool {
-        usize::from(self.channels) <= MAX_CHANNELS && self.rate <= MAX_RATE
+        usize::from(self.channels) <= MAX_CHANNELS
+            && self.rate <= MAX_RATE
+            && self.frames <= u64::from(self.rate) * MAX_SECS
     }
 }
 
@@ -350,14 +358,19 @@ impl Player {
                     if let Ok(chunk) = self.samples.read_chunk(old) {
                         chunk.commit_all();
                     }
-                    // The last callback may have read on past the mark.
+                    // The last callback may have read on past the mark: the
+                    // frames of the new part that it holds are still to be
+                    // heard.
                     let over = self.read.saturating_sub(at) / self.channels as u64;
+                    let held = over.min(self.have as u64);
                     self.read = self.read.max(at);
                     self.end = None;
-                    self.have = 0;
-                    self.part = 0.;
+                    if held < self.have as u64 {
+                        self.have = held as usize;
+                        self.part = 0.;
+                    }
                     self.last = false;
-                    self.at = frame.saturating_add(over);
+                    self.at = frame.saturating_add(over - held);
                     self.head.landed(self.at, jump);
                 }
             }
@@ -494,6 +507,24 @@ mod tests {
         assert_eq!((head.jump(), head.place()), (None, 500));
     }
 
+    /// The callback read the first samples before it saw the mark they start
+    /// at: the one it holds but did not play yet is still heard.
+    #[test]
+    fn a_mark_seen_late_leaves_no_sample_out() {
+        let head = Arc::new(Playhead::over(1_000, OUT_RATE));
+        let (mut player, mut samples, mut marks) = player(&head);
+        for s in 1..20 {
+            assert!(samples.push(s).is_ok());
+        }
+        head.play();
+        let mut heard = [0.; 6];
+        let (first, rest) = heard.split_at_mut(1);
+        player.fill(first, 1);
+        assert!(marks.push(start(0, &head)).is_ok());
+        player.fill(rest, 1);
+        assert_eq!(heard.map(|s| (s * 32_768.) as i16), [1, 2, 3, 4, 5, 6]);
+    }
+
     /// The ring is all but empty when a jump comes: the callback reads the
     /// new samples before it sees their mark.
     #[test]
@@ -510,6 +541,10 @@ mod tests {
         head.seek_to(0.5);
         assert!(marks.push(start(4, &head)).is_ok());
         player.follow_marks();
-        assert_eq!((player.read, head.place()), (read, 500 + read - 4));
+        // The last two are held: one was heard, the other comes next.
+        assert_eq!((player.read, head.place()), (read, 500 + read - 4 - 2));
+        let mut next = [0.; 1];
+        player.fill(&mut next, 1);
+        assert_eq!((next[0] * 32_768.) as u64, read - 1);
     }
 }

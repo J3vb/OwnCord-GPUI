@@ -10,7 +10,7 @@ use gpui::{
 use owncord_client::moderation::{MAX_NOTE_CHARS, Outcome, QueueState, ReportDetail, ReportStep};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{outcome_key, report_title, state_key};
-use owncord_ui::{ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{ButtonKind, Key, Text, Theme};
 
 use super::acts::row;
 use crate::center::queue::Load;
@@ -43,7 +43,7 @@ impl ModerationCenter {
         ];
         if !r.detail.is_empty() {
             out.push(heading(Key::ModReporterDetails, cx));
-            out.push(written(UserText::new(r.detail.clone()).0, cx));
+            out.push(written(&r.detail, cx));
         }
         out.push(heading(Key::ModEvidence, cx));
         out.push(self.evidence(&r, busy, cx));
@@ -122,7 +122,7 @@ impl ModerationCenter {
                     .arg("time", names.time(&n.created_at.0, cx));
                 div()
                     .mb(t.space.s2)
-                    .child(written(UserText::new(n.body.clone()).0, cx))
+                    .child(written(&n.body, cx))
                     .child(
                         div()
                             .text_size(t.text.xs)

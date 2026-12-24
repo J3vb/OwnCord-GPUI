@@ -314,7 +314,10 @@ impl Link {
                 continue;
             }
             match self.ask::<CreateRecordStreamReply>(out, &server::record(stream)) {
-                Ok(reply) if reply.sample_spec == SOUND => {
+                Ok(reply)
+                    if reply.sample_spec == SOUND
+                        && !server::is_microphone(reply.sink_name.as_deref()) =>
+                {
                     out.mix.add(stream);
                     let recorded = Recorded {
                         channel: reply.channel,
@@ -325,7 +328,7 @@ impl Link {
                 Ok(reply) => {
                     self.wire
                         .send(&Command::DeleteRecordStream(reply.channel))?;
-                    self.refuse(stream, "another format");
+                    self.refuse(stream, "another format or source");
                 }
                 // The app went in between, or it may not be recorded.
                 Err(Fail::Refused(why)) => self.refuse(stream, &why),

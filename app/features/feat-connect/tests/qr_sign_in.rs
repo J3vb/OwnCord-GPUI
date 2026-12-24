@@ -25,7 +25,7 @@ use gpui::{
 use owncord_client::device_codes::QrText;
 use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_ui::{DestinationRegistry, Key, Text};
+use owncord_ui::{DestinationRegistry, Key, Text, streamer};
 use owncord_viewmodel::{TimeZone, ViewModels};
 
 type Reply = Result<BackendStep, StepFailure>;
@@ -245,6 +245,24 @@ fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
     s.vcx.read_entity(&models, |m, cx| {
         assert!(m.servers.read(cx).entry(session).is_some());
     });
+    assert!(s.on_form());
+}
+
+/// The code names the server: nobody who watches a stream can scan it.
+#[gpui::test]
+fn the_code_is_covered_in_streamer_mode(cx: &mut TestAppContext) {
+    let mut s = Screen::start(cx, [code(), Err(FailureKind::NotApproved.into())]);
+    s.wait(1);
+    let card = s.vcx.debug_bounds("qr-card").unwrap();
+    s.vcx.update(|_, cx| streamer::set(true, cx));
+    s.vcx.run_until_parked();
+    assert!(!s.drawn("qr-card"));
+    let covered = s.vcx.debug_bounds("qr-covered");
+    assert_eq!(covered, Some(card), "nothing moves");
+    s.vcx.update(|_, cx| streamer::set(false, cx));
+    s.vcx.run_until_parked();
+    assert!(s.drawn("qr-card") && !s.drawn("qr-covered"));
+    s.wait(1);
     assert!(s.on_form());
 }
 

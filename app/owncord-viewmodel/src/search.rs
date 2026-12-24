@@ -17,6 +17,7 @@ use owncord_client::types::{
     SearchSort,
 };
 pub use owncord_text::search::Preview;
+use owncord_text::{RichText, replace_invites};
 
 /// Wait after the last key press before searching.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -283,17 +284,39 @@ fn regroup(hits: &mut [SearchHit]) {
 }
 
 /// The preview a result row shows for a hit's message `content` (markup):
-/// its plain text cut to a window around the first matched word. Each
-/// spoiler reads as the word `spoiler`.
-pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
-    owncord_text::search::preview(&plain_line(content, spoiler), terms)
+/// its plain text ([`plain_line`]) cut to a window around the first matched
+/// word.
+pub fn hit_preview(content: &str, terms: &[String], words: StandIns<'_>) -> Preview {
+    owncord_text::search::preview(&plain_line(content, words), terms)
 }
 
-/// `content` (markup) as one line of words: no markup, a space for a line
-/// break, and the word `spoiler` for each spoiler. Mentions stay tokens.
-pub fn plain_line(content: &str, spoiler: &str) -> String {
+/// What stands in a line of words for a part of a message that it does not
+/// show.
+#[derive(Debug, Clone, Copy)]
+pub struct StandIns<'a> {
+    /// For each spoiler.
+    pub spoiler: &'a str,
+    /// For a pasted invite; `None` shows it as it was sent.
+    pub invite: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for StandIns<'a> {
+    fn from(spoiler: &'a str) -> Self {
+        let invite = None;
+        Self { spoiler, invite }
+    }
+}
+
+/// `content` (markup) as one line of words ([`one_plain_line`]).
+pub fn plain_line(content: &str, words: StandIns<'_>) -> String {
+    one_plain_line(&owncord_text::parse(content), words)
+}
+
+/// `rich` as one line of words: no markup, a space for a line break, and
+/// `words` for what does not show. Mentions stay tokens.
+pub fn one_plain_line(rich: &RichText, words: StandIns<'_>) -> String {
     // One line of words: a line break reads as a space.
-    plain_lines(content, spoiler)
+    shown_words(rich, words)
         .chars()
         .map(|c| if breaks_line(c) { ' ' } else { c })
         .collect()
@@ -308,22 +331,29 @@ pub fn breaks_line(c: char) -> bool {
 }
 
 /// [`plain_line`] with the line breaks kept.
-pub fn plain_lines(content: &str, spoiler: &str) -> String {
-    let rich = owncord_text::parse(content);
+pub fn plain_lines(content: &str, words: StandIns<'_>) -> String {
+    shown_words(&owncord_text::parse(content), words)
+}
+
+fn shown_words(rich: &RichText, words: StandIns<'_>) -> String {
     let mut shown = String::new();
     let mut at = 0;
     let mut last = None;
-    for run in rich.runs().iter().filter(|r| r.spoiler.is_some()) {
+    for run in rich.runs().iter().filter(|run| run.spoiler.is_some()) {
         let range = run.range.start as usize..run.range.end as usize;
-        if last != run.spoiler {
+        // The runs of one spoiler, and what is between them, read as one.
+        if last.is_none() || last != run.spoiler {
             shown.push_str(rich.text().get(at..range.start).unwrap_or(""));
-            shown.push_str(spoiler);
+            shown.push_str(words.spoiler);
             last = run.spoiler;
         }
         at = range.end;
     }
     shown.push_str(rich.text().get(at..).unwrap_or(""));
-    shown
+    match words.invite {
+        Some(word) => replace_invites(&shown, word).into_owned(),
+        None => shown,
+    }
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not
@@ -561,7 +591,11 @@ mod tests {
 
     #[test]
     fn a_preview_marks_the_words_in_plain_text() {
-        let p = hit_preview("The **lobby** link", &["lobby".to_owned()], "Spoiler");
+        let p = hit_preview(
+            "The **lobby** link",
+            &["lobby".to_owned()],
+            "Spoiler".into(),
+        );
         assert_eq!(p.text, "The lobby link");
         assert_eq!(p.hits.len(), 1);
         assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
@@ -570,10 +604,31 @@ mod tests {
     #[test]
     fn a_spoiler_stays_hidden_in_a_preview() {
         let terms = ["lobby".to_owned()];
-        let p = hit_preview("a ||the **lobby** code|| b ||x|| lobby", &terms, "Spoiler");
+        let p = hit_preview(
+            "a ||the **lobby** code|| b ||x|| lobby",
+            &terms,
+            "Spoiler".into(),
+        );
         assert_eq!(p.text, "a Spoiler b Spoiler lobby");
         assert_eq!(p.hits.len(), 1, "no mark inside");
-        assert_eq!(hit_preview("||lobby||", &terms, "Spoiler").text, "Spoiler");
+        assert_eq!(
+            hit_preview("||lobby||", &terms, "Spoiler".into()).text,
+            "Spoiler"
+        );
+    }
+
+    #[test]
+    fn an_invite_reads_as_the_words_that_stand_for_it() {
+        let text = "at owncord://invite/ab?host=chat.example ||x owncord://invite/cd|| **now**";
+        let words = StandIns {
+            spoiler: "Spoiler",
+            invite: Some("Join"),
+        };
+        assert_eq!(plain_line(text, words), "at Join Spoiler now");
+        let shown = "at owncord://invite/ab?host=chat.example Spoiler now";
+        assert_eq!(plain_line(text, "Spoiler".into()), shown);
+        let two = "owncord://invite/ab owncord://invite/cd";
+        assert_eq!(plain_line(two, words), "Join Join");
     }
 
     #[test]
@@ -581,7 +636,7 @@ mod tests {
         let p = hit_preview(
             "one\ntwo\r\nlobby\u{2028}end",
             &["lobby".to_owned()],
-            "Spoiler",
+            "Spoiler".into(),
         );
         assert_eq!(p.text, "one two  lobby end");
         assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));

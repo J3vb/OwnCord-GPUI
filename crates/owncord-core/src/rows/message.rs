@@ -278,7 +278,7 @@ impl MessageRow {
     }
 
     /// The parent `id` was edited to `content`: a live snippet of it shows
-    /// the new text, cut like the server's (100 characters). `false` when
+    /// the new text, cut like the server's. `false` when
     /// nothing changed.
     pub fn refresh_reply(&mut self, id: MessageId, content: &str) -> bool {
         let Some(r) = &self.reply else {
@@ -298,8 +298,8 @@ impl MessageRow {
         if r.id != id {
             return false;
         }
-        let cut: String = content.chars().take(REPLY_SNIPPET_CHARS).collect();
-        if **text == *cut {
+        let new = reply_text(content);
+        if *text == new {
             return false;
         }
         self.reply = Some(Arc::new(ReplyRef {
@@ -309,7 +309,7 @@ impl MessageRow {
                 author_name: Arc::clone(author_name),
                 byline: byline.clone(),
                 avatar: avatar.clone(),
-                text: Arc::from(cut),
+                text: new,
                 has_attachments: *has_attachments,
             }),
         }));
@@ -464,6 +464,51 @@ mod tests {
         assert!(!full.apply_reaction("new", ReactionAction::Add, false));
         assert!(full.apply_reaction("e0", ReactionAction::Add, false));
         assert_eq!(full.reactions.len(), MAX_ROW_REACTIONS);
+    }
+
+    /// The name of a sticker is no markup; other words in that form are.
+    #[test]
+    fn a_quote_keeps_the_name_of_a_sticker() {
+        let reads = |text: &str| reply_text(text).text().to_owned();
+        for text in ["[Sticker: _wave_]", "[Sticker: a __b__ -c-]"] {
+            assert_eq!(reads(text), text);
+        }
+        assert_eq!(reads("[Sticker: *wave*]"), "[Sticker: wave]");
+        assert_eq!(reads("hi [Sticker: _wave_]"), "hi [Sticker: wave]");
+        let long = format!("[Sticker: _{}_]", "a".repeat(30));
+        assert_eq!(reads(&long), long.replace('_', ""));
+    }
+
+    /// A reply quotes the start of its original, cut where the server cuts
+    /// it: a spoiler that the cut opens stays hidden, whoever cut it.
+    #[test]
+    fn a_quote_hides_the_spoiler_it_cuts() {
+        let shown = |row: &MessageRow| match &row.reply.as_ref().unwrap().snippet {
+            Some(ReplySnippet::Live { text, .. }) => text.one_line("(-)", |_| None),
+            _ => panic!("the parent is live"),
+        };
+        let long = format!("so ||{}||", "a".repeat(150));
+        let cut: String = long.chars().take(REPLY_SNIPPET_CHARS).collect();
+        let quotes = |content: &str| {
+            row(&format!(
+                r#","reply_to":3,"referenced_message":{{"id":3,"content":"{content}"}}"#
+            ))
+        };
+        let mut reply = quotes(&cut);
+        assert_eq!(shown(&reply), "so (-)");
+        // What the writer left open shows as typed in a short message.
+        assert_eq!(shown(&quotes("a || b")), "a || b");
+        // An edit of the original, and an original that is loaded.
+        let id = MessageId::new(3).unwrap();
+        assert!(!reply.refresh_reply(id, &long), "it reads the same");
+        assert!(reply.refresh_reply(id, "now ||b||"));
+        assert_eq!(shown(&reply), "now (-)");
+        assert!(reply.refresh_reply(id, &long));
+        assert_eq!(shown(&reply), "so (-)");
+        let mut parent = row("");
+        parent.set_content(&long);
+        reply.reply = Some(ReplyRef::to(id, Some(&parent)));
+        assert_eq!(shown(&reply), "so (-)");
     }
 
     #[test]

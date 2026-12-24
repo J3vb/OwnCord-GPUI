@@ -10,13 +10,15 @@
 //! out").
 
 mod account_hooks;
+mod removals;
 mod sign_ins;
 mod steps;
 
-pub(crate) use sign_ins::Live;
+pub use removals::Removed;
 pub use sign_ins::{
     KeepChoice, Registrations, SignInForm, SignInNote, SignIns, Step, StepFailure, StepResult,
 };
+pub(crate) use sign_ins::{Live, RESUME_RETRY};
 pub use steps::{SignInSteps, StepFuture};
 
 use std::cmp::Ordering;
@@ -321,13 +323,6 @@ const FORGET_LOGOUT: Duration = Duration::from_secs(2);
 const SLOW_KEYRING: Duration = Duration::from_secs(5);
 const SLOW_KEYRING_PAUSE: Duration = Duration::from_secs(30);
 
-/// What a log out takes from the keychain; the identity key stays.
-const SIGN_IN_ENTRIES: [AccountKind; 3] = [
-    AccountKind::Token,
-    AccountKind::Password,
-    AccountKind::OutboxKey,
-];
-
 /// A parsed server address and the transport for it.
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -510,6 +505,11 @@ impl SignInFlow {
         held.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Whether secrets go to the keychain of the system, not to files.
+    fn has_system_keychain(&self) -> bool {
+        self.keychain().is_some() && !self.in_files.load(atomic::Ordering::Relaxed)
+    }
+
     /// The keychain, asked for again when it did not open before (a keyring
     /// still locked at start).
     async fn opened_keychain(&self) -> Option<Keychain> {
@@ -550,59 +550,43 @@ impl SignInFlow {
         held.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Drops the sign-in token of `user` at the server `key`, from memory
-    /// and the keychain. Returns whether it is gone.
-    pub async fn forget_token(&self, key: &str, user: UserId) -> bool {
+    /// Drops the token of `user` at the server `key` that is held for this
+    /// run: its session ends.
+    pub fn drop_held(&self, key: &str, user: UserId) {
         self.session_tokens().remove(&(key.to_owned(), user));
-        let Some(keychain) = self.keychain() else {
-            return true;
-        };
-        match KeychainAccount::new(AccountKind::Token, user, key) {
-            Ok(account) => keychain.delete(&account).await.is_ok(),
-            Err(_) => false,
-        }
-    }
-
-    /// Takes the token of `user` out of the keychain and keeps it for this
-    /// run only.
-    pub async fn keep_for_run(&self, key: &str, user: UserId) {
-        let Some(keychain) = self.keychain() else {
-            return;
-        };
-        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
-            return;
-        };
-        if let Ok(Some(token)) = keychain.get(&account).await {
-            self.session_tokens().insert((key.to_owned(), user), token);
-        }
-        if let Err(e) = keychain.delete(&account).await {
-            tracing::warn!(error = %e, "the token was not removed from the keychain");
-        }
     }
 
     /// Files the token of the sign-in of `user` that just connected: it is
-    /// held for this run unless the keychain has it, which is what comes
-    /// back. A sign-in held for this run that it replaces is ended.
-    async fn file_token<F: Future<Output = ()>>(
+    /// held for this run unless the keychain has it (`token_saved` now, or
+    /// because it is the remembered one), which is what comes back. The
+    /// sign-in it replaces is ended, held for this run or in the keychain
+    /// `before`.
+    async fn file_token(
         &self,
         key: &str,
         user: UserId,
         token: SecretString,
-        token_saved: bool,
-        kept_as_remembered: bool,
-        logout: impl FnOnce(SecretString) -> F,
+        (token_saved, kept_as_remembered): (bool, bool),
+        before: Option<SecretString>,
+        end: impl Fn(SecretString),
     ) -> bool {
         let id = (key.to_owned(), user);
         let held = self.session_tokens().remove(&id);
         // A token that was held was never in the keychain.
         let in_keychain = token_saved || (kept_as_remembered && held.is_none());
-        let replaced = held.filter(|old| old.expose_secret() != token.expose_secret());
-        if !in_keychain {
-            self.forget_token(key, user).await;
-            self.session_tokens().insert(id, token);
+        for old in held.into_iter().chain(before) {
+            if !same_token(&old, &token) {
+                end(old);
+            }
         }
-        if let Some(old) = replaced {
-            let _ = tokio::time::timeout(FORGET_LOGOUT, logout(old)).await;
+        if !in_keychain {
+            if let Some(keychain) = self.keychain()
+                && let Ok(entry) = KeychainAccount::new(AccountKind::Token, user, key)
+                && let Err(e) = keychain.delete(&entry).await
+            {
+                tracing::warn!(error = %e, "the token was not removed from the keychain");
+            }
+            self.session_tokens().insert(id, token);
         }
         in_keychain
     }
@@ -643,23 +627,19 @@ impl SignInFlow {
 
     /// Removes what a log out takes for `user` at the server `key`: the
     /// account's folders, and its token (ended on the server), remembered
-    /// password and outbox key. Returns whether it all went; without a
-    /// keychain nothing can be said, so `false`.
-    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> bool {
-        if self.opened_keychain().await.is_none() {
-            return false;
-        }
+    /// password and outbox key. A keychain that did not open is not asked
+    /// again: [`Self::secret_store`] does that.
+    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> Removed {
         let logout = |token| self.logout(key, token);
-        self.remove_accounts(key, &[user], &SIGN_IN_ENTRIES, logout)
-            .await
+        self.remove_accounts(key, &[user], false, logout).await
     }
 
     /// Removes the folders and keychain entries of `users` at the server
     /// `key`: token, remembered password, outbox key and identity key
     /// (KEY-6, forget). The sign-in of a token found there is then
-    /// ended on the server, if it answers in time. Absent entries count as removed; without a keychain
-    /// there is nothing to remove. Returns whether everything went.
-    pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
+    /// ended on the server, if it answers in time. Absent entries count as
+    /// removed; the keychain is asked as in [`Self::remove_sign_in`].
+    pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> Removed {
         let logout = |token| self.logout(key, token);
         self.forget_accounts_with(key, users, logout).await
     }
@@ -675,23 +655,19 @@ impl SignInFlow {
         key: &str,
         users: &[UserId],
         logout: impl Fn(SecretString) -> F,
-    ) -> bool {
-        let entries = [
-            AccountKind::Token,
-            AccountKind::Password,
-            AccountKind::OutboxKey,
-            AccountKind::Identity,
-        ];
-        self.remove_accounts(key, users, &entries, logout).await
+    ) -> Removed {
+        self.remove_accounts(key, users, true, logout).await
     }
 
+    /// What [`Self::remove_sign_in`] takes, with `identity` the voice
+    /// identity too.
     async fn remove_accounts<F: Future<Output = ()>>(
         &self,
         key: &str,
         users: &[UserId],
-        entries: &[AccountKind],
+        identity: bool,
         logout: impl Fn(SecretString) -> F,
-    ) -> bool {
+    ) -> Removed {
         let mut all = self.remove_account_dirs(key, users).await;
         let mut tokens: Vec<SecretString> = {
             let mut held = self.session_tokens();
@@ -700,29 +676,32 @@ impl SignInFlow {
                 .filter_map(|&user| held.remove(&(key.to_owned(), user)))
                 .collect()
         };
-        let Some(keychain) = self.keychain() else {
-            for token in tokens {
-                let _ = tokio::time::timeout(FORGET_LOGOUT, logout(token)).await;
-            }
-            return all;
-        };
-        for &user in users {
-            if let Ok(name) = KeychainAccount::new(AccountKind::Token, user, key)
-                && let Ok(Some(token)) = keychain.get(&name).await
-            {
-                tokens.push(token);
-            }
-            for &kind in entries {
-                all &= match KeychainAccount::new(kind, user, key) {
+        if let Some(keychain) = self.keychain() {
+            for &user in users {
+                let read = async {
+                    let name = KeychainAccount::new(AccountKind::Token, user, key).ok()?;
+                    keychain.get(&name).await.ok()?
+                };
+                let delete = async |kind| match KeychainAccount::new(kind, user, key) {
                     Ok(name) => keychain.delete(&name).await.is_ok(),
                     Err(_) => false,
                 };
+                // As in `remove_login`: in this order, and waited for once.
+                let (token, t, p, o, i) = tokio::join!(
+                    read,
+                    delete(AccountKind::Token),
+                    delete(AccountKind::Password),
+                    delete(AccountKind::OutboxKey),
+                    async { !identity || delete(AccountKind::Identity).await }
+                );
+                tokens.extend(token);
+                all &= t && p && o && i;
             }
         }
         for token in tokens {
             let _ = tokio::time::timeout(FORGET_LOGOUT, logout(token)).await;
         }
-        all
+        self.reached(all)
     }
 
     /// Removes the folders of `users` at the server `key` (warm start,
@@ -796,7 +775,7 @@ impl SignInFlow {
             );
         }
         if !remembered {
-            self.forget_token(key, user).await;
+            self.remove_login(key, user, false).await;
             return Ok(None);
         }
         let Some(keychain) = self.opened_keychain().await else {
@@ -858,18 +837,6 @@ impl SignInFlow {
                 tracing::warn!(error = %e, "the password could not be remembered");
                 false
             }
-        }
-    }
-
-    /// Forgets the password remembered for `user` at the server `key`.
-    /// Absent counts as removed.
-    pub async fn drop_password(&self, key: &str, user: UserId) -> bool {
-        let Some(keychain) = self.keychain() else {
-            return true;
-        };
-        match KeychainAccount::new(AccountKind::Password, user, key) {
-            Ok(account) => keychain.delete(&account).await.is_ok(),
-            Err(_) => false,
         }
     }
 
@@ -1119,19 +1086,25 @@ impl SignInFlow {
             _ => None,
         };
         let (kept, waiting) = (signed.kept, signed.unasked);
-        let account = account.filter(|_| !kept && remembered);
+        let account = account.filter(|_| !kept);
+        // Read before the new token takes its place, and beside the start of
+        // the session.
+        let before = async {
+            let found = keychain.as_ref()?.get(account.as_ref()?).await;
+            found.ok().flatten()
+        };
+        let account = account.clone().filter(|_| remembered);
         let token = signed.token.clone();
-        match connect_then_remember(client, keychain.as_ref(), params, account, token.clone()).await
-        {
+        let started =
+            connect_then_remember(client, keychain.as_ref(), params, account, token.clone());
+        let (before, started) = tokio::join!(before, started);
+        match started {
             Ok((session, token_saved)) => {
                 let in_keychain = match user {
                     Some(user) => {
-                        let logout = async |old| {
-                            let _ = target.transport.logout(&old).await;
-                        };
-                        let kept_as_remembered = kept && remembered;
-                        self.file_token(&key, user, token, token_saved, kept_as_remembered, logout)
-                            .await
+                        let end = |old| self.end_beside(&key, old);
+                        let saved = (token_saved, kept && remembered);
+                        self.file_token(&key, user, token, saved, before, end).await
                     }
                     None => token_saved,
                 };
@@ -1189,8 +1162,7 @@ async fn kept_session(
         KeptSession::Ended => {
             // Another window may have signed in and saved its token by now.
             let now = keychain.get(account).await;
-            let same = |t: &SecretString| t.expose_secret() == token.expose_secret();
-            if !matches!(now, Ok(Some(t)) if same(&t)) {
+            if !matches!(now, Ok(Some(t)) if same_token(&t, &token)) {
                 return Ok(None);
             }
             if let Err(e) = keychain.delete(account).await {
@@ -1199,6 +1171,11 @@ async fn kept_session(
             Ok(None)
         }
     }
+}
+
+/// Whether both are the token of one session.
+fn same_token(a: &SecretString, b: &SecretString) -> bool {
+    a.expose_secret() == b.expose_secret()
 }
 
 /// `connect`, then (only on `Ok`) the keychain write of `token` under
@@ -1300,10 +1277,11 @@ mod tests {
             "per account"
         );
         assert!(missing(flow.saved_password("t:443", a).await), "per server");
-        assert!(flow.drop_password("s:443", a).await);
+        assert_eq!(flow.remove_login("s:443", a, false).await, Removed::All);
         assert!(missing(flow.saved_password("s:443", a).await));
-        assert!(
-            flow.drop_password("s:443", a).await,
+        assert_eq!(
+            flow.remove_login("s:443", a, false).await,
+            Removed::All,
             "absent counts as removed"
         );
         let none = SignInFlow::in_memory();
@@ -1374,19 +1352,28 @@ mod tests {
         let flow = SignInFlow::in_memory();
         let user = UserId::new(1).unwrap();
         let ended = Mutex::new(Vec::new());
-        let file = async |token: &str, saved: bool, kept: bool| {
-            let logout = async |old: SecretString| {
+        let file = async |token: &str, saved: (bool, bool), before: Option<&str>| {
+            let end = |old: SecretString| {
                 ended.lock().unwrap().push(old.expose_secret().to_owned());
             };
-            flow.file_token("s:443", user, token.into(), saved, kept, logout)
+            let before = before.map(SecretString::from);
+            flow.file_token("s:443", user, token.into(), saved, before, end)
                 .await
         };
-        assert!(!file("first", false, false).await);
-        assert!(!file("second", false, false).await);
-        assert!(!file("second", false, true).await, "held, not saved");
-        assert!(file("third", true, false).await);
+        assert!(!file("first", (false, false), None).await);
+        assert!(!file("second", (false, false), None).await);
+        assert!(
+            !file("second", (false, true), None).await,
+            "held, not saved"
+        );
+        assert!(file("third", (true, false), None).await);
         assert_eq!(*ended.lock().unwrap(), ["first", "second"]);
         assert!(flow.session_tokens().is_empty());
+        // The one the keychain had is replaced as well.
+        assert!(file("fourth", (true, false), Some("third")).await);
+        assert!(!file("fifth", (false, false), Some("fourth")).await);
+        assert!(!file("fifth", (false, false), Some("fifth")).await);
+        assert_eq!(ended.lock().unwrap()[2..], ["third", "fourth"]);
     }
 
     /// Quitting ends the sign-ins that were not to be remembered, once
@@ -1405,7 +1392,7 @@ mod tests {
         for (u, token) in [(kept, "token-kept"), (once, "token-once")] {
             keychain.set(&entry(u), token.into()).await.unwrap();
         }
-        flow.keep_for_run("s:443", once).await;
+        assert_eq!(flow.remove_login("s:443", once, true).await, Removed::All);
         let ended = Arc::new(Mutex::new(Vec::new()));
         for _ in 0..2 {
             let ended = Arc::clone(&ended);
@@ -1443,7 +1430,7 @@ mod tests {
                 std::future::pending::<()>()
             })
             .await;
-        assert!(all);
+        assert_eq!(all, Removed::All);
         assert_eq!(*ended.lock().unwrap(), ["token-a", "token-b"]);
         for u in [a, b] {
             assert!(keychain.get(&entry(u)).await.unwrap().is_none());
@@ -1467,7 +1454,9 @@ mod tests {
                 std::fs::write(d.join("blobs").join("f-1"), b"x").unwrap();
             }
         }
-        assert!(flow.forget_accounts("s:443", &[a, b]).await);
+        // The folders go; a keychain that is not there may hold the rest.
+        let removed = flow.forget_accounts("s:443", &[a, b]).await;
+        assert_eq!(removed, Removed::Unasked);
         for d in [a, b]
             .iter()
             .flat_map(|u| paths.account_dirs(&hash, u.get()).unwrap())

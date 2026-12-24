@@ -13,6 +13,7 @@
 mod actions;
 mod bar;
 mod choices;
+mod foot;
 mod names;
 mod new_post;
 mod post;

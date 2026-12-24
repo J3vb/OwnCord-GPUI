@@ -855,7 +855,7 @@ impl ServerShell {
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
     /// Cancel has the focus. With Shift held the message goes at once.
     pub fn ask_delete(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(message) = row.server_id() else {
+        let (Some(message), Some(session)) = (row.server_id(), self.session(cx)) else {
             return;
         };
         let channel = row.channel;
@@ -867,7 +867,11 @@ impl ServerShell {
         // A server row's text is the server's fallback sentence, never
         // shown: its dialog has no preview line.
         let shown = (!row.is_server_row()).then(|| {
-            let text = super::messages::plain_text(&row.content, &self.names.borrow());
+            let text = super::plain::plain_text(
+                &row.content,
+                &self.names.borrow(),
+                owncord_ui::streamer::on(cx),
+            );
             (row.author_name.to_string(), text)
         });
         let dialog = ConfirmDialog::ask(
@@ -876,14 +880,17 @@ impl ServerShell {
             questions::delete_message(shown),
             ButtonKind::Danger,
             move |_, cx| {
-                drop(shell.update(cx, |s, cx| s.delete_message(channel, message, cx)));
+                drop(shell.update(cx, |s, cx| {
+                    // Message numbers are per server.
+                    if s.session(cx) == Some(session) {
+                        s.delete_message(channel, message, cx);
+                    }
+                }));
             },
             window,
             cx,
         );
-        if let Some(session) = self.models.read(cx).navigator.read(cx).session() {
-            self.dialog_shows(session, channel, dialog.entity_id());
-        }
+        self.dialog_shows(session, channel, dialog.entity_id());
     }
 }
 

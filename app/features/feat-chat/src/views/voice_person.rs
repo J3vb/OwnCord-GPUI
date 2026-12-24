@@ -12,7 +12,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, UserId};
 use owncord_ui::components::{ParticipantMark, VoiceParticipantRow};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, streamer};
 use owncord_viewmodel::{Doing, VoiceParticipant};
 
 use super::shell::ServerShell;
@@ -50,7 +50,7 @@ pub(super) fn doing_and_music(
                 Doing::Song(title) => (IconName::Music, Key::MemberListening, "song", title),
             };
             let words = Text::new(key).arg(arg, title.to_string()).resolve();
-            row.line(glyph, UserText::new(words))
+            row.line(glyph, streamer::line(&words, cx))
         }
         None => row,
     };

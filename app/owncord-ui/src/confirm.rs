@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 
 use crate::dialog::frame;
@@ -42,7 +42,7 @@ impl Question {
 
     /// Whether to log out of `server`, which forgets the sign-in.
     #[must_use]
-    pub fn log_out(server: String) -> Self {
+    pub fn log_out(server: SharedString) -> Self {
         Self {
             title: Text::new(Key::LogOut),
             lines: vec![

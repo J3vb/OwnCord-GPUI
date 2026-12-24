@@ -12,6 +12,8 @@
 //! out its frames one at a time (section 9.8), so only the few being shown
 //! are ever held.
 
+mod webp;
+
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
@@ -237,9 +239,9 @@ fn decode_inner(
             false,
         ),
         ImageFormat::Gif => {
-            let first = still(GifDecoder::new(cursor).map_err(fail)?, true)?;
+            let first = still(gif_decoder(cursor)?, true)?;
             // Only reading a second frame tells an animation from a still.
-            let mut again = GifDecoder::new(Cursor::new(bytes)).map_err(fail)?;
+            let mut again = gif_decoder(Cursor::new(bytes))?;
             limit(&mut again, true)?;
             let animated = matches!(again.into_frames().nth(1), Some(Ok(_)));
             (first, animated)
@@ -313,7 +315,7 @@ pub(super) fn animate_with(
                 d.apng().map_err(fail)?.into_frames()
             }
             ImageFormat::Gif => {
-                let mut d = GifDecoder::new(cursor).map_err(fail)?;
+                let mut d = gif_decoder(cursor)?;
                 limit(&mut d, true)?;
                 d.into_frames()
             }
@@ -352,15 +354,15 @@ fn shown_for(delay: Duration) -> Duration {
     }
 }
 
-/// The pixels of one frame of the animation `bytes`, from its header;
-/// `None` when it is none that [`animate`] takes.
+/// The pixels of the largest frame of the animation `bytes`, from its
+/// headers; `None` when it is none that [`animate`] takes.
 pub(super) fn frame_pixels(bytes: &[u8]) -> Option<u64> {
     let format = sniff(bytes)?;
     catch_unwind(AssertUnwindSafe(|| {
         let cursor = Cursor::new(bytes);
         let (w, h) = match format {
             ImageFormat::Png => animated_png_decoder(cursor).ok()?.dimensions(),
-            ImageFormat::Gif => GifDecoder::new(cursor).ok()?.dimensions(),
+            ImageFormat::Gif => return largest_gif_frame(bytes).ok(),
             ImageFormat::Webp => webp_decoder(cursor).ok()?.dimensions(),
             ImageFormat::Jpeg => return None,
         };
@@ -392,91 +394,52 @@ fn animated_png_decoder(cursor: Cursor<&[u8]>) -> Result<PngDecoder<Cursor<&[u8]
     Ok(decoder)
 }
 
-/// The only way to a WebP decoder, see [`webp_frames_agree`].
+/// The only way to a GIF decoder, see [`largest_gif_frame`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the sizes are checked just before (IMG-3)"
+)]
+fn gif_decoder(cursor: Cursor<&[u8]>) -> Result<GifDecoder<Cursor<&[u8]>>, DecodeFailure> {
+    largest_gif_frame(cursor.get_ref())?;
+    GifDecoder::new(cursor).map_err(fail)
+}
+
+/// The pixels of the largest frame of a GIF, or of its canvas if that is
+/// larger. A frame states a size of its own, which may be larger than the
+/// canvas: what sticks out is not shown, but it is decoded, so every frame
+/// that is played has to be within the limits.
+fn largest_gif_frame(bytes: &[u8]) -> Result<u64, DecodeFailure> {
+    let mut options = gif::DecodeOptions::new();
+    options.skip_frame_decoding(true);
+    let mut headers = options
+        .read_info(bytes)
+        .map_err(|_| DecodeFailure::Corrupt)?;
+    let mut largest = u64::from(headers.width()) * u64::from(headers.height());
+    for _ in 0..MAX_FRAMES {
+        // The animation ends where the file is damaged.
+        let Ok(Some(frame)) = headers.next_frame_info() else {
+            break;
+        };
+        let (w, h) = (u32::from(frame.width), u32::from(frame.height));
+        let pixels = u64::from(w) * u64::from(h);
+        if w > MAX_SIDE || h > MAX_SIDE || pixels > MAX_FRAME_PIXELS {
+            return Err(DecodeFailure::TooLarge);
+        }
+        largest = largest.max(pixels);
+    }
+    Ok(largest)
+}
+
+/// The only way to a WebP decoder, see [`webp::frames_agree`].
 #[expect(
     clippy::disallowed_methods,
     reason = "the sizes are checked just before (IMG-3)"
 )]
 fn webp_decoder(cursor: Cursor<&[u8]>) -> Result<WebPDecoder<Cursor<&[u8]>>, DecodeFailure> {
-    if !webp_frames_agree(cursor.get_ref()) {
+    if !webp::frames_agree(cursor.get_ref()) {
         return Err(DecodeFailure::Corrupt);
     }
     WebPDecoder::new(cursor).map_err(fail)
-}
-
-/// The name and the data of the chunk at `at`, cut off where the file ends,
-/// and where the next one starts.
-fn chunk(bytes: &[u8], at: usize) -> Option<(&[u8], &[u8], usize)> {
-    let (name, rest) = bytes.get(at..)?.split_at_checked(4)?;
-    let (size, rest) = rest.split_first_chunk::<4>()?;
-    let size = u32::from_le_bytes(*size) as usize;
-    let data = rest.get(..size).unwrap_or(rest);
-    let next = at + 8;
-    Some((
-        name,
-        data,
-        next.saturating_add(size).saturating_add(size & 1),
-    ))
-}
-
-/// A width and a height from `at` on: 24 bits each, little-endian, stored
-/// less one.
-fn sides24(bytes: &[u8], at: usize) -> Option<(u32, u32)> {
-    let &[a, b, c, d, e, f] = bytes.get(at..)?.first_chunk()?;
-    let side = |low, mid, high| u32::from_le_bytes([low, mid, high, 0]) + 1;
-    Some((side(a, b, c), side(d, e, f)))
-}
-
-/// The size a VP8 or VP8L bitstream states for itself.
-fn bitstream_size(name: &[u8], data: &[u8]) -> Option<(u32, u32)> {
-    if name == b"VP8 " {
-        let &[a, b, c, d] = data.get(6..)?.first_chunk()?;
-        let side = |lo, hi| u32::from(u16::from_le_bytes([lo, hi]) & 0x3FFF);
-        Some((side(a, b), side(c, d)))
-    } else {
-        let bits = u32::from_le_bytes(*data.get(1..)?.first_chunk()?);
-        Some(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
-    }
-}
-
-/// Whether every bitstream of a WebP has the size its container declares,
-/// which is the size the limits are checked against. Only the extended form
-/// (`VP8X`) declares a size apart from the bitstream.
-fn webp_frames_agree(bytes: &[u8]) -> bool {
-    let Some((b"VP8X", header, mut at)) = chunk(bytes, 12) else {
-        return true;
-    };
-    let Some(canvas) = sides24(header, 4) else {
-        return false;
-    };
-    while let Some((name, data, next)) = chunk(bytes, at) {
-        match name {
-            b"VP8 " | b"VP8L" if bitstream_size(name, data) != Some(canvas) => return false,
-            // A whole frame always has an even length.
-            b"ANMF" if data.len() % 2 != 0 || !anmf_agrees(data) => return false,
-            _ => {}
-        }
-        at = next;
-    }
-    true
-}
-
-/// [`webp_frames_agree`] for one animation frame: a bitstream, or alpha and
-/// then a lossy bitstream.
-fn anmf_agrees(data: &[u8]) -> bool {
-    let Some(frame) = sides24(data, 6) else {
-        return false;
-    };
-    let Some((mut name, mut body, next)) = chunk(data, 16) else {
-        return false;
-    };
-    if name == b"ALPH" {
-        match chunk(data, next) {
-            Some((b"VP8 ", lossy, _)) => (name, body) = (b"VP8 ", lossy),
-            _ => return false,
-        }
-    }
-    matches!(name, b"VP8 " | b"VP8L") && bitstream_size(name, body) == Some(frame)
 }
 
 /// Checks the header and sets the decoder's limits (IMG-3).
@@ -795,6 +758,60 @@ mod tests {
         assert_eq!(decode(&big, None), Err(DecodeFailure::TooLarge));
     }
 
+    /// A 4 x 2 GIF of one-colour `frames`: left, top, width and height. The
+    /// pixels of large ones are left out.
+    fn gif_of(frames: &[(u16, u16, u16, u16)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut e = gif::Encoder::new(&mut out, 4, 2, &[0, 0, 0, 255, 0, 0]).unwrap();
+        for &(left, top, width, height) in frames {
+            let (w, h) = (width.min(8), height.min(8));
+            let pixels = vec![1; usize::from(w * h)];
+            let mut frame = gif::Frame::from_indexed_pixels(w, h, pixels, None);
+            frame.make_lzw_pre_encoded();
+            (frame.left, frame.top, frame.delay) = (left, top, 5);
+            (frame.width, frame.height) = (width, height);
+            e.write_lzw_pre_encoded_frame(&frame).unwrap();
+        }
+        drop(e);
+        out
+    }
+
+    #[test]
+    fn a_gif_frame_over_the_limits_is_refused_whatever_the_canvas_is() {
+        let fit = Fit {
+            width: 4,
+            height: 4,
+        };
+        for large in [(0, 0, 4_001, 4_000), (0, 0, 16_385, 1)] {
+            for frames in [vec![large], vec![(0, 0, 4, 2), (0, 0, 4, 2), large]] {
+                let bytes = gif_of(&frames);
+                assert_eq!(frame_pixels(&bytes), None);
+                assert_eq!(decode(&bytes, None), Err(DecodeFailure::TooLarge));
+                assert_eq!(
+                    animate(&bytes, fit, |_, _| true),
+                    Err(DecodeFailure::TooLarge)
+                );
+            }
+        }
+    }
+
+    /// Such files exist, and browsers show them.
+    #[test]
+    fn a_gif_frame_may_stick_out_and_counts_with_its_own_size() {
+        let fit = Fit {
+            width: 4,
+            height: 4,
+        };
+        let bytes = gif_of(&[(0, 0, 4, 2), (1, 0, 5, 3), (9, 9, 2, 2)]);
+        assert_eq!(frame_pixels(&bytes), Some(15));
+        let still = decode(&bytes, None).unwrap();
+        assert_eq!((still.width(), still.height()), (4, 2));
+        assert!(still.animated);
+        let frames = animate(&bytes, fit, |f, _| (f.width(), f.height()) == (4, 2));
+        assert_eq!(frames, Ok(3));
+        assert_eq!(frame_pixels(&gif_of(&[(0, 0, 1, 1)])), Some(8));
+    }
+
     fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
         let body = chunks.concat();
         let mut out = b"RIFF".to_vec();
@@ -893,7 +910,7 @@ mod tests {
             )]),
         ];
         for bytes in cases {
-            assert!(!webp_frames_agree(&bytes));
+            assert!(!webp::frames_agree(&bytes));
             assert_eq!(decode(&bytes, None), Err(DecodeFailure::Corrupt));
             assert_eq!(frame_pixels(&bytes), None);
             assert_eq!(
@@ -908,6 +925,56 @@ mod tests {
                 Err(DecodeFailure::Corrupt)
             );
         }
+    }
+
+    #[test]
+    fn webp_metadata_that_goes_on_after_the_end_of_the_file_is_refused() {
+        let fit = Fit {
+            width: 4,
+            height: 4,
+        };
+        let long = |name: &[u8; 4]| [name.as_slice(), &0xFFFF_FFFE_u32.to_le_bytes()].concat();
+        let cases = [
+            riff(&[vp8x(0x08, 4, 4), lossless(4), long(b"EXIF")]),
+            riff(&[vp8x(0x04, 4, 4), lossless(4), long(b"XMP ")]),
+            riff(&[vp8x(0x20, 4, 4), long(b"ICCP"), lossless(4)]),
+            animated_webp(&[anmf(4, 4, &[lossless(4), long(b"EXIF")].concat())]),
+        ];
+        for bytes in cases {
+            assert!(!webp::frames_agree(&bytes));
+            assert_eq!(decode(&bytes, None), Err(DecodeFailure::Corrupt));
+            assert_eq!(frame_pixels(&bytes), None);
+            assert_eq!(
+                animate(&bytes, fit, |_, _| true),
+                Err(DecodeFailure::Corrupt)
+            );
+        }
+    }
+
+    /// Whole metadata is fine, also with its padding byte left out, and so is
+    /// something else after the end. A file cut short plays up to the cut.
+    #[test]
+    fn a_webp_with_metadata_or_a_cut_off_end_decodes() {
+        let exif = riff_chunk(b"EXIF", &[0; 3]);
+        let mut whole = riff(&[vp8x(0x08, 4, 4), lossless(4), exif.clone()]);
+        whole.pop();
+        assert_eq!(decode(&whole, None).unwrap().width(), 4);
+        whole.extend(b"\0another file");
+        assert_eq!(decode(&whole, None).unwrap().width(), 4);
+        let frame = anmf(4, 4, &[lossless(4), exif].concat());
+        assert!(decode(&animated_webp(&[frame]), None).is_ok());
+        let cut = animated_webp(&[anmf(4, 4, &lossless(4)), anmf(4, 4, &lossless(4))]);
+        assert!(decode(&cut[..cut.len() - 2], None).is_ok());
+    }
+
+    /// Edge case: the alpha of the first frame holds what looks like a chunk.
+    #[test]
+    fn what_is_inside_a_webp_chunk_is_no_chunk_of_its_own() {
+        let alpha = [b"EXIF".as_slice(), &0xFFFF_FFFE_u32.to_le_bytes()].concat();
+        let picture = [riff_chunk(b"ALPH", &alpha), lossy(4, 4)].concat();
+        let webp = animated_webp(&[anmf(4, 4, &picture)]);
+        let mut decoder = webp_decoder(Cursor::new(&webp)).unwrap();
+        assert_eq!(decoder.exif_metadata().unwrap(), None);
     }
 
     #[test]

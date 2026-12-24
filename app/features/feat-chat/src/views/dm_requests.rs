@@ -162,12 +162,11 @@ impl DirectDock {
     /// The request rows of `session`, newest first, with their UI state.
     pub(super) fn request_lines(&self, session: SessionId, now: i64, cx: &App) -> Vec<RequestLine> {
         let rows = self.models.read(cx).requests.read(cx).rows(session);
-        let lines = rows.iter().map(|r| self.request_line(session, r, now));
-        lines.collect()
+        (rows.iter().map(|r| self.request_line(session, r, now, cx))).collect()
     }
 
     /// `r`, one of `session`'s, with its UI state.
-    fn request_line(&self, session: SessionId, r: &RequestRow, now: i64) -> RequestLine {
+    fn request_line(&self, session: SessionId, r: &RequestRow, now: i64, cx: &App) -> RequestLine {
         let ui = (self.requests_ui.session == Some(session)).then_some(&self.requests_ui);
         let state = ui.and_then(|u| u.rows.get(&r.id));
         let name = sender_name(r);
@@ -178,12 +177,13 @@ impl DirectDock {
         } else {
             Some(&r.created_at)
         };
+        let m = self.models.read(cx);
         RequestLine {
             id: r.id,
             name,
             handle,
             time: at.and_then(|at| ago_text(at, now)),
-            preview: r.preview.as_ref().map(super::dm_data::held_line),
+            preview: (r.preview.as_ref()).map(|held| super::dm_data::held_line(m, held, now, cx)),
             busy: state.and_then(|s| s.busy),
             error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
         }
@@ -605,7 +605,7 @@ impl DirectDock {
             let sel = format!("request-{}-{i}", how.slug());
             div().debug_selector(move || sel.clone()).flex_none().child(
                 Button::new(
-                    (how.slug(), i),
+                    (how.slug(), id.get().unsigned_abs()),
                     if how == Decision::Accept {
                         ButtonKind::Primary
                     } else {
@@ -614,7 +614,7 @@ impl DirectDock {
                     Text::new(how.label(line.busy)),
                 )
                 .small()
-                .on_click(move |window, cx| {
+                .on_first_click(move |window, cx| {
                     drop(dock.update(cx, |d, cx| d.press(id, how, window, cx)));
                 }),
             )

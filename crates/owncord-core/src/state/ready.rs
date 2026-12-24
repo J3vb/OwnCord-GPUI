@@ -140,8 +140,11 @@ impl DomainState {
         self.capabilities = capabilities;
         let voice: BTreeMap<UserId, VoiceStateRow> =
             voice.iter().map(|v| (v.user_id, v.clone())).collect();
-        let voice_changed = voice != self.voice;
-        self.voice = voice;
+        let voice_changed = voice != *self.voice;
+        for row in voice.values() {
+            self.note_voice_join(row);
+        }
+        *self.voice.edit() = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
@@ -153,7 +156,7 @@ impl DomainState {
             out.extend(self.members.apply_ready(m));
         }
         if voice_changed {
-            self.voice_resynced();
+            self.voice_counts.resyncs += 1;
             out.push(self.voice_roster_changed());
         }
         let seeds: Vec<(ChannelId, UnreadRow)> = match dms {

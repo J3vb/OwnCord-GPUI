@@ -543,6 +543,7 @@ impl ServerShell {
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe_in(&blocks, window, |this, _, window, cx| {
+            this.follow_blocks_in_pins(cx);
             this.update_placeholder(window, cx);
             cx.notify();
         }));
@@ -814,6 +815,7 @@ impl ServerShell {
         if let Some(session) = session {
             self.member_rows.follow(session, window, cx);
         }
+        self.follow_status_menu(session);
         if self
             .search_panel
             .as_ref()

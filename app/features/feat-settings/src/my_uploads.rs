@@ -13,6 +13,7 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, StyledImage as _, Subscription, Task, Window,
     div, img, prelude::FluentBuilder as _, px, relative,
 };
+use owncord_client::downloads::shown_file_name;
 use owncord_client::my_uploads::{
     StorageUsage, UploadQuery, UploadSort, UploadState, UploadedFile, UploadsApi, UploadsError,
 };
@@ -261,7 +262,7 @@ impl UploadsPage {
         let Some(file) = self.files.iter().find(|f| f.attachment.id == id) else {
             return;
         };
-        let name = UserText::new(&*file.attachment.filename).0;
+        let name = shown_name(&file.attachment.filename);
         let size = files::size_text(file.attachment.size);
         let (me, session) = (cx.weak_entity(), self.session);
         ConfirmDialog::ask(
@@ -482,9 +483,10 @@ impl UploadsPage {
                     .child(
                         div()
                             .truncate()
+                            .text_ellipsis_middle()
                             .text_size(t.text.sm)
                             .text_color(c.text_normal)
-                            .child(UserText::new(&*a.filename).0),
+                            .child(shown_name(&a.filename)),
                     )
                     .child(
                         div()
@@ -611,6 +613,11 @@ fn usage_bar(u: StorageUsage, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The name of a file as its card in the chat shows it.
+fn shown_name(name: &str) -> SharedString {
+    UserText::new(shown_file_name(name)).0
+}
+
 /// Whether the files take [`WARN_PERCENT`] of the limit or more.
 fn nearly_full(u: StorageUsage) -> bool {
     u.quota_bytes > 0
@@ -620,6 +627,12 @@ fn nearly_full(u: StorageUsage) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_reads_as_on_the_card() {
+        assert_eq!(shown_name("notes.txt"), "notes.txt");
+        assert_eq!(shown_name("SPOILER_no\n\u{202e}tes.txt"), "notes.txt");
+    }
 
     #[test]
     fn the_bar_warns_from_ninety_percent() {

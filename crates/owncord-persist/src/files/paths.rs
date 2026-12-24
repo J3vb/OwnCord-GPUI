@@ -85,6 +85,18 @@ impl AppPaths {
         })
     }
 
+    /// Where the saved files normally are, written for a person: what a
+    /// notice names when the system did not tell the folder.
+    #[must_use]
+    pub fn usual_place() -> PathBuf {
+        let parent = if cfg!(windows) {
+            "%APPDATA%"
+        } else {
+            "~/.local/share"
+        };
+        Path::new(parent).join(APP_DIR)
+    }
+
     /// Directories under one root (`config/`, `data/`, `cache/`), for tests
     /// and portable runs.
     #[must_use]

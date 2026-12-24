@@ -378,6 +378,7 @@ impl Task {
                 }
             }
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
+            SessionCommand::CertForgotten => self.cert_forgotten = true,
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
                 self.stop.cancel();

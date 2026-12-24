@@ -276,7 +276,8 @@ async fn one_changed_byte_makes_the_manifest_worthless() {
             .put(&format!("{MANIFEST_URL}.minisig"), signature);
         assert_eq!(pc.check().await, Err(UpdateError::NotSigned), "{what}");
     }
-    assert_eq!(pc.files(), ["app"], "nothing was remembered");
+    let state = UpdateStateFile::load(&pc.dir.join("update_state.json")).unwrap();
+    assert!(state.value.channels.is_empty(), "nothing was remembered");
 }
 
 #[tokio::test]
@@ -352,6 +353,38 @@ async fn no_answer_past_the_end_date_of_the_last_one_is_said_as_such() {
     // An offer kept open that long is not installed either.
     let got = updater.download_at(&offer, Arc::default(), late).await;
     assert_eq!(got.unwrap_err(), UpdateError::Expired);
+}
+
+#[tokio::test]
+async fn a_wrong_answer_past_the_end_date_of_the_last_one_is_said_as_such() {
+    let pc = Pc::new("wrong");
+    pc.offer().await;
+    pc.publish(&pc.manifest("1.2.0", 6));
+    let late = "2027-03-01T00:00:01Z".parse().unwrap();
+    let updater = pc.updater();
+    assert_eq!(check(&updater).await, Err(UpdateError::Replayed));
+    let got = updater.check_at(&[], true, late).await;
+    assert_eq!(got, Err(UpdateError::Expired));
+    for file in pc.channel.files.lock().unwrap().values_mut() {
+        *file = b"something else".to_vec();
+    }
+    assert_eq!(check(&updater).await, Err(UpdateError::NotSigned));
+    let got = updater.check_at(&[], true, late).await;
+    assert_eq!(got, Err(UpdateError::Expired));
+}
+
+#[tokio::test]
+async fn an_install_that_never_had_an_answer_says_so_after_a_month() {
+    let pc = Pc::new("never");
+    pc.channel.files.lock().unwrap().clear();
+    let at = |date: &str| date.parse().unwrap();
+    let updater = pc.updater();
+    let first = updater.check_at(&[], false, at("2026-12-01T00:00:00Z"));
+    assert_eq!(first.await, Err(UpdateError::Network));
+    let soon = updater.check_at(&[], false, at("2026-12-30T00:00:00Z"));
+    assert_eq!(soon.await, Err(UpdateError::Network));
+    let late = updater.check_at(&[], false, at("2026-12-31T00:00:00Z"));
+    assert_eq!(late.await, Err(UpdateError::Expired));
 }
 
 #[tokio::test]

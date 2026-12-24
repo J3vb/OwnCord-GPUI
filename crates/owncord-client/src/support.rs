@@ -79,6 +79,18 @@ pub fn changed_settings(store: &SettingsStore) -> Map<String, Value> {
         .collect()
 }
 
+/// Lines of the log to copy, with the same things taken out as in a report.
+/// Slow for a long text: not for the UI thread.
+#[must_use]
+pub fn without_secrets(text: &str) -> String {
+    redact(text, home().as_deref()).0
+}
+
+/// This user's folder, as a log line writes it.
+fn home() -> Option<String> {
+    owncord_persist::home_dir().map(|d| d.to_string_lossy().into_owned())
+}
+
 /// The name a report made now is saved under.
 #[must_use]
 pub fn report_name() -> String {
@@ -98,10 +110,9 @@ pub fn build(parts: &ReportParts) -> io::Result<Vec<u8>> {
 }
 
 fn pack(parts: &ReportParts) -> io::Result<Vec<u8>> {
-    let home = owncord_persist::home_dir().map(|d| d.to_string_lossy().into_owned());
     let mut out = Report {
         zip: ZipWriter::new(Cursor::new(Vec::new())),
-        home,
+        home: home(),
         items: Vec::new(),
     };
     out.add("README.txt", README.into(), 0)?;

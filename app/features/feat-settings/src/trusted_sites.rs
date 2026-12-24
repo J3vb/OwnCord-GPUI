@@ -5,14 +5,15 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, px,
 };
 use owncord_client::link::display_domain;
 use owncord_ui::kit::{Button, ButtonKind};
 use owncord_ui::text::UserText;
 use owncord_ui::{Key, Text, Theme};
 
+use crate::keyed_rows::KeyedRows;
 use crate::pages::{Setting, section};
 use crate::search::marked;
 use crate::window::SettingsWindow;
@@ -21,49 +22,11 @@ use crate::window::SettingsWindow;
 pub(crate) const SITES: Setting = Setting::noted("", Key::TrustedSites, Key::TrustedSitesDesc);
 
 /// The section.
-pub(crate) struct TrustedSitesList {
-    /// The sites as last drawn, each with its button's focus.
-    rows: Vec<(Arc<str>, FocusHandle)>,
-    /// Takes the focus when the last button goes.
-    focus: FocusHandle,
-}
+pub(crate) struct TrustedSitesList(KeyedRows);
 
 impl TrustedSitesList {
     pub(crate) fn new(cx: &Context<Self>) -> Self {
-        Self {
-            rows: Vec::new(),
-            focus: cx.focus_handle(),
-        }
-    }
-
-    /// Reads the sites again; a focused button whose site went hands the
-    /// focus to the next one.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sites = owncord_services::trusted_sites(cx).list();
-        if sites.iter().eq(self.rows.iter().map(|(site, _)| site)) {
-            return;
-        }
-        let focused = self.rows.iter().position(|(_, f)| f.is_focused(window));
-        let before = std::mem::take(&mut self.rows);
-        self.rows = sites
-            .into_iter()
-            .map(|site| {
-                let known = before.iter().find(|(s, _)| *s == site);
-                let focus =
-                    known.map_or_else(|| cx.focus_handle().tab_stop(true), |(_, f)| f.clone());
-                (site, focus)
-            })
-            .collect();
-        let Some((gone, _)) = focused.and_then(|at| before.get(at)) else {
-            return;
-        };
-        if self.rows.iter().any(|(site, _)| site == gone) {
-            return;
-        }
-        // By name, so the one that took its place is the first one after it.
-        let next = self.rows.iter().find(|(site, _)| site > gone);
-        let to = next.or(self.rows.last()).map_or(&self.focus, |(_, f)| f);
-        window.focus(to, cx);
+        Self(KeyedRows::new(cx))
     }
 }
 
@@ -71,21 +34,20 @@ impl SettingsWindow {
     /// The trusted site whose Remove has the focus.
     #[must_use]
     pub fn focused_site(&self, window: &Window, cx: &App) -> Option<Arc<str>> {
-        let rows = &self.trusted_sites.read(cx).rows;
-        let (site, _) = rows.iter().find(|(_, f)| f.is_focused(window))?;
-        Some(Arc::clone(site))
+        self.trusted_sites.read(cx).0.focused(window)
     }
 }
 
 impl Render for TrustedSitesList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync(window, cx);
+        let sites = owncord_services::trusted_sites(cx).list();
+        self.0.sync(sites, window, cx);
         let t = *Theme::of(cx);
         let c = t.colors;
         let line = || div().flex_1().min_w_0().text_size(t.text.sm);
         let row = || div().min_h(px(42.)).py(px(6.)).flex().items_center();
         let me = cx.entity().downgrade();
-        let sites = self.rows.iter().map(|(site, focus)| {
+        let sites = self.0.rows().iter().map(|(site, focus)| {
             let id = format!("trusted-site-{site}");
             let (me, host) = (me.clone(), Arc::clone(site));
             let button = Button::new(
@@ -117,11 +79,11 @@ impl Render for TrustedSitesList {
         };
         let what = Text::new(Key::TrustedSitesDesc).resolve();
         let what = note(marked(what, cx).into_any_element());
-        let none = self.rows.is_empty().then(|| {
+        let none = self.0.rows().is_empty().then(|| {
             let none = Text::new(Key::TrustedSitesEmpty).resolve();
             note(none.into_any_element())
         });
-        div().track_focus(&self.focus).child(section(
+        div().track_focus(self.0.list()).child(section(
             Key::TrustedSites,
             std::iter::once(what).chain(none).chain(sites),
             cx,

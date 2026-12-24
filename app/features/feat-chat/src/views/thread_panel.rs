@@ -5,7 +5,6 @@
 //! chip that opens it: `<name> · N replies · last 5m ago`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,36 +14,33 @@ use gpui::{
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{
-    ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
+    ChannelId, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
-use owncord_services::Spot;
-use owncord_ui::Avatar;
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::message_row::RowLook;
+use owncord_ui::streamer;
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    RichAction, RichTextView, Text, Theme, UserText, relative_text,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
+    Theme, relative_text,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, DraftKey, ShownAgain, ViewModels, now_unix, parse_rfc3339};
 
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
+use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::{ChatResolve, SeenNames, physical, relative_lasts};
+use super::revealed::Opened;
+use super::rich::{SeenNames, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
 mod rows;
-
-/// The most height the starter's text takes above the replies.
-const STARTER_HEIGHT: gpui::Pixels = px(120.);
+mod starter;
 
 /// The thread shown.
 struct OpenThread {
@@ -53,11 +49,13 @@ struct OpenThread {
     list: Entity<MessageList>,
     /// The starter message's revealed spoilers.
     starter_open: StarterOpen,
+    /// Whether the starter of somebody blocked shows all the same.
+    shown_again: ShownAgain,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
 
-type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
+type StarterOpen = Rc<RefCell<Opened>>;
 
 /// The view of the thread beside the chat.
 pub struct ThreadPanel {
@@ -137,8 +135,15 @@ impl ThreadPanel {
             m.shown_tree().clone(),
             m.times.clone(),
         );
+        let blocks = m.blocks.clone();
         let names_seen = SeenNames::now(m, cx);
         let subs = vec![
+            cx.observe(&blocks, |this, blocks, cx| {
+                if let Some(open) = &mut this.open {
+                    open.shown_again.follow(blocks.read(cx), open.session);
+                }
+                cx.notify();
+            }),
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 // The connection came or went.
                 this.read_starter(cx);
@@ -170,6 +175,7 @@ impl ThreadPanel {
                 this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
+            streamer::observe(window, cx, Self::update_placeholder),
         ];
         let tray = {
             let (models, message_box) = (models.clone(), message_box.clone());
@@ -433,6 +439,7 @@ impl ThreadPanel {
             thread,
             list,
             starter_open: StarterOpen::default(),
+            shown_again: ShownAgain::default(),
             _events: events,
             _media: media,
         });
@@ -488,7 +495,7 @@ impl ThreadPanel {
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else {
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string())
+            Text::new(Key::ThreadPlaceholder).arg("name", streamer::line(&row.name, cx).0)
         };
         self.tray
             .update(cx, |t, cx| t.set_placeholder(text, window, cx));
@@ -676,7 +683,7 @@ impl ThreadPanel {
         let dialog = ConfirmDialog::ask(
             &host,
             "delete-thread",
-            super::questions::delete_thread(row.name.to_string()),
+            super::questions::delete_thread(streamer::line(&row.name, cx).0.to_string()),
             ButtonKind::Danger,
             move |_, cx| {
                 let answer = chat.thread_action(session, ThreadAction::Delete { thread }, cx);
@@ -729,148 +736,6 @@ pub(super) fn replies(n: u32) -> SharedString {
             .arg("n", n.to_string())
             .resolve()
     }
-}
-
-/// The starter message above the replies, then their count.
-fn starter_view(
-    panel: &ThreadPanel,
-    thread: Option<&ThreadRow>,
-    open: &StarterOpen,
-    scale: f32,
-    cx: &App,
-) -> AnyElement {
-    let (models, names, read) = (&panel.models, &panel.names, &panel.starter);
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let Some(thread) = thread else {
-        return div().into_any_element();
-    };
-    let m = models.read(cx);
-    let starter: Option<Arc<MessageRow>> = thread.starter.and_then(|id| {
-        m.open_window(WindowKey(thread.parent))
-            .and_then(|w| w.read(cx).row_by_id(id).map(|r| Arc::clone(&r.row)))
-    });
-    // A forum post has no starter: its first message is in the list.
-    let forum = (m.shown_tree().read(cx).channel(thread.parent))
-        .is_some_and(|c| c.kind == ChannelKind::Forum);
-    let deleted = !forum
-        && match thread.starter {
-            None => true,
-            Some(id) => m
-                .open_window(WindowKey(thread.parent))
-                .is_some_and(|w| w.read(cx).was_deleted(id)),
-        };
-    let starter = starter.or_else(|| match read {
-        Starter::Read { row, .. } if !deleted => row.clone(),
-        _ => None,
-    });
-    let unavailable =
-        !forum && !deleted && starter.is_none() && matches!(read, Starter::Read { .. });
-    let note = if deleted {
-        Some(("thread-starter-deleted", Key::ThreadStarterDeleted))
-    } else {
-        unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable))
-    };
-    div()
-        .debug_selector(|| "thread-start".into())
-        .flex()
-        .flex_col()
-        .gap(t.space.s2)
-        .flex_none()
-        .px(t.space.s4)
-        .py(t.space.s3)
-        .when_some(note, |d, (id, key)| {
-            d.child(
-                div()
-                    .debug_selector(move || id.into())
-                    .italic()
-                    .text_color(c.text_muted)
-                    .child(Text::new(key).resolve()),
-            )
-        })
-        .when_some(starter, |d, row| {
-            let index = Rc::clone(&names.borrow());
-            let resolve = ChatResolve {
-                index: &index,
-                tz: m.tz(),
-                times: m.times.read(cx),
-                now: now_unix(),
-                emoji: Some((cx, physical(EMOJI_DECODE, scale))),
-                soonest: Cell::default(),
-            };
-            let text = RichTextView::new(
-                ElementId::Name("thread-starter-text".into()),
-                &row.rich,
-                &row.mentions,
-                &resolve,
-            )
-            .revealed(Rc::clone(&open.borrow()));
-            let (open, shell, models, rich) = (
-                Rc::clone(open),
-                panel.shell.clone(),
-                models.clone(),
-                Arc::clone(&row.rich),
-            );
-            let text = text.on_action(move |action, window, cx| match action {
-                RichAction::Spoiler(id) => {
-                    Rc::make_mut(&mut open.borrow_mut()).insert(id);
-                    window.refresh();
-                }
-                other => follow(&shell, &models, &rich, other, window, cx),
-            });
-            let files = row.attachments.iter().map(|a| {
-                div()
-                    .truncate()
-                    .text_size(t.text.sm)
-                    .text_color(c.text_muted)
-                    .child(UserText::new(shown_file_name(&a.filename)).0)
-            });
-            d.child(
-                div()
-                    .debug_selector(|| "thread-starter".into())
-                    .flex()
-                    .gap(t.space.s3)
-                    .child(
-                        Avatar::new(row.author_name.to_string(), px(40.)).picture(
-                            names
-                                .borrow()
-                                .author_picture(&row, Spot("thread-starter", 0)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(UserText::new(row.author_name.to_string()).0),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "thread-starter-text".into())
-                                    .max_h(STARTER_HEIGHT)
-                                    .overflow_hidden()
-                                    .child(text),
-                            )
-                            .children(files),
-                    ),
-            )
-        })
-        .child(
-            div()
-                .debug_selector(|| "thread-count".into())
-                .pt(t.space.s2)
-                .border_t_1()
-                .border_color(c.border)
-                .text_size(t.text.sm)
-                .text_color(c.text_muted)
-                .child(replies(thread.replies())),
-        )
-        .into_any_element()
 }
 
 impl Render for ThreadPanel {
@@ -994,7 +859,7 @@ impl Render for ThreadPanel {
                                     .truncate()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c.header_primary)
-                                    .child(UserText::new(name).0),
+                                    .child(streamer::line(&name, cx).0),
                             )
                             .child(
                                 div()
@@ -1018,10 +883,10 @@ impl Render for ThreadPanel {
                     .children(more)
                     .child(close),
             )
-            .child(starter_view(
+            .child(starter::starter_view(
                 self,
                 row.as_deref(),
-                &open.starter_open,
+                open,
                 window.scale_factor(),
                 cx,
             ))
@@ -1119,7 +984,7 @@ pub(crate) fn thread_chip(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text_link)
                     .truncate()
-                    .child(UserText::new(thread.name.to_string()).0),
+                    .child(streamer::line(&thread.name, cx).0),
             )
             .child(
                 div()

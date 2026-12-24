@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, MessageId, Reaction, ReactionUser, SessionId};
 use owncord_ui::components::label_text;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::EmojiCatalog;
 
 use super::rich::NameIndex;
@@ -189,9 +189,10 @@ fn who_reacted(users: &[ReactionUser], target: &ChipTarget, names: &NameIndex) -
     let mut ordered: Vec<&ReactionUser> = users.iter().collect();
     ordered.sort_by_key(|u| Some(u.id) != me);
     let name = |u: &ReactionUser| -> String {
-        let shown = names
-            .member_name(u.id)
-            .map_or_else(|| u.username.clone(), |n| n.to_string());
+        let shown = names.member_name(u.id).map_or_else(
+            || UserText::new(u.username.clone()).0.to_string(),
+            |n| n.to_string(),
+        );
         if Some(u.id) == me {
             Text::new(Key::ReactedYou)
                 .arg("name", shown)

@@ -227,7 +227,9 @@ fn deleting_a_parent_redacts_the_snippets_of_its_replies() {
     });
     assert_eq!(d.len(), 2, "the parent and its reply change");
     match &row(&s, 12).reply.as_ref().unwrap().snippet {
-        Some(ReplySnippet::Live { text, .. }) => assert_eq!(text.chars().count(), 100),
+        Some(ReplySnippet::Live { text, .. }) => {
+            assert_eq!(text.text().chars().count(), 100);
+        }
         _ => panic!("expected a live snippet"),
     }
 

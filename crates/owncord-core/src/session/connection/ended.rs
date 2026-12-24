@@ -45,7 +45,8 @@ pub(in crate::session) enum AttemptEnd {
     },
     /// `SERVER_BUSY` before `auth_ok`.
     Busy(Duration),
-    /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
+    /// A `cseq` gap, an unreadable frame or a certificate the user no longer
+    /// trusts: redial now with `last_seq`.
     GapResume,
     /// `auth_ok` or `ready` did not decode, or a frame panicked: the
     /// connection is of no use. `healthy` as above.

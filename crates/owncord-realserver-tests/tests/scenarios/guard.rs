@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 /// Client actions that never reach the server, or that another scenario
 /// cannot drive without a second machine.
 const NOT_A_SERVER_ACTION: &[&str] = &[
+    "certificate_forgotten",
     // Why the connection was lost, as the session kept it.
     "last_drop",
     "keep_draft",

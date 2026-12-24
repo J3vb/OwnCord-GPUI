@@ -5,6 +5,7 @@
 //! - [`SlowAccount`]: an account over a keychain that answers slowly.
 //! - [`FakeSignIn`]: sign-in results from an endpoint that accepts anything.
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
+//! - [`saved_profiles`]: a server list that counts as saved.
 //! - [`local_transport`] and [`local_sign_in`]: requests to a plain HTTP
 //!   server the test runs on this computer.
 
@@ -23,6 +24,16 @@ pub use owncord_voice_api::{
 #[cfg(test)]
 pub(crate) use scratch::Scratch;
 pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
+
+/// An empty server list whose changes count as saved, though nothing is
+/// written.
+pub fn saved_profiles() -> crate::ProfileStore {
+    struct Nowhere;
+    impl crate::profiles::ProfileSink for Nowhere {
+        fn profiles_changed(&self, _: owncord_persist::ProfileFile) {}
+    }
+    crate::ProfileStore::new(Some(std::sync::Arc::new(Nowhere)))
+}
 
 /// The failure of a step whose server could not be reached.
 pub fn unreachable_server() -> crate::FlowError {

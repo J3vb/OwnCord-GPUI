@@ -20,7 +20,7 @@ use owncord_ui::Avatar;
 use owncord_ui::AvatarPicture;
 use owncord_ui::components::ChannelRowView;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::{FieldEvent, Key, Text, TextField, Theme, streamer};
 use owncord_viewmodel::{
     ConnectionBadge, VoiceChannelInfo, call_channel, can_drag, now_unix_ms, session_timer,
     voice_channel_info,
@@ -410,7 +410,7 @@ pub(super) fn status_line(
             Text::new(Key::RoomStatusSetTip).resolve(),
         )
     } else {
-        let text = SharedString::from(info.status.to_string());
+        let text = streamer::line(&info.status, cx).0;
         let by = info.status_by.and_then(|u| name_of(shell, session, u, cx));
         let tip = match by {
             Some(name) => Text::new(Key::RoomStatusBy)

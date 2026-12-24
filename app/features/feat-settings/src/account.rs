@@ -341,13 +341,13 @@ impl AccountPage {
         let entry =
             (servers.entries().iter()).find(|e| e.session.is_some() && e.session == self.session);
         entry
-            .map(|e| match &e.user_name {
-                Some(user) => format!(
-                    "{} · {}",
-                    UserText::new(&**user).0,
-                    UserText::new(&*e.name).0
-                ),
-                None => UserText::new(&*e.name).0.to_string(),
+            .map(|e| {
+                let server = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
+                let server = UserText::new(server).0;
+                match &e.user_name {
+                    Some(user) => format!("{} · {server}", UserText::new(&**user).0),
+                    None => server.to_string(),
+                }
             })
             .unwrap_or_default()
             .into()

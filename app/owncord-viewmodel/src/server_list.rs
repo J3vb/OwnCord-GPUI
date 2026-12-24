@@ -98,6 +98,8 @@ pub enum SessionEnd {
     Incompatible,
     /// The server did not finish the first sign-in in time.
     NoAnswer,
+    /// The app's own connection failed on something it did not expect.
+    Failed,
 }
 
 impl From<TerminalReason> for SessionEnd {
@@ -106,6 +108,7 @@ impl From<TerminalReason> for SessionEnd {
             TerminalReason::SessionReplaced => Self::Elsewhere,
             TerminalReason::Banned => Self::Banned,
             TerminalReason::SignInTimedOut => Self::NoAnswer,
+            TerminalReason::Failed => Self::Failed,
             TerminalReason::EpochUnsupported { client, server, .. } => {
                 if server == 0 {
                     Self::Incompatible
@@ -550,6 +553,7 @@ mod tests {
             (TerminalReason::SessionReplaced, SessionEnd::Elsewhere),
             (TerminalReason::Banned, SessionEnd::Banned),
             (TerminalReason::SignInTimedOut, SessionEnd::NoAnswer),
+            (TerminalReason::Failed, SessionEnd::Failed),
             (epoch(2, 3, 3), SessionEnd::AppTooOld),
             (epoch(3, 2, 2), SessionEnd::ServerTooOld),
             (epoch(2, 0, 0), SessionEnd::Incompatible),

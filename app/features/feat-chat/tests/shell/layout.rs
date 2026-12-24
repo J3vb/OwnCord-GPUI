@@ -242,7 +242,7 @@ fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
             author_name: Arc::from("CI"),
             byline: owncord_client::types::Byline::Webhook { avatar_id: None },
             avatar: None,
-            text: Arc::clone(&rows[11].content),
+            text: Arc::clone(&rows[11].rich),
             has_attachments: false,
         }),
     }));

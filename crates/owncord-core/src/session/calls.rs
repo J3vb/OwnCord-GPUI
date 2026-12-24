@@ -15,6 +15,7 @@ use owncord_proto::payloads::{
 use owncord_proto::{
     ChannelId, DecodeError, Envelope, RequestId, ServerMsgType, UserId, WsErrorCode,
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -44,6 +45,18 @@ pub(super) struct CallDesk {
     shown: CallsView,
     last_ring: Option<Instant>,
     queued: Option<QueuedRing>,
+    pub(super) roster_due: Option<RosterDue>,
+}
+
+/// A join from its `voice_token` to its `voice_config`: who is in the channel
+/// comes in between.
+#[derive(Debug)]
+pub(super) struct RosterDue {
+    pub(super) channel: ChannelId,
+    /// Until when it is no news who is there, except of those in `left`.
+    pub(super) quiet_until: Instant,
+    /// Who left the channel since the token.
+    pub(super) left: BTreeSet<UserId>,
 }
 
 struct Roster<'a>(&'a DomainState);
@@ -79,6 +92,10 @@ impl Task {
         match kind {
             ServerMsgType::CallIncoming => {
                 let f: CallIncoming = decode(env)?;
+                // The server holds these back in a DM of two, not in a group.
+                if self.domain.is_blocked(f.from_user) {
+                    return Ok(());
+                }
                 let events = self
                     .desk
                     .calls

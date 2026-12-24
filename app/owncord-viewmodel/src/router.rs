@@ -758,10 +758,10 @@ impl ViewModels {
         let counted = self.activity.read(cx).unread_rev();
         for delta in &group.deltas {
             match &delta.kind {
-                DeltaKind::VoiceRosterChanged { roster, resyncs } => {
+                DeltaKind::VoiceRosterChanged { roster, counts } => {
                     let known = self.rosters.entry(session).or_default();
                     known.set(session, Arc::clone(roster));
-                    known.set_resyncs(*resyncs);
+                    known.set_counts(counts.clone());
                     voice = true;
                     // Who is in a DM's call is part of what the DM shows.
                     calls = true;
@@ -1005,6 +1005,7 @@ impl ViewModels {
         }
         if out.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
+            self.refresh_call_grid(cx);
         }
         // Typing and read pointers count nothing.
         let counted = self.activity.read(cx).unread_rev() != counted;
@@ -1121,7 +1122,7 @@ impl ViewModels {
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
         let place = self.voice.read(cx).view().place;
-        let (me, (others, resyncs), sharing) = place
+        let (me, others, sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
                 let roster = self.rosters.get(&session)?;
@@ -1129,10 +1130,7 @@ impl ViewModels {
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation)
-                | v.set_others(others, resyncs)
-                | v.set_sharing(sharing, me)
-            {
+            if v.set_moderation(moderation) | v.set_others(others) | v.set_sharing(sharing, me) {
                 cx.notify();
             }
         });
@@ -1217,6 +1215,7 @@ impl ViewModels {
             let me = self.me(session, cx);
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
+            let blocks = self.blocks.read(cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
             let members = self.members_of(session, cx);
             let roster = self.rosters.get(&session);
@@ -1244,6 +1243,7 @@ impl ViewModels {
                         camera: if own { own_camera } else { r.camera },
                         live: r.screenshare,
                         music: playing.contains(&r.user_id),
+                        blocked: blocks.is_blocked(session, r.user_id),
                     }
                 })
                 .collect()

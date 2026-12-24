@@ -196,6 +196,9 @@ impl EngineTask {
             }
         }
         room.send_with(call.send);
+        if !call.secured {
+            room.hold(true);
+        }
         call.media = Media::Live {
             id,
             room,

@@ -360,7 +360,7 @@ impl PrivacyPage {
                         )
                         .loading(busy)
                         .disabled(busy)
-                        .on_click(move |_, cx| {
+                        .on_first_click(move |_, cx| {
                             me.update(cx, |this, cx| this.unblock(user, cx)).ok();
                         });
                         if let Some(h) = self.block_focus.get(&user) {

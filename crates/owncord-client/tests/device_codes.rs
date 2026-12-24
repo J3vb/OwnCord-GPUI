@@ -218,6 +218,10 @@ async fn a_phone_sign_in_keeps_only_its_own_saved_password() {
         let server = rig.profiles.list().remove(0);
         assert_eq!(server.remembered, stays.then_some(user), "user {saved}");
         assert_eq!(server.auto_login, stays, "user {saved}");
+        // The other account's goes once the session runs.
+        if let Some(removals) = rig.sign_ins.retry_removals() {
+            removals.await;
+        }
         let found = rig.flow.saved_password(&key, user).await;
         assert_eq!(
             matches!(found, SavedPassword::Found(_)),

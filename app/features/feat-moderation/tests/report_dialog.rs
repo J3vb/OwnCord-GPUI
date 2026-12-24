@@ -100,6 +100,18 @@ fn a_report_needs_a_reason_and_names_what_was_picked(cx: &mut TestAppContext) {
     assert!(!s.shows("report"), "it closes once it is sent");
 }
 
+/// The name of a file reads as on its card, on one line.
+#[gpui::test]
+fn a_files_name_takes_one_line(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.message(&[
+        ("f-1", "photo.png"),
+        ("f-2", "SPOILER_ph\n\no\nto\u{202e}.png"),
+    ]);
+    let mut size = |name| s.vcx.debug_bounds(name).expect("it is drawn").size;
+    assert_eq!(size("report-subject-1"), size("report-subject-2"));
+}
+
 /// Edge case: the server takes no second report, or the connection drops.
 #[gpui::test]
 fn a_refused_report_keeps_what_was_filled_in(cx: &mut TestAppContext) {

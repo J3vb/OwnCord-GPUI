@@ -49,6 +49,10 @@ fn arc_opt(s: Option<&String>) -> Option<Arc<str>> {
     s.map(|v| Arc::from(v.as_str()))
 }
 
+/// Most roles held of a server, and for one member: what they allow together
+/// is worked out for each drawing. A server takes 64.
+const MAX_ROLES: usize = 250;
+
 /// A custom status as it may be drawn; `None` when nothing would show.
 fn status_line(s: Option<&String>) -> Option<Arc<str>> {
     s.map(|v| clean_name(v)).filter(|v| !is_blank(v))
@@ -63,7 +67,7 @@ fn role_name(s: &str) -> Arc<str> {
 fn row_from_wire(m: &WireMember) -> MemberRow {
     let mut row = MemberRow::new(m.id, &m.username).with_display_name(m.display_name.as_deref());
     row.avatar = arc_opt(m.avatar.as_ref());
-    row.role_ids = Arc::from(m.role_ids.as_slice());
+    row.role_ids = distinct(&m.role_ids, MAX_ROLES);
     row.top_role = role_name(m.role.as_deref().unwrap_or(""));
     row.about = arc_opt(m.about.as_ref());
     row.banner = arc_opt(m.banner.as_ref());
@@ -299,7 +303,7 @@ impl Members {
                 continue;
             };
             let mut row = (**old).clone();
-            row.role_ids = Arc::from(u.role_ids.as_slice());
+            row.role_ids = distinct(&u.role_ids, MAX_ROLES);
             row.top_role = role_name(&u.role);
             if row == **old {
                 continue;
@@ -352,10 +356,10 @@ impl Members {
         }
     }
 
-    /// `roles_update` (and `ready.roles`): the whole list, as sent.
+    /// `roles_update` (and `ready.roles`): the whole list, as sent, up to
+    /// [`MAX_ROLES`].
     pub fn set_roles(&mut self, roles: &[WireRole]) -> Vec<DeltaKind> {
-        let next: Vec<Arc<RoleRow>> = roles
-            .iter()
+        let next: Vec<Arc<RoleRow>> = (roles.iter().take(MAX_ROLES))
             .map(|r| {
                 let old = self.roles.iter().find(|o| o.id == r.id);
                 keep(old, role_from_wire(r))

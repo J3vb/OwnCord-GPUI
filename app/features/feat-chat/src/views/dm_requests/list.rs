@@ -24,7 +24,7 @@ impl DirectDock {
             let gap = Theme::of(cx).space.s2;
             let row = me.update(cx, |dock, cx| {
                 let requests = dock.models.read(cx).requests.read(cx).rows(session);
-                let line = dock.request_line(session, requests.get(i)?, now);
+                let line = dock.request_line(session, requests.get(i)?, now, cx);
                 Some(dock.request_row(i, &line, cx))
             });
             (div().w_full().px(gap).pb(gap))

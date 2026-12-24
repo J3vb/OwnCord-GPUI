@@ -63,7 +63,7 @@ pub(super) fn end_poll() -> Question {
 }
 
 /// Whether to take the server `name` out of the app.
-pub(super) fn remove_server(name: String) -> Question {
+pub(super) fn remove_server(name: SharedString) -> Question {
     Question::new(
         Text::new(Key::ServersRemoveTitle),
         Text::new(Key::ServersRemoveBody).arg("name", name),

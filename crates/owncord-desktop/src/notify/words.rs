@@ -40,6 +40,10 @@ pub struct NoticeWords {
     pub streamer_title: String,
     /// The body in streamer mode.
     pub streamer_body: String,
+    /// The body of a call's notice in streamer mode.
+    pub streamer_call: String,
+    /// The same for a call that was missed.
+    pub streamer_missed_call: String,
     /// "{name} (BOT)": a webhook's byline, marked as the message row marks it.
     pub webhook_tagged: String,
     /// "Webhook", the byline of a webhook whose name is empty.
@@ -67,6 +71,8 @@ impl Default for NoticeWords {
             attachment_other: "sent {count} attachments".into(),
             streamer_title: "OwnCord".into(),
             streamer_body: "New message".into(),
+            streamer_call: "Incoming call".into(),
+            streamer_missed_call: "Missed call".into(),
             webhook_tagged: "{name} (BOT)".into(),
             webhook_unknown: "Webhook".into(),
             calling: "{name} is calling you".into(),
@@ -217,23 +223,29 @@ impl NoticeWords {
 
     /// Builds the notice of a call in the DM of `target`, treated as
     /// [`Self::notice`] treats a message's: `name` rings, or rang when it
-    /// was `missed`.
+    /// was `missed`. In streamer mode it names nobody and no server.
     pub fn call(
         &self,
         name: &str,
         missed: bool,
         server_label: Option<&str>,
+        streamer: bool,
         target: NoticeTarget,
     ) -> Notice {
-        let template = if missed {
-            &self.missed_call
+        let (template, streamer_body) = if missed {
+            (&self.missed_call, &self.streamer_missed_call)
         } else {
-            &self.calling
+            (&self.calling, &self.streamer_call)
         };
-        let title = fill(template, &[("name", &clean(name))]);
-        let title = match server_label {
-            Some(server) => format!("{title} \u{b7} {}", clean(server)),
-            None => title,
+        let (title, body) = if streamer {
+            (self.streamer_title.clone(), streamer_body)
+        } else {
+            let title = fill(template, &[("name", &clean(name))]);
+            let title = match server_label {
+                Some(server) => format!("{title} \u{b7} {}", clean(server)),
+                None => title,
+            };
+            (title, &self.voice_call)
         };
         Notice {
             tag: NoticeTag {
@@ -243,7 +255,7 @@ impl NoticeWords {
             },
             target,
             title: cut(&title, MAX_TITLE_CHARS),
-            body: self.voice_call.clone(),
+            body: body.clone(),
         }
     }
 }

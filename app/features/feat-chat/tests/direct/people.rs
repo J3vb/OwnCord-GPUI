@@ -174,3 +174,27 @@ fn join_goes_to_the_persons_voice_channel(cx: &mut TestAppContext) {
     r.click("dm-people-playing");
     assert!(r.drawn("dm-people-empty"));
 }
+
+/// The list is kept between draws; what it says of a server is covered from
+/// the moment streamer mode goes on.
+#[gpui::test]
+fn an_invite_in_a_status_hides_its_server_while_streaming(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let invite = "owncord://invite/abc?host=chat.example.org";
+    let away = |id| (id, UserStatus::Offline, None);
+    let all = [
+        (2, UserStatus::Idle, Some(invite)),
+        away(3),
+        away(4),
+        away(5),
+    ];
+    presence(&mut r, 50, &all);
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    let says =
+        |r: &mut Rig| (r.shell).read_with(&r.vcx, |s, cx| s.dock().read(cx).people_lines(cx));
+    assert_eq!(says(&mut r), [invite]);
+    r.vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    r.vcx.run_until_parked();
+    assert_eq!(says(&mut r), ["Join with an invite"]);
+}

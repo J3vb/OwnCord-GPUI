@@ -8,7 +8,6 @@
       "username": "sam",
       "last_connected": 1766563200000,
       "accounts": [7],
-      "unremoved": [8],
       "remembered": 7,
       "auto_login": true,
       "external_content": "ask",
@@ -16,6 +15,15 @@
       "icon": "icon-1",
       "last_known_epoch": 2,
       "epoch_since": 1766476800000
+    }
+  ],
+  "leftovers": [
+    {
+      "key": "chat.example:8443",
+      "user": 8,
+      "login": true,
+      "data": true,
+      "identity": true
     }
   ]
 }

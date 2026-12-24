@@ -19,10 +19,10 @@ use gpui::{
 
 use gpui_kit::component::menu::ShowContextMenu;
 use owncord_client::types::{Byline, UserStatus};
-use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
 
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
+pub use crate::clean::{body_text, label_text, line_text};
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
 use crate::row_focus::RowHandle;
@@ -1035,12 +1035,6 @@ pub struct Chip {
     pub count: u32,
     /// The viewer is one of them.
     pub mine: bool,
-}
-
-/// A short string from the server, made safe to draw: one line, capped,
-/// without direction overrides.
-pub fn label_text(s: &str) -> SharedString {
-    sanitize_plain(s, PlainTextLimits::NAME).into_owned().into()
 }
 
 /// An emoji in a box of `side`: its picture (an empty box while it loads),

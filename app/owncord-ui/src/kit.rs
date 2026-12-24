@@ -24,6 +24,7 @@ use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
+mod button;
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
 pub use gpui_kit::base::{FocusTrapElement, Root};

@@ -234,3 +234,17 @@ fn a_long_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
     assert!(!s.shows("banned-399"));
     assert_eq!(s.api.calls(), ["unban 399"]);
 }
+
+/// Two people can have one nickname: the username says who is unbanned.
+#[gpui::test]
+fn two_banned_with_one_nickname_are_told_apart(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.api.banned_are(
+        r#"[{"id":70,"username":"alex","display_name":"Al","role_ids":[1]},
+            {"id":71,"username":"mallory.b","display_name":"Al","role_ids":[1]}]"#,
+    );
+    s.hold(Right::BAN_MEMBERS);
+    s.click("unban-71");
+    let said = (s.vcx).update(|_, cx| owncord_ui::toast::shown(cx).pop().unwrap().message);
+    assert!(said.contains("Al (@mallory.b)"), "{said}");
+}

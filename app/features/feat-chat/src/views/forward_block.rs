@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, MessageForward, SessionId};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, time_text};
+use owncord_ui::{Key, Text, Theme, streamer, time_text};
 use owncord_viewmodel::{ViewModels, server_time_label};
 
 use super::shell::ServerShell;
@@ -24,7 +24,7 @@ fn place(m: &ViewModels, session: SessionId, id: ChannelId, cx: &App) -> Option<
         return Some(format!("@{}", dm.title).into());
     }
     if let Some(thread) = m.threads.read(cx).get(session, id) {
-        return Some(format!("#{}", thread.name).into());
+        return Some(format!("#{}", streamer::line(&thread.name, cx).0).into());
     }
     let tree = m.shown_tree().read(cx);
     let row = (tree.session() == Some(session)).then(|| tree.channel(id))??;

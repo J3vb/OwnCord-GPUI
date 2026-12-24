@@ -44,7 +44,8 @@ impl RecoverDialog {
     ) -> Self {
         let fields = [
             TextField::new(Text::new(Key::UsernameLabel), false, window, cx),
-            TextField::new(Text::new(Key::RecoverSecretPlaceholder), false, window, cx),
+            TextField::new(Text::new(Key::RecoverSecretPlaceholder), false, window, cx)
+                .sensitive(window, cx),
             TextField::new(Text::new(Key::RecoverPasswordLabel), true, window, cx),
         ];
         let mut subscriptions: Vec<Subscription> = fields

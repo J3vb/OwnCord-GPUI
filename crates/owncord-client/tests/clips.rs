@@ -7,7 +7,8 @@ use opus_pure::{Application, OggOpusWriter, OpusEncoder, OpusHead};
 use std::sync::atomic::AtomicBool;
 
 use owncord_client::clips::{
-    Clip, ClipError, Fill, OUT_RATE, Playhead, Sound, decode_clip, extension, fill,
+    Clip, ClipError, Fill, MAX_CLIP_SAMPLES, OUT_RATE, Playhead, Sound, decode_clip, extension,
+    fill,
 };
 use owncord_testutil::nap;
 
@@ -371,12 +372,23 @@ fn a_cut_or_broken_long_file_does_not_hang() {
     assert_eq!(none.unwrap_err(), ClipError::Unsupported);
 }
 
+fn open(bytes: Vec<u8>, ext: &str, most: usize) -> Result<Sound, ClipError> {
+    Sound::open(bytes, Some(ext), most, &AtomicBool::new(false))
+}
+
 /// Edge case: a header that names a rate no sound has. The clip does not
-/// open; the rate says how much memory playing takes.
+/// open, decoded beforehand or not; the rate says how much memory playing it,
+/// or playing it faster, takes.
 #[test]
-fn a_long_clip_with_an_absurd_rate_does_not_open() {
-    let mut bytes = wav(48_000, 1, &[8_192; 4_800]);
-    bytes[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
-    let sound = Sound::open(bytes, Some("wav"), 0, &AtomicBool::new(false));
-    assert_eq!(sound.unwrap_err(), ClipError::Unsupported);
+fn a_clip_with_an_absurd_shape_does_not_open() {
+    let mut fast = wav(48_000, 1, &[8_192; 4_800]);
+    fast[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+    let wide = wav(48_000, 9, &[8_192; 4_800]);
+    for most in [0, MAX_CLIP_SAMPLES] {
+        for bytes in [&fast, &wide] {
+            let sound = open(bytes.clone(), "wav", most);
+            assert_eq!(sound.unwrap_err(), ClipError::Unsupported);
+        }
+        assert!(open(wav(384_000, 8, &[8_192; 4_800]), "wav", most).is_ok());
+    }
 }

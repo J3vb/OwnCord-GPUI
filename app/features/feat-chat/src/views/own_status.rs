@@ -15,7 +15,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
     point, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{PresenceChange, UserStatus};
+use owncord_client::types::{PresenceChange, SessionId, UserStatus};
 use owncord_services::avatars::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::status_color;
@@ -101,6 +101,8 @@ fn midnight(now: i64, tz: &TimeZone) -> i64 {
 
 /// What the status menu holds while it is open.
 pub(crate) struct OwnStatus {
+    /// The server it was opened for.
+    session: Option<SessionId>,
     /// The custom status being typed.
     pub(crate) field: TextField,
     /// The custom status last read or sent.
@@ -117,6 +119,7 @@ pub(crate) struct OwnStatus {
 impl OwnStatus {
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
+            session: None,
             field: TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx),
             sent: String::new(),
             clear: None,
@@ -145,6 +148,7 @@ impl ServerShell {
         self.own_status
             .field
             .set_value(custom.to_string(), window, cx);
+        self.own_status.session = self.session(cx);
         self.own_status.sent = custom.to_string();
         self.own_status.clear = None;
         self.own_status.times_of = None;
@@ -180,6 +184,12 @@ impl ServerShell {
         }
         self.status_menu = false;
         cx.notify();
+    }
+
+    /// Closes the menu when another server than the one it was opened for is
+    /// shown now. What was typed is dropped, as Escape does.
+    pub(super) fn follow_status_menu(&mut self, session: Option<SessionId>) {
+        self.status_menu &= self.own_status.session == session;
     }
 
     fn send_presence(&mut self, change: PresenceChange, cx: &mut Context<Self>) {

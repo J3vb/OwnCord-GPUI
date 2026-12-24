@@ -2,34 +2,36 @@
 //! room's scheme play, and only checked publications take captured media
 //! (E2E-5).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use livekit::e2ee::EncryptionType;
-use livekit::e2ee::key_provider::KeyProvider;
+use livekit::e2ee::manager::E2eeManager;
 use livekit::options::TrackPublishOptions;
 use livekit::prelude::{
-    LocalTrack, RemoteParticipant, RemoteTrackPublication, Room, TrackSid, TrackSource,
+    LocalTrack, LocalTrackPublication, RemoteParticipant, RemoteTrackPublication, Room, TrackSid,
 };
 
-use super::super::{
-    PublishFailed, Rights, RoomSignal, identity_user, receive_sound, receive_video,
-};
-use super::{CLOSE_TIMEOUT, PUBLISH_TIMEOUT, Receivers, SendSlot, use_slot};
+use super::super::{PublishFailed, Rights, RoomSignal, receive_sound, receive_video};
+use super::{CLOSE_TIMEOUT, PUBLISH_TIMEOUT, Receivers};
 
-/// The publications of this client that may take captured media: those known
-/// to encrypt with the call's send slot (E2E-5). The SDK publishes a track
-/// again after a full reconnect, under a new id, so nothing reaches that new
-/// sender before it was checked too.
+/// Which of this client's tracks may take captured media: those whose publish
+/// is known to be encrypted (E2E-5). The SDK publishes a track again after a
+/// full reconnect, so nothing reaches that new sender before it was checked
+/// too. Goes by the tracks' own ids and the SDK's count of publishes: the ids
+/// the server gives can repeat.
 #[derive(Clone, Default)]
 pub(in crate::room) struct Checked(Arc<Mutex<Publications>>);
 
 #[derive(Default)]
 pub(super) struct Publications {
-    checked: HashSet<TrackSid>,
-    /// Those their owner ended. One ended while the SDK was publishing its
-    /// track again comes back under a new id, and ends once it has.
-    withdrawn: HashSet<TrackSid>,
+    /// The checked publish of each track.
+    checked: HashMap<String, u64>,
+    /// Tracks their owner ended. One ended while the SDK was publishing it
+    /// again comes back, and ends once it has.
+    withdrawn: HashSet<String>,
+    /// No track may, for now.
+    held: bool,
 }
 
 impl Checked {
@@ -37,30 +39,59 @@ impl Checked {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn add(&self, publication: TrackSid) {
-        self.all().checked.insert(publication);
+    fn add(&self, track: String, publish: u64) {
+        self.all().checked.insert(track, publish);
     }
 
-    pub(super) fn remove(&self, publication: &TrackSid) {
-        self.all().checked.remove(publication);
+    /// Whether `track` may take media while `publish` is the one that sends
+    /// it encrypted.
+    fn contains(&self, track: &str, publish: Option<u64>) -> bool {
+        let all = self.all();
+        publish.is_some()
+            && !all.held
+            && all.checked.get(track).copied() == publish
+            && !all.withdrawn.contains(track)
     }
 
-    pub(in crate::room) fn contains(&self, publication: &TrackSid) -> bool {
-        self.all().checked.contains(publication)
+    fn withdraw(&self, track: String) {
+        self.all().withdrawn.insert(track);
     }
 
-    fn withdraw(&self, publication: TrackSid) {
-        let mut all = self.all();
-        all.checked.remove(&publication);
-        all.withdrawn.insert(publication);
+    pub(super) fn hold(&self, hold: bool) {
+        self.all().held = hold;
     }
 
-    /// Whether the owner of a track that was published again, as `now`,
-    /// ended it on the way. The SDK gives the track its new id a little
-    /// before it says so.
-    pub(super) fn ended_meanwhile(&self, before: &TrackSid, now: &TrackSid) -> bool {
-        let withdrawn = &self.all().withdrawn;
-        withdrawn.contains(before) || withdrawn.contains(now)
+    pub(super) fn is_withdrawn(&self, track: &str) -> bool {
+        self.all().withdrawn.contains(track)
+    }
+}
+
+/// What stands before one track's source.
+pub(in crate::room) struct Gate {
+    track: String,
+    checked: Checked,
+    e2ee: E2eeManager,
+}
+
+impl Gate {
+    pub(in crate::room) fn new(room: &Room, checked: Checked, track: String) -> Self {
+        let e2ee = room.e2ee_manager().clone();
+        Self {
+            track,
+            checked,
+            e2ee,
+        }
+    }
+
+    /// Whether captured media may go to the source now.
+    pub(in crate::room) fn is_open(&self) -> bool {
+        self.checked
+            .contains(&self.track, self.e2ee.sent_encrypted(&self.track))
+    }
+
+    /// Closes it for good, for the track's owner.
+    fn close(&self) {
+        self.checked.withdraw(self.track.clone());
     }
 }
 
@@ -86,7 +117,7 @@ pub(super) fn rights(can_publish: bool, sources: &[i32]) -> Rights {
     }
 }
 
-/// Asks for a published track when this client plays or shows it: a
+/// Asks for a published track when this client plays or shows it: a user's
 /// microphone, or a camera, screen or shared sound it wants. One that is not
 /// encrypted is refused. The signal says so, or which sounds are shared now.
 pub(super) fn subscribe(
@@ -96,26 +127,16 @@ pub(super) fn subscribe(
 ) -> Option<RoomSignal> {
     let Receivers { video, sounds } = receivers;
     if let Some(source) = receive_sound::source(participant, publication) {
-        return Some(RoomSignal::SharedSounds(sounds.meet(source, publication)));
+        return sounds.meet(source, participant, publication);
     }
-    if let Some(source) = receive_video::source(participant, publication) {
-        return video.meet(source, publication).map(RoomSignal::Video);
-    }
-    if publication.source() != TrackSource::Microphone {
-        return None;
-    }
-    if publication.encryption_type() != EncryptionType::Gcm {
-        return Some(RoomSignal::RemoteAudioRefused {
-            user: identity_user(participant.identity().as_str()),
-        });
-    }
-    publication.set_subscribed(true);
-    None
+    let source = receive_video::source(participant, publication)?;
+    let signal = video.meet(source, participant, publication);
+    signal.map(RoomSignal::Video)
 }
 
 /// Ends a publication for its owner; nothing captured reaches it any more.
-pub(in crate::room) async fn withdraw(room: &Room, checked: &Checked, publication: TrackSid) {
-    checked.withdraw(publication.clone());
+pub(in crate::room) async fn withdraw(room: &Room, gate: &Gate, publication: TrackSid) {
+    gate.close();
     unpublish(room, &publication).await;
 }
 
@@ -125,12 +146,27 @@ pub(super) async fn unpublish(room: &Room, publication: &TrackSid) {
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, participant.unpublish_track(publication)).await;
 }
 
-/// Publishes `track` and hands it back once its sender uses the call's send
-/// slot and the media server took it encrypted.
+/// Takes a publication of this client, by the SDK or by [`publish`], when the
+/// media server took it encrypted and it is sent encrypted. The patched SDK
+/// encrypts every sender, with the call's send slot, before this is asked.
+pub(super) fn check(room: &Room, checked: &Checked, publication: &LocalTrackPublication) -> bool {
+    let Some(track) = publication.track().map(|t| t.rtc_track().id()) else {
+        return false;
+    };
+    let Some(publish) = room.e2ee_manager().sent_encrypted(&track) else {
+        tracing::warn!(target: "owncord_voice", "an own track has no frame cryptor: not sent");
+        return false;
+    };
+    let encrypted = publication.encryption_type() != EncryptionType::None;
+    if encrypted {
+        checked.add(track, publish);
+    }
+    encrypted
+}
+
+/// Publishes `track`; done once it passed the [`check`].
 pub(super) async fn publish(
     room: &Room,
-    provider: &KeyProvider,
-    send: &SendSlot,
     checked: &Checked,
     track: LocalTrack,
     options: TrackPublishOptions,
@@ -143,16 +179,11 @@ pub(super) async fn publish(
     let Ok(Ok(publication)) = published else {
         return Err(PublishFailed);
     };
-    // The sender cryptor was made inside `publish_track` at key index 0
-    // (G-057): set the call's send slot on it before anything captured
-    // reaches the source (E2E-5).
-    send.apply(None, |slot| use_slot(room, provider, slot));
-    if publication.encryption_type() == EncryptionType::None {
+    if !check(room, checked, &publication) {
         // Never send media the server took unencrypted.
         unpublish(room, &publication.sid()).await;
         return Err(PublishFailed);
     }
-    checked.add(publication.sid());
     Ok(())
 }
 
@@ -188,36 +219,38 @@ mod tests {
     /// Edge case: a track ended while the SDK publishes it again.
     #[test]
     fn a_track_ended_while_it_is_published_again_is_known() {
-        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
-        let (old, new) = (sid("TR_a"), sid("TR_b"));
         let checked = Checked::default();
-        checked.add(old.clone());
-        assert!(!checked.ended_meanwhile(&old, &new));
-        // It had its old id, or already the new one.
-        for ended in [&old, &new] {
-            let checked = Checked::default();
-            checked.add(ended.clone());
-            checked.withdraw(ended.clone());
-            assert!(!checked.contains(ended));
-            assert!(checked.ended_meanwhile(&old, &new));
-        }
+        checked.add("mic".into(), 1);
+        assert!(!checked.is_withdrawn("mic"));
+        checked.withdraw("mic".into());
+        assert!(checked.is_withdrawn("mic") && !checked.contains("mic", Some(1)));
+        // The news of the new publish comes before the owner's end is done.
+        checked.add("mic".into(), 2);
+        assert!(checked.is_withdrawn("mic") && !checked.contains("mic", Some(2)));
     }
 
     #[test]
-    fn only_checked_publications_take_captured_media() {
-        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
+    fn only_checked_publishes_take_captured_media() {
         let checked = Checked::default();
-        assert!(!checked.contains(&sid("TR_a")));
-        checked.add(sid("TR_a"));
-        // The camera's, beside the microphone's.
-        checked.add(sid("TR_c"));
-        assert!(checked.contains(&sid("TR_a")) && checked.contains(&sid("TR_c")));
-        // Published again after a reconnect, not checked yet.
-        checked.remove(&sid("TR_a"));
-        assert!(!checked.contains(&sid("TR_b")));
-        checked.add(sid("TR_b"));
-        assert!(checked.contains(&sid("TR_b")) && !checked.contains(&sid("TR_a")));
-        assert!(checked.contains(&sid("TR_c")));
+        assert!(!checked.contains("mic", Some(1)));
+        checked.add("mic".into(), 1);
+        assert!(checked.contains("mic", Some(1)));
+        // One track's check says nothing about another, whatever ids the
+        // server gave their publications.
+        assert!(!checked.contains("camera", Some(2)));
+        checked.add("camera".into(), 2);
+        // Not sent now, then published again after a reconnect: not checked
+        // yet.
+        assert!(!checked.contains("mic", None));
+        assert!(!checked.contains("mic", Some(3)));
+        checked.add("mic".into(), 3);
+        assert!(checked.contains("mic", Some(3)));
+        assert!(checked.contains("camera", Some(2)));
+        // No key to send with, then there is.
+        checked.hold(true);
+        assert!(!checked.contains("mic", Some(3)));
+        checked.hold(false);
+        assert!(checked.contains("mic", Some(3)));
     }
 }
 

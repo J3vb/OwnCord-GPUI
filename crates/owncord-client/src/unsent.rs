@@ -15,7 +15,8 @@ use owncord_core::outbox::{StoredSend, UnsentSink};
 use owncord_core::{ReplyTo, Unsent};
 use owncord_crypto::FileKey;
 use owncord_persist::{
-    UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend, write_atomic,
+    PersistError, UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend,
+    write_atomic,
 };
 use owncord_platform::keychain::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, UserId};
@@ -30,6 +31,10 @@ use crate::warm::{WarmFile, prepare_dir};
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// The wait after a failed write.
 const RETRY_DELAY: Duration = Duration::from_secs(10);
+/// How often a file that cannot be read is tried again, and the wait before
+/// each time: another program may hold it for a moment.
+const READ_RETRIES: u32 = 3;
+const READ_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 /// Most drafts kept; past it the one changed longest ago goes.
 const MAX_DRAFTS: usize = 256;
@@ -88,7 +93,8 @@ struct State {
 impl UnsentStore {
     /// Opens the file of `user` at `host` in `folder`, reads what the last
     /// run left and starts writing behind. `None` when the keychain has no
-    /// usable key: nothing is then kept, and a file already there stays.
+    /// usable key or the file cannot be read now: nothing is then kept, and
+    /// a file already there stays as it is.
     pub(crate) async fn open(
         folder: WarmFile,
         keychain: &Keychain,
@@ -103,21 +109,22 @@ impl UnsentStore {
             }
         };
         let context = format!("{}@{host}", user.get()).into_bytes();
-        let shared = tokio::task::spawn_blocking(move || {
-            let file = folder
-                .while_open(|dir| read(dir, &key, &context))
-                .unwrap_or_default();
-            Shared {
-                folder,
-                key,
-                context,
-                state: Mutex::new(State { file, dirty: false }),
-                changed: Notify::new(),
+        let shared = Arc::new(Shared {
+            folder,
+            key,
+            context,
+            state: Mutex::default(),
+            changed: Notify::new(),
+        });
+        let mut retries = 0;
+        while let Err(error) = shared.load().await? {
+            if retries == READ_RETRIES {
+                tracing::warn!(%error, "unsent messages could not be read; the file stays as it is and nothing new is kept in this run");
+                return None;
             }
-        })
-        .await
-        .ok()?;
-        let shared = Arc::new(shared);
+            retries += 1;
+            tokio::time::sleep(READ_RETRY_DELAY).await;
+        }
         let stop = CancellationToken::new();
         // detached: ends with the drop guard; a panic means unsent messages are no longer
         // kept for the next start.
@@ -189,6 +196,18 @@ impl UnsentStore {
 impl Shared {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads what the last run left. An error when the disk does not give
+    /// the file now; `None` when the read did not run.
+    async fn load(self: &Arc<Self>) -> Option<Result<(), PersistError>> {
+        let this = Arc::clone(self);
+        let read = move || {
+            let file = (this.folder).while_open(|dir| read(dir, &this.key, &this.context));
+            this.state().file = file.transpose()?.unwrap_or_default();
+            Ok(())
+        };
+        tokio::task::spawn_blocking(read).await.ok()
     }
 
     /// Writes the newest state unless it is on disk. `false` only when the
@@ -264,26 +283,23 @@ async fn write_behind(shared: Arc<Shared>, stop: CancellationToken) {
 }
 
 /// Reads the file in `dir`. One that does not open (another key, damage, a
-/// newer client) is moved aside. Blocking.
-fn read(dir: &Path, key: &FileKey, context: &[u8]) -> UnsentFile {
-    let sealed = match UnsentFile::read_sealed(dir) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return UnsentFile::default(),
-        Err(error) => {
-            tracing::warn!(%error, "unsent messages could not be read");
-            UnsentFile::set_aside(dir);
-            return UnsentFile::default();
-        }
+/// newer client) is moved aside; one that the disk does not give now is left
+/// alone, and that is the error. Blocking.
+fn read(dir: &Path, key: &FileKey, context: &[u8]) -> Result<UnsentFile, PersistError> {
+    let opened = match UnsentFile::read_sealed(dir) {
+        Ok(None) => return Ok(UnsentFile::default()),
+        Ok(Some(sealed)) => key
+            .open(context, &sealed)
+            .map_err(|e| e.to_string())
+            .and_then(|plain| UnsentFile::decode(&plain).map_err(|e| e.to_string())),
+        Err(e @ PersistError::TooLarge { .. }) => Err(e.to_string()),
+        Err(e) => return Err(e),
     };
-    let opened = key
-        .open(context, &sealed)
-        .map_err(|e| e.to_string())
-        .and_then(|plain| UnsentFile::decode(&plain).map_err(|e| e.to_string()));
-    opened.unwrap_or_else(|error| {
+    Ok(opened.unwrap_or_else(|error| {
         tracing::warn!(%error, "unsent messages could not be read; the file was moved aside");
         UnsentFile::set_aside(dir);
         UnsentFile::default()
-    })
+    }))
 }
 
 /// The account's sealing key, made on first use. A stored key that cannot
@@ -543,6 +559,44 @@ mod tests {
                 .with_file_name(owncord_persist::unsent::UNSENT_SET_ASIDE)
                 .exists()
         );
+    }
+
+    /// A folder in the file's place gives the read an error of the disk.
+    fn block(dir: &Scratch) -> PathBuf {
+        let kept = dir.file().with_extension("kept");
+        std::fs::rename(dir.file(), &kept).unwrap();
+        std::fs::create_dir(dir.file()).unwrap();
+        kept
+    }
+
+    fn unblock(dir: &Scratch, kept: &Path) {
+        std::fs::remove_dir(dir.file()).unwrap();
+        std::fs::rename(kept, dir.file()).unwrap();
+    }
+
+    /// Edge case: another program holds the file at start. It is tried again,
+    /// and one that stays unreadable is neither moved nor written over.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_cannot_be_read_now_stays() {
+        let (dir, k) = (Scratch::new("held"), keychain());
+        let first = open(&dir, &k).await;
+        first.for_session().sink.save(vec![send("old")]);
+        first.finish().await;
+
+        let kept = block(&dir);
+        assert!(
+            UnsentStore::open(dir.folder(), &k, user(), HOST)
+                .await
+                .is_none()
+        );
+        assert!(dir.file().is_dir(), "not moved aside");
+
+        let release = async {
+            tokio::time::sleep(READ_RETRY_DELAY / 2).await;
+            unblock(&dir, &kept);
+        };
+        let (again, ()) = tokio::join!(open(&dir, &k), release);
+        assert_eq!(again.for_session().seed, [send("old")]);
     }
 
     /// The write behind runs without waiting for the end of the session, and

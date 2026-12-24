@@ -13,6 +13,9 @@
 //! `.msg-codeblock`). GPUI text runs have no padding or corner radius, so
 //! chips are a tinted run without the 2 px side padding (G-225).
 
+mod invites;
+mod tip;
+
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -68,19 +71,30 @@ pub trait Resolve {
     fn username(&self, _id: UserId) -> Option<SharedString> {
         None
     }
+    /// Whether the user streams, so no server's address may show. One that
+    /// does not know hides it.
+    fn streaming(&self) -> bool {
+        true
+    }
     /// What a pasted invite for the server `host` reads as.
     fn invite(&self, host: Option<&LinkHost>) -> SharedString {
-        match host {
-            Some(host) => Text::new(Key::InviteJoinServer)
-                .arg("server", host.as_str().to_owned())
-                .resolve(),
-            None => Text::new(Key::InviteJoin).resolve(),
-        }
+        invite_text(host.filter(|_| !self.streaming()))
     }
     /// The server emoji `:shortcode:` names; `None` when it names none, or
     /// its picture will not load, and the text shows as typed.
     fn custom_emoji(&self, _shortcode: &str) -> Option<EmojiPicture> {
         None
+    }
+}
+
+/// What a pasted invite for the server `host` reads as, or one whose server
+/// is not known or must not show.
+pub fn invite_text(host: Option<&LinkHost>) -> SharedString {
+    match host {
+        Some(host) => Text::new(Key::InviteJoinServer)
+            .arg("server", host.as_str().to_owned())
+            .resolve(),
+        None => Text::new(Key::InviteJoin).resolve(),
     }
 }
 
@@ -223,16 +237,16 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
     match check_link(&link.target, link.form, trusted) {
         None => LinkOpen::Refused,
         Some(check) if check.confirm => {
-            let text = (link.form == LinkForm::Masked).then(|| label(rich, ix));
-            let other = text.as_ref().is_some_and(|text| {
-                let plain: String = text.chars().filter(|c| !is_hidden(*c)).collect();
-                let turned = text.contains(is_bidi_control);
+            let masked = link.form == LinkForm::Masked;
+            let other = masked && {
+                let mut plain = label(rich, ix, None);
+                plain.retain(|c| !is_bidi_control(c) && !is_zero_width(c));
                 names_other_site(&plain, &check.host)
-                    // Marks can turn the text around in the message.
-                    || (turned
-                        && names_other_site(&plain.chars().rev().collect::<String>(), &check.host))
+            };
+            let says = masked.then(|| {
+                let hidden = Text::new(Key::SpoilerHidden).resolve();
+                label(rich, ix, Some(&hidden)).replace(is_bidi_control, "")
             });
-            let says = text.map(|text| text.replace(is_bidi_control, ""));
             let doubt = check.doubt.or(other.then_some(LinkDoubt::OtherSite));
             LinkOpen::Confirm(Box::new(Leaving {
                 link: check,
@@ -244,13 +258,8 @@ pub fn link_to_open(rich: &RichText, ix: u32, trusted: impl Fn(&str) -> bool) ->
     }
 }
 
-/// Whether `c` draws nothing itself.
-fn is_hidden(c: char) -> bool {
-    is_bidi_control(c) || is_zero_width(c)
-}
-
-/// The text of link `ix`, on one line.
-fn label(rich: &RichText, ix: u32) -> String {
+/// The text of link `ix`, on one line; `hidden` stands for each spoiler in it.
+fn label(rich: &RichText, ix: u32, hidden: Option<&str>) -> String {
     let within = |mut link: Option<u32>| {
         while let Some(at) = link.filter(|at| *at != ix) {
             link = usize::try_from(at)
@@ -259,8 +268,16 @@ fn label(rich: &RichText, ix: u32) -> String {
         }
         link.is_some()
     };
-    let runs = rich.runs().iter().filter(|r| within(r.link));
-    let text: String = runs.map(|r| rich.run_text(r)).collect();
+    let mut text = String::new();
+    let mut spoiler = None;
+    for run in rich.runs().iter().filter(|r| within(r.link)) {
+        match hidden.filter(|_| run.spoiler.is_some()) {
+            Some(hidden) if spoiler != run.spoiler => text.push_str(hidden),
+            Some(_) => {}
+            None => text.push_str(rich.run_text(run)),
+        }
+        spoiler = run.spoiler;
+    }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -398,6 +415,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
         .map(|b| {
             let mut text = String::new();
             let mut spans = Vec::new();
+            let code = matches!(b.kind, BlockKind::CodeBlock { .. });
             for run in rich.block_runs(b) {
                 let emoji = match &run.kind {
                     RunKind::CustomEmoji { shortcode } => r.custom_emoji(shortcode),
@@ -405,6 +423,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 };
                 let (shown, chip, action) = match emoji {
                     Some(_) => (EMOJI_PLACE.into(), None, None),
+                    None if code => (rich.run_text(run).to_owned().into(), None, None),
                     None => resolve_run(rich, run, mentions, r),
                 };
                 if shown.is_empty() {
@@ -415,7 +434,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 let title = if emoji.is_some() {
                     Some(user_text(rich.run_text(run).to_owned()))
                 } else {
-                    tip(rich, run, &shown, action.as_ref(), r)
+                    tip::of(rich, run, &shown, action.as_ref(), r)
                 };
                 let action = action.or(run.link.map(RichAction::Link));
                 spans.push(Span {
@@ -456,7 +475,7 @@ fn resolve_run(
     m: &Mentions,
     r: &dyn Resolve,
 ) -> (SharedString, Option<Chip>, Option<RichAction>) {
-    let raw = || SharedString::from(rich.run_text(run).to_owned());
+    let raw = || invites::run_text(rich, run, r);
     // As the current client (J3vb/OwnCord `Client/src/features/messaging/
     // content/contentMentions.ts`): the server's mention lists decide what
     // pings; a name nobody can resolve is plain text.
@@ -541,37 +560,6 @@ fn resolve_run(
         }
         // A shortcode that names no server emoji shows its text.
         _ => (raw(), None, None),
-    }
-}
-
-/// What hovering a run says, where that is more than the run shows: the
-/// address behind a link's words, a member's username, the full date.
-fn tip(
-    rich: &RichText,
-    run: &Run,
-    shown: &str,
-    action: Option<&RichAction>,
-    r: &dyn Resolve,
-) -> Option<SharedString> {
-    let link = run.link.and_then(|ix| rich.links().get(ix as usize));
-    if let Some(link) = link.filter(|l| l.form == LinkForm::Masked) {
-        return Some(user_text(link.target.to_string()));
-    }
-    let to = |key, id| {
-        r.channel_label(id)
-            .map(|label| Text::new(key).arg("channel", label).resolve())
-    };
-    match (&run.kind, action) {
-        (RunKind::Timestamp { unix, .. }, _) => {
-            Some(r.timestamp(*unix, TimestampStyle::LongDateTime))
-        }
-        (_, Some(RichAction::User(id))) => r
-            .username(*id)
-            .map(|name| user_text(format!("@{name}")))
-            .filter(|name| **name != *shown),
-        (_, Some(RichAction::Channel(id))) => to(Key::ChannelGoTo, *id),
-        (_, Some(RichAction::Message { channel, .. })) => to(Key::MessageJumpIn, *channel),
-        _ => None,
     }
 }
 
@@ -907,9 +895,10 @@ fn code_block(
     } else {
         Key::CodeCopy
     };
-    let code = StyledText::new(b.text.clone());
+    let shown = invites::code(b, cx);
+    let code = StyledText::new(shown.text.clone());
     let layout = code.layout().clone();
-    let code = ctx.finish(ix, b, layout, code, Vec::new(), cx);
+    let code = ctx.finish(ix, &shown, layout, code, Vec::new(), cx);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
@@ -1302,16 +1291,36 @@ mod tests {
             Some((Some("bank.com".to_owned()), Some(LinkDoubt::OtherSite)))
         );
         // Characters that do not show do not hide a name.
-        for (text, says) in [
-            ("[\u{202e}moc.knab](https://a.example/)", "moc.knab"),
-            ("[b\u{200b}ank.com](https://a.example/)", "b\u{200b}ank.com"),
-        ] {
-            let doubt = Some(LinkDoubt::OtherSite);
-            assert_eq!(ask(text), Some((Some(says.to_owned()), doubt)));
-        }
+        assert_eq!(
+            ask("[b\u{200b}ank.com](https://a.example/)"),
+            Some((
+                Some("b\u{200b}ank.com".to_owned()),
+                Some(LinkDoubt::OtherSite)
+            ))
+        );
+        // Nothing turns the text around: it is drawn as the question has it.
+        assert_eq!(
+            ask("[\u{202e}moc.knab](https://a.example/)"),
+            Some((Some("moc.knab".to_owned()), None))
+        );
+        // What a spoiler hides stays hidden, and still counts as a name.
+        let hidden = Text::new(Key::SpoilerHidden).resolve();
+        assert_eq!(
+            ask("[who ||**the** butler|| did it](https://a.example/)"),
+            Some((Some(format!("who {hidden} did it")), None))
+        );
+        assert_eq!(
+            ask("[||bank.com||](https://a.example/)"),
+            Some((Some(hidden.to_string()), Some(LinkDoubt::OtherSite)))
+        );
         assert_eq!(
             ask("https://me@a.example/"),
             Some((None, Some(LinkDoubt::UserName)))
+        );
+        // An address that reads as another one than it opens.
+        assert_eq!(
+            ask("https://a.example/\u{202e}gro.knab//:sptth"),
+            Some((None, Some(LinkDoubt::LookAlike)))
         );
         assert_eq!(ask("https://a.example/"), None);
         let trusted = owncord_text::parse("[docs](https://a.example/)");
@@ -1375,6 +1384,9 @@ mod tests {
     struct Members;
 
     impl Resolve for Members {
+        fn streaming(&self) -> bool {
+            false
+        }
         fn user(&self, id: UserId) -> Option<SharedString> {
             (id.get() == 1).then(|| "Owl".into())
         }
@@ -1492,6 +1504,10 @@ mod tests {
         };
         assert_eq!(invite.code.as_str(), "abc123");
         assert_eq!(shown("owncord://invite/abc123").0, "Join with an invite");
+        // Who draws it without saying that nobody streams names no server.
+        let rich = owncord_text::parse("owncord://invite/ABC123?host=chat.example");
+        let line = one_line(&rich, &NoResolve);
+        assert_eq!(line, "Join with an invite");
         let odd = format!("owncord://invite/abc123?host={}", "a".repeat(600));
         assert!(matches!(shown(&odd), (text, None) if text == odd));
     }
