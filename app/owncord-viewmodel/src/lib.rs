@@ -77,7 +77,7 @@ pub use owncord_text::slash;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocked_runs::Fold;
-pub use blocks::Blocks;
+pub use blocks::{Blocks, ShownAgain};
 pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};

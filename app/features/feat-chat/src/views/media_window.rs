@@ -2,17 +2,19 @@
 //! a dialog of most of the window. Pictures and videos stand in a grid, the
 //! other files in a list, both under their months; a search, who posted them,
 //! the order and a list of months narrow them down. A press on one shows its
-//! message.
+//! message. The files of blocked people are left out, and the header says how
+//! many (UI-190).
 //!
 //! What it shows is that of J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/messaging/{ChannelMediaGallery,channelMediaView}.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    AnyElement, AnyWindowHandle, App, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity,
     Window, div, img, list, prelude::FluentBuilder as _, px,
@@ -25,19 +27,21 @@ use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId, UserId,
 use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
 use owncord_ui::components::label_text;
-use owncord_ui::dialog::{close_later, present};
+use owncord_ui::dialog::close_later;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField, Theme, UserText,
-    VirtualRows, file_icon,
+    Button, ButtonKind, FieldEvent, Key, LeftOut, MenuItem, OverlayHost, Text, TextField, Theme,
+    UserText, VirtualRows, file_icon, left_out,
 };
 use owncord_viewmodel::media_layout::{self, Tile};
 use owncord_viewmodel::media_pages::{MediaFoot, MediaPages, MediaRow, month_label};
-use owncord_viewmodel::{SettingsTab, ViewModels, files, server_date};
+use owncord_viewmodel::{SettingsTab, ShownAgain, ViewModels, files, server_date};
 
 use super::pictures::decode_box;
 use super::shell::ServerShell;
 use crate::ChatActions;
+
+mod opening;
 
 /// Quiet time after the last typed letter before the names are searched.
 pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
@@ -64,6 +68,8 @@ pub(crate) struct MediaWindow {
     session: SessionId,
     channel: ChannelId,
     pages: MediaPages,
+    /// The blocked people whose files show all the same.
+    shown_again: ShownAgain,
     columns: usize,
     /// The size of a picture, px.
     tile: (f32, f32),
@@ -96,6 +102,7 @@ impl MediaWindow {
     ) -> Self {
         let search = TextField::new(Text::new(Key::MediaSearch), false, window, cx);
         let messages = models.update(cx, |m, cx| m.window(WindowKey(channel), cx));
+        let blocks = models.read(cx).blocks.clone();
         let mut subscriptions = vec![
             search.subscribe(window, cx, |this: &mut Self, event, _, cx| match event {
                 FieldEvent::Changed => this.search_later(cx),
@@ -115,11 +122,16 @@ impl MediaWindow {
                     this.redraw(cx);
                 }
             }),
+            cx.observe(&blocks, |this, blocks, cx| {
+                this.shown_again.follow(blocks.read(cx), this.session);
+                this.leave_out(cx);
+            }),
         ];
         if let Some(tick) = Pictures::tick(cx) {
             subscriptions.push(cx.observe(&tick, |_, _, cx| cx.notify()));
         }
-        let pages = MediaPages::new(models.read(cx).tz());
+        let mut pages = MediaPages::new(models.read(cx).tz());
+        pages.leave_out(blocks.read(cx).users(session).to_vec());
         let mut this = Self {
             models,
             chat,
@@ -129,6 +141,7 @@ impl MediaWindow {
             session,
             channel,
             pages,
+            shown_again: ShownAgain::default(),
             columns: 5,
             tile: (TILE_LEAST, TILE_LEAST),
             rows: Rc::default(),
@@ -154,13 +167,31 @@ impl MediaWindow {
             .collect()
     }
 
-    /// Takes the rows as they are now.
+    /// Takes the rows as they are now, also of a list that starts over.
     fn redraw(&mut self, cx: &mut Context<Self>) {
         self.rows = (self.pages)
             .rows(self.models.read(cx).tz(), self.columns)
             .into();
         self.drawn.sync(self.rows.to_vec());
+        // No row is drawn that would ask for the next page.
+        if self.rows.is_empty() && self.pages.wants_more() {
+            self.read(cx);
+        }
         cx.notify();
+    }
+
+    /// Leaves out the files of blocked people, as the list of them is now.
+    fn leave_out(&mut self, cx: &mut Context<Self>) {
+        let blocks = self.models.read(cx).blocks.read(cx);
+        let people = self.shown_again.left_out(blocks, self.session);
+        self.pages.leave_out(people);
+        self.redraw(cx);
+    }
+
+    fn show_blocked(&mut self, cx: &mut Context<Self>) {
+        let blocks = self.models.read(cx).blocks.read(cx);
+        self.shown_again.show(blocks, self.session);
+        self.leave_out(cx);
     }
 
     /// The filters changed: the months and the files are read again.
@@ -177,13 +208,7 @@ impl MediaWindow {
             })
             .ok();
         });
-        self.restarted(cx);
-    }
-
-    /// The list starts over.
-    fn restarted(&mut self, cx: &mut Context<Self>) {
         self.redraw(cx);
-        self.read(cx);
     }
 
     /// Reads the next page, or the failed one again.
@@ -197,10 +222,6 @@ impl MediaWindow {
             this.update(cx, |this, cx| {
                 this.pages.land(page);
                 this.redraw(cx);
-                // No row is drawn that would ask for the next page.
-                if this.rows.is_empty() && this.pages.wants_more() {
-                    this.read(cx);
-                }
             })
             .ok();
         });
@@ -248,13 +269,13 @@ impl MediaWindow {
 
     fn set_order(&mut self, order: MediaOrder, cx: &mut Context<Self>) {
         if self.pages.set_order(order) {
-            self.restarted(cx);
+            self.redraw(cx);
         }
     }
 
     fn jump(&mut self, month: &str, cx: &mut Context<Self>) {
         self.pages.jump(month);
-        self.restarted(cx);
+        self.redraw(cx);
     }
 
     /// A press on a file: a covered spoiler is uncovered first, as in the
@@ -308,6 +329,17 @@ impl MediaWindow {
             .filter(|_| tree.session() == Some(self.session))
             .map(|c| Text::new(Key::ThreadIn).arg("channel", c.name.to_string()));
         let me = cx.weak_entity();
+        let show = {
+            let me = me.clone();
+            move |window: &mut Window, cx: &mut App| {
+                // Show goes: the keyboard stays in the window, on Close.
+                if window.last_input_was_keyboard() {
+                    window.focus_next(cx);
+                }
+                drop(me.update(cx, Self::show_blocked));
+            }
+        };
+        let left_out = left_out(LeftOut::Files, self.pages.left_out(), show, cx);
         div()
             .flex()
             .flex_none()
@@ -334,6 +366,7 @@ impl MediaWindow {
                     .text_color(c.text_muted)
                     .children(channel.map(|n| n.resolve())),
             )
+            .children(left_out)
             .child(
                 div().debug_selector(|| "media-panel-close".into()).child(
                     Button::icon("media-close", IconName::X, Text::new(Key::MediaClose))
@@ -641,7 +674,7 @@ impl MediaWindow {
     }
 
     /// The names of now of who posted `items`.
-    fn names_of(&self, items: &[ChannelMediaItem], cx: &App) -> HashMap<UserId, SharedString> {
+    fn names_of(&self, items: &[Arc<ChannelMediaItem>], cx: &App) -> HashMap<UserId, SharedString> {
         let wanted: HashSet<_> = items.iter().map(|i| i.user.id).collect();
         let mut people = self.people(cx);
         people.retain(|(id, _)| wanted.contains(id));
@@ -894,62 +927,6 @@ impl Render for MediaWindow {
                         .children(self.foot(cx)),
                 ),
             )
-    }
-}
-
-impl ServerShell {
-    /// Opens the media window for the channel on screen, or closes it.
-    pub(crate) fn toggle_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_media(window, cx) {
-            return;
-        }
-        let Some(place) = self.open.as_ref().map(|o| (o.session, o.channel)) else {
-            return;
-        };
-        self.close_popout(cx);
-        self.members_overlay = false;
-        let parts = (self.models.clone(), Rc::clone(&self.chat), cx.weak_entity());
-        let host = self.overlay.clone();
-        let media = cx.new(|cx| MediaWindow::new(parts, &host, place, window, cx));
-        cx.observe_release(&media, |_, _, cx| cx.notify()).detach();
-        present(&host, &media, window, cx);
-        media.read(cx).search.clone().focus(window, cx);
-        self.media = Some(media.downgrade());
-        cx.notify();
-    }
-
-    /// The media window belongs to its channel: it closes when another one
-    /// (or none) is on screen.
-    pub(crate) fn sync_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(media) = self.open_media() else {
-            return;
-        };
-        let m = media.read(cx);
-        if self.open.as_ref().map(|o| (o.session, o.channel)) != Some((m.session, m.channel)) {
-            drop(media);
-            self.close_media(window, cx);
-        }
-    }
-
-    pub(crate) fn open_media(&self) -> Option<Entity<MediaWindow>> {
-        self.media.as_ref()?.upgrade()
-    }
-
-    /// Returns whether it was open.
-    fn close_media(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(media) = self.open_media() else {
-            return false;
-        };
-        self.media = None;
-        let id = media.entity_id();
-        (self.overlay).update(cx, |host, cx| host.close(id, window, cx))
-    }
-
-    /// The names of the files the media window lists, `None` while it is
-    /// closed (tests).
-    pub fn media_names(&self, cx: &App) -> Option<Vec<String>> {
-        let media = self.open_media()?;
-        Some(media.read(cx).names())
     }
 }
 

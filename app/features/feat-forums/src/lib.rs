@@ -11,6 +11,7 @@
 //! `owncord-viewmodel`'s `ForumPages` and `owncord-client`).
 
 mod bar;
+mod foot;
 mod names;
 mod new_post;
 mod post;

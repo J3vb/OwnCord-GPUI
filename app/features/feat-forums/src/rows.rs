@@ -12,16 +12,17 @@ use owncord_client::types::{ChannelId, ThreadRow};
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::ThemeTokens;
-use owncord_ui::{Avatar, Button, ButtonKind, Key, Text, Theme, play_on_hover};
+use owncord_ui::{Avatar, Key, Text, Theme, play_on_hover};
 use owncord_viewmodel::{ForumFoot, ForumLayout, ForumPosts};
 
+use crate::foot::{foot_row, left_out_row};
 use crate::post::PostText;
 use crate::view::ForumView;
 
 /// The narrowest card.
 const CARD: f32 = 260.;
 /// The widest block of the feed.
-const FEED: f32 = 760.;
+pub(crate) const FEED: f32 = 760.;
 /// Under this width the table has no room for its columns.
 const TABLE: f32 = 460.;
 /// The columns of the table beside the post's own.
@@ -74,6 +75,8 @@ pub(crate) enum RowKey {
     Cards(Vec<ChannelId>),
     /// The heading over the archived ones.
     Older,
+    /// How many posts of blocked people are left out (UI-190).
+    LeftOut(usize),
     /// What stands under the posts.
     Foot(Foot),
 }
@@ -87,8 +90,13 @@ pub(crate) enum Foot {
     Failed,
 }
 
-/// The rows of `posts`.
-pub(crate) fn keys(posts: &ForumPosts, shape: Shape, foot: ForumFoot) -> Vec<RowKey> {
+/// The rows of `posts`, with the line for the `left_out` ones under them.
+pub(crate) fn keys(
+    posts: &ForumPosts,
+    left_out: usize,
+    shape: Shape,
+    foot: ForumFoot,
+) -> Vec<RowKey> {
     let half = |rows: &[Arc<ThreadRow>]| -> Vec<RowKey> {
         match shape {
             Shape::Cards(beside) => (rows.chunks(beside.max(1)))
@@ -101,6 +109,9 @@ pub(crate) fn keys(posts: &ForumPosts, shape: Shape, foot: ForumFoot) -> Vec<Row
     if !posts.archived.is_empty() {
         keys.push(RowKey::Older);
         keys.extend(half(&posts.archived));
+    }
+    if left_out > 0 {
+        keys.push(RowKey::LeftOut(left_out));
     }
     match foot {
         ForumFoot::Loading | ForumFoot::More => keys.push(RowKey::Foot(Foot::Loading)),
@@ -214,6 +225,7 @@ impl ForumView {
             t,
             session,
             board.as_deref(),
+            &self.without(cx),
             &self.names,
             &self.models,
             cx,
@@ -237,6 +249,7 @@ impl ForumView {
         match key {
             RowKey::Older => older(&t),
             RowKey::Foot(foot) => foot_row(*foot, me, &t),
+            RowKey::LeftOut(count) => left_out_row(*count, shape, me, cx),
             RowKey::Post(id) => div()
                 .when(shape == Shape::Feed, |d| {
                     d.w_full().max_w(px(FEED)).mx_auto().pt(t.space.s3)
@@ -538,40 +551,5 @@ fn older(t: &ThemeTokens) -> AnyElement {
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_muted)
         .child(Text::new(Key::ForumOlder).resolve().to_uppercase())
-        .into_any_element()
-}
-
-fn foot_row(foot: Foot, me: &WeakEntity<ForumView>, t: &ThemeTokens) -> AnyElement {
-    let (key, name) = match foot {
-        Foot::Loading => (Key::ForumLoading, "forum-loading"),
-        Foot::Failed => (Key::ForumFailed, "forum-failed"),
-    };
-    let me = me.clone();
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(t.space.s2)
-        .p(t.space.s3)
-        .child(
-            div()
-                .debug_selector(move || name.into())
-                .text_size(t.text.sm)
-                .text_color(t.colors.text_muted)
-                .child(Text::new(key).resolve()),
-        )
-        .when(foot == Foot::Failed, |d| {
-            d.child(
-                div().debug_selector(|| "forum-retry".into()).child(
-                    Button::new(
-                        "forum-retry",
-                        ButtonKind::Secondary,
-                        Text::new(Key::ForumRetry),
-                    )
-                    .small()
-                    .on_click(move |_, cx| drop(me.update(cx, |v, cx| v.retry(cx)))),
-                ),
-            )
-        })
         .into_any_element()
 }
