@@ -170,6 +170,9 @@ shows the full date and time.
 As in layout D: row 1 Voice connected and the call timer; row 2 channel name,
 Secured chip and ping; row 3 camera, screen share, music and leave (red).
 Mic and deafen stay on the user bar. No participant tiles.
+Signed in to more than one server, a small line under the channel name shows
+the icon and name of the call's server, as drawn in UI-62; the narrow strip
+says it in its tooltip.
 The screen share button is there where the system can share a screen; it and
 the music button are orange while something is shared (UI-157, UI-160).
 

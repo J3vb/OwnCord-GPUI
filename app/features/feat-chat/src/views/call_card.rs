@@ -26,6 +26,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, RouteKind, ViewModels};
 
 use super::call_panel::panel_shows;
+use super::call_server::CallServer;
 use super::dm_bar::probe;
 use super::dm_data::peer_status;
 use crate::ChatActions;
@@ -274,6 +275,7 @@ impl Render for CallCard {
         let part = (left.as_secs_f32() / RING.as_secs_f32()).min(1.);
         let who = caller(m, session, &ring, left.as_secs_f32().ceil() as u64, cx);
         let ready = may_join(m, session, ring.channel, cx);
+        let server = CallServer::of(m, session, cx).map(CallServer::strong);
         let mut avatar = Avatar::new(who.avatar, px(40.))
             .picture(who.picture)
             .ring(c.green);
@@ -329,7 +331,8 @@ impl Render for CallCard {
                                     .text_size(t.text.xs)
                                     .text_color(c.text_muted)
                                     .child(who.line),
-                            ),
+                            )
+                            .children(server),
                     ),
             )
             .child(
