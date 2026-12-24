@@ -511,6 +511,39 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     assert!(!c.shown("share-card"));
 }
 
+/// LIVE and "Sound on" only once others get it.
+#[gpui::test]
+fn the_card_says_what_others_get(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::Starting, SoundShareState::Starting);
+    c.click("call-screen");
+    let states = [
+        "share-card-starting",
+        "share-card-live",
+        "share-card-sound-starting",
+        "share-card-sound-on",
+        "share-card-sound-off",
+    ];
+    let mut shown = |screen, sound| {
+        c.sharing(screen, sound);
+        states.map(|name| c.shown(name))
+    };
+    assert_eq!(
+        shown(ScreenShareState::Starting, SoundShareState::Starting),
+        [true, false, true, false, false]
+    );
+    assert_eq!(
+        shown(ScreenShareState::On, SoundShareState::On),
+        [false, true, false, true, false]
+    );
+    assert_eq!(
+        shown(ScreenShareState::On, SoundShareState::Off),
+        [false, true, false, false, true]
+    );
+}
+
 #[gpui::test]
 fn the_card_goes_with_a_click_beside_it_and_with_the_share(cx: &mut TestAppContext) {
     let mut c = Call::off(cx);

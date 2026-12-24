@@ -9,7 +9,9 @@ use gpui::{
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ScreenSource, SoundShareState, VideoKind, VideoSource};
+use owncord_client::types::{
+    ScreenShareState, ScreenSource, SoundShareState, VideoKind, VideoSource,
+};
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
@@ -217,9 +219,14 @@ impl Render for ShareCard {
             return slot.child(body);
         };
         let choice = shared.choice;
-        let (sound, sound_on) = {
+        let (live, sound) = {
             let voice = self.models.read(cx).voice.read(cx);
-            (choice.sound, voice.share_sound() == SoundShareState::On)
+            (voice.screen() == ScreenShareState::On, voice.share_sound())
+        };
+        let (sound_key, sound_name) = match sound {
+            SoundShareState::On => (Key::ShareSoundOn, "share-card-sound-on"),
+            SoundShareState::Starting => (Key::ShareSoundStarting, "share-card-sound-starting"),
+            _ => (Key::ShareSoundOff, "share-card-sound-off"),
         };
         let what = match shared.source {
             ScreenSource::Screen { .. } => Key::ShareCardScreen,
@@ -277,14 +284,10 @@ impl Render for ShareCard {
                     .gap(px(6.))
                     .child(pill(size_text(choice.quality), false, cx))
                     .child(pill(rate_text(choice.rate(choice.fps)), false, cx))
-                    .when(sound, |d| {
-                        let key = if sound_on {
-                            Key::ShareSoundOn
-                        } else {
-                            Key::ShareSoundOff
-                        };
-                        d.child(pill(words(key), sound_on, cx))
-                    }),
+                    .child(
+                        pill(words(sound_key), sound == SoundShareState::On, cx)
+                            .debug_selector(move || sound_name.into()),
+                    ),
             )
             .when(matches!(shared.source, ScreenSource::Desktop { .. }), |d| {
                 d.child(
@@ -337,7 +340,15 @@ impl Render for ShareCard {
                     .flex()
                     .items_center()
                     .gap(t.space.s2)
-                    .child(live_badge(cx))
+                    // On its way, or the desktop still asks what to share.
+                    .child(if live {
+                        div()
+                            .debug_selector(|| "share-card-live".into())
+                            .child(live_badge(cx))
+                    } else {
+                        pill(words(Key::ShareStarting), false, cx)
+                            .debug_selector(|| "share-card-starting".into())
+                    })
                     .child(
                         div()
                             .text_size(t.text.md)
