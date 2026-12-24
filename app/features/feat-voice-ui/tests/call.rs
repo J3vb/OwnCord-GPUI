@@ -24,6 +24,8 @@ mod popout;
 mod share;
 #[path = "call/small.rs"]
 mod small;
+#[path = "call/unseen.rs"]
+mod unseen;
 #[path = "call/watching.rs"]
 mod watching;
 
