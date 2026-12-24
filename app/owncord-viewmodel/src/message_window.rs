@@ -26,6 +26,8 @@ use owncord_client::types::{
 
 use crate::blocked_runs::Folds;
 
+mod changes;
+
 /// Rows closer than this (and by the same author) form one group.
 pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
 
@@ -262,11 +264,6 @@ impl MessageWindow {
         }
     }
 
-    /// Takes the list changes recorded since the last call.
-    pub fn take_changes(&mut self) -> Vec<ListChange> {
-        std::mem::take(&mut self.changes)
-    }
-
     fn entry(&self, row: Arc<MessageRow>) -> WindowRow {
         let ms = parse_ms(&row.timestamp);
         let local_time = ms
@@ -434,6 +431,7 @@ impl MessageWindow {
         let changed = self.apply_kind(delta);
         if changed {
             self.settle_folds();
+            self.limit_changes();
         }
         changed
     }
@@ -647,6 +645,25 @@ mod tests {
             }
         }
         assert_eq!(model.len(), w.len());
+    }
+
+    /// A window goes on without a list while the app is in its tray: the
+    /// record of changes stays small, and the next list can still follow it.
+    #[test]
+    fn a_window_no_list_shows_keeps_no_endless_record() {
+        let mut w = win();
+        let mut model = Vec::new();
+        for id in 1..=20_000 {
+            let rows = vec![msg(id, id % 3 + 1, 0)];
+            w.apply(&d(DeltaKind::MessagesAppended { window: W, rows }));
+            if w.len() > 50 {
+                let keys = w.rows()[..1].iter().map(|r| r.row.key).collect();
+                w.apply(&d(DeltaKind::MessagesUnloaded { window: W, keys }));
+            }
+        }
+        assert!(w.changes.len() <= 1000, "{}", w.changes.len());
+        replay(&mut model, &mut w);
+        assert_eq!(model.len(), 50);
     }
 
     #[test]

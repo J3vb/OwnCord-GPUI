@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
+    AnyElement, AnyView, App, Context, EntityId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::{Theme, ThemeTokens};
@@ -142,6 +142,11 @@ impl ServerShell {
         let preview = self.call.as_ref()?.preview.clone();
         let at = div().absolute().left(t.space.s2).bottom(t.space.s2);
         Some(at.child(gpui::deferred(preview)))
+    }
+
+    /// Which view the preview is.
+    pub(super) fn preview_id(&self) -> Option<EntityId> {
+        self.call.as_ref().map(|c| c.preview.entity_id())
     }
 
     /// The preview, while its place above the voice panel is folded away.

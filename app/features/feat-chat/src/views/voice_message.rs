@@ -56,7 +56,7 @@ pub(crate) fn card(
     let saving = Downloads::state(session, &a.id, cx);
     let id = |part: &str| ElementId::NamedInteger(format!("voice-{part}-{ix}").into(), row as u64);
     let playing = matches!(&state, ClipView::Active { head, .. } if head.is_playing());
-    let loading = matches!(state, ClipView::Loading);
+    let loading = matches!(state, ClipView::Loading(_));
     let (glyph, label) = match (loading, playing) {
         (true, _) => (IconName::Loader, Key::VoiceMessageLoading),
         (_, true) => (IconName::Pause, Key::VoiceMessagePause),

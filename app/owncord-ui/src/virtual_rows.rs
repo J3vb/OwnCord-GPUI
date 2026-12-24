@@ -1,11 +1,16 @@
 //! A virtual list over rows that have an identity: a change splices only the
 //! rows that differ, and the reader stays on the row they were looking at.
 
-use std::cell::RefCell;
+mod keyboard;
+
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::rc::Rc;
 
-use gpui::{ListAlignment, ListOffset, ListState, px};
+use gpui::{FocusHandle, ListAlignment, ListOffset, ListState, px};
+
+pub(crate) use keyboard::bring_edge;
 
 /// How far past the top row to look for one that is still there.
 const ANCHOR_SEARCH: usize = 32;
@@ -14,6 +19,13 @@ const ANCHOR_SEARCH: usize = 32;
 pub struct VirtualRows<K> {
     list: ListState,
     keys: RefCell<Vec<K>>,
+    /// What holds the keyboard's place in each row; none for rows that only
+    /// the mouse uses.
+    focus: RefCell<Rc<[FocusHandle]>>,
+    /// The row the keyboard was in at the last draw.
+    on: RefCell<Option<FocusHandle>>,
+    /// Rows came that count as having no height until they are drawn.
+    flat: Cell<bool>,
 }
 
 impl<K> std::fmt::Debug for VirtualRows<K> {
@@ -34,6 +46,9 @@ impl<K: Eq + Hash> VirtualRows<K> {
         Self {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             keys: RefCell::new(Vec::new()),
+            focus: RefCell::new(Rc::default()),
+            on: RefCell::new(None),
+            flat: Cell::new(false),
         }
     }
 
@@ -45,6 +60,29 @@ impl<K: Eq + Hash> VirtualRows<K> {
     /// Takes the rows as they are now. Only rows that came, left or moved
     /// are spliced, so the others keep their measured heights.
     pub fn sync(&self, keys: Vec<K>) {
+        self.splice(keys, None);
+        self.guess_heights();
+    }
+
+    /// Rows never drawn count as high as those in view are on average. Else
+    /// the wheel stops at the first of them, however far it was turned.
+    fn guess_heights(&self) {
+        if !self.flat.get() {
+            return;
+        }
+        let list = &self.list;
+        let from = list.logical_scroll_top().item_ix;
+        let mut drawn = (from..list.item_count()).map_while(|ix| list.bounds_for_item(ix));
+        let Some(first) = drawn.next() else {
+            return;
+        };
+        let (count, bottom) = drawn.fold((1., first.bottom()), |(n, _), b| (n + 1., b.bottom()));
+        self.list()
+            .with_uniform_item_height((bottom - first.top()) / count);
+        self.flat.set(false);
+    }
+
+    fn splice(&self, keys: Vec<K>, new_focus: Option<&dyn Fn() -> FocusHandle>) {
         let mut old = self.keys.borrow_mut();
         if *old == keys {
             return;
@@ -64,6 +102,17 @@ impl<K: Eq + Hash> VirtualRows<K> {
                     offset_in_item: top.offset_in_item,
                 })
         };
+        if let Some(new) = new_focus {
+            let mut focus = self.focus.borrow_mut();
+            let mut now: Vec<Option<FocusHandle>> = vec![None; keys.len()];
+            for &(was, at) in &kept {
+                if let (Some(slot), Some(handle)) = (now.get_mut(at), focus.get(was)) {
+                    *slot = Some(handle.clone());
+                }
+            }
+            *focus = now.into_iter().map(|f| f.unwrap_or_else(new)).collect();
+        }
+        let focus = self.focus.borrow();
         // Back to front, so the earlier positions still hold.
         let (mut old_end, mut new_end) = (old.len(), keys.len());
         let ends = kept.iter().rev().map(|&(was, now)| (Some(was), Some(now)));
@@ -71,7 +120,9 @@ impl<K: Eq + Hash> VirtualRows<K> {
             let old_from = was.map_or(0, |i| i + 1);
             let new_from = now.map_or(0, |i| i + 1);
             if old_from < old_end || new_from < new_end {
-                self.list.splice(old_from..old_end, new_end - new_from);
+                let new = (new_from..new_end).map(|ix| focus.get(ix).cloned());
+                self.list.splice_focusable(old_from..old_end, new);
+                self.flat.set(true);
             }
             (old_end, new_end) = (was.unwrap_or(0), now.unwrap_or(0));
         }

@@ -18,6 +18,7 @@ pub use owncord_core::polls::{
     PollAction, PollAnswerRow, PollDraft, PollProblem, PollRow, TimeLeft,
 };
 pub use owncord_core::presence::PresenceChange;
+pub use owncord_core::state::HISTORY_ROWS;
 pub use owncord_core::threads::{
     ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };

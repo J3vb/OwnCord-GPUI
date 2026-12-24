@@ -64,6 +64,9 @@ use owncord_client::types::{
 use owncord_client::{PeerSound, SettingValue, SettingsStore};
 use owncord_viewmodel::{CallGrid, TimeZone, ViewModels, VoiceControl, fixtures};
 
+/// Longer than the least time between two pictures of a surface.
+const FRAME: Duration = Duration::from_millis(16);
+
 const HD: PictureSize = PictureSize {
     width: 1280,
     height: 720,
@@ -402,8 +405,8 @@ impl Call {
         for _ in 0..n {
             self.vcx.run_until_parked();
             self.pictures.step();
+            self.pass(FRAME);
         }
-        self.vcx.run_until_parked();
     }
 
     /// The frames the sources can still hand over in `n` steps.
@@ -411,7 +414,7 @@ impl Call {
         let mut count = 0;
         for _ in 0..n {
             count += self.pictures.step();
-            self.vcx.run_until_parked();
+            self.pass(FRAME);
         }
         count
     }

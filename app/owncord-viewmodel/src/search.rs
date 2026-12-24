@@ -204,6 +204,12 @@ impl SearchResults {
         true
     }
 
+    /// Another number for each search: its words and a hit's text stay as
+    /// they are under one.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Where the search is.
     pub fn status(&self) -> SearchStatus {
         self.status

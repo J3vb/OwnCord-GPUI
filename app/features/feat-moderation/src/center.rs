@@ -28,7 +28,7 @@ use owncord_client::moderation::{Decision, ModerationApi, Outcome};
 use owncord_client::types::{ModerationChanges, SessionId, UserId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme,
+    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme, VirtualRows,
 };
 use owncord_viewmodel::ViewModels;
 
@@ -84,6 +84,9 @@ pub struct ModerationCenter {
     pub(crate) missing: Option<Missing>,
     pub(crate) outcome_focus: Vec<FocusHandle>,
     pub(crate) decision_focus: Vec<FocusHandle>,
+    /// The rows of the list; the first is `None` while it says that it could
+    /// not be read again.
+    rows: VirtualRows<Option<String>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,6 +158,7 @@ impl ModerationCenter {
             decision: None,
             decision_note,
             missing: None,
+            rows: VirtualRows::new(),
             _subscriptions: subscriptions,
         }
     }

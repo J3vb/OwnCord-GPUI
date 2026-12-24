@@ -57,7 +57,43 @@ fn frames(id: i64, key: ImageKey) -> EmojiFrames {
         let frame = Moving::frame(spot, &key, view, cx);
         if frame.is_none() && Moving::count(SPOT, cx) < MOST {
             Moving::start(spot, key.clone(), cx);
+            // Notes that `view` waits for the first frame: perhaps nothing
+            // else ever draws it again.
+            return Moving::frame(spot, &key, view, cx);
         }
         frame
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::{AppContext as _, TestAppContext};
+
+    use super::*;
+
+    /// A view that draws a moving emoji once is told when that changes, here
+    /// that it ends at once: there is no picture store.
+    #[gpui::test]
+    fn the_draw_that_starts_an_emoji_is_told_of_it(cx: &mut TestAppContext) {
+        let view = cx.new(|_| ());
+        let told = Rc::new(Cell::new(0));
+        let count = Rc::clone(&told);
+        cx.update(|cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)))
+            .detach();
+        let key = ImageKey {
+            session: SessionId::new(1).unwrap(),
+            source: ImageSource::Emoji(3),
+            fit: Fit {
+                width: 32,
+                height: 32,
+            },
+        };
+        let EmojiFrames(frame) = frames(3, key);
+        assert!(cx.update(|cx| frame(view.entity_id(), cx)).is_none());
+        cx.run_until_parked();
+        assert_eq!(told.get(), 1);
+    }
 }

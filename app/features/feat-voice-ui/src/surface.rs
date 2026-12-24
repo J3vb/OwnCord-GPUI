@@ -20,6 +20,8 @@ use owncord_viewmodel::{CallGrid, ViewModels};
 use crate::stream_info::StreamChip;
 use crate::zoom::{Zoom, Zooming};
 
+mod in_step;
+
 /// The most pictures' pixels per point of the screen: more is not seen.
 const MAX_SCALE: f32 = 2.0;
 
@@ -91,6 +93,12 @@ impl Surface {
         let pictures = cx.spawn_in(window, async move |this, cx| {
             loop {
                 source.changed().await;
+                let wait = this
+                    .update(cx, |_, cx| in_step::wait(cx))
+                    .unwrap_or_default();
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
                 let gone = this.update_in(cx, |s, window, cx| s.refresh(window, cx));
                 if gone.is_err() {
                     // The window closed; whoever still holds the surface

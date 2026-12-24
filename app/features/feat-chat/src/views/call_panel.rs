@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -29,13 +29,14 @@ use owncord_ui::play_on_hover;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     CallExtra, ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, WhyOff,
-    call_channel, format_call_timer,
+    call_channel, format_call_timer, now_unix_ms,
 };
 
 use super::chrome::{VoiceButton, VoiceButtons};
 use super::identity::shield_mark;
 use super::shell::ServerShell;
 use super::voice::{extra_text, phase_text, secured_chip, tone_color};
+use super::voice_rooms::each_second;
 use crate::ChatActions;
 
 mod fit;
@@ -185,18 +186,6 @@ impl CallPanel {
             self.shown = now;
             cx.notify();
         }
-    }
-
-    /// Draws again when the timer's second changes.
-    fn schedule(&mut self, elapsed: Option<Duration>, cx: &mut Context<Self>) {
-        self.tick = elapsed.map(|elapsed| {
-            let into = Duration::from_nanos(u64::from(elapsed.subsec_nanos()));
-            let wait = Duration::from_secs(1).saturating_sub(into);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-        });
     }
 
     fn drag_to(&mut self, y: Pixels, down: bool, cx: &mut Context<Self>) {
@@ -1004,8 +993,11 @@ impl Render for CallPanel {
         let c = t.colors;
         let now = cx.background_executor().now();
         let elapsed = s.since.map(|since| now.saturating_duration_since(since));
-        self.schedule(elapsed, cx);
-        let timer = elapsed.map(|e| SharedString::from(format_call_timer(e)));
+        let now = now_unix_ms();
+        self.tick = elapsed.map(|_| each_second::next(now, cx));
+        let timer = elapsed
+            .map(|e| format_call_timer(each_second::on_the_second(e, now)))
+            .map(SharedString::from);
         let caption = caption(&s);
         let least = LEAST_H + if caption.is_some() { CAPTION_H } else { 0. };
         let bars = t.layout.top_bar_height + t.layout.bottom_bar_height;

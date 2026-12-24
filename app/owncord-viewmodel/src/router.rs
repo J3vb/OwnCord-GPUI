@@ -5,6 +5,7 @@
 mod channels_of_calls;
 mod ended;
 mod music;
+mod participants;
 mod show_person;
 
 pub use ended::ENDED_COVER;
@@ -53,7 +54,11 @@ use crate::threads::ThreadList;
 use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 use crate::voice_channel::{VoiceModeration, voice_moderation};
-use crate::voice_doing;
+
+mod audience;
+mod policies;
+
+pub use audience::Audience;
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
@@ -185,96 +190,6 @@ impl std::fmt::Debug for ViewModels {
 }
 
 impl ViewModels {
-    /// Calls `f` when `models` or any of its entities notifies: what a view
-    /// that is drawn again only on demand listens to.
-    pub fn observe_all<V: 'static>(
-        models: &Entity<Self>,
-        cx: &mut Context<V>,
-        f: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
-    ) -> Vec<Subscription> {
-        fn on<V: 'static, T: 'static>(
-            entity: &Entity<T>,
-            cx: &mut Context<V>,
-            f: impl Fn(&mut V, &mut Context<V>) + 'static,
-        ) -> Subscription {
-            cx.observe(entity, move |view, _, cx| f(view, cx))
-        }
-        let m = models.read(cx);
-        // Named one by one, so a new entity does not compile until it is
-        // listed here.
-        let Self {
-            servers,
-            shown_tree,
-            shown_members,
-            activity,
-            direct,
-            requests,
-            blocks,
-            navigator,
-            drafts,
-            voice,
-            calls,
-            call_grid,
-            pins,
-            moderation_signals,
-            sidebar_pins,
-            threads,
-            forum_choices,
-            notify_levels,
-            layout,
-            recent_emoji,
-            times,
-            rosters: _,
-            channels: _,
-            rooms: _,
-            policies: _,
-            emoji: _,
-            stickers: _,
-            windows: _,
-            held: _,
-            shown: _,
-            rest: _,
-            _follow: _,
-            tz: _,
-            ended: _,
-            floor: _,
-            on_ended: _,
-        } = m;
-        let (servers, tree, members) = (servers.clone(), shown_tree.clone(), shown_members.clone());
-        let (activity, direct, requests) = (activity.clone(), direct.clone(), requests.clone());
-        let (blocks, navigator, drafts) = (blocks.clone(), navigator.clone(), drafts.clone());
-        let (voice, calls, call_grid) = (voice.clone(), calls.clone(), call_grid.clone());
-        let (pins, sidebar_pins, threads) = (pins.clone(), sidebar_pins.clone(), threads.clone());
-        let (notify_levels, layout) = (notify_levels.clone(), layout.clone());
-        let forum_choices = forum_choices.clone();
-        let (recent_emoji, times) = (recent_emoji.clone(), times.clone());
-        let moderation_signals = moderation_signals.clone();
-        vec![
-            on(models, cx, f.clone()),
-            on(&servers, cx, f.clone()),
-            on(&tree, cx, f.clone()),
-            on(&members, cx, f.clone()),
-            on(&activity, cx, f.clone()),
-            on(&direct, cx, f.clone()),
-            on(&requests, cx, f.clone()),
-            on(&blocks, cx, f.clone()),
-            on(&navigator, cx, f.clone()),
-            on(&drafts, cx, f.clone()),
-            on(&voice, cx, f.clone()),
-            on(&calls, cx, f.clone()),
-            on(&call_grid, cx, f.clone()),
-            on(&pins, cx, f.clone()),
-            on(&moderation_signals, cx, f.clone()),
-            on(&sidebar_pins, cx, f.clone()),
-            on(&threads, cx, f.clone()),
-            on(&forum_choices, cx, f.clone()),
-            on(&notify_levels, cx, f.clone()),
-            on(&layout, cx, f.clone()),
-            on(&recent_emoji, cx, f.clone()),
-            on(&times, cx, f),
-        ]
-    }
-
     /// Creates the entities. Times are shown in `tz` (read once at start,
     /// off the frame path).
     pub fn new(cx: &mut Context<Self>, tz: TimeZone, on_ended: OnSessionEnded) -> Self {
@@ -341,7 +256,7 @@ impl ViewModels {
         let session = members.session()?;
         let servers = self.servers.read(cx).entries();
         let me = servers.iter().find(|e| e.session == Some(session))?.user?;
-        members.members().iter().find(|m| m.user == me)
+        members.member(me)
     }
 
     /// Channel `channel` of `session`, on screen or not.
@@ -513,8 +428,7 @@ impl ViewModels {
         let (Some(me), Some(list)) = (me, list) else {
             return Rights::default();
         };
-        let row = list.members().iter().find(|m| m.user == me);
-        row.map_or(Rights::default(), |m| {
+        list.member(me).map_or(Rights::default(), |m| {
             Rights::of(list.roles(), &m.row.role_ids)
         })
     }
@@ -839,9 +753,11 @@ impl ViewModels {
         let mut names = false;
         let mut pins = false;
         let mut calls = false;
-        let mut emoji_set = false;
+        // The server's policies or emoji moved.
+        let mut rows = false;
         let mut sidebar = false;
         let mut chat = false;
+        let counted = self.activity.read(cx).unread_rev();
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster, resyncs } => {
@@ -915,30 +831,12 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::PoliciesChanged { policies } => {
-                    let cards = self.link_cards(session) != policies.link_cards;
-                    // Whether a channel takes messages follows the first two,
-                    // and whether it lists its threads the last.
-                    let held = self.policies(session);
-                    out.tree |= held.voice_text_chat != policies.voice_text_chat
-                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
-                        || held.threads != policies.threads;
-                    let followed = held.upload != policies.upload
-                        || held.shows_games() != policies.shows_games()
-                        || held.welcome != policies.welcome;
-                    let level = held.notification_default;
-                    chat |= held.voice_text_chat != policies.voice_text_chat;
-                    self.policies.insert(session, Arc::clone(policies));
+                    let moved = self.policies_changed(session, policies, cx);
+                    rows |= moved.rows;
+                    chat |= moved.chat;
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
-                    // The composers follow the upload policy, the shared game
-                    // whether the server shows one, the welcome bar its text.
-                    if followed {
-                        self.servers.update(cx, |_, cx| cx.notify());
-                    }
-                    if level != policies.notification_default {
-                        self.notify_levels.update(cx, |_, cx| cx.notify());
-                    }
                     // Embeds under messages follow the link-card switch.
-                    if cards && holds {
+                    if moved.cards && holds {
                         for (key, w) in &self.windows {
                             w.update(cx, |w, _| w.redraw_all());
                             if !touched.contains(key) {
@@ -949,7 +847,7 @@ impl ViewModels {
                 }
                 DeltaKind::EmojiChanged { emoji } => {
                     self.emoji.insert(session, Arc::clone(emoji));
-                    emoji_set = true;
+                    rows = true;
                     // A shortcode in a message or a reaction turns into its
                     // picture, or back into text.
                     for (key, w) in &self.windows {
@@ -961,7 +859,10 @@ impl ViewModels {
                 }
                 DeltaKind::StickersChanged { stickers } => {
                     self.stickers.insert(session, Arc::clone(stickers));
-                    self.servers.update(cx, |_, cx| cx.notify());
+                    self.servers.update(cx, |s, cx| {
+                        s.touch();
+                        cx.notify();
+                    });
                 }
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
@@ -1084,8 +985,13 @@ impl ViewModels {
             self.refresh_call_grid(cx);
         }
         // The tree's observers index the names rows show, emoji included.
-        if out.tree || emoji_set {
-            self.shown_tree.update(cx, |_, cx| cx.notify());
+        if out.tree || rows {
+            self.shown_tree.update(cx, |t, cx| {
+                if rows {
+                    t.rows_changed();
+                }
+                cx.notify();
+            });
         }
         if out.members {
             self.shown_members.update(cx, |m, cx| {
@@ -1102,14 +1008,16 @@ impl ViewModels {
         if out.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
         }
-        if (out.dms || out.activity) && !out.ended {
+        // Typing and read pointers count nothing.
+        let counted = self.activity.read(cx).unread_rev() != counted;
+        if (out.dms || counted) && !out.ended {
             self.observe_dms(session, cx);
         }
         if out.activity {
             self.activity.update(cx, |_, cx| cx.notify());
         }
         // A channel's own default level may have changed with its row.
-        if (out.activity || names) && !out.ended {
+        if (counted || names) && !out.ended {
             self.refresh_unread(session, cx);
         }
         for key in &touched {
@@ -1182,49 +1090,6 @@ impl ViewModels {
                 cx.notify();
             }
         });
-    }
-
-    /// Rebuilds the tree's voice participants from its session's roster,
-    /// the member names and who speaks in the held call; a session with no
-    /// roster has nobody in voice. Returns whether the tree changed (the
-    /// caller notifies).
-    fn refresh_voice(&mut self, cx: &mut App) -> bool {
-        let Some(session) = self.shown_tree.read(cx).session() else {
-            return false;
-        };
-        let people = match self.rosters.get(&session) {
-            Some(roster) => {
-                let members = self.shown_members.read(cx);
-                let known = members.session() == Some(session);
-                let name = |u: UserId| {
-                    known
-                        .then(|| members.members().iter().find(|m| m.user == u))
-                        .flatten()
-                        .map(|m| Arc::clone(&m.name))
-                };
-                let speaking = self.voice.read(cx).speaking(session);
-                let mut people = roster.participants(name, &speaking);
-                if known {
-                    voice_doing::fill(&mut people, members.members());
-                }
-                let identity = self.voice.read(cx).identity(session);
-                let me = self.me(session, cx);
-                if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
-                    let playing = self.playing(session, cx);
-                    let heard = self.call_grid.read(cx).hears_in(session);
-                    for p in here {
-                        p.music = playing.contains(&p.user);
-                        p.heard = p.music && heard == Some(p.user);
-                        p.shield = identity.shield(p.user, me);
-                    }
-                }
-                people
-            }
-            None => HashMap::new(),
-        };
-        let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
-        self.shown_tree
-            .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }
 
     /// Takes a moderator's mute or deafen of the user, and who else is in
@@ -1331,17 +1196,17 @@ impl ViewModels {
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
-            let members = self.members_of(session, cx).map(MemberList::members);
-            let name = |u: UserId| members?.iter().find(|m| m.user == u);
+            let members = self.members_of(session, cx);
             let roster = self.rosters.get(&session);
             let rows = roster.map(|r| r.rows_in(channel)).unwrap_or_default();
             rows.into_iter()
                 .map(|r| {
                     let own = me == Some(r.user_id);
+                    let member = members.and_then(|l| l.member(r.user_id));
                     CallPerson {
                         user: r.user_id,
-                        name: name(r.user_id).map_or_else(|| Arc::from(""), |m| m.name.clone()),
-                        avatar: name(r.user_id).and_then(|m| m.row.avatar.clone()),
+                        name: member.map_or_else(|| Arc::from(""), |m| m.name.clone()),
+                        avatar: member.and_then(|m| m.row.avatar.clone()),
                         me: own,
                         speaking: speaking.contains(&r.user_id),
                         muted: if own {
@@ -1555,7 +1420,7 @@ impl ViewModels {
     pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
         let member = self
             .members_of(session, cx)
-            .and_then(|l| l.members().iter().find(|m| m.user == user))
+            .and_then(|l| l.member(user))
             .map(|m| Arc::clone(&m.row.username));
         member.or_else(|| {
             self.direct

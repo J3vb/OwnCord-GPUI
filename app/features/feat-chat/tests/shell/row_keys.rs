@@ -70,7 +70,7 @@ fn the_list_scrolls_to_the_row_with_the_keyboard(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(300.)));
     tab_to_rows(&shell, &mut vcx);
     let below = bounds(&mut vcx, "sidebar").bottom();
-    assert!(bounds(&mut vcx, "channel-11").bottom() > below, "too far");
+    assert!(vcx.debug_bounds("channel-11").is_none(), "too far");
     press(&mut vcx, "end");
     let bottom = |vcx: &mut VisualTestContext| bounds(vcx, "channel-11").bottom();
     assert!(bottom(&mut vcx) <= below, "{:?}", bottom(&mut vcx));

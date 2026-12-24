@@ -16,7 +16,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use common::{Fake, click, open, open_now, open_tab, press, session};
-use gpui::{App, Entity, Task, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    App, Entity, ScrollDelta, ScrollEvent, Task, TestAppContext, VisualTestContext, px, size,
+};
 use owncord_client::SettingValue;
 use owncord_client::games::{
     GAME_POLL, GameSource, GameStore, ListedProgram, PlayedGame, RunningGame,
@@ -33,6 +35,8 @@ use owncord_viewmodel::{SettingsTab, ViewModels};
 struct Computer {
     runs: RefCell<Option<&'static str>>,
     looks: Cell<u32>,
+    /// Programs that run besides the two of [`Fakes::programs`].
+    more: Cell<usize>,
     told: RefCell<Vec<Option<String>>>,
 }
 
@@ -53,7 +57,10 @@ impl Playground for Fakes {
             name: name.into(),
             path: format!("/opt/{name}/{name}"),
         };
-        Task::ready(vec![program("editor"), program("tetris")])
+        let more = (0..self.0.more.get()).map(|n| program(&format!("tool-{n}")));
+        let mut programs = vec![program("editor"), program("tetris")];
+        programs.extend(more);
+        Task::ready(programs)
     }
 
     fn share(&self, game: Option<&PlayedGame>) {
@@ -208,4 +215,37 @@ fn a_running_program_is_added_under_a_name(cx: &mut TestAppContext) {
     assert_eq!(rows[0].path.as_deref(), Some("/opt/tetris/tetris"));
     click(&mut vcx, "game-remove-Tetris");
     assert!(page.games.rows().is_empty());
+}
+
+/// Many running programs: the rows in view are built, the wheel gets to the
+/// last one, and the filter still finds any.
+#[gpui::test]
+fn many_programs_build_the_rows_in_view(cx: &mut TestAppContext) {
+    let (page, mut vcx) = Page::open(true, cx);
+    page.computer.more.set(198);
+    click(&mut vcx, "game-add");
+    let built = |vcx: &mut VisualTestContext| {
+        let rows = (0..200).filter(|n| shows(vcx, format!("game-program-{n}").leak()));
+        rows.collect::<Vec<_>>()
+    };
+    let rows = built(&mut vcx);
+    assert!((5..30).contains(&rows.len()), "{rows:?}");
+    for _ in 0..70 {
+        // The page scrolls too, so the box moves.
+        let rows = built(&mut vcx);
+        let row = format!("game-program-{}", rows[rows.len() / 2]);
+        let position = vcx.debug_bounds(row.leak()).unwrap().center();
+        vcx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),
+            ..ScrollEvent::default()
+        });
+    }
+    let rows = built(&mut vcx);
+    assert!(rows.contains(&199) && rows.len() < 30, "{rows:?}");
+    click(&mut vcx, "game-filter");
+    vcx.simulate_input("tool-150");
+    assert_eq!(built(&mut vcx), [0]);
+    click(&mut vcx, "game-program-0");
+    assert!(shows(&mut vcx, "game-name"));
 }
