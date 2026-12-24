@@ -231,6 +231,17 @@ fn next_size(told: &Receiver<Told>) -> Size {
     }
 }
 
+/// Why the share ends.
+fn ended(told: &Receiver<Told>) -> ScreenProblem {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        match told.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Told::Ended(problem) => return problem,
+            _ => assert!(Instant::now() < end, "it goes on"),
+        }
+    }
+}
+
 fn named<'a>(all: &'a [Source], title: &str) -> &'a Source {
     all.iter().find(|s| s.title == title).unwrap()
 }
@@ -354,14 +365,22 @@ fn screens_and_windows_are_listed_and_shared() {
     desktop.x.destroy_window(notes).unwrap();
     desktop.windows.retain(|w| *w != notes);
     desktop.manage();
-    let end = Instant::now() + Duration::from_secs(10);
-    let problem = loop {
-        match told.recv_timeout(Duration::from_secs(5)).unwrap() {
-            Told::Ended(problem) => break problem,
-            _ => assert!(Instant::now() < end, "it goes on"),
-        }
-    };
-    assert_eq!(problem, ScreenProblem::Gone);
+    assert_eq!(ended(&told), ScreenProblem::Gone);
+    drop(running);
+
+    // Minimised for long it still shows its last picture; closed to the tray
+    // it is gone, though its app only hid it.
+    let player = desktop.window("Player", OTHER, (0, 0), (120, 80));
+    let window = named(&sources().unwrap(), "Player").id;
+    let (running, told) = share(window, false, (5, 5));
+    wait_for(&told, "the player", size(120, 80), [RED, RED]);
+    desktop.x.unmap_window(player).unwrap();
+    desktop.x.sync().unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!told.try_iter().any(|e| matches!(e, Told::Ended(_))));
+    desktop.windows.retain(|w| *w != player);
+    desktop.manage();
+    assert_eq!(ended(&told), ScreenProblem::Gone);
     drop(running);
 
     // The whole screen, with what is on it.

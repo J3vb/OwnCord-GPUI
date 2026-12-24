@@ -189,6 +189,7 @@ out as 3840x1080.
 | The backup copy is switched on | General lane, because it needs two layers |
 | The window closes, the screen is unplugged | The share ends, with a message |
 | The window is minimised | The last picture stays |
+| The window is hidden for 3 s: its app was closed to the tray | The share ends, as when the window closes |
 | The call reconnects | The share stays wanted and is published again, as the camera is |
 
 ## 7. Limits we accept

@@ -173,6 +173,27 @@ impl Tries {
     }
 }
 
+/// How often a shared window is looked at.
+pub(super) const LOOK: Duration = Duration::from_secs(1);
+/// A window hidden for so long counts as closed: apps that go on in the tray
+/// hide theirs instead of closing it. Some hide it for a moment.
+const HIDDEN: Duration = Duration::from_secs(3);
+
+/// Since when a shared window is hidden.
+#[derive(Debug, Default)]
+pub(super) struct Hidden(Option<Instant>);
+
+impl Hidden {
+    /// Notes whether it is hidden now, and says whether it counts as closed.
+    pub(super) fn gone(&mut self, hidden: bool, now: Instant) -> bool {
+        if !hidden {
+            self.0 = None;
+            return false;
+        }
+        now.duration_since(*self.0.get_or_insert(now)) >= HIDDEN
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +283,21 @@ mod tests {
         assert_eq!(placed(size(1080, 1080), FULL_HD), [420, 0, 1500, 1080]);
         assert_eq!(placed(size(3840, 1080), FULL_HD), [0, 270, 1920, 810]);
         assert_eq!(placed(size(0, 0), size(2, 2)), [0, 0, 2, 2]);
+    }
+
+    #[test]
+    fn a_window_that_stays_hidden_counts_as_closed() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut hidden = Hidden::default();
+        assert!(!hidden.gone(false, at(0)));
+        assert!(!hidden.gone(true, at(5)));
+        assert!(!hidden.gone(true, at(7)));
+        // It came back in between.
+        assert!(!hidden.gone(false, at(8)));
+        assert!(!hidden.gone(true, at(9)));
+        assert!(!hidden.gone(true, at(11)));
+        assert!(hidden.gone(true, at(12)));
     }
 
     #[test]

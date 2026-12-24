@@ -17,11 +17,11 @@ use super::duplication::Duplication;
 use super::encoder::{Encoder, Input, Want};
 use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
 use super::read::{About, Reader};
-use super::{failed, monitor_of, noted};
+use super::{failed, hidden, monitor_of, noted};
 use crate::com::Com;
 use crate::media_foundation;
 use crate::screen::pace::{Due, Pace};
-use crate::screen::rules::{Sizes, Tries};
+use crate::screen::rules::{Hidden, LOOK, Sizes, Tries};
 use crate::screen::{
     Event, Link, Method, Output, Request, ScreenProblem, Shape, Sink, Size, SourceId, Started,
 };
@@ -33,8 +33,6 @@ const NAP: Duration = Duration::from_millis(250);
 const FIRST: Duration = Duration::from_secs(5);
 /// Between a failure and the next try.
 const BREATH: Duration = Duration::from_millis(500);
-/// How often the graphics card is asked whether it is still there.
-const LOOK: Duration = Duration::from_secs(1);
 /// Between two looks at a picture the card copies.
 const READ: Duration = Duration::from_millis(2);
 
@@ -204,6 +202,7 @@ impl<'a> Session<'a> {
 
     fn run(&mut self, link: &Arc<Link>, sink: &mut Sink) -> Result<(), ScreenProblem> {
         let mut looked = Instant::now();
+        let mut tray = Hidden::default();
         loop {
             link.alive();
             let wishes = link.take();
@@ -230,6 +229,9 @@ impl<'a> Session<'a> {
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
                 self.gpu.check().map_err(failed("graphics card lost"))?;
+                if tray.gone(hidden(self.request.source), looked) {
+                    return Err(ScreenProblem::Gone);
+                }
             }
             // Nothing rings when a copy is done.
             let copying = self.reader.as_ref().is_some_and(Reader::busy);
