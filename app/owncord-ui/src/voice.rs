@@ -2,6 +2,7 @@
 //! and the state line.
 
 use gpui::{App, Hsla, SharedString};
+use owncord_client::types::CallStatus;
 use owncord_viewmodel::{CallExtra, CallFailure, OwnMic, PanelPhase, VoiceCall, WhyOff};
 
 use crate::kit::IconName;
@@ -51,7 +52,8 @@ pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
             IconName::MicOff
         },
         label: match own {
-            OwnMic::MutedByModerator => Key::MutedByModerator,
+            OwnMic::MutedByModerator if moderation.muted => Key::MutedByModerator,
+            OwnMic::MutedByModerator => Key::DeafenedByModerator,
             OwnMic::AfkLocked => Key::MicAfkLocked,
             OwnMic::NotAllowed => Key::MicNotAllowed,
             OwnMic::NoMicrophone => Key::MicListenOnly,
@@ -81,6 +83,19 @@ pub fn voice_buttons(voice: &VoiceCall) -> VoiceButtons {
         }
     };
     VoiceButtons { mic, deafen }
+}
+
+/// Why the user's microphone is closed in the call they are in, for the place
+/// that shows its level; `None` when it is not, or without a call.
+pub fn mic_closed(voice: &VoiceCall) -> Option<Key> {
+    if *voice.status() == CallStatus::Idle {
+        return None;
+    }
+    match voice.own_mic() {
+        OwnMic::Open | OwnMic::WaitsForKey => None,
+        OwnMic::Muted => Some(Key::MicLevelMuted),
+        _ => Some(voice_buttons(voice).mic.label),
+    }
 }
 
 /// What the button for `what` says: what a press does, or why it is `off`.
@@ -135,5 +150,64 @@ pub fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
         PhaseTone::Pending => c.text_warning,
         PhaseTone::Good => c.green,
         PhaseTone::Bad => c.text_danger,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use owncord_client::types::{
+        CallMedia, ChannelId, JoinAttempt, RequestId, SessionId, VoiceOwner,
+    };
+    use owncord_viewmodel::Moderation;
+
+    use super::*;
+
+    fn held(media: CallMedia) -> VoiceCall {
+        let mut call = VoiceCall::new();
+        let owner = VoiceOwner {
+            session_id: SessionId::new(1).unwrap(),
+            channel: ChannelId::new(10).unwrap(),
+            join_attempt: JoinAttempt(1),
+            request_id: RequestId::from_random_bytes([1; 16]),
+        };
+        let status = CallStatus::Held {
+            owner,
+            media,
+            moved: false,
+        };
+        call.set_status(status, Instant::now());
+        call
+    }
+
+    #[test]
+    fn a_closed_microphone_says_what_closes_it() {
+        assert_eq!(mic_closed(&VoiceCall::new()), None);
+        assert_eq!(mic_closed(&held(CallMedia::default())), None);
+        let listens = CallMedia {
+            listen_only: true,
+            ..CallMedia::default()
+        };
+        assert_eq!(mic_closed(&held(listens)), Some(Key::MicNotAllowed));
+        let without = CallMedia {
+            no_microphone: true,
+            ..CallMedia::default()
+        };
+        assert_eq!(mic_closed(&held(without)), Some(Key::MicListenOnly));
+
+        let mut call = held(CallMedia::default());
+        let _ = call.controls_mut().toggle_mute(Moderation::default());
+        assert_eq!(mic_closed(&call), Some(Key::MicLevelMuted));
+        for (muted, deafened, want) in [
+            (true, false, Key::MutedByModerator),
+            (true, true, Key::MutedByModerator),
+            (false, true, Key::DeafenedByModerator),
+        ] {
+            call.set_moderation(Moderation { muted, deafened });
+            assert_eq!(mic_closed(&call), Some(want));
+            let mic = voice_buttons(&call).mic;
+            assert!(mic.disabled && mic.label == want);
+        }
     }
 }
