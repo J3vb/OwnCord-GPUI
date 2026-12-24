@@ -123,12 +123,13 @@ fn drawn_as_another(target: &str, url: &Url, display_host: &str) -> Option<LinkD
         return Some(LinkDoubt::LookAlike);
     }
     // In a right-to-left line, what follows a letter of such a script stands
-    // before it, so it can be read first.
+    // before it, so an address anywhere in it can be read first.
     target
         .split(is_right_to_left)
         .skip(1)
-        .map(|part| part.trim_start_matches(|c: char| !c.is_alphanumeric()))
-        .any(|part| names_other_site(part, host))
+        .any(|part| {
+            part.contains("://") || part.split('/').any(|piece| names_other_site(piece, host))
+        })
         .then_some(LinkDoubt::OtherSite)
 }
 
@@ -308,6 +309,9 @@ mod tests {
             "https://a.example/\u{5d0}/bank.com",
             "https://a.example/\u{200f}/https://bank.com/x",
             "https://a.example/?q=\u{627}//www.bank.example",
+            "https://a.example/\u{5d0}x/bank.com/y",
+            "https://a.example/\u{5d0}xhttps://bank.example",
+            "https://a.example/\u{5d0}1.https://bank",
         ] {
             let other = Some(LinkDoubt::OtherSite);
             assert_eq!(doubt(link, LinkForm::Bare), other, "{link}");
