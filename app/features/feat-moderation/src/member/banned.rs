@@ -17,8 +17,9 @@ use owncord_ui::components::section_label;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{Right, ViewModels, now_unix, parse_rfc3339};
 
-use crate::ask;
-use crate::member::{Member, MemberActions, unban};
+use crate::MemberActions;
+use crate::actions::ask;
+use crate::member::{Member, unban};
 
 /// Past this height the list scrolls: the members keep most of the column.
 const MAX_HEIGHT: f32 = 200.;

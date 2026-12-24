@@ -112,7 +112,8 @@ pub enum ScreenProblem {
 /// How pictures are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shape {
-    /// The box the picture is made to fit in. It is never made larger.
+    /// The picture is made smaller until it has no more pixels than this, in
+    /// its own shape. It is never made larger.
     pub max: Size,
     /// The most pictures a second.
     pub fps: u32,

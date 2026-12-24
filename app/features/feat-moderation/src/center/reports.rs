@@ -1,14 +1,22 @@
 //! The reports tab: which reports there are, and what may be done with the
 //! open one.
 
+use gpui::{AnyElement, App, Context, Window};
 use owncord_client::moderation::{
     Act, ActionKind, Answer, ModerationApi, ModerationError, Outcome, QueueState, ReportDetail,
     ReportFilter, ReportRow, ReportTarget, VoiceHalf,
 };
 use owncord_client::types::{ChannelId, UserId};
+use owncord_ui::moderation_words::report_title;
+use owncord_ui::{Key, Text};
 use owncord_viewmodel::parse_server_time;
 
-use crate::queue::Source;
+use super::ModerationCenter;
+use super::list::{Drafts, Line};
+use super::queue::Said;
+use super::words::{REPORT_FILTERS, listed_name, report_done, report_refused};
+use crate::actions::ActRights;
+use crate::center::queue::Source;
 
 /// The reports.
 pub struct Reports;
@@ -104,17 +112,6 @@ pub fn holder(report: &ReportDetail, me: UserId) -> Holder {
     }
 }
 
-/// The user's rights that decide which actions are offered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ActRights {
-    /// Delete messages of others.
-    pub remove: bool,
-    /// Sign members out.
-    pub kick: bool,
-    /// Ban members.
-    pub ban: bool,
-}
-
 /// What may be done with a report.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Offers {
@@ -180,4 +177,63 @@ fn running_timeout(report: &ReportDetail, now: i64) -> Option<&str> {
     let end = last.expires_at.as_ref()?.0.as_str();
     let over = parse_server_time(end).is_some_and(|at| at <= now);
     (last.lifted_at.is_none() && !over).then_some(end)
+}
+
+impl Drafts for Reports {
+    const FILTERS: &'static [(Self::Filter, Key)] = &REPORT_FILTERS;
+    const LIST_FAILED: Key = Key::ModReportsFailed;
+    const LIST_EMPTY: Key = Key::ModReportsNone;
+    const DETAIL_FAILED: Key = Key::ModReportFailed;
+    const PICK: Key = Key::ModPickReport;
+
+    fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line {
+        let who = Text::new(Key::ModReportWho)
+            .arg("subject", listed_name(&row.subject_name))
+            .arg("reporter", listed_name(&row.reporter_name));
+        Line {
+            id: row.id.clone(),
+            title: report_title(row.target_type, row.reason),
+            who: Some(who.resolve()),
+            state: row.state,
+            time: center.names().time(&row.created_at.0, cx),
+        }
+    }
+
+    fn say(said: &Said<Self>) -> Option<(Key, bool)> {
+        Some(match said {
+            Said::Done(write, voice) => (report_done(write, *voice)?, true),
+            Said::Refused(write, e) => (report_refused(write, *e), false),
+            Said::Gone => (Key::ModReportGone, false),
+            Said::OwnCase => (Key::ModRefusedOwn, false),
+        })
+    }
+
+    fn draw(
+        center: &ModerationCenter,
+        window: &Window,
+        cx: &mut Context<ModerationCenter>,
+    ) -> Vec<AnyElement> {
+        center.report(window, cx)
+    }
+
+    fn forget(
+        center: &mut ModerationCenter,
+        window: &mut Window,
+        cx: &mut Context<ModerationCenter>,
+    ) {
+        center.note.set_value("", window, cx);
+        center.outcome = None;
+        center.missing = None;
+    }
+
+    fn sent(
+        center: &mut ModerationCenter,
+        write: &ReportWrite,
+        window: &mut Window,
+        cx: &mut Context<ModerationCenter>,
+    ) {
+        if matches!(write, ReportWrite::Note(_)) {
+            center.note.set_value("", window, cx);
+        }
+    }
 }
