@@ -26,7 +26,7 @@ use super::{Toggle, VoiceKeys, arm, show_held, toggle};
 const PRESSES: usize = 8;
 
 /// Adds the operating system's side: the shortcuts work while another app
-/// is in front. Call it inside the tokio runtime, after [`start`]; keep the
+/// is in front. Call it inside the tokio runtime, after [`start`](super::start); keep the
 /// task for the app's life.
 pub fn start_global(cx: &mut App) -> Task<()> {
     let (tx, mut presses) = mpsc::channel(PRESSES);

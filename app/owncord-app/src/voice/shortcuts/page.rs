@@ -29,7 +29,7 @@ pub(super) fn keep_talk_key(settings: &SettingsStore, asked: Watched, now: &Keys
 pub(crate) struct AppVoiceKeys(Entity<KeysNow>);
 
 impl AppVoiceKeys {
-    /// The keys, once [`start`] ran.
+    /// The keys, once [`start`](super::start) ran.
     pub(crate) fn of(cx: &App) -> Option<Rc<dyn VoiceKeysApi>> {
         let now = cx.try_global::<VoiceKeys>()?.now.clone();
         Some(Rc::new(Self(now)))
