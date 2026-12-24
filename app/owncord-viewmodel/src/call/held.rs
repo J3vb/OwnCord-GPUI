@@ -5,6 +5,7 @@
 //! (AGPL-3.0) `Client/src/features/channels/voiceChannelClick.ts`.
 
 mod identity_ask;
+mod last_place;
 mod own_mic;
 mod sharing;
 mod watch_next;
@@ -60,6 +61,8 @@ pub struct VoiceCall {
     status: CallStatus,
     /// The session and channel the timer runs for, and since when.
     since: Option<(SessionId, ChannelId, Instant)>,
+    /// Where the call before this one was, and when it ended.
+    ended: Option<(SessionId, ChannelId, Instant)>,
     controls: SelfVoice,
     /// A moderator's mute or deafen of the user in the call.
     moderation: Moderation,
@@ -103,10 +106,12 @@ impl VoiceCall {
         &self.status
     }
 
-    /// The user's own camera in the held call.
+    /// The user's own camera in the held call, or in the lost one that is
+    /// joined again.
     pub fn camera(&self) -> CameraState {
         match &self.status {
             CallStatus::Held { media, .. } => media.camera,
+            CallStatus::Joining { resumes, .. } if resumes.camera => CameraState::Starting,
             _ => CameraState::Off,
         }
     }
@@ -160,9 +165,10 @@ impl VoiceCall {
         self.controls
     }
 
-    /// Whether the user is in a call and has deafened themselves.
+    /// Whether the user is deafened in a call, by themselves or by a moderator.
     pub fn deafened_in_call(&self) -> bool {
-        self.controls.deafened() && self.status != CallStatus::Idle
+        let on = self.controls.deafened() || self.moderation().deafened;
+        on && self.status != CallStatus::Idle
     }
 
     /// The user's own mute and deafen, to toggle.
@@ -222,6 +228,7 @@ impl VoiceCall {
             viewers: self.viewers(),
             muted: self.controls.muted(),
             deafened: self.controls.deafened(),
+            moderation: self.moderation,
             talk: self.talk,
             can_talk: self.own_mic().is_users(),
         }
@@ -244,8 +251,8 @@ impl VoiceCall {
         true
     }
 
-    /// Takes `session`'s voice channel names. Returns whether the call's
-    /// channel name changed.
+    /// Takes the names of `session`'s voice channels and conversations.
+    /// Returns whether the call's name changed.
     pub fn set_channel_names(
         &mut self,
         session: SessionId,
@@ -265,7 +272,7 @@ impl VoiceCall {
         self.identity_ask.take_if(|a| a.session == session);
     }
 
-    /// The name of `channel` in `session`, when its tree showed it.
+    /// The name of `channel` in `session`, when that showed it.
     pub fn name_of(&self, session: SessionId, channel: ChannelId) -> Option<Arc<str>> {
         self.names.get(&session)?.get(&channel).cloned()
     }
@@ -328,12 +335,13 @@ impl VoiceCall {
         }
     }
 
-    /// The dialog is gone.
-    pub fn password_closed(&mut self) {
-        // Not when the join itself ended the dialog.
-        if self.password.take().is_some() {
-            self.watch_next = None;
-        }
+    /// The dialog is gone. Returns the session and channel of the join that
+    /// the user takes back with it: its password was sent and not answered.
+    pub fn password_closed(&mut self) -> Option<(SessionId, ChannelId)> {
+        // `None` when the join itself ended the dialog.
+        let ask = self.password.take()?;
+        self.watch_next = None;
+        ask.sent.then_some((ask.session, ask.channel))
     }
 
     /// The session and channel of the call.
@@ -346,7 +354,8 @@ impl VoiceCall {
         CallIdentity::of(&self.status, session)
     }
 
-    /// The name of the call's channel, when its session's tree showed it.
+    /// The name of the call's channel or conversation, when its session
+    /// showed it. For words on the screen: `owncord_ui::call_name`.
     pub fn channel_name(&self) -> Option<Arc<str>> {
         let (session, channel) = self.place()?;
         self.name_of(session, channel)
@@ -357,11 +366,7 @@ impl VoiceCall {
     /// channel (a server restart, a moved room), as the current client's
     /// `joinedAt`. Returns whether anything shown changed.
     pub fn set_status(&mut self, status: CallStatus, now: Instant) -> bool {
-        match (call_channel(&status), self.since) {
-            (None, _) => self.since = None,
-            (Some(place), Some((s, c, _))) if place == (s, c) => {}
-            (Some((s, c)), _) => self.since = Some((s, c, now)),
-        }
+        self.moved_to(call_channel(&status), now);
         if status == self.status {
             return false;
         }

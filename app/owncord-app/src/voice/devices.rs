@@ -58,6 +58,7 @@ impl MicrophoneProbe for Microphone {
             MicProbe::Silent => MicrophoneFound::Silent,
             MicProbe::Missing => MicrophoneFound::Missing,
             MicProbe::Failed => MicrophoneFound::Failed,
+            MicProbe::Refused => MicrophoneFound::Refused,
         }
     }
 }

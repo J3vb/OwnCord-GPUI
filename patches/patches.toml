@@ -44,7 +44,7 @@ name = "gpui_platform_windows"
 version = "0.3.0"
 sha256 = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 licence = "Apache-2.0"
-reason = "Native views: a WebView2 composition controller shows beneath the window's content. A link or path that does not open is not logged"
+reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files. A link or path that does not open is not logged"
 
 [[crate]]
 name = "livekit"

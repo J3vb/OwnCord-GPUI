@@ -74,10 +74,12 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     replayed within 5 s of a resume or while the media room is lost too, is
     followed after 1 s by one join without `user_initiated`. When a
     `voice_state` in that second shows the user in a call on another device,
-    the call is there now and no join follows. A refusal of that join, or a
-    `voice_disconnected`, ends the call and tells the user. After more than
-    5 min without the server, time asleep included, the call is over instead
-    (D-515).
+    the call is there now and no join follows. A join that gets no answer, or
+    a refusal that passes (the media server is not up yet), is made again for
+    up to 5 min; the call shows as joining meanwhile, and the user can leave.
+    Any other refusal, or a `voice_disconnected`, ends the call and tells the
+    user. After more than 5 min without the server, time asleep included, the
+    call is over instead (D-515).
   - A `voice_moved` rejoins the
     new channel with one ordinary `voice_join`, also when it answers the
     session's outstanding join (a join-to-create hub is answered with

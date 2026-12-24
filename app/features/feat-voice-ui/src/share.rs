@@ -53,6 +53,7 @@ const SAME_CLICK: Duration = Duration::from_millis(400);
 pub fn problem_text(problem: ScreenShareProblem) -> Text {
     Text::new(match problem {
         ScreenShareProblem::Unsupported => Key::ShareUnsupported,
+        ScreenShareProblem::NoPipeWirePart => Key::ShareNoPipeWirePart,
         ScreenShareProblem::Gone => Key::ShareGone,
         ScreenShareProblem::NotAllowed => Key::ShareNotAllowed,
         ScreenShareProblem::NotSent => Key::ShareNotSent,

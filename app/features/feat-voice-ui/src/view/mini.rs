@@ -17,7 +17,7 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::{StreamEnded, ViewModels};
 
-use super::surface::{Shape, Surface, open};
+use super::surface::{Shape, Surface, open_in_call};
 use super::tile::{dark, screen_plate, shown_name};
 use super::watching::{ended_cover, say_ended};
 use crate::actions::CallActions;
@@ -150,7 +150,7 @@ impl MiniPlayer {
             return;
         }
         self.playing = wanted.map(|(session, source)| {
-            let surface = open(self.actions.videos().open(session, source), window, cx);
+            let surface = open_in_call(self.actions.videos().open(session, source), window, cx);
             let corners = Theme::of(cx).radius.md;
             surface.update(cx, |s, _| s.set_corners(corners));
             Playing {

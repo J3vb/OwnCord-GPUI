@@ -70,7 +70,7 @@ pub use actions::{
 };
 pub(crate) use actions::{PendingActions, PendingPosts, Waits};
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, MAX_UNTRACKED, REPLAY_WINDOW_MS, ReplayGate};
-pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, VoiceRooms};
+pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, SelfState, VoiceRooms};
 pub use command::SessionCommand;
 pub use connection::{
     Backoff, Connector, CseqTracker, DropCause, FrameReader, FrameWriter, READER_QUEUE,
@@ -303,6 +303,10 @@ struct Task {
     video_cap: u64,
     /// The watch sets last signalled.
     watching: Arc<[VoiceWatching]>,
+    /// The next `voice_roster` says all watch sets anew, after a resume. The
+    /// ones known stay till then: nobody stopped watching because the
+    /// connection was away.
+    watching_anew: bool,
     presence: crate::session::PresenceOut,
     /// The game this device shares.
     game: crate::session::GameOut,

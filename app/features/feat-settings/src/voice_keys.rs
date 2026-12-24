@@ -24,6 +24,10 @@ use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, SliderField, Text, Theme};
 
+mod slot;
+
+use slot::Slot;
+
 use crate::SettingsActions;
 use crate::pages::{Setting, row, section};
 use crate::search::marked;
@@ -51,6 +55,11 @@ pub trait VoiceKeysApi: 'static {
     /// press only lights up.
     fn test(&self, on: bool, cx: &mut App);
 
+    /// The level of the microphone shows (`on`) or no longer: with
+    /// push-to-talk its key is watched meanwhile, outside a call too. Each
+    /// place that shows it says so once, and once that it is gone.
+    fn show_level(&self, on: bool, cx: &mut App);
+
     /// While `on`, a key is being picked: no press toggles anything.
     fn picking(&self, on: bool, cx: &mut App);
 
@@ -65,78 +74,6 @@ pub trait VoiceKeysApi: 'static {
 
     /// Portal: opens the desktop's own shortcut settings.
     fn configure(&self, cx: &mut App) -> Task<Result<(), BindError>>;
-}
-
-/// One of the voice keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Slot {
-    Talk,
-    Mute,
-    Deafen,
-    Disconnect,
-    Streamer,
-}
-
-impl Slot {
-    const ALL: [Self; 5] = [
-        Self::Talk,
-        Self::Mute,
-        Self::Deafen,
-        Self::Disconnect,
-        Self::Streamer,
-    ];
-
-    fn setting(self) -> &'static str {
-        match self {
-            Self::Talk => registry::PUSH_TO_TALK_KEY,
-            Self::Mute => registry::MUTE_KEY,
-            Self::Deafen => registry::DEAFEN_KEY,
-            Self::Disconnect => registry::DISCONNECT_KEY,
-            Self::Streamer => registry::STREAMER_KEY,
-        }
-    }
-
-    fn label(self) -> Key {
-        match self {
-            Self::Talk => Key::VoiceKeyTalk,
-            Self::Mute => Key::Mute,
-            Self::Deafen => Key::Deafen,
-            Self::Disconnect => Key::VoiceKeyDisconnect,
-            Self::Streamer => Key::StreamerKey,
-        }
-    }
-
-    /// The end of its element ids.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Talk => "talk",
-            Self::Mute => "mute",
-            Self::Deafen => "deafen",
-            Self::Disconnect => "disconnect",
-            Self::Streamer => "streamer",
-        }
-    }
-
-    /// Works only while the app is in front, and has no key at first.
-    const fn here_only(self) -> bool {
-        matches!(self, Self::Disconnect | Self::Streamer)
-    }
-
-    /// The code it has at first; 0 is no key.
-    fn default_code(self) -> i64 {
-        registry::find(self.setting())
-            .and_then(|d| d.default.as_int())
-            .unwrap_or(0)
-    }
-
-    /// The key of a stored code, if it can be this one.
-    fn key(self, code: i64) -> Option<KeyCode> {
-        let code = i32::try_from(code).ok()?;
-        match self {
-            Self::Talk => KeyCode::push_to_talk(code),
-            _ => KeyCode::shortcut(code),
-        }
-    }
 }
 
 /// Whether something else acts on Ctrl+Shift with the key named `name`:

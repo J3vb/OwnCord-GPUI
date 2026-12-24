@@ -278,7 +278,7 @@ impl ViewModels {
         };
         if self.call_grid.read(cx).out() {
             self.call_grid.update(cx, |g, cx| {
-                g.raise();
+                g.raise(None);
                 cx.notify();
             });
             // Only its chat is left to show here.
@@ -357,6 +357,7 @@ impl ViewModels {
             roster,
             voice,
             self.me(session, cx),
+            &self.playing(session, cx),
         )
     }
 

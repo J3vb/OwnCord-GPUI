@@ -584,42 +584,44 @@ fn a_popup_pin_row_has_no_pins_link(cx: &mut TestAppContext) {
     assert!(!r.drawn("kind-row-pins-0"));
 }
 
+/// The row of a call that `users` were in, which ended at `end`.
+fn call_row(end: Option<&str>, users: &[i64]) -> std::sync::Arc<owncord_client::types::MessageRow> {
+    use std::sync::Arc;
+
+    use owncord_client::types::{CallLog, ChatMessageKind, GroupEvent, Timestamp};
+
+    let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::Call, GroupEvent::default());
+    let mut row = (*row).clone();
+    row.call = Some(Arc::new(CallLog {
+        started_at: Timestamp("2026-12-22T10:00:00Z".into()),
+        ended_at: end.map(|e| Timestamp(e.into())),
+        participants: users.iter().map(|n| UserId::new(*n).unwrap()).collect(),
+    }));
+    Arc::new(row)
+}
+
 /// A running call's row offers Join; once the call ended the row has no
 /// button and keeps its height, so the chat does not move.
 #[gpui::test]
 fn a_running_call_can_be_joined_from_its_row(cx: &mut TestAppContext) {
-    use std::sync::Arc;
-
-    use owncord_client::types::{
-        CallLog, ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev, Timestamp,
-    };
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
 
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.open_tab(0);
-    let call = |end: Option<&str>| {
-        let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::Call, GroupEvent::default());
-        let mut row = (*row).clone();
-        row.call = Some(Arc::new(CallLog {
-            started_at: Timestamp("2026-12-22T10:00:00Z".into()),
-            ended_at: end.map(|e| Timestamp(e.into())),
-            participants: vec![UserId::new(2).unwrap()],
-        }));
-        Arc::new(row)
-    };
     let window = WindowKey(ch(DM));
     r.apply(DeltaGroup::new(
         session(),
         Rev(2),
         vec![DeltaKind::MessagesAppended {
             window,
-            rows: vec![call(None)],
+            rows: vec![call_row(None, &[2])],
         }],
     ));
     let live = r.bounds("kind-row-0");
     r.click("call-join-0");
     assert_eq!(*r.sent.18.borrow(), [ch(DM)]);
 
-    let ended = call(Some("2026-12-22T10:05:00Z"));
+    let ended = call_row(Some("2026-12-22T10:05:00Z"), &[2]);
     r.apply(DeltaGroup::new(
         session(),
         Rev(3),
@@ -627,6 +629,29 @@ fn a_running_call_can_be_joined_from_its_row(cx: &mut TestAppContext) {
     ));
     assert!(!r.drawn("call-join-0"));
     assert_eq!(r.bounds("kind-row-0").size.height, live.size.height);
+}
+
+/// A long sentence wraps in the popup, beside its time.
+#[gpui::test]
+fn a_call_that_ended_stays_beside_its_time(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let row = call_row(Some("2026-12-22T10:01:00Z"), &[1, 2]);
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(2),
+        vec![DeltaKind::MessagesAppended {
+            window: WindowKey(ch(DM)),
+            rows: vec![row],
+        }],
+    ));
+    let line = r.bounds("kind-row-0");
+    let (text, time) = (r.bounds("kind-text-0"), r.bounds("kind-time-0"));
+    assert!(text.right() <= time.left(), "{text:?} {time:?}");
+    assert!(time.right() <= line.right(), "{time:?} {line:?}");
+    assert!(text.size.height > px(30.), "two lines: {text:?}");
 }
 
 #[gpui::test]

@@ -21,8 +21,8 @@ use gpui::{
 use owncord_app::voice::ring_keys;
 use owncord_app::window::shell::AppShell;
 use owncord_client::types::{
-    AnsweredCall, CallsView, ChannelId, ConnectionState, OutgoingCall, PeerTrust, RingPhase,
-    SessionId, UserId,
+    AnsweredCall, CallStatus, CallsView, ChannelId, ConnectionState, DeltaGroup, DeltaKind,
+    OutgoingCall, PeerTrust, Rev, RingPhase, SessionId, UserId,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
@@ -447,6 +447,55 @@ fn a_call_that_never_went_out_can_ring_again(cx: &mut TestAppContext) {
     assert_eq!(*r.chat.rings.borrow(), [(DM, false)]);
 }
 
+/// Edge cases: the group is not the one on screen, its call ends before or
+/// after the group goes, and the user leaves the group themselves.
+#[gpui::test]
+fn a_call_that_ends_with_its_group_says_so(cx: &mut TestAppContext) {
+    const GROUP: i64 = DM + 1;
+    let mut r = open(cx);
+    let group = ChannelId::new(GROUP).unwrap();
+    let mut taken_out = |ended_first: bool, by_user: bool, open: i64| {
+        r.with(|m, cx| {
+            let dms = vec![
+                fixtures::dm(DM, "ann", 2, "hello"),
+                fixtures::group(GROUP, "Crew", Some(2), &[2, 3], "hi"),
+            ];
+            fixtures::set_dms(m, sid(1), dms, cx);
+        });
+        r.show(open);
+        r.in_call(GROUP, &[2]);
+        if by_user {
+            r.nav(|n| n.begin_closing(sid(1), group));
+        }
+        let end = |r: &mut Rig| {
+            r.with(|m, cx| {
+                let now = std::time::Instant::now();
+                m.update(cx, |m, cx| m.set_call_status(CallStatus::Idle, now, cx));
+            });
+        };
+        if ended_first {
+            end(&mut r);
+        }
+        r.with(|m, cx| {
+            let gone = vec![DeltaKind::ChannelRemoved { channel: group }];
+            let gone = DeltaGroup::new(sid(1), Rev(200), gone);
+            m.update(cx, |m, cx| m.apply_group(gone, cx));
+        });
+        end(&mut r);
+        r.vcx.update(|_, cx| {
+            let said = owncord_ui::toast::shown(cx).into_iter();
+            let said: Vec<_> = said.map(|t| (t.message, t.count)).collect();
+            owncord_ui::toast::clear(cx);
+            said
+        })
+    };
+    let text = [("You're no longer in this group conversation.".to_owned(), 1)];
+    assert_eq!(taken_out(true, false, DM), text);
+    assert_eq!(taken_out(false, false, DM), text);
+    assert_eq!(taken_out(false, false, GROUP), text, "on screen: once");
+    assert!(taken_out(true, true, DM).is_empty(), "they left it");
+}
+
 #[gpui::test]
 fn the_panel_counts_folds_and_resizes(cx: &mut TestAppContext) {
     let mut r = open(cx);
@@ -540,6 +589,56 @@ fn the_popup_fits_ring_again(cx: &mut TestAppContext) {
     assert!(at("call-leave").right() <= row.right());
     r.click("call-ring-again");
     assert_eq!(*r.chat.rings.borrow(), [(DM + 1, false)]);
+}
+
+/// Nor does it move when somebody starts or stops to speak.
+#[gpui::test]
+fn a_speaker_does_not_move_the_row(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.nav(|n| {
+        n.open_dm_popup(ChannelId::new(DM).unwrap());
+    });
+    r.in_call(DM, &[2]);
+    let quiet = r.vcx.debug_bounds("call-row").unwrap();
+    let title = r.vcx.debug_bounds("call-row-title").unwrap();
+    r.with(|m, cx| {
+        let mut status = m.read(cx).voice.read(cx).status().clone();
+        if let CallStatus::Held { media, .. } = &mut status {
+            media.speaking = [UserId::new(2).unwrap()].into();
+        }
+        let now = std::time::Instant::now();
+        m.update(cx, |m, cx| m.set_call_status(status, now, cx));
+    });
+    let above = r.vcx.debug_bounds("call-row-title").unwrap();
+    assert!(above.top() < title.top(), "a second line: {above:?}");
+    assert_eq!(r.vcx.debug_bounds("call-row"), Some(quiet));
+}
+
+/// A group's popup shows one face beside why nobody came, so that the words
+/// fit.
+#[gpui::test]
+fn the_popup_has_room_for_why_nobody_came(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    let group = ChannelId::new(DM + 1).unwrap();
+    r.nav(|n| {
+        n.open_dm_popup(group);
+    });
+    r.in_call(DM + 1, &[]);
+    let until = r.vcx.executor().now() + Duration::from_secs(30);
+    for phase in [RingPhase::Ringing { until }, RingPhase::Declined] {
+        let calls = CallsView {
+            outgoing: Some(OutgoingCall {
+                channel: group,
+                phase,
+                pending: [UserId::new(2).unwrap(), UserId::new(3).unwrap()].into(),
+            }),
+            ..CallsView::default()
+        };
+        r.with(|m, cx| fixtures::set_calls(m, sid(1), calls, cx));
+        let title = r.vcx.debug_bounds("call-row-title").unwrap();
+        assert!(title.size.width >= px(70.), "{title:?}");
+        assert!(!r.shown("call-face-3"));
+    }
 }
 
 /// The members of a group who are not in the call show too, and can be rung.

@@ -17,10 +17,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owncord_client::sounds::AppSound;
+use owncord_client::sounds::{AppSound, SoundSwitch};
 use owncord_client::types::{ChannelId, SessionId, UserId};
 
-use crate::call::controls::Talk;
+use crate::call::controls::{Moderation, Talk};
 
 /// How long the user's own leave waits before it sounds: a moderator's move
 /// arrives as a leave and, right behind it, the move.
@@ -67,15 +67,24 @@ pub struct CallHeard {
     pub muted: bool,
     /// The user's own deafen.
     pub deafened: bool,
+    /// A moderator's mute and deafen of the user.
+    pub moderation: Moderation,
     /// Push-to-talk.
     pub talk: Talk,
     /// The microphone is the user's to speak with.
     pub can_talk: bool,
 }
 
+impl CallHeard {
+    /// The user hears nothing.
+    fn deaf(&self) -> bool {
+        self.deafened || self.moderation.deafened
+    }
+}
+
 /// Tracks the call and says what each change sounds like. `play` tries one
-/// sound (the switches and Do Not Disturb are its business) and returns
-/// whether it was heard.
+/// sound, if the switch that comes with it is on (that and Do Not Disturb are
+/// its business), and returns whether it was heard.
 #[derive(Debug, Default)]
 pub struct VoiceSounds {
     last: CallHeard,
@@ -122,7 +131,7 @@ impl VoiceSounds {
         &mut self,
         next: CallHeard,
         now: Instant,
-        play: &mut dyn FnMut(AppSound) -> bool,
+        play: &mut dyn FnMut(AppSound, SoundSwitch) -> bool,
     ) {
         let prev = std::mem::replace(&mut self.last, next.clone());
         let own = self.own_edge(&next, now);
@@ -133,20 +142,27 @@ impl VoiceSounds {
             self.settling = Some(now + VIEWERS_SETTLE);
         }
         let settled = self.settling.is_none_or(|until| until <= now);
-        if next.deafened != prev.deafened {
-            play(if next.deafened {
+        let mut say = |sound: AppSound| play(sound, sound.switch());
+        let live = prev.connected && next.connected && prev.place == next.place;
+        let deafens = |v: &CallHeard| (v.deafened, v.moderation.deafened);
+        let mutes = |v: &CallHeard| (v.muted, v.moderation.muted);
+        if let Some(on) = switched(deafens(&prev), deafens(&next), live) {
+            say(if on {
                 AppSound::Deafen
             } else {
                 AppSound::Undeafen
             });
             return;
         }
-        if next.deafened {
+        if next.deaf() {
             return;
         }
-        let edge = if back {
-            Some(AppSound::Join)
-        } else if own.is_some() || next.place != prev.place {
+        if back {
+            // It belongs to the drop that was heard, not to the joins.
+            play(AppSound::Join, SoundSwitch::Connection);
+            return;
+        }
+        let edge = if own.is_some() || next.place != prev.place {
             own
         } else {
             let viewers = || viewers_edge(&prev, &next).filter(|_| settled);
@@ -157,7 +173,8 @@ impl VoiceSounds {
             (others_edge(&prev, &next).or_else(share).or_else(viewers))
                 .or(tick)
                 .or_else(|| {
-                    (next.muted != prev.muted).then_some(if next.muted {
+                    let muted = switched(mutes(&prev), mutes(&next), live)?;
+                    Some(if muted {
                         AppSound::Mute
                     } else {
                         AppSound::Unmute
@@ -165,7 +182,7 @@ impl VoiceSounds {
                 })
         };
         if let Some(sound) = edge {
-            play(sound);
+            say(sound);
         }
     }
 
@@ -175,19 +192,20 @@ impl VoiceSounds {
         &mut self,
         now: Instant,
         signed_in: impl Fn(SessionId) -> bool,
-        play: &mut dyn FnMut(AppSound) -> bool,
+        play: &mut dyn FnMut(AppSound, SoundSwitch) -> bool,
     ) {
+        let mut say = |sound: AppSound| play(sound, sound.switch());
         if let Some((session, at)) = self.leave
             && at <= now
         {
             self.leave = None;
-            if signed_in(session) && !self.last.deafened {
-                play(AppSound::Leave);
+            if signed_in(session) && !self.last.deaf() {
+                say(AppSound::Leave);
             }
         }
         if self.lost.is_some_and(|at| at <= now) {
             self.lost = None;
-            self.lost_heard = !self.last.deafened && play(AppSound::ConnectionLost);
+            self.lost_heard = !self.last.deaf() && say(AppSound::ConnectionLost);
         }
     }
 
@@ -261,6 +279,14 @@ impl VoiceSounds {
         self.lost = None;
         std::mem::take(&mut self.lost_heard)
     }
+}
+
+/// Whether a mute or a deafen is on now, if that changed: the user's own at
+/// any time, a moderator's while the call goes on. The end of a call, a drop
+/// and a move take that one along, which does not lift it.
+fn switched(before: (bool, bool), now: (bool, bool), live: bool) -> Option<bool> {
+    let on = |(own, moderators): (bool, bool)| own || live && moderators;
+    (on(before) != on(now)).then_some(on(now))
 }
 
 /// Someone else joined or left the channel the user stayed in. One who came

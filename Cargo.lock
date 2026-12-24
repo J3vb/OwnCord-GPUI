@@ -7310,6 +7310,7 @@ name = "owncord-voice"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "fastrand",
  "futures-util",
  "livekit",
  "nnnoiseless",

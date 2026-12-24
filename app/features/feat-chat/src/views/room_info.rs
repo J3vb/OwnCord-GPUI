@@ -130,6 +130,7 @@ fn streams_text(info: &RoomInfo) -> Option<SharedString> {
             let key = match kind {
                 StreamKind::Screen => Key::RoomInfoScreen,
                 StreamKind::Camera => Key::RoomInfoCamera,
+                StreamKind::Music => Key::RoomInfoMusic,
             };
             let name = match name {
                 None => Text::new(Key::RoomInfoYou).resolve(),
@@ -366,6 +367,15 @@ mod tests {
         assert_eq!(
             streams(&all).unwrap(),
             "You \u{b7} screen, Mira \u{b7} screen, +2"
+        );
+        let music = [
+            (StreamKind::Camera, Some("Kai")),
+            (StreamKind::Music, Some("Mira")),
+            (StreamKind::Music, None),
+        ];
+        assert_eq!(
+            streams(&music).unwrap(),
+            "Kai \u{b7} camera, Mira \u{b7} music, +1"
         );
     }
     #[test]

@@ -80,6 +80,9 @@ const LONG_NAMES: &[&str] = &[
     "GNU Affero General Public License",
     "GNOME Settings > Keyboard > Shortcuts",
     "KDE System Settings > Shortcuts",
+    "(Ubuntu/Debian)",
+    "(Fedora)",
+    "(Arch)",
 ];
 
 /// Sentences that name something on screen (a page of the settings, a

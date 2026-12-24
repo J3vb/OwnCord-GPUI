@@ -168,6 +168,9 @@ gpui_kit::assets::icon_assets!(
         ChartBar,
         Forward,
         Mic,
+        Crown,
+        UserCheck,
+        CloudOff,
         QrCode,
         Smartphone
     ]

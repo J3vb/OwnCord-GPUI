@@ -137,7 +137,8 @@ fn the_moderation_center_reads_nothing_and_closes_on_any_move() {
 fn the_moderation_center_stays_when_the_place_behind_it_changes() {
     for (go, after) in [
         (
-            (|n| n.channel_removed(s(1), c(2), GonePlace::Channel)) as fn(&mut Navigator) -> bool,
+            (|n| n.channel_removed(s(1), c(2), GonePlace::Channel, false))
+                as fn(&mut Navigator) -> bool,
             None,
         ),
         (|n| n.move_call_view(s(1), c(3)), Some(c(3))),

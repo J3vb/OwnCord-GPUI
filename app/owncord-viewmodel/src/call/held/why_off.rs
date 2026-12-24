@@ -151,6 +151,26 @@ mod tests {
             });
             assert_eq!(call.own_mic(), OwnMic::MutedByModerator);
         }
+        // One that could not be sent: the user can still mute it.
+        let mut call = held(CallMedia {
+            mic_not_sent: true,
+            ..CallMedia::default()
+        });
+        call.set_talk(Talk::Open);
+        assert_eq!(call.own_mic(), OwnMic::NotSent);
+        assert!(!call.view().can_talk && !call.own_mic().locked());
+        let _ = call.controls_mut().toggle_mute(Moderation::default());
+        assert_eq!(call.own_mic(), OwnMic::Muted);
+        // The mute that came with a deafen was lifted, the deafen was not.
+        let mut call = held(CallMedia::default());
+        call.set_talk(Talk::Open);
+        assert!(call.view().can_talk);
+        call.set_moderation(Moderation {
+            muted: false,
+            deafened: true,
+        });
+        assert_eq!(call.own_mic(), OwnMic::MutedByModerator);
+        assert!(!call.view().can_talk);
     }
 
     #[test]

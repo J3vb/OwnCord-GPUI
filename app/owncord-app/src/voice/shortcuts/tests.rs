@@ -198,6 +198,38 @@ fn push_to_talk_is_watched_in_its_mode_and_on_the_keys_page(cx: &mut TestAppCont
     assert_eq!(talk(cx), KeyCode::push_to_talk(5));
 }
 
+/// The level bar in the settings shows what the key does. The shortcuts
+/// stay with our window there.
+#[gpui::test]
+fn push_to_talk_is_watched_where_the_level_shows(cx: &mut TestAppContext) {
+    let (_, store, _) = started(cx);
+    store
+        .set(registry::PUSH_TO_TALK_KEY, SettingValue::Int(0x05))
+        .unwrap();
+    cx.run_until_parked();
+    let watched = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<VoiceKeys>().watched);
+    let api = cx.update(|cx| AppVoiceKeys::of(cx).unwrap());
+    cx.update(|cx| api.show_level(true, cx));
+    assert_eq!(watched(cx), Watched::default(), "voice activity");
+    push_to_talk(&store, true);
+    cx.run_until_parked();
+    let talk = Watched {
+        push_to_talk: KeyCode::push_to_talk(5),
+        ..Watched::default()
+    };
+    assert_eq!(watched(cx), talk);
+    let mute = KeyCode::shortcut(0x4D).unwrap();
+    assert!(!cx.update(|cx| cx.global::<VoiceKeys>().watches(mute)));
+    // Another place shows it before the first one is gone.
+    cx.update(|cx| {
+        api.show_level(true, cx);
+        api.show_level(false, cx);
+    });
+    assert_eq!(watched(cx), talk);
+    cx.update(|cx| api.show_level(false, cx));
+    assert_eq!(watched(cx), Watched::default());
+}
+
 /// Edge case: the desktop bound the other keys only.
 #[test]
 fn a_push_to_talk_key_is_saved_once_the_desktop_holds_it() {
@@ -354,6 +386,22 @@ fn the_disconnect_key_leaves_the_call(cx: &mut TestAppContext) {
     models.update(cx, |m, cx| m.set_call_status(joining(), Instant::now(), cx));
     press("ctrl-shift-l", false, cx);
     assert_eq!(*left.borrow(), [SessionId::new(1).unwrap()]);
+}
+
+/// The call is in a window of its own: that is where the user looks.
+#[gpui::test]
+fn the_calls_own_window_says_that_push_to_talk_stopped(cx: &mut TestAppContext) {
+    let (models, store, _) = started(cx);
+    let call = cx.update(|cx| owncord_ui::toast::Toasts::of_call(gpui::px(0.), cx));
+    push_to_talk(&store, true);
+    models.update(cx, |m, cx| m.set_call_status(joining(), Instant::now(), cx));
+    cx.run_until_parked();
+    let text = Text::new(Key::TalkNotWorking).resolve();
+    let said: Vec<_> = call.read_with(cx, |t, _| {
+        t.shown().iter().map(|t| t.message.to_string()).collect()
+    });
+    assert_eq!(said, [text.to_string()]);
+    assert_eq!(cx.update(|cx| owncord_ui::toast::shown(cx).len()), 0);
 }
 
 /// Edge case: the key goes up where our window cannot see it.

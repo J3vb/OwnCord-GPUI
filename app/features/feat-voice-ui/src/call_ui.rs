@@ -2,12 +2,14 @@
 //! window with a call draws of the user's own.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
     Render, Styled as _, Window, div,
 };
 use owncord_client::types::{SessionId, UserId};
+use owncord_client::{SettingValue, SettingsStore};
 
 use crate::music::{self, Music};
 use crate::preview::{self, CameraPreview, PreviewPlace};
@@ -21,7 +23,7 @@ pub type BuildVolumes = Rc<dyn Fn(SessionId, UserId, &mut Window, &mut App) -> A
 /// A button's handler.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Keeps a width in pixels.
-pub type KeepWidth = Rc<dyn Fn(u32, &mut App)>;
+pub type KeepLength = Rc<dyn Fn(u32, &mut App)>;
 
 /// Builds a small piece of a view, each time it is drawn.
 pub type Piece = Rc<dyn Fn() -> AnyElement>;
@@ -57,7 +59,18 @@ pub struct CallUi {
     /// draws nothing while they share no sound in the user's call.
     pub volumes: BuildVolumes,
     /// Keeps the width of the chat beside the call, in pixels.
-    pub keep_width: KeepWidth,
+    pub keep_width: KeepLength,
+    /// Keeps the height of the panel of a DM's call, in pixels; 0 is its own.
+    pub keep_dm_height: KeepLength,
+}
+
+/// Keeps a length as the setting `key`.
+pub(crate) fn keep_length(store: &Arc<SettingsStore>, key: &'static str) -> KeepLength {
+    let store = Arc::clone(store);
+    Rc::new(move |length, _| {
+        // The registry holds it to what it takes.
+        store.set(key, SettingValue::Int(i64::from(length))).ok();
+    })
 }
 
 /// What the user sends into the call themselves: one of each for the app,

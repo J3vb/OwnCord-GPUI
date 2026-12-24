@@ -11,7 +11,7 @@ use gpui::{
 use owncord_client::settings::registry;
 use owncord_client::types::{ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::voice::{extra_text, phase_text, tone_color, voice_buttons};
+use owncord_ui::voice::{call_name, extra_text, phase_text, tone_color, voice_buttons};
 use owncord_ui::{Key, Text, Theme, pressable};
 use owncord_viewmodel::{CallExtra, PanelPhase, WhyOff};
 
@@ -97,7 +97,7 @@ impl CallView {
         let trouble = panel
             .map(|p| p.phase)
             .filter(|p| *p != PanelPhase::Connected);
-        let channel = voice.channel_name();
+        let name = call_name(voice);
         let people = self.grid(cx).people().len();
         let strip = self.grid(cx).choices().strip;
         let strip_works = self.strip_works(cx);
@@ -130,7 +130,7 @@ impl CallView {
         };
         let line = {
             let text = Text::new(Key::CallLine)
-                .arg("channel", channel.as_deref().unwrap_or_default().to_owned())
+                .arg("channel", name)
                 .arg("count", people.to_string())
                 .resolve();
             if secured {

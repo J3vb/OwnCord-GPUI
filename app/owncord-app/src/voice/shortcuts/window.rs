@@ -25,11 +25,12 @@ pub fn key_down(event: &KeyDownEvent, cx: &mut App) -> bool {
             return false;
         };
         let picked = keys.picked();
+        let twice = keys.seen_twice(key);
         let key = Some(key);
         if key == picked.mute {
-            (Toggle::Mute, keys.seen_twice())
+            (Toggle::Mute, twice)
         } else if key == picked.deafen {
-            (Toggle::Deafen, keys.seen_twice())
+            (Toggle::Deafen, twice)
         } else if key == picked.disconnect {
             (Toggle::Disconnect, false)
         } else if key == picked.streamer {

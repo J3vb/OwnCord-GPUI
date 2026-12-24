@@ -434,18 +434,23 @@ fn the_calls_own_window_keeps_its_keys_and_takes_its_card_along(cx: &mut TestApp
 #[gpui::test]
 fn what_is_shared_can_stop_while_a_lost_call_comes_back(cx: &mut TestAppContext) {
     let mut c = Call::off(cx);
-    let mut lost = |screen, music| {
+    let mut lost = |camera, screen, music| {
         c.vcx.update(|_, cx| {
             let status = CallStatus::Joining {
                 session: session(),
                 channel: ChannelId::new(fixtures::LOUNGE).unwrap(),
                 moved: false,
-                resumes: Resumes { screen, music },
+                resumes: Resumes {
+                    camera,
+                    screen,
+                    music,
+                },
             };
             c.models.update(cx, |m, cx| {
                 m.set_call_status(status, std::time::Instant::now(), cx);
             });
         });
+        c.click("call-camera");
         c.click("call-screen");
         c.click("call-music");
         assert!(!c.shown("share-picker") && !c.shown("music-picker"));
@@ -453,10 +458,14 @@ fn what_is_shared_can_stop_while_a_lost_call_comes_back(cx: &mut TestAppContext)
         c.asked()
     };
     assert_eq!(
-        lost(true, true),
-        [Asked::Share(None, false), Asked::Music(None)]
+        lost(true, true, true),
+        [
+            Asked::Camera(false),
+            Asked::Share(None, false),
+            Asked::Music(None)
+        ]
     );
-    assert_eq!(lost(false, false), []);
+    assert_eq!(lost(false, false, false), []);
 }
 
 #[gpui::test]
@@ -569,6 +578,9 @@ fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
     c.click("share-change");
     c.click("share-source-1");
     c.click("share-go");
+    let hide = SettingValue::Bool(false);
+    c.store.set(registry::SHARE_CURSOR, hide).unwrap();
+    c.vcx.run_until_parked();
     c.asked();
     c.vcx.update(|_, cx| {
         c.models.update(cx, |m, cx| {
@@ -580,9 +592,16 @@ fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
         });
     });
     c.vcx.run_until_parked();
+    // The pointer was hidden while the other one was tried.
+    let hidden = |mode, fps| ScreenShare {
+        cursor: false,
+        ..share(GAME, mode, ShareQuality::High, fps)
+    };
+    let back = hidden(ShareMode::Detail, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(back), true)]);
     c.click("call-screen");
     c.click("share-card-mode-1");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
+    let motion = hidden(ShareMode::Motion, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
 }
 

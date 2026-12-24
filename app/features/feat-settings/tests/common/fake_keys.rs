@@ -10,6 +10,8 @@ pub struct FakeKeys {
     pub now: Entity<KeysNow>,
     pub testing: Cell<bool>,
     pub picking: Cell<bool>,
+    /// The places that show the microphone's level.
+    pub levels: Cell<i32>,
     /// The key the user presses next for push-to-talk; without one the
     /// capture goes on.
     pub press: Cell<Option<KeyCode>>,
@@ -32,6 +34,7 @@ impl FakeKeys {
             now,
             testing: Cell::default(),
             picking: Cell::default(),
+            levels: Cell::default(),
             press: Cell::default(),
             answer: RefCell::default(),
             binds: RefCell::default(),
@@ -46,6 +49,9 @@ impl VoiceKeysApi for FakeKeys {
     }
     fn test(&self, on: bool, _: &mut App) {
         self.testing.set(on);
+    }
+    fn show_level(&self, on: bool, _: &mut App) {
+        self.levels.set(self.levels.get() + if on { 1 } else { -1 });
     }
     fn picking(&self, on: bool, _: &mut App) {
         self.picking.set(on);

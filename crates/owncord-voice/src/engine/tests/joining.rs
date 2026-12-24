@@ -7,6 +7,21 @@
 
 use super::*;
 
+/// Room 1 was closed before room 2 was joined; gives the log.
+fn closed_before_the_next(h: &Harness) -> Vec<Log> {
+    let log = h.script.log();
+    let closed = log
+        .iter()
+        .position(|l| *l == Log::Close { room: 1 })
+        .unwrap();
+    let joined = log
+        .iter()
+        .position(|l| matches!(l, Log::Join { room: 2, .. }))
+        .unwrap();
+    assert!(closed < joined, "{log:?}");
+    log
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_holder_joins_with_its_key_once_secured() {
     let mut h = Harness::new();
@@ -23,6 +38,7 @@ async fn a_holder_joins_with_its_key_once_secured() {
         token,
         keys,
         send,
+        rejoin,
     } = &log[0]
     else {
         panic!("{log:?}");
@@ -30,6 +46,7 @@ async fn a_holder_joins_with_its_key_once_secured() {
     assert_eq!(url, "wss://chat.example.org/livekit");
     assert_eq!(token, "token-1");
     assert_eq!(*send, KeySlot::Zero);
+    assert!(!rejoin);
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].0, KeySlot::Zero);
     // The key is put in again once joined, then the send slot.
@@ -160,16 +177,7 @@ async fn a_new_join_waits_until_the_old_room_is_closed() {
     );
     slow_close.send(()).unwrap();
     h.settle().await;
-    let log = h.script.log();
-    let closed = log
-        .iter()
-        .position(|l| *l == Log::Close { room: 1 })
-        .unwrap();
-    let joined = log
-        .iter()
-        .position(|l| matches!(l, Log::Join { room: 2, .. }))
-        .unwrap();
-    assert!(closed < joined, "{log:?}");
+    closed_before_the_next(&h);
     assert_eq!(
         h.outputs(b).await,
         ["connecting", "announce", "connected:true"]
@@ -188,16 +196,7 @@ async fn a_join_that_finishes_after_its_call_ended_is_closed_first() {
     assert_eq!(h.script.joins(), [1]);
     first.send(true).unwrap();
     h.settle().await;
-    let log = h.script.log();
-    let closed = log
-        .iter()
-        .position(|l| *l == Log::Close { room: 1 })
-        .unwrap();
-    let joined = log
-        .iter()
-        .position(|l| matches!(l, Log::Join { room: 2, .. }))
-        .unwrap();
-    assert!(closed < joined, "{log:?}");
+    let log = closed_before_the_next(&h);
     assert!(
         !log.iter().any(|l| matches!(l, Log::SetKey { room: 1, .. })),
         "the stale room gets no key: {log:?}"
@@ -266,6 +265,7 @@ async fn a_url_off_the_server_host_is_refused() {
         initial_role,
         devices,
         security,
+        rejoin,
         ..
     } = connect(a, KeyRole::Holder)
     else {
@@ -278,6 +278,7 @@ async fn a_url_off_the_server_host_is_refused() {
         initial_role,
         devices,
         security,
+        rejoin,
     });
     assert_eq!(
         h.outputs(a).await,

@@ -17,12 +17,13 @@ use owncord_viewmodel::ViewModels;
 
 use super::keys::{let_keys_go, voice_keys};
 use super::{POP_OUT_CONTEXT, Press, movable, on_tab};
+use crate::Own;
 use crate::actions::CallActions;
 use crate::key_bindings::ToggleFullScreen;
 use crate::music::Music;
 use crate::people::shared_volumes::Volume;
 use crate::view::call_view::CONTROLS_IDLE;
-use crate::view::surface::{Shape, Surface, open, open_own};
+use crate::view::surface::{Shape, Surface, open_source};
 use crate::view::tile::shown_name;
 use crate::view::watching::{chips, ended_cover, stream, volume_strip};
 
@@ -54,7 +55,7 @@ impl PopOut {
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
         source: VideoSource,
-        music: Entity<Music>,
+        Own { shares, music, .. }: Own,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -68,11 +69,8 @@ impl PopOut {
         };
         let screen = source.kind == VideoKind::Screen;
         let own = grid.read(cx).own(source);
-        let surface = if own && !screen {
-            open_own(view, &models, window, cx)
-        } else {
-            open(view, window, cx)
-        };
+        let sent = (&actions, shares.downgrade());
+        let surface = open_source(view, source, &models, sent, window, cx);
         let shapes = grid.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);

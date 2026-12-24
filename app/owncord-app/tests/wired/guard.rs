@@ -9,6 +9,9 @@ const NOT_CALLED: &[&str] = &[
     "CallActions::can_keep_above",
     "CallActions::keep_above",
     "CallActions::start_move",
+    "CallActions::window_is_on",
+    // It asks the desktop of the computer the test runs on.
+    "CallActions::keep_display_on",
     // They read and change the start-up apps and the notification switch of
     // the computer the test runs on.
     "SettingsActions::launch_at_login",

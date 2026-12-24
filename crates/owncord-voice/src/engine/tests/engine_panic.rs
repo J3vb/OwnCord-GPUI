@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicUsize;
 use tokio::time::{Instant, sleep};
 
 use super::super::task::FAILURE_PAUSE;
+use super::share_screen::{SHARE, share};
 use super::*;
 
 /// Panics where the test wants it.
@@ -103,6 +104,59 @@ async fn a_panic_while_a_call_ends_is_told_too() {
     sleep(FAILURE_PAUSE).await;
     assert_eq!(h.outputs(b).await, CONNECTED);
     h.engine.close().await;
+}
+
+/// Edge case: the call breaks half way through its end while its room is still
+/// being joined. That join is given up, and the channel waits for it.
+#[tokio::test(start_paused = true)]
+async fn a_panic_while_a_call_ends_gives_up_the_join_that_runs() {
+    for gives_up in [true, false] {
+        let mut h = Harness::new();
+        let (a, b) = (owner(1), owner(2));
+        let held = if gives_up {
+            h.script.hold()
+        } else {
+            h.script.stubborn()
+        };
+        h.start(a, KeyRole::Holder);
+        share(&h, a, Some(SHARE));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "ScreenShare(Starting)"]
+        );
+        h.screens.end_panics.store(true, Ordering::SeqCst);
+        let reason = DisconnectReason::UserLeft;
+        h.submit(VoiceDirective::Disconnect { owner: a, reason });
+        assert_eq!(h.outputs(a).await, ENDED);
+        h.start(b, KeyRole::Holder);
+        sleep(FAILURE_PAUSE).await;
+        h.settle().await;
+        let rooms = |h: &Harness| {
+            let mut log = h.script.log();
+            log.retain(|l| {
+                matches!(
+                    l,
+                    Log::Join { .. } | Log::Cancelled { .. } | Log::Close { .. }
+                )
+            });
+            log
+        };
+        if !gives_up {
+            assert_eq!(rooms(&h).len(), 1, "the first join still runs");
+            held.send(true).unwrap();
+            h.settle().await;
+        }
+        let first = if gives_up {
+            Log::Cancelled { room: 1 }
+        } else {
+            Log::Close { room: 1 }
+        };
+        let log = rooms(&h);
+        assert_eq!(log[1], first);
+        assert!(matches!(log[2..], [Log::Join { room: 2, .. }]), "{log:?}");
+        assert_eq!(h.outputs(b).await, CONNECTED);
+        h.engine.close().await;
+    }
 }
 
 /// Edge case: the fault shows at every turn, also without a call.

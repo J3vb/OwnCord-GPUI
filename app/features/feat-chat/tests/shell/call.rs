@@ -13,6 +13,8 @@ use super::*;
 
 #[path = "call/buttons.rs"]
 mod buttons;
+#[path = "call/dm_height.rs"]
+mod dm_height;
 
 struct Plain(&'static str);
 
@@ -68,11 +70,13 @@ struct Pressed {
     screen: Cell<u32>,
     music: Cell<u32>,
     width: Cell<Option<u32>>,
+    dm_height: Cell<Option<u32>>,
 }
 
 fn parts(pressed: &Rc<Pressed>) -> CallParts {
     let (camera, width) = (Rc::clone(pressed), Rc::clone(pressed));
     let (screen, music) = (Rc::clone(pressed), Rc::clone(pressed));
+    let height = Rc::clone(pressed);
     CallParts {
         view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
         preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| Preview))),
@@ -94,6 +98,7 @@ fn parts(pressed: &Rc<Pressed>) -> CallParts {
             AnyView::from(cx.new(|_| Plain(name)))
         }),
         keep_width: Rc::new(move |w, _| width.width.set(Some(w))),
+        keep_dm_height: Rc::new(move |h, _| height.dm_height.set(Some(h))),
     }
 }
 
@@ -125,6 +130,19 @@ fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
 }
 
 impl Open {
+    /// The main pane shows the DM with ann, which is `dm`.
+    fn shows_dm(&mut self, dm: i64) {
+        self.vcx.update(|_, cx| {
+            let dms = vec![fixtures::dm(dm, "ann", 2, "hello")];
+            fixtures::set_dms(&self.models, session(), dms, cx);
+            let navigator = self.models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                n.open_channel(session(), ch(dm));
+                cx.notify();
+            });
+        });
+    }
+
     /// What the user shares now.
     fn sharing(&mut self, screen: ScreenShareState, music: SoundShareState) {
         self.vcx.update(|_, cx| {
@@ -246,6 +264,8 @@ fn the_name_in_the_voice_panel_opens_the_call(cx: &mut TestAppContext) {
         fixtures::call_in(&o.models, session(), 70, std::time::Duration::ZERO, cx);
     });
     o.vcx.run_until_parked();
+    let name = bounds(&mut o.vcx, "voice-name").size;
+    assert!(name.width > px(10.), "a name to press: {name:?}");
     click(&mut o.vcx, "voice-name");
     assert_eq!(o.main(), Some(ch(70)));
 }
@@ -552,15 +572,7 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
         });
         o.vcx.run_until_parked();
     };
-    o.vcx.update(|_, cx| {
-        let dms = vec![fixtures::dm(DM, "ann", 2, "hello")];
-        fixtures::set_dms(&o.models, session(), dms, cx);
-        let navigator = o.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.open_channel(session(), ch(DM));
-            cx.notify();
-        });
-    });
+    o.shows_dm(DM);
     people(&mut o, false);
     o.vcx.update(|_, cx| {
         fixtures::call_in(&o.models, session(), DM, std::time::Duration::ZERO, cx);

@@ -142,6 +142,10 @@ pub enum VoiceOutputKind {
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.
     ListenOnly(bool),
+    /// Whether this user's microphone could not be sent to the call several
+    /// times in a row. The engine goes on trying. A call starts with `false`,
+    /// and so does a mute or an unmute; sent when it changes.
+    MicrophoneNotSent(bool),
     /// What else the media server takes from this user now. A call starts
     /// with all of it; sent when it changes.
     ShareRights(ShareRights),

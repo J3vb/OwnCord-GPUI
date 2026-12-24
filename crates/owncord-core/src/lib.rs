@@ -73,7 +73,7 @@ pub use session::{
     AlertMemory, AlertSink, AttemptId, Backoff, CallAction, CallEvent, CommandRoom,
     ConnectionState, Connector, DropCause, ForwardAction, FrameReader, FrameWriter, GroupDmOp,
     HeldFiles, LeaveOutcome, LiveAlert, NewPost, OwnVideo, PollAction, PollDraft, PollProblem,
-    PostOutcome, ReplayGate, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    PostOutcome, ReplayGate, SelfState, SendTicket, ServerSession, SessionCommand, SessionConfig,
     SessionCounters, SessionExit, SessionHandle, SessionParams, Socket, SubAction, Subscriptions,
     SystemClock, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WallClock,
     new_request_id,
@@ -92,9 +92,10 @@ pub mod actions {
     pub use crate::session::{ActionOutcome, CallAction, MessageAction};
 }
 
-/// The future the source traits return.
+/// The future the source traits return, and the random part of a wait.
 pub mod connection {
     pub use crate::api::BoxFuture;
+    pub use crate::session::jitter;
 }
 
 /// Forum boards, their posts and the outcome of a new one.

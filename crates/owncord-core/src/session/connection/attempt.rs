@@ -337,6 +337,7 @@ impl Task {
                 request,
                 code: None,
                 sent: true,
+                retry_after: None,
             });
         }
     }

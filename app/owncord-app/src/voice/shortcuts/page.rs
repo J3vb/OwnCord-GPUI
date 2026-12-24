@@ -80,6 +80,18 @@ impl VoiceKeysApi for AppVoiceKeys {
         }
     }
 
+    fn show_level(&self, on: bool, cx: &mut App) {
+        if cx.has_global::<VoiceKeys>() {
+            let keys = cx.global_mut::<VoiceKeys>();
+            keys.levels = if on {
+                keys.levels + 1
+            } else {
+                keys.levels.saturating_sub(1)
+            };
+            follow(cx);
+        }
+    }
+
     fn picking(&self, on: bool, cx: &mut App) {
         if cx.has_global::<VoiceKeys>() {
             cx.global_mut::<VoiceKeys>().picking = on;

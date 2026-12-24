@@ -11,12 +11,12 @@
 //! a hand-edited value out of range) is kept as it is and written back
 //! untouched until the user changes that setting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_persist::MAX_SETTINGS_ENTRIES;
 use owncord_voice_api::{
-    AudioProcessing, CameraQuality, DeviceId, DeviceKind, DeviceSelection, PeerVolume, Sensitivity,
+    AudioProcessing, CameraQuality, DeviceId, DeviceSelection, PeerVolume, Sensitivity,
     VideoFormat, VideoSettings,
 };
 use serde_json::{Map, Value};
@@ -124,6 +124,8 @@ pub struct SettingsStore {
     voice: watch::Sender<DeviceSelection>,
     processing: watch::Sender<AudioProcessing>,
     video: watch::Sender<VideoSettings>,
+    /// The names of the cameras another was picked in place of, by id.
+    pub(super) cameras_before: Mutex<HashMap<String, String>>,
 }
 
 impl std::fmt::Debug for SettingsStore {
@@ -208,6 +210,7 @@ impl SettingsStore {
             voice: watch::Sender::new(voice),
             processing: watch::Sender::new(processing),
             video: watch::Sender::new(video),
+            cameras_before: Mutex::default(),
         }
     }
 
@@ -445,19 +448,6 @@ impl SettingsStore {
             (registry::OUTPUT_DEVICE, id(&value.output)),
             (registry::CAMERA_DEVICE, id(&value.camera)),
         ])
-    }
-
-    /// The camera `wanted` does not work and `kept` is still used: that is
-    /// the chosen one again, unless another was picked meanwhile. Its name is
-    /// saved when the devices are listed next.
-    pub(crate) fn camera_kept(&self, wanted: Option<&DeviceId>, kept: Option<DeviceId>) {
-        if self.voice().camera.as_ref() != wanted {
-            return;
-        }
-        let kept = kept.as_ref().map_or("", |id| &*id.0);
-        if let Err(e) = self.pick_device(DeviceKind::Camera, kept, "") {
-            tracing::warn!(target: "owncord_client", error = %e, "the camera in use was not saved");
-        }
     }
 }
 

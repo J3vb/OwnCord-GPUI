@@ -55,7 +55,7 @@ pub(super) struct OwnVideos {
     earlier: Vec<Shared>,
     /// The camera was on in the call being joined again after it was lost
     /// with the connection.
-    camera_back: bool,
+    pub(super) camera_back: bool,
     /// A lost call is joined again.
     pub(super) back: bool,
     /// The engine was told that nobody watches in the held call.
@@ -72,11 +72,11 @@ impl OwnVideos {
         }
     }
 
-    /// The held call ended; `lost`: with the connection, and it is joined
-    /// again. `camera`: it was on.
-    pub(super) fn lost(&mut self, lost: bool, camera: bool) {
-        self.back = lost;
-        self.camera_back = lost && camera;
+    /// The held call was lost with the connection, and is joined again.
+    /// `camera`: it was on.
+    pub(super) fn lost(&mut self, camera: bool) {
+        self.back = true;
+        self.camera_back = camera;
     }
 
     /// A join is sent; `lost`: for a call that was lost.
@@ -123,12 +123,15 @@ impl OwnVideos {
 
 impl VoiceOrchestrator {
     /// Turns the camera on or off in the held call; without one it does
-    /// nothing. How it goes is in [`super::CallMedia::camera`], and a problem
+    /// nothing. While a lost call is joined again it counts for when that is
+    /// back. How it goes is in [`super::CallMedia::camera`], and a problem
     /// comes as a [`VoiceNotice`].
     pub fn set_camera(&self, on: bool) {
         let mut st = self.lock();
         if let Some(owner) = st.held {
             self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
+        } else if st.videos.back {
+            st.videos.camera_back = on;
         }
         self.release(st);
     }

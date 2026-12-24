@@ -520,16 +520,13 @@ mod tests {
 
     /// What the app keeps that has no row of its own: set where it is used.
     const NO_ROW: &[&str] = &[
-        // Kept with the device picked in the row.
-        registry::INPUT_DEVICE_NAME,
-        registry::OUTPUT_DEVICE_NAME,
-        registry::CAMERA_DEVICE_NAME,
-        // The call view's own toggles and the width of its chat.
+        // The call view's own toggles, and what the user drags in a call.
         registry::CALL_PEOPLE,
         registry::CALL_SELF_CAMERA,
         registry::CALL_STRIP,
         registry::CALL_CHAT,
         registry::CALL_CHAT_WIDTH,
+        registry::DM_CALL_HEIGHT,
         // Saved with the device they name.
         registry::INPUT_DEVICE_NAME,
         registry::OUTPUT_DEVICE_NAME,

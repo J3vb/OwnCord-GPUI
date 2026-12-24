@@ -24,6 +24,20 @@ fn within(channel: i64, others: &[i64]) -> CallHeard {
     }
 }
 
+fn heard_by(
+    heard: &mut Vec<AppSound>,
+    off: bool,
+    without: Option<SoundSwitch>,
+) -> impl FnMut(AppSound, SoundSwitch) -> bool {
+    move |sound, switch| {
+        let on = !off && without != Some(switch);
+        if on {
+            heard.push(sound);
+        }
+        on
+    }
+}
+
 /// `view` after `joins` joins of others.
 fn after(joins: u64, mut view: CallHeard) -> CallHeard {
     view.others.joins = joins;
@@ -37,6 +51,8 @@ struct Call {
     heard: Vec<AppSound>,
     /// Everything is switched off.
     off: bool,
+    /// The one switch that is off.
+    without: Option<SoundSwitch>,
     signed_in: bool,
 }
 
@@ -47,30 +63,24 @@ impl Call {
             now: Instant::now(),
             heard: Vec::new(),
             off: false,
+            without: None,
             signed_in: true,
         }
     }
 
     fn to(&mut self, view: CallHeard) -> Vec<AppSound> {
-        let (heard, off) = (&mut self.heard, self.off);
-        self.rules.update(view, self.now, &mut |s| {
-            if !off {
-                heard.push(s);
-            }
-            !off
-        });
+        let mut play = heard_by(&mut self.heard, self.off, self.without);
+        self.rules.update(view, self.now, &mut play);
+        drop(play);
         std::mem::take(&mut self.heard)
     }
 
     fn wait(&mut self, time: Duration) -> Vec<AppSound> {
         self.now += time;
-        let (heard, off, signed_in) = (&mut self.heard, self.off, self.signed_in);
-        self.rules.poll(self.now, |_| signed_in, &mut |s| {
-            if !off {
-                heard.push(s);
-            }
-            !off
-        });
+        let (signed_in, now) = (self.signed_in, self.now);
+        let mut play = heard_by(&mut self.heard, self.off, self.without);
+        self.rules.poll(now, |_| signed_in, &mut play);
+        drop(play);
         std::mem::take(&mut self.heard)
     }
 }
@@ -273,6 +283,48 @@ fn a_deafen_owns_its_moment_and_silences_the_rest() {
     assert_eq!(c.to(back), [AppSound::Undeafen]);
 }
 
+#[test]
+fn a_moderators_mute_and_deafen_sound_as_the_users_own() {
+    let set = |muted, deafened, others: &[i64]| CallHeard {
+        moderation: Moderation { muted, deafened },
+        ..within(7, others)
+    };
+    let mut c = Call::new(within(7, &[]));
+    assert_eq!(c.to(set(true, false, &[])), [AppSound::Mute]);
+    assert!(c.to(set(true, false, &[])).is_empty(), "once");
+    // The user's own mute under it changes nothing to hear.
+    let both = CallHeard {
+        muted: true,
+        ..set(true, false, &[])
+    };
+    assert!(c.to(both).is_empty());
+    assert!(c.to(set(true, false, &[])).is_empty());
+    assert_eq!(c.to(set(false, false, &[])), [AppSound::Unmute]);
+    assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
+    assert!(c.to(set(true, true, &[2])).is_empty(), "nothing else");
+    assert_eq!(c.to(set(true, false, &[2])), [AppSound::Undeafen]);
+}
+
+/// Edge case: a drop and the end of the call take a moderator's deafen
+/// along, and a join finds it there.
+#[test]
+fn a_moderators_deafen_is_not_lifted_by_the_end_of_the_call() {
+    let deafened = CallHeard {
+        moderation: Moderation {
+            muted: true,
+            deafened: true,
+        },
+        ..within(7, &[])
+    };
+    let mut c = Call::new(deafened.clone());
+    assert!(c.to(joining(7)).is_empty(), "a drop");
+    assert!(c.to(deafened.clone()).is_empty(), "and back");
+    assert!(c.to(CallHeard::default()).is_empty());
+    assert_eq!(c.wait(LEAVE_GRACE), [AppSound::Leave]);
+    assert!(c.to(joining(7)).is_empty());
+    assert!(c.to(deafened).is_empty(), "a join that is not heard");
+}
+
 /// Edge case: a short drop, a long one, and one nobody heard.
 #[test]
 fn a_dropped_connection_is_heard_only_when_it_lasts() {
@@ -291,6 +343,15 @@ fn a_dropped_connection_is_heard_only_when_it_lasts() {
     c.wait(LOST_GRACE);
     c.off = false;
     assert!(c.to(within(7, &[])).is_empty(), "the drop was not heard");
+
+    // The return belongs to the drop, and not to the joins.
+    c.without = Some(SoundSwitch::JoinLeave);
+    c.to(joining(7));
+    assert_eq!(c.wait(LOST_GRACE), [AppSound::ConnectionLost]);
+    assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+    assert!(c.to(within(7, &[2])).is_empty(), "somebody else");
+    c.to(within(7, &[]));
+    c.without = None;
 
     // Leaving while it is away: the leave, not the drop.
     c.to(joining(7));

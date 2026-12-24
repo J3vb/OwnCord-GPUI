@@ -21,14 +21,20 @@ keys! {
     CallDeclined = "{name} declined the call";
     /// "{name} declined".
     CallDeclinedShort = "{name} declined";
+    /// "Declined", where the name stands beside it.
+    CallDeclinedWord = "Declined";
     /// "{name} didn't answer".
     CallNoAnswer = "{name} didn't answer";
     /// "No answer".
     CallNoAnswerShort = "No answer";
     /// "{name} is offline".
     CallPeerOffline = "{name} is offline";
+    /// "Offline", as above.
+    CallOfflineWord = "Offline";
     /// The user's own ring never went out.
     CallNotRung = "Your call did not go out";
+    /// The same in a word.
+    CallNotRungWord = "Not sent";
     /// "You're still in the call, so {name} can join later".
     CallStillIn = "You're still in the call, so {name} can join later.";
     /// "Ring again".
@@ -37,6 +43,8 @@ keys! {
     CallNotIn = "Not in call";
     /// "{name} left the call".
     CallPeerLeft = "{name} left the call";
+    /// "Left", where the name stands beside it.
+    CallPeerLeftWord = "Left";
     /// "{name} is calling…".
     CallIsCalling = "{name} is calling…";
     /// "Voice call".
@@ -59,6 +67,8 @@ keys! {
     CallSwitch = "Switch to this call";
     /// "{name} is speaking".
     CallSpeaking = "{name} is speaking";
+    /// "Speaking", under the time of a call.
+    CallSpeakingWord = "Speaking";
     /// "Leave call".
     CallLeave = "Leave call";
     /// "Collapse".
@@ -115,6 +125,10 @@ keys! {
     CallPeople = "People";
     /// "Leave" under its button.
     CallLeaveShort = "Leave";
+    /// The call, while its channel or conversation has no name here.
+    CallUnnamed = "Voice channel";
+    /// Why the display stays on, where the system shows that.
+    CallShowsPictures = "Video in a call";
     /// The call bar's middle: channel and people.
     CallLine = "{channel} \u{00b7} {count} in call";
     /// A shared screen that is not watched.

@@ -746,7 +746,7 @@ async fn route_outputs(
                             && let VoiceOutputKind::Error(e) = &o.kind
                             && let VoiceError::CameraKept { wanted, kept } = e
                         {
-                            settings.camera_kept(wanted.as_ref(), kept.clone());
+                            settings.camera_kept(wanted.as_ref(), kept.as_ref());
                         }
                         if let (true, Some(events)) = (accepted, events.get()) {
                             note_output(events, &o.kind);

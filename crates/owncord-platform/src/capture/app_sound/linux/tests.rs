@@ -42,6 +42,8 @@ struct Scene {
     closed: bool,
     /// It tells nobody what plays.
     secret: bool,
+    /// The stream whose recording is answered without an output.
+    odd: Option<u32>,
     /// The source it links the next recordings to.
     source: Option<&'static CStr>,
 }
@@ -63,6 +65,7 @@ fn scene(streams: &[(u32, u32, u32, f32)]) -> Shared {
         connections: Vec::new(),
         closed: false,
         secret: false,
+        odd: None,
         source: Some(c"main.monitor"),
     }))
 }
@@ -115,6 +118,11 @@ fn answer(
                 stream_index: channel,
                 sample_spec: params.sample_spec,
                 channel_map: params.channel_map,
+                sink_index: if scene.odd == Some(stream) {
+                    u32::MAX
+                } else {
+                    0
+                },
                 sink_name: scene.source.map(CStr::to_owned),
                 ..CreateRecordStreamReply::default()
             };
@@ -366,6 +374,22 @@ fn a_recording_that_got_the_microphone_is_given_up() {
     // The next try is linked to what the stream plays into.
     at(&scene).source = Some(c"main.monitor");
     until("sound", || run.last(3).iter().any(|s| *s != 0));
+}
+
+#[test]
+fn an_answer_that_cannot_be_read_leaves_out_only_that_stream() {
+    let scene = scene(&[(1, 11, 1, 400.0), (1, 13, 3, 600.0)]);
+    at(&scene).odd = Some(11);
+    let run = start(&scene, Target::Everything);
+    until("the other plays", || {
+        let last = run.last(20);
+        last.len() == 20 * BLOCK && loudness(&last, 600.0) > 500.0
+    });
+    // Channel 1 is the one that was made for it.
+    let all = [Seen::Record(11), Seen::GiveUp(1), Seen::Record(13)];
+    assert_eq!(seen(&scene)[..3], all);
+    assert!(loudness(&run.last(20), 400.0) < 50.0);
+    assert_eq!(at(&scene).connections.len(), 1);
 }
 
 #[test]

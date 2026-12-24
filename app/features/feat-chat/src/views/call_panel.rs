@@ -13,11 +13,9 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, FocusHandle, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas,
-    div, px,
+    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{
     CameraState, ChannelId, ScreenShareState, SessionId, SoundShareState, UserId,
@@ -26,12 +24,14 @@ use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::play_on_hover;
+use owncord_ui::voice::call_name;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     CallExtra, ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, WhyOff,
     call_channel, format_call_timer, now_unix_ms,
 };
 
+use self::height::Edge;
 use super::chrome::{VoiceButton, VoiceButtons};
 use super::identity::shield_mark;
 use super::shell::ServerShell;
@@ -40,17 +40,16 @@ use super::voice_rooms::each_second;
 use crate::ChatActions;
 
 mod fit;
+mod height;
+mod words;
 
-/// The panel's height before it was dragged.
-const DEFAULT_H: f32 = 224.;
 /// The least height that shows the avatars and the buttons, and what the two
 /// lines between them add.
 const LEAST_H: f32 = 200.;
 const CAPTION_H: f32 = 48.;
 /// What the panel leaves to the header, the composer and a few messages.
 const CHAT_H: f32 = 250.;
-/// An arrow key on the handle.
-const STEP: f32 = 24.;
+
 /// Where a panel is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallPlace {
@@ -119,6 +118,17 @@ struct Shown {
     leaves: Option<SharedString>,
 }
 
+impl Shown {
+    /// The connection itself has something to say, before the call does.
+    fn has_trouble(&self) -> bool {
+        self.phase.is_some_and(|p| p != PanelPhase::Connected)
+    }
+
+    fn speaker(&self) -> Option<&Person> {
+        (self.people.iter()).find(|p| p.speaking && p.name.is_some())
+    }
+}
+
 /// The panel; draws nothing while the DM has no call.
 pub struct CallPanel {
     models: Entity<ViewModels>,
@@ -127,11 +137,7 @@ pub struct CallPanel {
     place: CallPlace,
     shown: Option<Shown>,
     folded: bool,
-    /// The height the user dragged it to.
-    height: Option<f32>,
-    /// The pointer's and the panel's height where a drag began.
-    drag: Option<(Pixels, f32)>,
-    handle: FocusHandle,
+    edge: Edge,
     tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -167,9 +173,7 @@ impl CallPanel {
             place,
             shown: None,
             folded: false,
-            height: None,
-            drag: None,
-            handle: cx.focus_handle().tab_stop(true),
+            edge: Edge::new(cx),
             tick: None,
             _subscriptions: subs,
         };
@@ -181,39 +185,11 @@ impl CallPanel {
         let now = shown(self.models.read(cx), self.place, cx);
         if now != self.shown {
             if now.as_ref().map(|s| s.dm) != self.shown.as_ref().map(|s| s.dm) {
-                self.drag = None;
+                self.edge.let_go();
             }
             self.shown = now;
             cx.notify();
         }
-    }
-
-    fn drag_to(&mut self, y: Pixels, down: bool, cx: &mut Context<Self>) {
-        let Some((from, start)) = self.drag else {
-            return;
-        };
-        if down {
-            self.height = Some(start + f32::from(y - from));
-        } else {
-            // The button came up outside the window.
-            self.drag = None;
-        }
-        cx.notify();
-    }
-
-    /// Up and Down move the handle, Home puts the panel's own height back.
-    fn handle_key(&mut self, ev: &KeyDownEvent, drawn: f32, cx: &mut Context<Self>) {
-        if ev.keystroke.modifiers.modified() {
-            return;
-        }
-        self.height = match ev.keystroke.key.as_str() {
-            "up" => Some(drawn - STEP),
-            "down" => Some(drawn + STEP),
-            "home" => None,
-            _ => return,
-        };
-        cx.stop_propagation();
-        cx.notify();
     }
 }
 
@@ -319,14 +295,8 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
     let panel = voice.panel(Instant::now()).filter(|_| mine);
     let leaves = match &view {
         DmCallView::Live {
-            leaves: Some((s, channel)),
-            ..
-        } => Some(
-            (direct.entry(*s, *channel).map(|e| Arc::clone(&e.title)))
-                .or_else(|| voice.channel_name())
-                .map(|n| UserText::new(n.to_string()).0)
-                .unwrap_or_default(),
-        ),
+            leaves: Some(_), ..
+        } => Some(call_name(voice)),
         _ => None,
     };
     let answered = m.calls.read(cx).of(session).and_then(|c| c.answered);
@@ -755,7 +725,15 @@ impl CallPanel {
         let t = *Theme::of(cx);
         let c = t.colors;
         let live = matches!(s.view, DmCallView::Live { .. });
+        let popup = self.place == CallPlace::Popup;
+        let words = popup.then(|| words::short(s, cx)).flatten();
+        let faces = match (popup, &words) {
+            (true, Some(_)) => 1,
+            (true, None) => 2,
+            _ => 6,
+        };
         let (title, sub) = match &s.view {
+            _ if let Some(words) = &words => (words.clone(), None),
             DmCallView::Incoming(_) => caption(s).map(|[a, b]| (a, Some(b))).unwrap_or_default(),
             DmCallView::Live { in_room, .. } => {
                 let who = match (in_room.len(), s.people.first()) {
@@ -769,13 +747,7 @@ impl CallPanel {
                 (who.resolve(), Some(hint.resolve()))
             }
             _ => {
-                let speaker = (s.people.iter())
-                    .find(|p| p.speaking && p.name.is_some())
-                    .map(|p| {
-                        Text::new(Key::CallSpeaking)
-                            .arg("name", p.label())
-                            .resolve()
-                    });
+                let speaker = s.speaker().map(|p| words::speaking(p, popup));
                 let line = status(s, cx).map(|(text, _)| text);
                 let title = match (line, timer) {
                     (Some(line), Some(timer)) => SharedString::from(format!("{line} · {timer}")),
@@ -785,6 +757,7 @@ impl CallPanel {
                 (title, speaker)
             }
         };
+        let hint = popup.then(|| words::full(s, &title, cx));
         let mut tail = match &s.view {
             DmCallView::Incoming(_) => self.answers(s, 32., cx),
             DmCallView::Live { .. } => {
@@ -824,34 +797,14 @@ impl CallPanel {
             .flex()
             .items_center()
             .gap(t.space.s2)
-            // The popup has no room for more faces.
+            // The popup has no room for more.
             .children(
                 (s.people.iter())
-                    .take(if self.place == CallPlace::Popup { 2 } else { 6 })
-                    .filter(|p| live || self.place == CallPlace::Main || p.name.is_some())
+                    .take(faces)
+                    .filter(|p| live || !popup || p.name.is_some())
                     .map(|p| face(p, 28., c.bg_tertiary, (&self.shell, s.session), cx)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .debug_selector(|| "call-row-title".into())
-                            .truncate()
-                            .text_size(t.text.sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(title),
-                    )
-                    .children(sub.map(|sub| {
-                        div()
-                            .truncate()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(sub)
-                    })),
-            )
+            .child(words::lines(title, sub, hint, cx))
             .children(tail)
     }
 
@@ -916,71 +869,6 @@ impl CallPanel {
             .child(div().flex_1())
             .when(folds, |d| d.child(self.fold_button(cx)))
     }
-
-    /// The bottom edge, to drag, and the listeners that follow the pointer
-    /// meanwhile.
-    fn resizer(&self, drawn: f32, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let c = Theme::of(cx).colors;
-        let focused = self.handle.is_focused(window);
-        let grip = div()
-            .id("call-resize")
-            .debug_selector(|| "call-resize".into())
-            .track_focus(&self.handle)
-            .flex_none()
-            .w_full()
-            .h(px(12.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_ns_resize()
-            .tooltip(tooltip(Text::new(Key::CallResize).resolve()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    if ev.click_count == 2 {
-                        this.height = None;
-                    } else {
-                        this.drag = Some((ev.position.y, drawn));
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_key_down(cx.listener(move |this, ev, _, cx| this.handle_key(ev, drawn, cx)))
-            .child(div().w(px(44.)).h(px(4.)).rounded_full().bg(if focused {
-                c.accent
-            } else {
-                c.border_strong
-            }));
-        let mut out = vec![grip.into_any_element()];
-        if self.drag.is_some() {
-            let me = cx.entity().downgrade();
-            out.push(
-                canvas(
-                    |_, _, _| {},
-                    move |_, (), window, _| {
-                        let (moving, ending) = (me.clone(), me.clone());
-                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture {
-                                let down = ev.pressed_button == Some(MouseButton::Left);
-                                (moving.update(cx, |p, cx| p.drag_to(ev.position.y, down, cx)))
-                                    .ok();
-                            }
-                        });
-                        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture {
-                                (ending.update(cx, |p, cx| p.drag_to(ev.position.y, false, cx)))
-                                    .ok();
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0()
-                .into_any_element(),
-            );
-        }
-        out
-    }
 }
 
 impl Render for CallPanel {
@@ -1033,7 +921,7 @@ impl Render for CallPanel {
                 .child(row.when(unfolds, |d| d.child(self.fold_button(cx))))
                 .into_any_element();
         }
-        let height = self.height.unwrap_or(DEFAULT_H).max(least).min(room);
+        let height = self.height((least, room), cx);
         let buttons = match &s.view {
             DmCallView::Incoming(_) => self.answers(&s, 38., cx),
             DmCallView::Unanswered(_) => {
@@ -1088,7 +976,7 @@ impl Render for CallPanel {
                     .gap(t.space.s2)
                     .children(buttons),
             )
-            .children(self.resizer(height, window, cx))
+            .children(self.resizer(height, (least, room), window, cx))
             .into_any_element()
     }
 }

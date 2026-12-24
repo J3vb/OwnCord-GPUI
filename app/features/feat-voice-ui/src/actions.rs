@@ -119,6 +119,13 @@ pub trait CallActions: 'static {
     /// Keeps a window over the others, or no longer. Whether it did.
     fn keep_above(&self, window: &Window, on: bool) -> bool;
 
+    /// Whether any of the window is on the shared `screen`; no where the
+    /// system does not say (asked off the UI thread).
+    fn window_is_on(&self, window: &Window, screen: ScreenSource, cx: &mut App) -> Task<bool>;
+
+    /// Keeps the display on until the task is dropped.
+    fn keep_display_on(&self, cx: &mut App) -> Task<()>;
+
     /// Moves the window with the pointer, which presses it now.
     fn start_move(&self, window: &Window);
 }

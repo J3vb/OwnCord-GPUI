@@ -52,12 +52,21 @@ pub(super) fn source() -> SourceId {
 /// Whether the pictures could be read, before the user is asked.
 fn readable() -> Result<(), ScreenProblem> {
     crate::gst::start().map_err(noted("GStreamer", ScreenProblem::Unsupported))?;
+    parts(|name| gst::ElementFactory::find(name).is_some())
+}
+
+/// Whether GStreamer `has` every part that reads the pictures. The one for
+/// PipeWire is a package of its own on every system, and often missing.
+fn parts(has: impl Fn(&str) -> bool) -> Result<(), ScreenProblem> {
     let parts = ["pipewiresrc", "videoconvert", "capsfilter", "appsink"];
-    if let Some(name) = (parts.iter()).find(|n| gst::ElementFactory::find(n).is_none()) {
-        tracing::info!(target: "owncord_platform", name, "a part of GStreamer is missing");
-        return Err(ScreenProblem::Unsupported);
-    }
-    Ok(())
+    let Some(name) = parts.into_iter().find(|name| !has(name)) else {
+        return Ok(());
+    };
+    tracing::info!(target: "owncord_platform", name, "a part of GStreamer is missing");
+    Err(match name {
+        "pipewiresrc" => ScreenProblem::NoPipeWirePart,
+        _ => ScreenProblem::Unsupported,
+    })
 }
 
 /// [`readable`] on a thread of its own, as the first start can take long.
@@ -110,6 +119,8 @@ pub(super) struct Picked {
     session: Session<Screencast>,
     /// The picked screen or window in PipeWire.
     node: u32,
+    /// The desktop says that it is a window.
+    pub(super) window: bool,
 }
 
 fn problem(error: &ashpd::Error) -> ScreenProblem {
@@ -162,10 +173,12 @@ pub(super) fn ask(cursor: bool, link: &Arc<Link>) -> Result<Option<Picked>, Scre
     let picked = picked.map_err(refused("the desktop's question"))?;
     let stream = picked.streams().first().ok_or(ScreenProblem::Failed)?;
     let node = stream.pipe_wire_node_id();
+    let window = stream.source_type() == Some(SourceType::Window);
     Ok(Some(Picked {
         portal,
         session,
         node,
+        window,
     }))
 }
 
@@ -252,7 +265,9 @@ impl Picked {
         // Older releases can give a picture whose memory PipeWire uses again.
         source.set_property("always-copy", true);
         source.set_property("do-timestamp", true);
-        Pipeline::play(&source, remote, fps, link)
+        let mut pictures = Pipeline::play(&source, remote, fps, link)?;
+        pictures.window = self.window;
+        Ok(pictures)
     }
 }
 
@@ -278,6 +293,8 @@ struct Pipeline {
     begun: Instant,
     newest: Option<gst::Sample>,
     shown: Option<Whole>,
+    /// It is of a window.
+    window: bool,
     /// Open for as long as the source reads from it.
     _remote: OwnedFd,
 }
@@ -363,6 +380,7 @@ impl Pipeline {
             begun: Instant::now(),
             newest: None,
             shown: None,
+            window: false,
             _remote: remote,
         };
         this.pipeline
@@ -386,11 +404,18 @@ impl Pipeline {
             }
         }
         let none = self.newest.is_none() && self.shown.is_none();
-        if none && self.begun.elapsed() > FIRST {
+        if none && self.begun.elapsed() > FIRST && !self.minimised() {
             tracing::info!(target: "owncord_platform", "no pictures of the screen");
             return Err(ScreenProblem::Failed);
         }
         Ok(())
+    }
+
+    /// Whether a window that gives nothing is only minimised: the desktop
+    /// and this app agreed on the form of its pictures.
+    fn minimised(&self) -> bool {
+        let pad = self.sink.static_pad("sink");
+        self.window && pad.is_some_and(|p| p.current_caps().is_some())
     }
 
     fn changed(&mut self) -> Result<bool, ScreenProblem> {
@@ -464,5 +489,22 @@ impl Pictures for Playing<'_> {
 
     fn from(&self) -> &'static str {
         "PipeWire"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only one of them can be helped with a package.
+    #[test]
+    fn a_missing_part_and_a_missing_portal_are_told_apart() {
+        assert_eq!(parts(|_| true), Ok(()));
+        let without = |part: &'static str| parts(move |name| name != part);
+        assert_eq!(without("pipewiresrc"), Err(ScreenProblem::NoPipeWirePart));
+        assert_eq!(without("videoconvert"), Err(ScreenProblem::Unsupported));
+        let name = "org.freedesktop.portal.ScreenCast".try_into().unwrap();
+        let no_portal = ashpd::Error::PortalNotFound(name);
+        assert_eq!(problem(&no_portal), ScreenProblem::Unsupported);
     }
 }

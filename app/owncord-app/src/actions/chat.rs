@@ -34,6 +34,7 @@ use crate::actions::chat::ring::action_error;
 use crate::actions::connect::ClientConnect;
 
 pub(crate) use ring::join_error;
+pub use ring::rang;
 
 /// The production chat actions: commands go to the client; Log out goes
 /// through the sign-in backend, which owns the saved sign-ins. The view
@@ -617,6 +618,10 @@ impl ChatActions for ClientChat {
             .join_voice_with_password(session, channel, password)
             .inspect_err(|e| tracing::warn!(error = %e, "voice join not sent"))
             .is_ok()
+    }
+
+    fn cancel_voice_join(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        self.client.cancel_voice_join(session, channel);
     }
 
     fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {

@@ -310,7 +310,7 @@ fn sentence(
         .chain(line.pins_link.zip(opens.pins))
         .collect();
     if links.is_empty() {
-        return line.text.into_any_element();
+        return div().min_w_0().child(line.text).into_any_element();
     }
     links.sort_by_key(|(range, _)| range.start);
     let color = Theme::of(cx).colors.text_link;
@@ -339,8 +339,10 @@ fn sentence(
         .min_w_0()
         .debug_selector(move || format!("kind-row-pins-{ix}"))
         .child(
-            InteractiveText::new(id, text)
-                .on_click(ranges, move |at, window, cx| press(at, window, cx)),
+            div().min_w_0().child(
+                InteractiveText::new(id, text)
+                    .on_click(ranges, move |at, window, cx| press(at, window, cx)),
+            ),
         )
         .children(stops)
         .into_any_element()

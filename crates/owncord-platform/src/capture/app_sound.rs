@@ -11,6 +11,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+#[cfg(any(windows, test))]
+mod again;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, test))]
@@ -173,7 +175,6 @@ impl Stop {
     }
 
     /// Waits `most`, or until told to stop.
-    #[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "used on Linux"))]
     fn wait(&self, most: Duration) {
         let stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
         drop(
@@ -201,7 +202,8 @@ impl std::fmt::Debug for Capture {
 impl Capture {
     /// Starts capturing on a thread of its own, which calls `sink`. That must
     /// not block: the capture waits for it. While nothing plays there may be
-    /// silence or no [`Event::Sound`] at all.
+    /// silence or no [`Event::Sound`] at all; so too for a moment when the
+    /// system ends the capture and it is started anew.
     pub fn start(
         target: Target,
         sink: impl FnMut(Event<'_>) + Send + 'static,

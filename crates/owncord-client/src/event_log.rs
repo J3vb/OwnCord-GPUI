@@ -135,6 +135,8 @@ pub enum DeviceNow {
     Missing,
     /// None can be used.
     Failed,
+    /// The system keeps them away from the app.
+    Refused,
 }
 
 /// One event. Fields are numbers and words of this module only.
@@ -244,6 +246,7 @@ impl Event {
                 DeviceStatus::Working => DeviceNow::Working,
                 DeviceStatus::Switched => DeviceNow::Switched,
                 DeviceStatus::Missing => DeviceNow::Missing,
+                DeviceStatus::Refused => DeviceNow::Refused,
                 _ => DeviceNow::Failed,
             },
         }

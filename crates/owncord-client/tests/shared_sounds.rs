@@ -324,7 +324,7 @@ async fn shares_and_their_problems_are_shown() {
 /// the next call starts without.
 #[tokio::test(start_paused = true)]
 async fn what_the_user_cannot_send_is_shown() {
-    use DeviceStatus::{Failed, Missing, Switched, Working};
+    use DeviceStatus::{Failed, Missing, Refused, Switched, Working};
     let server = server();
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
@@ -348,18 +348,25 @@ async fn what_the_user_cannot_send_is_shown() {
         (DeviceKind::AudioInput, Switched, false),
         (DeviceKind::AudioInput, Failed, true),
         (DeviceKind::AudioInput, Working, false),
+        (DeviceKind::AudioInput, Refused, true),
         (DeviceKind::AudioInput, Missing, true),
     ] {
         let report = DeviceReport { kind, status };
         emit(&engine, call, VoiceOutputKind::Device(report)).await;
         assert_eq!(now(), (true, none, rights), "{report:?}");
     }
+    let not_sent =
+        || matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.mic_not_sent);
+    assert!(!not_sent());
+    emit(&engine, call, VoiceOutputKind::MicrophoneNotSent(true)).await;
     let lost = VoiceOutputKind::State(EngineState::Reconnecting);
     emit(&engine, call, lost).await;
     assert_eq!(now(), (true, true, rights));
+    assert!(not_sent());
 
     h.join_voice(sid, ChannelId::new(11).unwrap()).unwrap();
     until("the next call", || owner(&h, sid) != Some(call)).await;
     assert_eq!(now(), (false, false, all));
+    assert!(!not_sent());
     h.shutdown().await;
 }

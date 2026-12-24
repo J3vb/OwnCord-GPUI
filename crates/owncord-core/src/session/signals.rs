@@ -1,8 +1,11 @@
 //! What a session tells the app and voice: connection state, voice signals and
 //! frames, counters and the exit.
 
+mod debug;
+
 use super::DropCause;
 use crate::error::TerminalReason;
+use crate::session::SelfState;
 use owncord_proto::payloads::{
     CallEnd, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh,
@@ -154,6 +157,8 @@ pub enum VoiceSignal {
         code: Option<WsErrorCode>,
         /// It went out, so that the server may have taken it.
         sent: bool,
+        /// How long the server wants no other one.
+        retry_after: Option<Duration>,
     },
     /// `voice_e2ee_announce` of a peer in this user's voice channel (live
     /// or from `voice_roster`). Core keeps the latest per peer for
@@ -189,6 +194,16 @@ pub enum VoiceSignal {
         /// The refusal code, when this build knows it.
         code: Option<WsErrorCode>,
     },
+    /// The server refused the last [`VoiceFrame::Mute`] or
+    /// [`VoiceFrame::Deafen`].
+    SelfStateRefused {
+        /// Which one.
+        state: SelfState,
+        /// The refusal code, when this build knows it.
+        code: Option<WsErrorCode>,
+        /// How long the server wants no other one.
+        retry_after: Option<Duration>,
+    },
     /// The most this server lets a person send in video, in bit/s (`0`: no
     /// limit). Sent once it is known and when it changes.
     VideoCap(u64),
@@ -214,44 +229,14 @@ pub enum VoiceSignal {
     },
 }
 
-impl VoiceSignal {
-    /// The signals of a connection that is back; a roster is only counted.
-    fn fmt_back(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Ready {
-                me,
-                roster,
-                after_restart,
-                complete,
-                away,
-            } => f
-                .debug_struct("Ready")
-                .field("me", me)
-                .field("roster", &roster.len())
-                .field("after_restart", after_restart)
-                .field("complete", complete)
-                .field("away", away)
-                .finish(),
-            Self::Resumed {
-                me,
-                after_restart,
-                away,
-            } => f
-                .debug_struct("Resumed")
-                .field("me", me)
-                .field("after_restart", after_restart)
-                .field("away", away)
-                .finish(),
-            _ => Ok(()),
-        }
-    }
-}
-
 impl std::fmt::Debug for VoiceSignal {
     /// Never prints the token or URLs (LOG-1).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ready { .. } | Self::Resumed { .. } => self.fmt_back(f),
+            Self::JoinFailed { .. } | Self::VideoRefused { .. } | Self::SelfStateRefused { .. } => {
+                self.fmt_refused(f)
+            }
             Self::Token {
                 channel,
                 request,
@@ -281,16 +266,6 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("end", end)
                 .finish(),
             Self::Forbidden => f.write_str("Forbidden"),
-            Self::JoinFailed {
-                request,
-                code,
-                sent,
-            } => f
-                .debug_struct("JoinFailed")
-                .field("request", request)
-                .field("code", code)
-                .field("sent", sent)
-                .finish(),
             Self::Announce(a) => f
                 .debug_struct("Announce")
                 .field("user", &a.user_id)
@@ -314,16 +289,6 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Speaking")
                 .field("user", user)
                 .field("speaking", speaking)
-                .finish(),
-            Self::VideoRefused {
-                video,
-                request,
-                code,
-            } => f
-                .debug_struct("VideoRefused")
-                .field("video", video)
-                .field("request", request)
-                .field("code", code)
                 .finish(),
             Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
             Self::SessionOver => f.write_str("SessionOver"),

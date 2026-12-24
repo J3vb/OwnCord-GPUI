@@ -55,9 +55,11 @@
   unencrypted is withdrawn and counts as a failed publish. A failed
   publish (no publish grant, timeout) is reported once as `Error(Microphone)`
   and tried again after 1, 2 and 4 s while the microphone is unmuted (a
-  muted or deafened call waits for the unmute, which tries at once); after
-  the fourth failure in a row the call stays listen-only until the next
-  unmute tries again. See
+  muted or deafened call waits for the unmute, which tries at once). After
+  the fourth failure in a row the client hears `MicrophoneNotSent(true)`, which
+  the microphone button shows, and the tries go on every 30 s. A restored
+  connection tries at once. A mute or an unmute ends that state and counts from
+  zero, so a failure after it is reported again. See
   "Send slot on new tracks" for the key slot order.
 - Right to speak (D-257): a user who may not speak, everyone in the AFK
   channel and a user a moderator muted have no microphone right on the
@@ -146,14 +148,15 @@
   thread lists again, follows a moved default while none is chosen and
   returns to a chosen device that came back. When no device of a kind can
   be used, the call gets `Device(DeviceReport)` once: `Missing` when none is
-  listed, `Failed` when some are but none can be used. A stream that then
+  listed, `Failed` when some are but none can be used, `Refused` when that is
+  because the system keeps them away from the app. A stream that then
   runs for 3 s is reported `Working`. A device that went away (also
   while muted, and also when its stream reported nothing) or kept
   stopping while another one took over is reported `Switched`; following a
   moved default, or going on with the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
-  A chosen device that does not open while another one plays is reported
-  `Switched` once. A device thread that ended is started again with the
+  A chosen device that is not there or does not open while another one plays is
+  reported `Switched` once in a call. A device thread that ended is started again with the
   next call.
 - A microphone that opens and never sends a sound (a Bluetooth headset whose
   call profile did not start) is given up after 5 s and counts as one that

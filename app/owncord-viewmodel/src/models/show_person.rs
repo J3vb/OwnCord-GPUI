@@ -18,7 +18,7 @@ impl ViewModels {
     }
 
     /// Opens the call with the screen of `user`, else their camera, on the
-    /// stage.
+    /// stage; one that plays in a window of its own comes to the front there.
     pub fn show_person(&self, user: UserId, cx: &mut App) {
         self.open_call(cx);
         self.call_grid.update(cx, |g, cx| {
@@ -29,7 +29,11 @@ impl ViewModels {
                 .find(|v| g.videos().any(|s| s == *v));
             if let Some(source) = shown {
                 g.play(source, true);
-                g.set_stage(Some(source));
+                if g.popped(source) {
+                    g.raise(Some(source));
+                } else {
+                    g.set_stage(Some(source));
+                }
                 cx.notify();
             }
         });

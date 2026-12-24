@@ -135,6 +135,7 @@ struct Sent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VoiceAsk {
     Join(SessionId, ChannelId),
+    CancelJoin(SessionId, ChannelId),
     Leave(SessionId),
     Control(VoiceControl),
 }
@@ -509,10 +510,7 @@ impl ChatActions for Chat {
         self.0.retries.borrow_mut().push(session);
     }
     fn join_voice(&self, session: SessionId, channel: ChannelId, _: &mut App) {
-        self.0
-            .voice
-            .borrow_mut()
-            .push(VoiceAsk::Join(session, channel));
+        self.voice(VoiceAsk::Join(session, channel));
     }
     fn join_voice_with_password(
         &self,
@@ -526,6 +524,9 @@ impl ChatActions for Chat {
         let password = password.expose_secret().to_owned();
         self.0.password_joins.borrow_mut().push((channel, password));
         true
+    }
+    fn cancel_voice_join(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        self.voice(VoiceAsk::CancelJoin(session, channel));
     }
     fn keep_identity_key(&self, _: &mut App) {
         self.0.keys_kept.set(self.0.keys_kept.get() + 1);
@@ -563,10 +564,10 @@ impl ChatActions for Chat {
         self.0.peer_sounds.borrow_mut().insert(user, sound);
     }
     fn leave_voice(&self, session: SessionId, _: &mut App) {
-        self.0.voice.borrow_mut().push(VoiceAsk::Leave(session));
+        self.voice(VoiceAsk::Leave(session));
     }
     fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
-        self.0.voice.borrow_mut().push(VoiceAsk::Control(control));
+        self.voice(VoiceAsk::Control(control));
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.log_outs.borrow_mut().push(session);

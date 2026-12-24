@@ -17,6 +17,7 @@ mod backend;
 mod beside;
 mod capture;
 mod denoise;
+mod device_name;
 mod device_thread;
 mod frames;
 mod gate;

@@ -70,7 +70,7 @@ fn try_ring(models: &WeakEntity<ViewModels>, cx: &mut App) -> u64 {
 }
 
 /// Says what became of the ring of the try `number`, unless it went out.
-fn rang(
+pub fn rang(
     models: &WeakEntity<ViewModels>,
     (session, dm): (SessionId, ChannelId),
     number: u64,
@@ -88,7 +88,9 @@ fn rang(
     }
     let newest = calls.update(cx, |c, _| c.end_try(number));
     match outcome {
-        DmCallOutcome::NotRung if newest => {
+        // Not joined, and in that call all the same: it was lost and joined
+        // again before it could ring.
+        DmCallOutcome::NotRung | DmCallOutcome::NotJoined if newest => {
             crate::voice::dm_alerts::not_rung(&entity, session, dm, true, cx);
         }
         DmCallOutcome::Refused { code, left } => {
@@ -195,14 +197,18 @@ pub(super) fn start_call(chat: &ClientChat, session: SessionId, channel: Channel
     );
     let (this, models) = (chat.clone(), chat.models.clone());
     let number = try_ring(&models, cx);
-    cx.spawn(async move |cx| match call.await {
-        Ok(Ok(outcome)) => {
-            cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
-        }
-        Ok(Err(e)) => {
-            cx.update(|cx| this.join_not_sent(e, (session, channel), JoinBy::Ring, cx));
-        }
-        Err(_) => {}
+    cx.spawn(async move |cx| {
+        let (outcome, error) = match call.await {
+            Ok(Ok(outcome)) => (outcome, None),
+            Ok(Err(e)) => (DmCallOutcome::NotJoined, Some(e)),
+            Err(_) => return,
+        };
+        cx.update(|cx| {
+            rang(&models, (session, channel), number, outcome, cx);
+            if let Some(e) = error {
+                this.join_not_sent(e, (session, channel), JoinBy::Ring, cx);
+            }
+        });
     })
     .detach();
 }

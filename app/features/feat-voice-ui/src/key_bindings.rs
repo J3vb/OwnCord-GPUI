@@ -12,6 +12,9 @@ actions!(
     [
         /// Turns the camera on, by way of its preview, or off.
         ToggleCamera,
+        /// The camera's keys where its preview would open under something:
+        /// off with a camera that is on, else they paste.
+        CameraOffOrPaste,
         /// Shows the tile under the pointer, or the one on the stage, over
         /// the whole screen, or ends that.
         ToggleFullScreen,
@@ -28,10 +31,15 @@ pub fn bind_keys(cx: &mut App) {
     let covered = format!("!(!({SETTINGS_CONTEXT} || {OVERLAY_CONTEXT}))");
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-v", ToggleCamera, None),
-        // The preview would open under them: the keys paste, as outside a
-        // call.
-        KeyBinding::new("ctrl-shift-v", Paste, Some(&covered)),
+        // The preview would open under them.
+        KeyBinding::new("ctrl-shift-v", CameraOffOrPaste, Some(&covered)),
         KeyBinding::new("f", ToggleFullScreen, Some(CALL_CONTEXT)),
         KeyBinding::new("f", ToggleFullScreen, Some(popout::POP_OUT_CONTEXT)),
     ]);
+}
+
+/// Pastes where the keyboard is, once the window is done with the key press
+/// that asked for it.
+pub(crate) fn paste(cx: &mut App) {
+    cx.defer(|cx| cx.dispatch_action(&Paste));
 }

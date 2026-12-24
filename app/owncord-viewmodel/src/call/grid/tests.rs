@@ -298,6 +298,20 @@ fn the_view_menu_hides_people_and_the_own_camera() {
     assert!(!keys(&g, 900.0, 600.0).contains(&TileKey::Video(camera(ME))));
     // Without a tile I am one of the people without video.
     assert!(g.without_video().any(|p| p.me));
+
+    g.set_choices(all);
+    g.set_stage(Some(camera(ME)));
+    assert_eq!(g.size(screen(2)), TileSize::Small);
+    g.set_choices(CallViewChoices {
+        self_camera: false,
+        ..all
+    });
+    assert_eq!(g.stage(), None, "nothing is left on it");
+    assert_eq!(g.size(screen(2)), TileSize::Large);
+    // Another choice leaves the stage alone.
+    g.set_stage(Some(screen(2)));
+    g.set_choices(all);
+    assert_eq!(g.stage(), Some(screen(2)));
 }
 
 #[test]

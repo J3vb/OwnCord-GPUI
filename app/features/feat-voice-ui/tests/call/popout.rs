@@ -80,6 +80,29 @@ fn a_video_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
     assert!(!c.grid(|g| g.popped(camera(2))));
 }
 
+/// A click on somebody whose video plays in a window of its own brings that
+/// window to the front, and what is on the stage stays there.
+#[gpui::test]
+fn a_click_on_a_person_finds_their_window(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    let mut out = c.pop_out_fox();
+    let front = |w: &mut VisualTestContext| w.update(|w, _| w.is_window_active());
+    c.vcx.update(|w, cx| {
+        w.activate_window();
+        let grid = c.models.read(cx).call_grid.clone();
+        grid.update(cx, |g, _| g.set_stage(Some(camera(4))));
+    });
+    c.vcx.run_until_parked();
+    assert!(!front(&mut out));
+    c.vcx.update(|_, cx| {
+        let fox = UserId::new(2).unwrap();
+        c.models.update(cx, |m, cx| m.show_person(fox, cx));
+    });
+    c.vcx.run_until_parked();
+    assert!(front(&mut out));
+    assert_eq!(c.grid(|g| g.stage()), Some(camera(4)));
+}
+
 /// A second window does not hide the first, and the place of one that closed
 /// is used again.
 #[gpui::test]
@@ -265,6 +288,29 @@ fn the_calls_own_window_says_what_happens_to_the_call(cx: &mut TestAppContext) {
     // With the call back in the main window it is said there.
     click(&mut out, "call-bring-back");
     assert_eq!(say(&mut c), 1);
+}
+
+/// The window of a direct call has the name of the conversation, and a
+/// general one once that was closed during the call.
+#[gpui::test]
+fn the_calls_own_window_is_named_after_the_call(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    assert_eq!(out.window_title().as_deref(), Some("Lounge — OwnCord"));
+    let dms = |c: &mut Call, dms| {
+        c.vcx
+            .update(|_, cx| fixtures::set_dms(&c.models, session(), dms, cx));
+        c.vcx.run_until_parked();
+    };
+    dms(&mut c, vec![fixtures::dm(70, "ann", 2, "hello")]);
+    c.vcx
+        .update(|_, cx| fixtures::call_in(&c.models, session(), 70, Duration::ZERO, cx));
+    c.vcx.run_until_parked();
+    assert_eq!(out.window_title().as_deref(), Some("ann — OwnCord"));
+    dms(&mut c, Vec::new());
+    let title = out.window_title();
+    assert_eq!(title.as_deref(), Some("Voice channel — OwnCord"));
 }
 
 /// The window goes by its own close button or the system's: the camera must
