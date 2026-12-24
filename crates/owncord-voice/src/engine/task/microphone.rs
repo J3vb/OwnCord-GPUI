@@ -284,7 +284,7 @@ impl EngineTask {
     /// Applies the call's mute (self-mute or deafen) to the capture and the
     /// track, publishes on an unmute, and reports the ring.
     pub(super) async fn apply_mute(&mut self) {
-        let Some(call) = self.call.as_ref() else {
+        let Some(call) = self.call.as_mut() else {
             return;
         };
         let muted = call.mic_muted();
@@ -294,10 +294,14 @@ impl EngineTask {
                 mic: Mic::Live(mic),
                 ..
             },
+            stats,
             ..
-        } = &call.media
+        } = &mut call.media
         {
             mic.set_muted(muted);
+            if muted {
+                stats.meter.muted();
+            }
         }
         self.forget_mic_tries().await;
         if !muted {

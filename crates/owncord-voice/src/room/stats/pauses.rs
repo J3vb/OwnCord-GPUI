@@ -1,0 +1,94 @@
+//! When the jitter of a stream this client sends counts again after a pause.
+//!
+//! Nothing is sent while the microphone is muted, and the media server takes
+//! the whole pause for one late packet: its estimate jumps by a sixteenth of
+//! it (1563 ms after 25 s, measured with livekit-server) and then loses a
+//! sixteenth with each packet. What this client receives does not do that.
+
+use std::collections::HashMap;
+
+use super::Streams;
+
+/// Packets after which nothing of a pause is left in the estimate, with the
+/// second that the media server's report can be behind.
+const SETTLED: u64 = 200;
+
+/// The pauses of the streams this client sends.
+#[derive(Debug, Default)]
+pub(super) struct Pauses {
+    /// The packets of each stream at its last pause.
+    at: HashMap<String, u64>,
+    /// The microphone was muted since the last look.
+    muted: bool,
+}
+
+impl Pauses {
+    /// The microphone is muted now. A pause between two looks is not seen
+    /// in the counters.
+    pub(super) fn muted(&mut self) {
+        self.muted = true;
+    }
+
+    /// The streams of `now` whose jitter counts. `before` is the last look.
+    pub(super) fn settled(&mut self, before: &Streams, now: &Streams) -> Streams {
+        let muted = std::mem::take(&mut self.muted);
+        self.at.retain(|id, _| now.contains_key(id));
+        for (id, packets) in now {
+            let still = before.get(id).is_some_and(|b| b.total() == packets.total());
+            if muted || still {
+                self.at.insert(id.clone(), packets.total());
+            }
+        }
+        now.iter()
+            .filter(|(id, packets)| {
+                (self.at.get(*id)).is_none_or(|at| packets.total() >= at + SETTLED)
+            })
+            .map(|(id, packets)| (id.clone(), *packets))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::Instant;
+
+    use super::super::{Packets, RoomCounters, StatsMeter};
+    use super::*;
+
+    /// The jitter shown after a look at a sent stream.
+    fn look(meter: &mut StatsMeter, arrived: u64, jitter_ms: u16) -> u16 {
+        let packets = Packets {
+            lost: 0,
+            arrived,
+            jitter_ms,
+        };
+        let counters = RoomCounters {
+            outbound: HashMap::from([("far".to_owned(), packets)]),
+            ..RoomCounters::default()
+        };
+        meter.next(counters, Instant::now()).jitter_ms
+    }
+
+    #[test]
+    fn a_pause_is_no_jitter() {
+        let mut meter = StatsMeter::new(Instant::now());
+        assert_eq!(look(&mut meter, 300, 2), 2);
+        for _ in 0..12 {
+            assert_eq!(look(&mut meter, 300, 2), 0);
+        }
+        assert_eq!(look(&mut meter, 324, 1563), 0);
+        assert_eq!(look(&mut meter, 424, 62), 0);
+        // From here on it is the connection's own.
+        assert_eq!(look(&mut meter, 524, 30), 30);
+    }
+
+    #[test]
+    fn a_pause_between_two_looks_is_none_either() {
+        let mut meter = StatsMeter::new(Instant::now());
+        assert_eq!(look(&mut meter, 300, 2), 2);
+        meter.muted();
+        assert_eq!(look(&mut meter, 350, 62), 0);
+        assert_eq!(look(&mut meter, 450, 40), 0);
+        assert_eq!(look(&mut meter, 550, 40), 40);
+    }
+}
