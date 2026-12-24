@@ -127,6 +127,19 @@ fn the_button_stays_and_opens_a_card(cx: &mut TestAppContext) {
     assert!(shows(&mut vcx, "update-button"));
 }
 
+/// The link in the card is a stop for Tab, before the card's buttons.
+#[gpui::test]
+fn the_card_link_opens_from_the_keyboard(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    click(&mut vcx, "update-button");
+    common::press(&mut vcx, "tab");
+    common::press(&mut vcx, "enter");
+    assert_eq!(vcx.opened_url().as_deref(), Some(PAGE));
+}
+
 /// Edge case: a saved server does not work with the version yet. The card
 /// says so before the user takes it, and not once it is on its way.
 #[gpui::test]
@@ -179,6 +192,32 @@ fn the_card_downloads_and_says_what_went_wrong(cx: &mut TestAppContext) {
     assert!(!shows(&mut vcx, "update-card"));
 }
 
+/// An offer that got too old is asked for again, and a check that fails says
+/// so in the card.
+#[gpui::test]
+fn the_card_says_that_a_check_failed(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    host.fails.set(Some(UpdateError::Expired));
+    vcx.update(|_, cx| all.update(cx, Updates::update_now));
+    vcx.run_until_parked();
+    click(&mut vcx, "update-button");
+    let said = "update-detail Couldn't check for updates. Try again later.";
+    assert!(!shows(&mut vcx, said));
+    host.checks
+        .borrow_mut()
+        .push_back(Err(UpdateError::Network));
+    click(&mut vcx, "update-now");
+    assert!(shows(&mut vcx, said));
+    click(&mut vcx, "update-now");
+    assert!(shows(
+        &mut vcx,
+        "update-detail Checking for updates\u{2026}"
+    ));
+}
+
 #[gpui::test]
 fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
@@ -211,6 +250,34 @@ fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
     click(&mut vcx, "first-start-ok");
     assert!(store.bool(registry::UPDATE_CHECKS));
     assert!(!shows(&mut vcx, "first-start"));
+}
+
+/// In a narrow window it leaves the corner, where it would cover the form,
+/// and is a part of the page the sign-in screen draws.
+#[gpui::test]
+fn a_narrow_window_has_the_first_start_on_the_page(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let store = Arc::new(SettingsStore::new());
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    for (width, over, on_page) in [(800., true, false), (799., false, true)] {
+        let open = |cx: &mut TestAppContext, page: bool| {
+            let (s, m) = (Arc::clone(&store), models.clone());
+            let window = size(px(width), px(400.));
+            let (_, _, vcx) = owncord_ui::testing::open_window(cx, window, move |_, cx| {
+                let corner = FirstStart::new(s, m, || true, cx).into();
+                let below = owncord_ui::sign_in::below_form(cx).expect("given to the form");
+                cx.new(|_| Over(if page { below } else { corner }))
+            });
+            vcx
+        };
+        assert_eq!(shows(&mut open(cx, false), "first-start"), over, "{width}");
+        let mut vcx = open(cx, true);
+        assert_eq!(shows(&mut vcx, "first-start"), on_page, "{width}");
+        if on_page {
+            click(&mut vcx, "first-start-ok");
+            assert!(store.bool(registry::UPDATE_NOTICE));
+        }
+    }
 }
 
 #[gpui::test]
@@ -266,9 +333,21 @@ fn started(
     store: &Arc<SettingsStore>,
     version: &'static str,
 ) -> (Entity<ViewModels>, VisualTestContext) {
+    started_on(cx, store, version, true)
+}
+
+/// The same, on a server or on the sign-in screen.
+fn started_on(
+    cx: &mut TestAppContext,
+    store: &Arc<SettingsStore>,
+    version: &'static str,
+    server: bool,
+) -> (Entity<ViewModels>, VisualTestContext) {
     let models = cx.update(|cx| {
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-        fixtures::load(&m, session(), 12, cx);
+        if server {
+            fixtures::load(&m, session(), 12, cx);
+        }
         m
     });
     let (m, store) = (models.clone(), Arc::clone(store));
@@ -304,6 +383,22 @@ fn the_notes_show_once_after_an_update_then_the_card(cx: &mut TestAppContext) {
     let (_, mut vcx) = started(cx, &store, "1.2.0");
     assert!(!shows(&mut vcx, "whats-new"));
     assert!(!shows(&mut vcx, "feedback-card"));
+}
+
+/// Edge case: the app starts on the sign-in screen and is closed there. The
+/// notes are not lost: they wait for a start that reaches a server.
+#[gpui::test]
+fn the_notes_wait_until_somebody_sees_them(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let store = Arc::new(SettingsStore::new());
+    let old = SettingValue::Text(Arc::from("1.0.0"));
+    store.set(registry::SEEN_VERSION, old).unwrap();
+    let (_, mut vcx) = started_on(cx, &store, "1.1.0", false);
+    assert!(!shows(&mut vcx, "whats-new"));
+    let (_, mut vcx) = started(cx, &store, "1.1.0");
+    assert!(shows(&mut vcx, "whats-new"));
+    let (_, mut vcx) = started(cx, &store, "1.1.0");
+    assert!(!shows(&mut vcx, "whats-new"), "seen");
 }
 
 /// Edge case: the way to the history leaves the card for the next start.

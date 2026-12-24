@@ -37,6 +37,7 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
+use crate::row_focus::{focus_ring, pressable_if, stops};
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
@@ -44,6 +45,11 @@ use owncord_viewmodel::emoji_catalog::count_emoji;
 use crate::fonts::MONO_FONT;
 use crate::text::{Key, Text, UserText};
 use crate::theme::Theme;
+
+mod chips;
+mod links;
+pub(crate) use chips::{chip_colors, spoiler_bar};
+use links::{closed_spoilers, follow_spoilers, stops_of, with_layers};
 
 /// What the renderer looks up. Every method answers from the live stores;
 /// `None` means "does not resolve" and the run shows its fallback.
@@ -94,7 +100,7 @@ pub fn invite_text(host: Option<&LinkHost>) -> SharedString {
         Some(host) => Text::new(Key::InviteJoinServer)
             .arg("server", host.as_str().to_owned())
             .resolve(),
-        None => Text::new(Key::InviteJoin).resolve(),
+        None => Text::new(Key::AddMenuJoin).resolve(),
     }
 }
 
@@ -584,6 +590,8 @@ pub struct RichTextView {
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+    /// Whether Tab stops at the links.
+    stops: bool,
 }
 
 impl RichTextView {
@@ -609,6 +617,7 @@ impl RichTextView {
             on_action: None,
             on_press: None,
             jumbo: false,
+            stops: stops(),
         }
     }
 
@@ -677,6 +686,7 @@ impl RenderOnce for RichTextView {
             on_action: self.on_action,
             on_press: self.on_press,
             jumbo: self.jumbo,
+            stops: self.stops,
         };
         let blocks = self.blocks;
         div()
@@ -694,6 +704,8 @@ struct Ctx {
     on_action: Option<OnAction>,
     on_press: Option<OnPress>,
     jumbo: bool,
+    /// Whether Tab stops at the links.
+    stops: bool,
 }
 
 /// The block orders one body can use: one for each block it may have.
@@ -706,6 +718,10 @@ pub fn selected_in(order: u64, window: &mut Window, cx: &mut App) -> Option<Stri
     let blocks = first..first.saturating_add(BLOCK_ORDERS);
     crate::selectable::selected_in(&blocks, window, cx)
 }
+
+/// How much of the text's colour the ground of code has. The colours of the
+/// theme's surfaces are too near the chat's, in Midnight the same.
+const CODE_GROUND: f32 = 0.1;
 
 /// How long a code block's button says "Copied!".
 const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -750,7 +766,7 @@ impl Ctx {
             order.saturating_mul(BLOCK_ORDERS).saturating_add(block),
             b.text.clone(),
             layout,
-            Theme::of(cx).colors.accent.opacity(0.35),
+            Theme::of(cx).colors.selection(),
             child,
         )
         .copied_as(copied)
@@ -803,7 +819,8 @@ fn quoted(
 fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let base = t.text.lg;
+    // As large as the text around it: the compact look has smaller text.
+    let base = window.text_style().font_size.to_pixels(window.rem_size());
     match &b.kind {
         BlockKind::Heading(level) => {
             let scale = match level {
@@ -888,6 +905,7 @@ fn code_block(
             format!("{name}-{ix}").into(),
         )
     };
+    let ring = focus_ring(cx);
     // The click whose "Copied!" still shows.
     let copied = window.use_keyed_state(child_id("code-copied"), cx, |_, _| None::<Task<()>>);
     let label = if copied.read(cx).is_some() {
@@ -913,7 +931,7 @@ fn code_block(
                     std::sync::Arc::new(ctx.id.clone()),
                     format!("code-body-{ix}").into(),
                 ))
-                .bg(c.bg_tertiary)
+                .bg(c.text_normal.opacity(CODE_GROUND))
                 .border_1()
                 .border_color(c.border)
                 .rounded(t.radius.md)
@@ -935,16 +953,12 @@ fn code_block(
                     .left(px(10.))
                     .font_family(MONO_FONT)
                     .text_size(t.text.xxs)
-                    .text_color(c.text_micro)
+                    .text_color(c.text_muted)
                     .child(UserText::new(lang.to_uppercase()).0),
             )
         })
         .child(
-            div()
-                .id(ElementId::NamedChild(
-                    std::sync::Arc::new(ctx.id.clone()),
-                    format!("code-copy-{ix}").into(),
-                ))
+            pressable_if(ctx.stops, div().id(child_id("code-copy")), cx)
                 .absolute()
                 .top(px(4.))
                 .right(px(4.))
@@ -956,8 +970,10 @@ fn code_block(
                 .border_color(c.border)
                 .rounded(t.radius.sm)
                 .text_color(c.text_muted)
-                .invisible()
-                .group_hover(group, |s| s.visible())
+                // Not invisible, which Tab would pass by.
+                .opacity(0.)
+                .group_hover(group, |s| s.opacity(1.))
+                .focus_visible(move |s| s.opacity(1.).shadow(ring))
                 .hover(|s| s.bg(c.bg_hover).text_color(c.text_normal))
                 .cursor_pointer()
                 .debug_selector(move || {
@@ -992,6 +1008,12 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
     let c = t.colors;
     let style = window.text_style();
     let normal = ctx.color.unwrap_or(c.text_normal);
+    let id = ElementId::NamedChild(
+        std::sync::Arc::new(ctx.id.clone()),
+        format!("text-{ix}").into(),
+    );
+    let (closed, hover) = closed_spoilers(b, &ctx.revealed, &id, window, cx);
+    let hovered = hover.as_ref().and_then(|h| *h.read(cx));
     let runs: Vec<TextRun> = b
         .spans
         .iter()
@@ -1008,29 +1030,15 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             if s.style.contains(Style::CODE) {
                 font.family = MONO_FONT.into();
             }
+            if s.chip == Some(Chip::Mention { me: true }) {
+                font.weight = FontWeight::SEMIBOLD;
+            }
             let (mut color, mut background) = match s.chip {
-                Some(Chip::Mention { me: true }) => {
-                    font.weight = FontWeight::SEMIBOLD;
-                    (c.yellow, Some(c.yellow.opacity(0.28)))
-                }
-                Some(Chip::Mention { me: false }) => (c.text_link, Some(c.accent.opacity(0.3))),
-                Some(Chip::Channel) => (c.text_link, Some(c.accent.opacity(0.26))),
-                Some(Chip::MessageLink | Chip::Invite) => {
-                    (c.text_link, Some(c.accent.opacity(0.18)))
-                }
-                Some(Chip::Role { me, color }) => {
-                    let role = color.unwrap_or(if me { c.yellow } else { c.text_link });
-                    let bg = if me {
-                        c.yellow.opacity(0.28)
-                    } else {
-                        color.unwrap_or(c.accent).opacity(0.25)
-                    };
-                    (mix(role, c.text_normal, 0.65), Some(bg))
-                }
-                Some(Chip::Timestamp) => (normal, Some(c.modifier_hover)),
-                Some(Chip::Edited) => (c.text_muted, None),
+                Some(chip) => chip_colors(chip, normal, cx),
                 None if s.link => (c.text_link, None),
-                None if s.style.contains(Style::CODE) => (normal, Some(c.bg_tertiary)),
+                None if s.style.contains(Style::CODE) => {
+                    (normal, Some(c.text_normal.opacity(CODE_GROUND)))
+                }
                 None => (normal, None),
             };
             if let Some(id) = s.spoiler {
@@ -1038,7 +1046,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                     background = Some(c.text_normal.opacity(0.1));
                 } else {
                     color = gpui::transparent_black();
-                    background = Some(c.bg_tertiary);
+                    background = Some(spoiler_bar(hovered == Some(id), &c));
                 }
             }
             TextRun {
@@ -1076,19 +1084,17 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         .filter_map(|s| Some((s.range.clone(), s.title.clone()?)))
         .collect();
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+        let text = with_layers(text, emoji.into_iter().collect());
+        return ctx.finish(ix, b, layout, text, titles, cx);
     };
     let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
+    let mut layers: Vec<AnyElement> = emoji.into_iter().collect();
+    if ctx.stops {
+        layers.extend(stops_of(&id, &clickable, &layout, &on_action, window, cx));
+    }
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
     let selectable = ctx.order.is_some();
-    let text = InteractiveText::new(
-        ElementId::NamedChild(
-            std::sync::Arc::new(ctx.id.clone()),
-            format!("text-{ix}").into(),
-        ),
-        text,
-    )
-    .on_click(ranges, move |i, window, cx| {
+    let text = InteractiveText::new(id, text).on_click(ranges, move |i, window, cx| {
         if selectable && ends_a_selection(window, cx) {
             return;
         }
@@ -1096,8 +1102,12 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             on_action(a.clone(), window, cx);
         }
     });
+    let text = match hover {
+        None => text,
+        Some(hover) => follow_spoilers(text, hover, closed),
+    };
     let Some((on_press, targets)) = press else {
-        return ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx);
+        return ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx);
     };
     let pressed = layout.clone();
     let text = div()
@@ -1110,15 +1120,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             }
         })
         .child(text);
-    ctx.finish(ix, b, layout, with_layer(text, emoji), titles, cx)
-}
-
-/// `text` with the emoji pictures over it.
-fn with_layer(text: impl IntoElement, layer: Option<AnyElement>) -> AnyElement {
-    match layer {
-        None => text.into_any_element(),
-        Some(layer) => div().relative().child(text).child(layer).into_any_element(),
-    }
+    ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx)
 }
 
 /// The server emoji of `b`, painted where the laid-out text keeps their
@@ -1503,11 +1505,14 @@ mod tests {
             panic!("{action:?}");
         };
         assert_eq!(invite.code.as_str(), "abc123");
-        assert_eq!(shown("owncord://invite/abc123").0, "Join with an invite");
+        assert_eq!(
+            shown("owncord://invite/abc123").0,
+            "Join with an invite link"
+        );
         // Who draws it without saying that nobody streams names no server.
         let rich = owncord_text::parse("owncord://invite/ABC123?host=chat.example");
         let line = one_line(&rich, &NoResolve);
-        assert_eq!(line, "Join with an invite");
+        assert_eq!(line, "Join with an invite link");
         let odd = format!("owncord://invite/abc123?host={}", "a".repeat(600));
         assert!(matches!(shown(&odd), (text, None) if text == odd));
     }

@@ -14,12 +14,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, ElementId, Entity, FontWeight,
+    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity,
-    Window, div, img, prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
+    WeakEntity, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
+use owncord_client::clips::voice_clip;
 use owncord_client::downloads::shown_file_name;
 use owncord_client::images::ImageState;
 use owncord_client::my_uploads::StorageUsage;
@@ -28,19 +29,22 @@ use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
 use owncord_ui::components::label_text;
 use owncord_ui::dialog::close_later;
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, WithBar as _, barred_list};
 use owncord_ui::{
-    Button, ButtonKind, FieldEvent, Key, LeftOut, MenuItem, OverlayHost, Text, TextField, Theme,
-    UserText, VirtualRows, file_icon, left_out,
+    Button, ButtonKind, FieldEvent, Key, LeftOut, MenuItem, OverlayHost, RowFocus, Text, TextField,
+    Theme, UserText, VirtualRows, file_icon, left_out, pressable,
 };
 use owncord_viewmodel::media_layout::{self, Tile};
 use owncord_viewmodel::media_pages::{MediaFoot, MediaPages, MediaRow, month_label};
 use owncord_viewmodel::{SettingsTab, ShownAgain, ViewModels, files, server_date};
 
+use super::media_keys::FileKeys;
 use super::pictures::decode_box;
 use super::shell::ServerShell;
 use crate::ChatActions;
 
+mod months;
 mod opening;
 
 /// Quiet time after the last typed letter before the names are searched.
@@ -67,14 +71,16 @@ pub(crate) struct MediaWindow {
     window: AnyWindowHandle,
     session: SessionId,
     channel: ChannelId,
-    pages: MediaPages,
+    pub(super) pages: MediaPages,
     /// The blocked people whose files show all the same.
     shown_again: ShownAgain,
     columns: usize,
     /// The size of a picture, px.
     tile: (f32, f32),
-    rows: Rc<[MediaRow]>,
-    drawn: VirtualRows<MediaRow>,
+    pub(super) rows: Rc<[MediaRow]>,
+    pub(super) drawn: VirtualRows<MediaRow>,
+    pub(super) keys: FileKeys,
+    month_keys: RowFocus,
     /// The spoilers uncovered, by file.
     uncovered: HashSet<String>,
     search: TextField,
@@ -146,6 +152,8 @@ impl MediaWindow {
             tile: (TILE_LEAST, TILE_LEAST),
             rows: Rc::default(),
             drawn: VirtualRows::new(),
+            keys: FileKeys::new(cx),
+            month_keys: RowFocus::default(),
             uncovered: HashSet::new(),
             search,
             typing: None,
@@ -208,6 +216,12 @@ impl MediaWindow {
             })
             .ok();
         });
+        self.restarted(cx);
+    }
+
+    /// The list starts over.
+    fn restarted(&mut self, cx: &mut Context<Self>) {
+        self.keys.go_to(0);
         self.redraw(cx);
     }
 
@@ -269,20 +283,25 @@ impl MediaWindow {
 
     fn set_order(&mut self, order: MediaOrder, cx: &mut Context<Self>) {
         if self.pages.set_order(order) {
-            self.redraw(cx);
+            self.restarted(cx);
         }
     }
 
     fn jump(&mut self, month: &str, cx: &mut Context<Self>) {
         self.pages.jump(month);
-        self.redraw(cx);
+        self.restarted(cx);
     }
 
     /// A press on a file: a covered spoiler is uncovered first, as in the
     /// chat; otherwise the message is shown.
-    fn press(&mut self, file: &str, message: MessageId, cx: &mut Context<Self>) {
-        let item = self.pages.items().iter().find(|i| i.attachment.id == file);
-        if item.is_some_and(|i| self.covered(i)) {
+    pub(super) fn press(&mut self, file: &str, message: MessageId, cx: &mut Context<Self>) {
+        let mut items = self.pages.items().iter().enumerate();
+        let item = items.find(|(_, i)| i.attachment.id == file);
+        let covered = item.is_some_and(|(_, i)| self.covered(i));
+        if let Some((n, _)) = item {
+            self.keys.go_to(n);
+        }
+        if covered {
             self.uncovered.insert(file.to_owned());
             cx.notify();
             return;
@@ -421,8 +440,7 @@ impl MediaWindow {
         let c = t.colors;
         let tab = |kind: MediaKind, id: &'static str, label: Key| {
             let on = self.pages.query().kind == kind;
-            div()
-                .id(id)
+            pressable(div().id(id), cx)
                 .debug_selector(move || id.into())
                 .px(t.space.s3)
                 .py(t.space.s2)
@@ -518,6 +536,11 @@ impl MediaWindow {
         };
         div()
             .id("media-side")
+            .on_key_down(cx.listener(|this, ev, window, cx| {
+                if this.month_keys.on_key(ev, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .flex_none()
             .w(px(SIDE_WIDTH))
             .h_full()
@@ -537,6 +560,7 @@ impl MediaWindow {
                 d.child(label(Key::MediaMonth))
                     .children(self.month_list(cx))
             })
+            .with_bar_of(self.month_keys.scroll(), Bar::List)
     }
 
     /// "312 MB of 1 GB used" with the way to one's own files.
@@ -578,8 +602,7 @@ impl MediaWindow {
                 .text_color(t.colors.text_muted)
                 .child(text.resolve())
                 .child(
-                    div()
-                        .id("media-manage")
+                    pressable(div().id("media-manage"), cx)
                         .debug_selector(|| "media-manage".into())
                         .text_color(t.colors.text_link)
                         .cursor_pointer()
@@ -587,52 +610,6 @@ impl MediaWindow {
                         .child(Text::new(Key::MediaManage).resolve()),
                 ),
         )
-    }
-
-    /// The months that hold files; a press starts the list there.
-    fn month_list(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let months = self.pages.months();
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let picked = self.pages.query().month.clone();
-        let mut out = Vec::new();
-        let mut year = "";
-        for (ix, m) in months.iter().enumerate() {
-            let of = m.month.split('-').next().unwrap_or_default();
-            if of != year {
-                year = of;
-                let heading = div()
-                    .px(t.space.s2)
-                    .pt(t.space.s1)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.text_muted)
-                    .child(SharedString::from(of.to_owned()));
-                out.push(heading.into_any_element());
-            }
-            let on = picked.as_ref() == Some(&m.month);
-            let month = m.month.clone();
-            out.push(
-                div()
-                    .id(("media-month", ix))
-                    .debug_selector(move || format!("media-month-{ix}"))
-                    .flex()
-                    .justify_between()
-                    .px(t.space.s2)
-                    .py(px(2.))
-                    .rounded(t.radius.sm)
-                    .text_size(t.text.sm)
-                    .text_color(c.text_normal)
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(c.bg_active))
-                    .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.jump(&month, cx)))
-                    .child(month_label(&m.month, true).unwrap_or_default())
-                    .child(div().text_color(c.text_muted).child(m.count.to_string()))
-                    .into_any_element(),
-            );
-        }
-        out
     }
 
     /// Row `ix` of the list; one near the end asks for the next page.
@@ -661,7 +638,10 @@ impl MediaWindow {
             Some(&MediaRow::Items(from, to)) => {
                 let items = self.pages.items().get(from..to).unwrap_or_default();
                 if self.pages.query().kind == MediaKind::Files {
-                    let files = items.iter().map(|i| self.file(i, cx));
+                    let files = (from..).zip(items).map(|(n, i)| {
+                        let row = self.ringed(self.file(i, cx), n, window, cx);
+                        row.into_any_element()
+                    });
                     return row.children(files).into_any_element();
                 }
                 let missing = self.columns.saturating_sub(items.len());
@@ -669,7 +649,10 @@ impl MediaWindow {
                 row.flex()
                     .gap(px(GAP))
                     .pb(px(GAP))
-                    .children(items.iter().map(|i| self.tile(i, scale, cx)))
+                    .children((from..).zip(items).map(|(n, i)| {
+                        let tile = self.ringed(self.tile(i, scale, cx), n, window, cx);
+                        tile.into_any_element()
+                    }))
                     .children((0..missing).map(|_| div().flex_1()))
                     .into_any_element()
             }
@@ -678,7 +661,7 @@ impl MediaWindow {
     }
 
     /// A picture, or a box with the name of a video.
-    fn tile(&self, item: &ChannelMediaItem, scale: f32, cx: &Context<Self>) -> AnyElement {
+    fn tile(&self, item: &ChannelMediaItem, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &item.attachment;
@@ -708,11 +691,11 @@ impl MediaWindow {
                 .bg(c.bg_active)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.header_primary)
-                .child(word)
-                .into_any_element();
+                .child(word);
         }
+        let name = file_name(a);
+        let tile = tile.tooltip(tooltip(name.clone()));
         let named = |glyph: IconName| {
-            let name = file_name(a);
             [
                 icon(glyph).size(px(24.)).into_any_element(),
                 div()
@@ -720,7 +703,7 @@ impl MediaWindow {
                     .px(t.space.s2)
                     .truncate()
                     .text_ellipsis_middle()
-                    .child(name)
+                    .child(name.clone())
                     .into_any_element(),
             ]
         };
@@ -730,7 +713,7 @@ impl MediaWindow {
             } else {
                 file_icon(files::kind(a))
             };
-            return tile.children(named(glyph)).into_any_element();
+            return tile.children(named(glyph));
         }
         let place = Tile {
             x: 0.,
@@ -742,29 +725,24 @@ impl MediaWindow {
         let previews = self.models.read(cx).picture_previews(self.session);
         let preview = media_layout::takes_preview(a, previews, size);
         match Pictures::attachment(self.session, &a.id, preview, size, cx) {
-            ImageState::Ready(picture) => tile
-                .child(img(picture).size_full().object_fit(ObjectFit::Cover))
-                .into_any_element(),
-            ImageState::Loading => tile
-                .child(icon(IconName::Image).size(px(24.)))
-                .into_any_element(),
-            ImageState::Failed(_) => tile.children(named(IconName::ImageOff)).into_any_element(),
+            ImageState::Ready(picture) => {
+                tile.child(img(picture).size_full().object_fit(ObjectFit::Cover))
+            }
+            ImageState::Loading => tile.child(icon(IconName::Image).size(px(24.))),
+            ImageState::Failed(_) => tile.children(named(IconName::ImageOff)),
         }
     }
 
     /// One file: its kind, name, size, who posted it and when.
-    fn file(&self, item: &ChannelMediaItem, cx: &Context<Self>) -> AnyElement {
+    fn file(&self, item: &ChannelMediaItem, cx: &Context<Self>) -> Stateful<Div> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let a = &item.attachment;
         let m = self.models.read(cx);
         let who = self.name_of(item.user.id, cx);
         let who = who.unwrap_or_else(|| label_text(&item.user.username));
-        let mut meta = format!("{} \u{b7} {who}", files::size_text(a.size));
-        if let Some(date) = server_date(&item.timestamp, m.times.read(cx), m.tz()) {
-            meta.push_str(" \u{b7} ");
-            meta.push_str(&date);
-        }
+        let date = server_date(&item.timestamp, m.times.read(cx), m.tz());
+        let meta = facts(a, &who, date.as_deref());
         let (file, message) = (a.id.clone(), item.message_id);
         let selector = format!("media-item-{file}");
         div()
@@ -805,7 +783,6 @@ impl MediaWindow {
                             .child(meta),
                     ),
             )
-            .into_any_element()
     }
 
     /// The line under the files, with Retry after a page that did not come.
@@ -872,6 +849,16 @@ fn grid_in(width: f32) -> (usize, f32, f32) {
     (columns, tile, tile * 0.765)
 }
 
+/// The line under a file's name: a voice message's length, the size, who
+/// posted it and when.
+fn facts(a: &Attachment, who: &str, date: Option<&str>) -> String {
+    let length = voice_clip(a).map(|clip| files::clip_time(clip.length));
+    let size = files::size_text(a.size);
+    let parts = [length.as_deref(), Some(&*size), Some(who), date];
+    let parts: Vec<&str> = parts.into_iter().flatten().collect();
+    parts.join(" \u{b7} ")
+}
+
 impl Render for MediaWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
@@ -886,10 +873,14 @@ impl Render for MediaWindow {
         }
         let me = cx.entity();
         let rows = (!self.rows.is_empty()).then(|| {
-            self.drawn
-                .element(move |ix, window, cx| me.update(cx, |this, cx| this.row(ix, window, cx)))
+            let rows = (self.drawn)
+                .element(move |ix, window, cx| me.update(cx, |this, cx| this.row(ix, window, cx)));
+            div()
+                .track_focus(&self.keys.focus)
+                .on_key_down(cx.listener(Self::file_key))
                 .flex_1()
                 .min_h_0()
+                .child(barred_list(rows, &self.drawn.list(), Bar::Page))
         });
         div()
             .debug_selector(|| "media-panel".into())
@@ -925,6 +916,26 @@ impl Render for MediaWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_message_says_how_long_it_is() {
+        let mut a = Attachment {
+            id: "a".into(),
+            filename: "voice-message.webm".into(),
+            size: 2048,
+            mime_type: Some("video/webm".into()),
+            url: None,
+            width: None,
+            height: None,
+            duration_ms: Some(65_000),
+            waveform: Some("_wA".into()),
+        };
+        let size = files::size_text(2048);
+        let line = facts(&a, "ada", Some("3 May"));
+        assert_eq!(line, format!("1:05 \u{b7} {size} \u{b7} ada \u{b7} 3 May"));
+        a.waveform = None;
+        assert_eq!(facts(&a, "ada", None), format!("{size} \u{b7} ada"));
+    }
 
     #[test]
     fn the_grid_has_five_columns_and_fewer_in_a_small_window() {

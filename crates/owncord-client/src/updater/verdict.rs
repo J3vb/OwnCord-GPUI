@@ -48,6 +48,14 @@ pub struct Offer {
     pub strangers: Vec<ServerEpoch>,
 }
 
+impl Offer {
+    /// Its page, when it is one to open.
+    #[must_use]
+    pub fn page(&self) -> Option<&str> {
+        Some(self.notes_url.as_str()).filter(|url| url.starts_with("https://"))
+    }
+}
+
 /// What a check found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {

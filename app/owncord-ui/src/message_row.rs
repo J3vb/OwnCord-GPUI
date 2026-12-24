@@ -17,8 +17,12 @@ use owncord_client::types::Byline;
 
 use crate::avatar::{Avatar, AvatarPicture};
 use crate::components::{AuthorTag, ClickHandler, HoverBar, HoverSlot, OnPerson, opens_person};
+use crate::row_focus::{pressable_if, stops};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
+use tinted::tinted;
+
+mod tinted;
 
 /// How a list draws its rows now: the user's density, as far as the list's
 /// place and width allow it.
@@ -87,6 +91,7 @@ pub struct MessageRowView {
     footer: Option<AnyElement>,
     toolbar: Option<HoverSlot>,
     picked: bool,
+    lit: bool,
     look: RowLook,
 }
 
@@ -118,6 +123,7 @@ impl MessageRowView {
             footer: None,
             toolbar: None,
             picked: false,
+            lit: false,
             look: RowLook::Cosy,
         }
     }
@@ -188,6 +194,13 @@ impl MessageRowView {
     /// The label beside the author's name.
     pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// Its menu is open: the row stays lit, with a line around it.
+    #[must_use]
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
         self
     }
 
@@ -407,6 +420,16 @@ impl RowLook {
     }
 }
 
+/// The line around what a menu is open on, over a `relative` parent.
+pub fn lit_line(cx: &App) -> gpui::Div {
+    div()
+        .debug_selector(|| "menu-lit".into())
+        .absolute()
+        .inset_0()
+        .border(px(1.5))
+        .border_color(Theme::of(cx).colors.accent)
+}
+
 impl RenderOnce for MessageRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
@@ -456,25 +479,8 @@ impl RenderOnce for MessageRowView {
             .pl(m.left)
             .pr(m.right)
             .py(px(2.))
-            .map(|row| {
-                if !self.highlight {
-                    return row
-                        .when(self.picked, |d| d.bg(c.modifier_hover))
-                        .hover(move |s| s.bg(c.modifier_hover));
-                }
-                row.bg(c.yellow.opacity(0.08))
-                    .hover(move |s| s.bg(c.yellow.opacity(0.12)))
-                    .child(
-                        div()
-                            .debug_selector(|| "mention-row".into())
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(px(2.))
-                            .bg(c.yellow),
-                    )
-            })
+            .map(|row| tinted(row, self.highlight, self.picked, self.lit, c))
+            .children(self.lit.then(|| lit_line(cx)))
             .children(self.toolbar.map(|bar| bar.shown(self.picked)));
         let row = if self.starts_group {
             let picture = self.picture;
@@ -623,7 +629,9 @@ pub enum ReplyQuote {
     },
     /// The original's author is blocked: its words are not shown.
     Blocked,
-    /// The original is deleted or not loaded.
+    /// The original is not loaded; a click goes to it.
+    Unloaded,
+    /// The original is deleted.
     Deleted,
 }
 
@@ -634,6 +642,8 @@ pub struct ReplyLine {
     quote: ReplyQuote,
     look: RowLook,
     on_click: Option<(ElementId, ClickHandler)>,
+    /// Whether Tab stops at it.
+    stops: bool,
 }
 
 impl ReplyLine {
@@ -643,6 +653,7 @@ impl ReplyLine {
             quote,
             look: RowLook::Cosy,
             on_click: None,
+            stops: stops(),
         }
     }
 
@@ -706,6 +717,10 @@ impl RenderOnce for ReplyLine {
                     .border_l_2()
                     .border_color(c.border_strong)
             });
+        let words = |key: Key| {
+            let words = Text::new(key).resolve();
+            div().min_w_0().truncate().italic().child(words)
+        };
         let line = match self.quote {
             ReplyQuote::Live {
                 author,
@@ -722,7 +737,11 @@ impl RenderOnce for ReplyLine {
                 line.child(Avatar::new(author.0.clone(), px(16.)).picture(picture))
                     .child(
                         div()
+                            .debug_selector(|| "reply-author".into())
+                            // A long name leaves room for the quoted text.
                             .flex_none()
+                            .max_w(relative(0.5))
+                            .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.text_normal)
                             .child(author.0),
@@ -730,18 +749,12 @@ impl RenderOnce for ReplyLine {
                     .children(AuthorTag::of(&byline, "reply-author-tag"))
                     .child(text.min_w_0())
             }
-            ReplyQuote::Blocked => line.child(
-                div()
-                    .italic()
-                    .child(Text::new(Key::BlockedMessage).resolve()),
-            ),
-            ReplyQuote::Deleted => {
-                line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
-            }
+            ReplyQuote::Blocked => line.child(words(Key::BlockedMessage)),
+            ReplyQuote::Unloaded => line.child(words(Key::ReplyUnloaded)),
+            ReplyQuote::Deleted => line.child(words(Key::ReplyDeleted)),
         };
         match self.on_click {
-            Some((id, f)) => line
-                .id(id)
+            Some((id, f)) => pressable_if(self.stops, line.id(id), cx)
                 .cursor_pointer()
                 .hover(|s| s.text_color(c.text_normal))
                 .on_click(move |_, window, cx| f(window, cx))

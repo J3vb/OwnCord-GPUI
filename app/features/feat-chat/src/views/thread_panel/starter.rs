@@ -5,21 +5,26 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{ChannelKind, MessageRow, ThreadRow, WindowKey};
 use owncord_services::Spot;
-use owncord_ui::{Avatar, Key, RichAction, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{ShownAgain, now_unix};
+use owncord_ui::components::AuthorTag;
+use owncord_ui::kit::tooltip;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{Avatar, Key, RichAction, RichTextView, Text, Theme, UserText, time_text};
+use owncord_viewmodel::{Date, ShownAgain, local_time, now_unix, parse_rfc3339};
 
 use super::super::blocked_run::run_line;
-use super::super::messages::{EMOJI_DECODE, follow};
+use super::super::messages::{EMOJI_DECODE, author_color, author_names, follow};
 use super::super::rich::{ChatResolve, physical};
 use super::{OpenThread, Starter, ThreadPanel, replies};
 
-/// The most height the starter's text takes above the replies.
+/// The most height the starter's text takes above the replies; a longer one
+/// scrolls.
 const STARTER_HEIGHT: gpui::Pixels = px(120.);
 
 impl ThreadPanel {
@@ -143,6 +148,7 @@ fn message(
     let (t, m) = (*Theme::of(cx), models.read(cx));
     let c = t.colors;
     let index = Rc::clone(&names.borrow());
+    let author = author_names(row, &index).0;
     let resolve = ChatResolve {
         index: &index,
         tz: m.tz(),
@@ -172,6 +178,7 @@ fn message(
         }
         other => follow(&shell, &models, &rich, other, window, cx),
     });
+    let heading = name_line(row, author.clone(), &resolve, panel.today.get(), cx);
     let files = row.attachments.iter().map(|a| {
         div()
             .truncate()
@@ -185,7 +192,7 @@ fn message(
         .flex()
         .gap(t.space.s3)
         .child(
-            Avatar::new(row.author_name.to_string(), px(40.)).picture(
+            Avatar::new(author, px(40.)).picture(
                 names
                     .borrow()
                     .author_picture(row, Spot("thread-starter", 0)),
@@ -197,20 +204,62 @@ fn message(
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .child(heading)
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c.header_primary)
-                        .child(UserText::new(row.author_name.to_string()).0),
-                )
-                .child(
-                    div()
+                        .id("thread-starter-scroll")
                         .debug_selector(|| "thread-starter-text".into())
                         .max_h(STARTER_HEIGHT)
-                        .overflow_hidden()
-                        .child(text),
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .debug_selector(|| "thread-starter-words".into())
+                                .child(text),
+                        )
+                        .with_bar(Bar::List),
                 )
                 .children(files),
         )
         .into_any_element()
+}
+
+/// The starter's author and when it was sent.
+fn name_line(
+    row: &MessageRow,
+    author: String,
+    resolve: &ChatResolve<'_>,
+    today: Date,
+    cx: &App,
+) -> Div {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let sent = parse_rfc3339(&row.timestamp).and_then(|unix| local_time(unix, resolve.tz));
+    let time = sent.map(|local| {
+        let label = resolve.times.time_label(local, today);
+        let full = resolve.times.full_date_time(local);
+        div()
+            .id("thread-starter-time")
+            .debug_selector(|| "thread-starter-time".into())
+            .flex_none()
+            .text_size(t.text.xs)
+            .text_color(c.text_muted)
+            .tooltip(tooltip(full.into()))
+            .child(time_text(label))
+    });
+    let color = author_color(row, resolve.index, cx).unwrap_or(c.header_primary);
+    div()
+        .flex()
+        .items_baseline()
+        .gap(t.space.s2)
+        .child(
+            div()
+                .debug_selector(|| "thread-starter-author".into())
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(UserText::new(author).0),
+        )
+        .children(AuthorTag::of(&row.byline, "thread-starter-tag"))
+        .children(time)
 }

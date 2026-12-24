@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::task::{Poll, Waker};
 
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Point};
+use owncord_client::OutboxError;
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{
     Attachment, ClientMessageId, DeltaGroup, DeltaKind, FailReason, MessageKey, MessageRow, Rev,
@@ -31,6 +32,8 @@ pub(super) struct State {
     sent: Vec<(DraftKey, String, usize)>,
     /// The outbox does not take the next message.
     pub(super) reject: bool,
+    /// The client has too much waiting to ask it.
+    pub(super) busy: bool,
     /// What the views asked for messages on their way.
     asked: Vec<&'static str>,
     /// Voice messages sent: where, how long, the message replied to.
@@ -66,7 +69,7 @@ impl Fake {
         vcx.run_until_parked();
     }
 
-    fn names(&self, channel: i64) -> Vec<String> {
+    pub(super) fn names(&self, channel: i64) -> Vec<String> {
         self.0
             .lock()
             .unwrap()
@@ -77,7 +80,7 @@ impl Fake {
             .collect()
     }
 
-    fn sent(&self) -> Vec<(ChannelId, String, usize)> {
+    pub(super) fn sent(&self) -> Vec<(ChannelId, String, usize)> {
         let s = self.0.lock().unwrap();
         s.sent
             .iter()
@@ -195,7 +198,7 @@ impl UploadActions for Fake {
         at: DraftKey,
         text: String,
         _: Option<ReplyTo>,
-    ) -> Result<BoxFuture<'static, bool>, SendRefusal> {
+    ) -> Result<BoxFuture<'static, Result<(), OutboxError>>, SendRefusal> {
         let files = self.draft(at);
         if files.is_empty() {
             return Err(SendRefusal::NoFiles);
@@ -206,15 +209,18 @@ impl UploadActions for Fake {
         {
             return Err(SendRefusal::FailedFile);
         }
+        if self.with(|s| s.busy) {
+            return Err(SendRefusal::Busy);
+        }
         let taken = self.with(|s| {
             if s.reject {
-                return false;
+                return Err(OutboxError::Full);
             }
             s.sent.push((at, text, files.len()));
             for f in s.files.iter_mut().filter(|f| f.0 == at) {
                 f.1 = Some(message());
             }
-            true
+            Ok(())
         });
         Ok(Box::pin(std::future::ready(taken)))
     }
@@ -342,7 +348,7 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
-    fn drag_over(&mut self, at: Point<Pixels>, paths: &[&str]) {
+    pub(super) fn drag_over(&mut self, at: Point<Pixels>, paths: &[&str]) {
         self.drag(FileDropEvent::Entered {
             position: at,
             paths: external(paths),
@@ -350,7 +356,7 @@ impl Rig {
         self.drag(FileDropEvent::Pending { position: at });
     }
 
-    fn drop_on(&mut self, name: &'static str, paths: &[&str]) {
+    pub(super) fn drop_on(&mut self, name: &'static str, paths: &[&str]) {
         let at = bounds(&mut self.vcx, name).center();
         self.drag_over(at, paths);
         self.drag(FileDropEvent::Submit { position: at });
@@ -473,7 +479,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
         0,
         UploadState::Failed(UploadFailure::TooLarge { max }),
     );
-    let too_large = "File too large: backup.zip exceeds 50 MB limit";
+    let too_large = "backup.zip is too large. The limit on this server is 50 MB.";
     assert_eq!(r.error().as_deref(), Some(too_large));
     assert!(!r.drawn("upload-retry-0"), "trying again cannot help");
     click(&mut r.vcx, "upload-error-dismiss");
@@ -493,7 +499,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     );
     assert_eq!(
         r.error().as_deref(),
-        Some("Upload failed: Connection problem")
+        Some("Couldn't upload the file. No connection to the server. Try again.")
     );
     click(&mut r.vcx, "upload-retry-0");
     assert_eq!(r.error(), None);
@@ -503,7 +509,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     r.drop_on("composer", &["/tmp/run.exe"]);
     assert_eq!(
         r.error().as_deref(),
-        Some("run.exe can't be uploaded: this server doesn't allow .exe files")
+        Some("run.exe can't be uploaded: this server doesn't allow .exe files.")
     );
     click(&mut r.vcx, "upload-error-remove");
 
@@ -511,7 +517,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     r.drop_on("composer", &many);
     assert_eq!(r.up.names(1).len(), MAX_ATTACHMENTS, "as many as fit");
-    let too_many = "You can attach at most 10 files to a message";
+    let too_many = "You can attach at most 10 files to a message.";
     assert_eq!(r.error().as_deref(), Some(too_many));
     r.vcx.simulate_input("x");
     assert_eq!(r.error(), None, "typing acts on it");
@@ -540,6 +546,31 @@ fn files_dragged_over_the_chat_show_the_zone_and_drop(cx: &mut TestAppContext) {
     r.drag(FileDropEvent::Submit { position: chat });
     assert!(!r.drawn("drop-zone"));
     assert_eq!(r.up.names(1), ["a.png", "b.zip"]);
+}
+
+/// A copied picture belongs to the message as soon as it is pasted: Enter
+/// right after it sends both. A Windows screen capture comes as a bitmap.
+#[gpui::test]
+fn a_picture_pasted_just_before_enter_goes_along(cx: &mut TestAppContext) {
+    // One pixel, 24 bits deep: the two headers, the pixel and its padding.
+    let mut bmp =
+        b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+    bmp.resize(58, 0);
+    let pictures = [
+        (gpui::ImageFormat::Png, vec![1, 2, 3]),
+        (gpui::ImageFormat::Bmp, bmp),
+    ];
+    for (format, bytes) in pictures {
+        let mut r = start(cx);
+        r.vcx.simulate_input("look");
+        let picture = gpui::Image::from_bytes(format, bytes);
+        let item = ClipboardItem::new_image(&picture);
+        r.vcx.update(|_, cx| cx.write_to_clipboard(item));
+        // Both keys come before anything in the background runs.
+        r.vcx.simulate_keystrokes("ctrl-v enter");
+        assert_eq!(r.up.sent(), [(ch(1), "look".to_owned(), 1)], "{format:?}");
+        assert_eq!(r.up.names(1), [""; 0]);
+    }
 }
 
 /// Copied files and a copied picture become tiles; text still pastes, also
@@ -625,6 +656,24 @@ fn a_long_text_stays_where_no_file_is_taken(cx: &mut TestAppContext) {
     assert!(r.up.names(1).is_empty());
 }
 
+/// Many files take two rows, and then the tray scrolls: the messages keep
+/// their room.
+#[gpui::test]
+fn many_files_leave_the_messages_their_room(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    r.drop_on("composer", &["/tmp/a.png"]);
+    let tile = bounds(&mut r.vcx, "upload-tile-0").size.height;
+    let names: Vec<_> = (1..10).map(|n| format!("/tmp/{n}.png")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    r.drop_on("composer", &names);
+    assert_eq!(r.up.names(1).len(), 10);
+    // Narrow, as the DM popup is.
+    r.vcx.simulate_resize(size(px(420.), px(720.)));
+    r.vcx.run_until_parked();
+    let tray = bounds(&mut r.vcx, "upload-tray").size.height;
+    assert!(tray > tile * 2. && tray < tile * 3., "{tray}");
+}
+
 /// Enter sends the text with the files, also while they still upload and
 /// also without text. What the outbox does not take comes back.
 #[gpui::test]
@@ -694,7 +743,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     r.drop_on("composer", &["/tmp/a.png", "/tmp/run.exe"]);
     r.vcx.simulate_input("hi");
     r.permission(2, false);
-    let forbidden = "You can't attach files in this channel";
+    let forbidden = "You can't attach files in this channel.";
     assert_eq!(r.error().as_deref(), Some(forbidden));
     assert!(!r.drawn("upload-error-dismiss"), "it stands");
     r.vcx.simulate_keystrokes("enter");
@@ -713,7 +762,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
 
     r.permission(3, true);
     r.policy(4, |p| p.max_upload_bytes = 0);
-    let disabled = "Uploads are disabled on this server";
+    let disabled = "Uploads are turned off on this server.";
     assert_eq!(r.error().as_deref(), Some(disabled));
     r.vcx.simulate_keystrokes("enter");
     assert!(r.up.sent().is_empty());
@@ -722,7 +771,7 @@ fn a_change_of_policy_holds_the_files_back(cx: &mut TestAppContext) {
     r.vcx.simulate_input("!");
     assert_eq!(
         r.error().as_deref(),
-        Some("run.exe can't be uploaded: this server doesn't allow .exe files")
+        Some("run.exe can't be uploaded: this server doesn't allow .exe files.")
     );
     r.vcx.simulate_keystrokes("enter");
     assert!(r.up.sent().is_empty());

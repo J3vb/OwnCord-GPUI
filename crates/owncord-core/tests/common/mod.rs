@@ -18,7 +18,7 @@ use owncord_core::{
     SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, VoiceSignal, WarmSink,
     WarmStart,
 };
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use secrecy::SecretString;
 use tokio::sync::{mpsc, watch};
@@ -100,6 +100,19 @@ impl Collect {
                     previous,
                     count,
                 } => Some((channel.get(), *previous, *count)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Why each refused custom status was refused.
+    pub fn refused(&self) -> Vec<Option<WsErrorCode>> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|a| match a {
+                LiveAlert::CustomStatusRefused(code) => Some(*code),
                 _ => None,
             })
             .collect()

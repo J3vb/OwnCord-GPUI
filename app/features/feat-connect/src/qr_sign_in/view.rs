@@ -92,14 +92,18 @@ impl Render for QrSignIn {
             .text_center()
             .children(parts)
             .child(
-                div().w_full().mt(t.space.s2).child(
-                    Button::new("qr-sign-in-back", ButtonKind::Secondary, Text::new(back))
-                        .large()
-                        .full_width()
-                        .on_click(move |window, cx| {
-                            screen.update(cx, |v, cx| v.cancel_sign_in(window, cx)).ok();
-                        }),
-                ),
+                div()
+                    .debug_selector(|| "qr-sign-in-back-place".into())
+                    .w_full()
+                    .mt(t.space.s2)
+                    .child(
+                        Button::new("qr-sign-in-back", ButtonKind::Secondary, Text::new(back))
+                            .large()
+                            .full_width()
+                            .on_click(move |window, cx| {
+                                screen.update(cx, |v, cx| v.cancel_sign_in(window, cx)).ok();
+                            }),
+                    ),
             )
     }
 }

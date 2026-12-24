@@ -32,6 +32,15 @@ pub(crate) fn withdraw_appeal() -> Question {
     )
 }
 
+/// Whether to leave the authenticator app half set up.
+pub(crate) fn drop_setup() -> Question {
+    Question::new(
+        Text::new(Key::AccountSetupTitle),
+        Text::new(Key::AccountSetupBody),
+        Key::AccountSecretClose,
+    )
+}
+
 /// Whether to go without having saved a secret shown once.
 pub(crate) fn drop_secret() -> Question {
     Question::new(

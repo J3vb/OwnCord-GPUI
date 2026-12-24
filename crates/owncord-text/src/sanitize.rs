@@ -10,10 +10,7 @@
 //! is nothing to do.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
-
-use regex::Regex;
-use unicode_normalization::char::is_combining_mark;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 /// Limits for one kind of string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,16 +98,15 @@ fn draws_nothing(c: char) -> bool {
         )
 }
 
-#[allow(clippy::expect_used, reason = "a constant pattern")]
-static SPACING_MARK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\p{Mc}").expect("valid pattern"));
-
 /// Whether `c` is a mark drawn over, under or around the letter before it, on
-/// no width of its own (Unicode's Mn and Me). The marks with a width (Mc), such
-/// as the vowel signs beside a Burmese letter, do not stack: they count as a
-/// letter, as in the server's rule.
+/// no width of its own (Unicode's Mn and Me), as the server counts them. The
+/// vowel signs that take a place of their own (Burmese, Hindi, Khmer) are not
+/// among them: ordinary words have several in a row.
 pub fn is_stacking_mark(c: char) -> bool {
-    is_combining_mark(c) && !SPACING_MARK.is_match(c.encode_utf8(&mut [0; 4]))
+    matches!(
+        c.general_category(),
+        GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+    )
 }
 
 /// Characters that are no control or format character and still draw as
@@ -247,18 +243,36 @@ fn owned<'a>(out: &'a mut Option<String>, input: &str, at: usize) -> &'a mut Str
     })
 }
 
-/// Wraps already sanitised text in a direction isolate (FSI ... PDI), so a
-/// right-to-left name cannot reorder the text around it (REN-6).
-pub fn isolate(sanitised: &str) -> String {
+/// Whether `c` is a letter of a script written from right to left.
+fn is_right_to_left(c: char) -> bool {
+    matches!(
+        c,
+        '\u{590}'..='\u{8FF}'
+            | '\u{FB1D}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFC}'
+            | '\u{10800}'..='\u{10FFF}'
+            | '\u{1E800}'..='\u{1EFFF}'
+    )
+}
+
+/// Already sanitised text to put inside other text: a right-to-left one is
+/// wrapped in a direction isolate (FSI ... PDI), so it cannot reorder the
+/// text around it (REN-6).
+pub fn isolate(sanitised: &str) -> Cow<'_, str> {
+    if !sanitised.contains(is_right_to_left) {
+        return Cow::Borrowed(sanitised);
+    }
     let mut s = String::with_capacity(sanitised.len().saturating_add(6));
     s.push(FSI);
     s.push_str(sanitised);
     s.push(PDI);
-    s
+    Cow::Owned(s)
 }
 
 #[cfg(test)]
 mod tests {
+    use regex::Regex;
+
     use super::*;
 
     const LONG: PlainTextLimits = PlainTextLimits::TEXT;
@@ -268,6 +282,17 @@ mod tests {
         for s in ["hello", "héllo wörld", "日本語", "a\nb", "👩\u{200D}💻"] {
             assert!(matches!(sanitize_plain(s, LONG), Cow::Borrowed(_)), "{s}");
         }
+    }
+
+    #[test]
+    fn words_with_several_vowel_signs_in_a_row_stay_whole() {
+        for word in ["စကားပြော", "ကျော်", "बड़ों", "ស៊ាំ", "မြန်မာ", "ภาษาไทยที่นี่"]
+        {
+            assert_eq!(sanitize_plain(word, PlainTextLimits::NAME), word);
+        }
+        let stacked = "e\u{301}\u{302}\u{303}";
+        let kept = sanitize_plain(stacked, PlainTextLimits::NAME);
+        assert_eq!(kept, "e\u{301}\u{302}");
     }
 
     #[test]
@@ -370,6 +395,9 @@ mod tests {
 
     #[test]
     fn isolate_wraps() {
-        assert_eq!(isolate("x"), "\u{2068}x\u{2069}");
+        assert_eq!(isolate("Zoë 日本"), "Zoë 日本");
+        for s in ["דנה", "a سلام"] {
+            assert_eq!(isolate(s), format!("\u{2068}{s}\u{2069}"));
+        }
     }
 }

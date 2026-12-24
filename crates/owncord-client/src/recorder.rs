@@ -57,6 +57,8 @@ pub enum MicState {
 pub enum MicFault {
     /// The system has no microphone.
     Missing,
+    /// The system keeps it away from the app.
+    Refused,
     /// It did not open.
     NotOpened,
     /// It stopped while it ran.

@@ -14,6 +14,9 @@ const NOT_CALLED: &[&str] = &[
     "SettingsActions::launch_at_login",
     "SettingsActions::set_launch_at_login",
     "SettingsActions::notifications_allowed",
+    // It needs a PC without a password store: `tests/identity_ask.rs` calls
+    // it there.
+    "ChatActions::keep_identity_key",
 ];
 
 /// How the tests call the methods of a trait: by a receiver that says which

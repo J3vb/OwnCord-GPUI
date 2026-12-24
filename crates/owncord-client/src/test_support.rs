@@ -4,6 +4,8 @@
 //!
 //! - [`SlowAccount`]: an account over a keychain that answers slowly.
 //! - [`FakeSignIn`]: sign-in results from an endpoint that accepts anything.
+//! - [`steps_without_store`]: the sign-in steps on a PC without a password
+//!   store.
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
 //! - [`saved_profiles`]: a server list that counts as saved.
 //! - [`local_transport`] and [`local_sign_in`]: requests to a plain HTTP
@@ -11,12 +13,14 @@
 
 mod account;
 mod local;
+mod no_store;
 #[cfg(test)]
 mod scratch;
 mod signin;
 
 pub use account::SlowAccount;
 pub use local::{local_sign_in, local_transport};
+pub use no_store::{sign_ins_without_store, signed_in_as, steps_without_store};
 pub use owncord_voice_api::{
     FakePictures, FakeVoiceEngine, VoiceDirective, VoiceOutput, VoiceOutputKind, output_channel,
     test_security, video_channel,
@@ -46,6 +50,11 @@ pub fn refused_password() -> crate::FlowError {
         status: 401,
         api_code: Some(owncord_proto::RestErrorCode::Unauthorized),
     })
+}
+
+/// The failure of a step a web page answered instead of the server.
+pub fn web_page() -> crate::FlowError {
+    crate::FlowError::Transport(owncord_transport::TransportError::WebPage { status: 200 })
 }
 
 /// The failure of a password step a busy server put off (HTTP 429,

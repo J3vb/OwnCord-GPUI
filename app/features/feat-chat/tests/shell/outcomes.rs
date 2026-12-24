@@ -4,7 +4,7 @@
 use owncord_client::types::{
     ActionOutcome, AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, WsErrorCode,
 };
-use owncord_ui::toast::shown;
+use owncord_ui::toast::{clear, shown};
 
 use super::*;
 
@@ -52,7 +52,12 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
             });
         });
         vcx.run_until_parked();
-        (vcx.update(|_, cx| shown(cx)).last()).map(|t| t.message.clone())
+        // Cleared, as a text that still shows is not shown twice.
+        vcx.update(|_, cx| {
+            let last = shown(cx).pop();
+            clear(cx);
+            last.map(|t| t.message)
+        })
     };
     let refused = |code| ActionOutcome::Refused(Some(code));
     let done = ActionOutcome::Done;
@@ -60,22 +65,67 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
     assert_eq!(said(done, "react"), None);
     assert_eq!(said(done, "pin").as_deref(), Some("Message pinned"));
     assert_eq!(said(done, "unpin").as_deref(), Some("Message unpinned"));
+    // Each way it can go wrong has its own words: it did not go out, nobody
+    // knows, or the server said no and why.
+    let unsure = "No answer from the server. Look at the message before you try again.";
+    for action in ["pin", "unpin", "delete"] {
+        for (outcome, words) in [
+            (
+                ActionOutcome::NotSent,
+                "Not connected. Try again when you're back online.",
+            ),
+            (ActionOutcome::Unconfirmed, unsure),
+            (
+                refused(WsErrorCode::Forbidden),
+                "You don't have permission to do that.",
+            ),
+            (
+                refused(WsErrorCode::NotFound),
+                "That message no longer exists.",
+            ),
+            (
+                refused(WsErrorCode::RateLimited),
+                "Too many requests. Try again later.",
+            ),
+        ] {
+            assert_eq!(
+                said(outcome, action).as_deref(),
+                Some(words),
+                "{action} {outcome:?}"
+            );
+        }
+    }
     assert_eq!(
-        said(ActionOutcome::NotSent, "pin").as_deref(),
-        Some("Failed to pin message")
-    );
-    assert_eq!(
-        said(refused(WsErrorCode::Forbidden), "delete").as_deref(),
-        Some("Couldn't delete the message")
+        said(refused(WsErrorCode::Internal), "delete").as_deref(),
+        Some("Couldn't delete the message. It is still there. Try again.")
     );
     assert_eq!(
         said(refused(WsErrorCode::ReactionLimit), "react").as_deref(),
-        Some("This message has reached the reaction limit (20)")
+        Some("This message has reached the reaction limit (20).")
     );
     assert_eq!(
         said(refused(WsErrorCode::RateLimited), "react").as_deref(),
         Some("Slow down! Please wait before reacting again.")
     );
+}
+
+/// A second press on Pin while the first is on its way asks for nothing and
+/// says nothing; the next one after the answer goes out.
+#[gpui::test]
+fn a_second_press_on_pin_waits_for_the_first(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, wide());
+    sent.action_wait.set(Duration::from_secs(1));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-pin-9");
+    click(&mut vcx, "hover-pin-9");
+    assert_eq!(sent.actions.borrow().len(), 1);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    let said = vcx.update(|_, cx| shown(cx));
+    let said: Vec<&str> = said.iter().map(|t| &*t.message).collect();
+    assert_eq!(said, ["Message pinned"]);
+    click(&mut vcx, "hover-pin-9");
+    assert_eq!(sent.actions.borrow().len(), 2);
 }
 
 /// Offline, reactions, Delete and Create Thread are greyed out with the
@@ -92,9 +142,9 @@ fn what_needs_the_server_is_greyed_out_offline(cx: &mut TestAppContext) {
     threads_on(&models, &mut vcx, 2);
     connection(&models, &mut vcx, false);
     let why = Some("Reconnecting\u{2026}".to_owned());
-    assert_eq!(on(&mut vcx, 9, "Add Reaction"), (false, why.clone()));
-    assert_eq!(on(&mut vcx, 9, "Create Thread"), (false, why.clone()));
-    assert_eq!(on(&mut vcx, 11, "Delete Message"), (false, why));
+    assert_eq!(on(&mut vcx, 9, "Add reaction"), (false, why.clone()));
+    assert_eq!(on(&mut vcx, 9, "Create thread"), (false, why.clone()));
+    assert_eq!(on(&mut vcx, 11, "Delete message"), (false, why));
     assert_eq!(on(&mut vcx, 9, "Reply"), (true, None));
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-quick-0-9");
@@ -104,7 +154,7 @@ fn what_needs_the_server_is_greyed_out_offline(cx: &mut TestAppContext) {
     );
 
     connection(&models, &mut vcx, true);
-    assert_eq!(on(&mut vcx, 9, "Add Reaction"), (true, None));
+    assert_eq!(on(&mut vcx, 9, "Add reaction"), (true, None));
     hover(&mut vcx, "message-row-8");
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-quick-0-9");
@@ -118,7 +168,7 @@ fn reactions_say_why_they_are_off(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, wide());
     let why = |vcx: &mut VisualTestContext| {
         let menu = message_menu(&shell, vcx, 9);
-        let add = menu.iter().find(|i| i.label() == "Add Reaction").unwrap();
+        let add = menu.iter().find(|i| i.label() == "Add reaction").unwrap();
         add.detail_text().unwrap_or_default().to_owned()
     };
     let now = owncord_viewmodel::now_unix_ms();
@@ -144,7 +194,7 @@ fn reactions_say_why_they_are_off(cx: &mut TestAppContext) {
         models.update(cx, |m, cx| m.apply_group(group, cx));
     });
     vcx.run_until_parked();
-    assert_eq!(why(&mut vcx), "You can't add reactions in this channel");
+    assert_eq!(why(&mut vcx), "You can't add reactions in this channel.");
 }
 
 /// The handle on the thread panel's left edge resizes it, by mouse and by

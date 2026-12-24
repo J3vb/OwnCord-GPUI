@@ -74,7 +74,8 @@ pub fn pick(command: TrayCommand, cx: &mut App) {
     }
 }
 
-/// Sets the status on the server that shows, as the user bar's menu does.
+/// Sets the status, as the user bar's menu does: for every server, through
+/// the one that shows.
 fn set_status(status: UserStatus, cx: &App) {
     let Some(items) = cx.try_global::<TrayItems>() else {
         return;

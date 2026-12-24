@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, RenderImage, Subscription, Task};
+use owncord_client::OutboxError;
 use owncord_client::images::{BoxFuture, Fit};
 use owncord_client::types::{ClientMessageId, ReplyTo, RowState, SessionId, UploadPolicy};
 use owncord_client::uploads::{
@@ -65,8 +66,8 @@ pub trait UploadActions: Send + Sync + 'static {
     fn apply_policy(&self, session: SessionId, policy: &UploadPolicy);
     /// Whether files are on their way.
     fn running(&self) -> Running;
-    /// Sends the draft's files with `text`. Resolves with whether the
-    /// message was taken; when it was not, its files are in the draft again.
+    /// Sends the draft's files with `text`. Resolves with why the message
+    /// was not taken, if it was not; its files are in the draft again then.
     ///
     /// # Errors
     ///
@@ -76,7 +77,7 @@ pub trait UploadActions: Send + Sync + 'static {
         at: DraftKey,
         text: String,
         reply: Option<ReplyTo>,
-    ) -> Result<BoxFuture<'static, bool>, SendRefusal>;
+    ) -> Result<BoxFuture<'static, Result<(), OutboxError>>, SendRefusal>;
     /// Sends `file` as a message of its own, beside the draft. Resolves with
     /// whether the message was taken; when it was not, the file is in the
     /// draft.
@@ -138,10 +139,15 @@ impl UploadActions for Uploads {
         at: DraftKey,
         text: String,
         reply: Option<ReplyTo>,
-    ) -> Result<BoxFuture<'static, bool>, SendRefusal> {
+    ) -> Result<BoxFuture<'static, Result<(), OutboxError>>, SendRefusal> {
         let answer = self.send(at.session, at.channel, text, reply)?;
-        // No answer: the session ended, and its drafts with it.
-        Ok(Box::pin(async move { !matches!(answer.await, Ok(Err(_))) }))
+        Ok(Box::pin(async move {
+            match answer.await {
+                Ok(Err(why)) => Err(why),
+                // No answer: the session ended, and its drafts with it.
+                Ok(Ok(_)) | Err(_) => Ok(()),
+            }
+        }))
     }
     fn send_file(
         &self,

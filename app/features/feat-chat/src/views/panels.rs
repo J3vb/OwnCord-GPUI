@@ -9,7 +9,7 @@ use gpui::{
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph, ParticipantMark};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
+use owncord_ui::{Button, ChannelIcon, Key, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, GroupKey, ModeratorAct, Silence};
@@ -20,14 +20,17 @@ use super::server_buttons;
 use super::server_menu::server_items;
 use super::shell::ServerShell;
 
-pub(super) fn glyph(row: &ChannelRow) -> ChannelGlyph {
-    match row.kind {
+pub(super) fn glyph(row: &ChannelRow) -> ChannelIcon {
+    let glyph = match row.kind {
         ChannelKind::Voice if row.voice.afk => ChannelGlyph::Afk,
         ChannelKind::Voice => ChannelGlyph::Voice,
         ChannelKind::Announcement => ChannelGlyph::Announcement,
         ChannelKind::Forum => ChannelGlyph::Forum,
-        _ if row.private => ChannelGlyph::Private,
         _ => ChannelGlyph::Text,
+    };
+    ChannelIcon {
+        glyph,
+        private: row.private,
     }
 }
 
@@ -56,7 +59,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         let source = manages.then(|| shell.menu_source(s));
         super::create_channel::no_channels(source, cx)
     });
-    let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
+    let to_come = super::placeholders::channels_to_come(m, cx);
+    let header =
+        (session.or(to_come)).map(|s| server_header(shell, s, icon_key, server, online, cx));
     let buttons = session.and_then(|s| server_buttons::row(shell, s, cx));
     let list = shell.channel_rows.element(shell, plan, cx);
     div()
@@ -90,9 +95,10 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         cx.stop_propagation();
                     }
                 }))
-                .map(|d| match empty {
-                    Some(empty) => d.child(empty),
-                    None => d.relative().children(list),
+                .map(|d| match (empty, to_come) {
+                    (Some(empty), _) => d.child(empty),
+                    (None, Some(_)) => d.child(super::placeholders::channel_rows(cx)),
+                    (None, None) => d.relative().children(list),
                 }),
         )
         // The voice panel, above the user bar while a call is held or
@@ -249,14 +255,14 @@ pub(super) fn category_row(
     channel_moves::header(shell, session, group, el, below, me, cx)
 }
 
-/// A group's header text: "OWNER — 1", "ONLINE — 3", "OFFLINE — 2".
+/// A group's header text: "Owner — 1", "Online — 3", "Offline — 2".
 pub(crate) fn group_label(group: &MemberGroup) -> SharedString {
     let count = group.entries.len().to_string();
     let text = match (&group.kind, &group.name) {
         (GroupKind::Online, _) => Text::new(Key::MembersOnlineGroup),
         (GroupKind::Offline, _) => Text::new(Key::MembersOfflineGroup),
         (_, name) => Text::new(Key::MembersRoleGroup)
-            .arg("role", name.as_deref().unwrap_or_default().to_uppercase()),
+            .arg("role", name.as_deref().unwrap_or_default().to_owned()),
     };
     text.arg("count", count).resolve()
 }
@@ -388,7 +394,7 @@ impl ServerShell {
     /// Puts the title back; the keys go to the message box.
     fn close_member_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.member_rows.close_search(window, cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 }
@@ -404,10 +410,13 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
     let m = shell.models.read(cx);
     let rows = shell.member_rows.element(&shell.models, cx);
     let anybody = !m.shown_members().read(cx).members().is_empty();
-    let nobody = if shell.member_rows.searching(cx) {
+    let searching = shell.member_rows.searching(cx);
+    // A list that came has the viewer at least.
+    let to_come = !searching && super::placeholders::members_to_come(m, cx);
+    let nobody = if searching {
         Key::MembersSearchEmpty
     } else {
-        Key::MembersEmpty
+        Key::MembersNotLoaded
     };
     let list = div()
         .id("member-list")
@@ -415,7 +424,8 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         .flex_1()
         .min_h_0()
         .map(|d| match rows {
-            Some(rows) => d.child(rows.size_full().pb(t.space.s2)),
+            Some(rows) => d.child(rows),
+            None if to_come => d.pt(t.space.s4).child(super::placeholders::member_rows(cx)),
             None => d.pt(t.space.s4).child(
                 div()
                     .debug_selector(|| "member-list-empty".into())
@@ -468,14 +478,14 @@ mod tests {
     #[test]
     fn group_headers_carry_their_counts() {
         let owner = group(GroupKind::Role(RoleId::new(1).unwrap()), Some("Owner"), 1);
-        assert_eq!(group_label(&owner).as_ref(), "OWNER \u{2014} 1");
+        assert_eq!(group_label(&owner).as_ref(), "Owner — 1");
         assert_eq!(
             group_label(&group(GroupKind::Online, None, 3)).as_ref(),
-            "ONLINE \u{2014} 3"
+            "Online — 3"
         );
         assert_eq!(
             group_label(&group(GroupKind::Offline, None, 2)).as_ref(),
-            "OFFLINE \u{2014} 2"
+            "Offline — 2"
         );
     }
 

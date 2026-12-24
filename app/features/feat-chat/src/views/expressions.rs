@@ -8,12 +8,12 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
-use owncord_ui::{ComposerEditor, Key, Text, Theme};
+use owncord_ui::{ComposerEditor, Key, MessageList, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use super::gif_picker::GifPicker;
@@ -83,6 +83,7 @@ pub struct Expressions {
     /// The tab row, whose arrow keys change the tab.
     row: FocusHandle,
     _gifs_off: Option<Subscription>,
+    _locked: Option<Subscription>,
 }
 
 impl Expressions {
@@ -99,6 +100,11 @@ impl Expressions {
             // A server that says it offers no GIFs says so in the tab, which
             // is gone the next time.
             let off = GifDesk::get(cx).map(|d| cx.observe(&d.saved, |_, _, cx| cx.notify()));
+            // Its box was locked meanwhile: nothing may be put in it.
+            let locked = field
+                .message_box
+                .upgrade()
+                .map(|b| cx.observe_in(&b, window, Self::close_if_locked));
             let mut popup = Self {
                 shell,
                 models,
@@ -111,10 +117,26 @@ impl Expressions {
                 focus: cx.focus_handle(),
                 row: cx.focus_handle().tab_stop(true),
                 _gifs_off: off,
+                _locked: locked,
             };
             popup.show(tab, window, cx);
             popup
         })
+    }
+
+    /// Closes the popup when its box was locked.
+    fn close_if_locked(
+        &mut self,
+        _: Entity<MessageBox>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.field.composer.is_locked() {
+            let shell = self.shell.clone();
+            window.defer(cx, move |window, cx| {
+                drop(shell.update(cx, |s, cx| s.close_reaction_picker(window, cx)));
+            });
+        }
     }
 
     /// The tab on show.
@@ -274,17 +296,17 @@ fn picked(
     give: impl FnOnce(&mut MessageBox, &mut Window, &mut Context<MessageBox>) -> bool,
 ) {
     let sent = (field.message_box).update(cx, |b, cx| give(b, window, cx));
+    let place = field.message_box.read_with(cx, |b, _| b.place());
     shell
         .update(cx, |s, cx| {
             s.close_reaction_picker(window, cx);
-            if matches!(sent, Ok(true))
-                && field.message_box.entity_id() == s.message_box.entity_id()
-            {
-                s.show_sent(cx);
+            let to = place.ok().flatten().filter(|_| matches!(sent, Ok(true)));
+            if let Some(p) = to.and_then(|(_, channel)| s.shown(channel, cx)) {
+                p.list.update(cx, MessageList::scroll_to_end);
             }
         })
         .ok();
-    field.composer.focus(window, cx);
+    drop((field.message_box).update(cx, |b, cx| b.focus_box(window, cx)));
 }
 
 impl Render for Expressions {
@@ -303,6 +325,8 @@ impl Render for Expressions {
         };
         let body = div()
             .track_focus(&self.focus)
+            // The search field keeps the keys after a press beside it.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .size_full()
             .flex()
             .flex_col()
@@ -314,6 +338,7 @@ impl Render for Expressions {
             (Anchor::BottomRight, self.field.at),
             456.,
             body,
+            window,
             cx,
         )
         .into_any_element()
@@ -333,7 +358,7 @@ impl ServerShell {
     ) {
         let shut = self.picker_shut_at.take();
         if shut == Some((window.mouse_position(), Some(tab))) {
-            field.composer.focus(window, cx);
+            drop((field.message_box).update(cx, |b, cx| b.focus_box(window, cx)));
             return;
         }
         let tab = if PickerTab::offered(field.session, cx).contains(&tab) {
@@ -341,7 +366,9 @@ impl ServerShell {
         } else {
             PickerTab::Emoji
         };
-        let back = Some(field.composer.focus_handle(cx));
+        let back = (field.message_box)
+            .read_with(cx, |b, cx| b.box_handle(cx))
+            .ok();
         let (shell, models) = (cx.entity().downgrade(), self.models.clone());
         let emoji = ReactionPicker::open(
             shell.clone(),
@@ -352,10 +379,10 @@ impl ServerShell {
             cx,
         );
         let popup = Expressions::open(shell, models, field, emoji.clone(), tab, window, cx);
-        let search = emoji.read(cx).search().clone();
+        let focus = emoji.read(cx).focus().clone();
         self.reaction_picker = Some(OpenPicker {
             view: emoji,
-            search,
+            focus,
             popup: Some(popup),
             back,
         });

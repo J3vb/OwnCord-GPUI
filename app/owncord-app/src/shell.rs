@@ -59,6 +59,10 @@ impl AppShell {
         }
         let subs = vec![
             cx.on_focus_lost(window, |this, window, cx| {
+                // The settings window keeps the focus itself.
+                if this.settings {
+                    return;
+                }
                 let had = window.focused(cx);
                 if had.as_ref().is_none_or(|f| !f.is_rendered(window)) {
                     this.left = had;
@@ -75,17 +79,19 @@ impl AppShell {
                 let server = navigator.read(cx).session();
                 let before = std::mem::replace(&mut this.shown, server);
                 if before.is_some() && before != server {
-                    // Left the server: what the toasts said was about it.
+                    // Left the server: what the toasts said was about it,
+                    // except in those that were asked to stay.
                     toast::clear(cx);
                 }
                 cx.notify();
             }),
             // Closed (to the tray, D-42): nothing is being read, whatever
-            // the last activation callback said.
+            // the last activation callback said. The next window may have
+            // the focus before its views are there.
             cx.on_release(|this: &mut Self, cx| {
                 let navigator = this.models.read(cx).navigator.clone();
                 navigator.update(cx, |n, cx| {
-                    if n.set_window_focused(false) {
+                    if n.window_closed() {
                         cx.notify();
                     }
                 });
@@ -315,6 +321,7 @@ mod tests {
         navigate(Some(session), &mut vcx);
         assert!(vcx.update(|window, _| field.is_focused(window)));
     }
+
     /// Counts its draws.
     struct Counted(Rc<std::cell::Cell<u32>>);
 
@@ -375,5 +382,64 @@ mod tests {
         let own = |cx: &mut gpui::App| behind.update(cx, |_, cx| cx.notify());
         assert!(drawn(&own)[0], "a change of its own");
         assert!(drawn(&settings(false))[0], "the settings close");
+    }
+
+    /// A control of a settings window that is there until it is used up.
+    struct Control {
+        focus: FocusHandle,
+        gone: bool,
+        /// What had the focus when the window heard that it was lost.
+        lost: Option<FocusHandle>,
+    }
+
+    impl Render for Control {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let gone = self.gone;
+            div().children((!gone).then(|| div().track_focus(&self.focus)))
+        }
+    }
+
+    /// Edge case: signed out, a control of the settings window goes away.
+    /// The window looks after the focus itself, so it is left alone.
+    #[gpui::test]
+    fn a_focus_lost_in_the_settings_is_left_to_them(cx: &mut TestAppContext) {
+        owncord_ui::testing::init(cx);
+        let (models, control) = cx.update(|cx| {
+            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let control = cx.new(|cx| Control {
+                focus: cx.focus_handle(),
+                gone: false,
+                lost: None,
+            });
+            (models, control)
+        });
+        let mut registry = DestinationRegistry::new();
+        let c = control.clone();
+        registry.register(RouteKind::Settings, move |window, cx| {
+            c.update(cx, |c, cx| {
+                window.focus(&c.focus, cx);
+                cx.on_focus_lost(window, |c, window, cx| c.lost = window.focused(cx))
+                    .detach();
+            });
+            c.clone().into()
+        });
+        let (m, registry) = (models.clone(), Rc::new(registry));
+        let (_, _, mut vcx) =
+            owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), move |w, cx| {
+                cx.new(|cx| AppShell::new(m, registry, w, cx))
+            });
+        let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
+        navigator.update(&mut vcx, |n, cx| {
+            n.open_settings(owncord_viewmodel::SettingsTab::Appearance);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        control.update(&mut vcx, |c, cx| {
+            c.gone = true;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let (lost, had) = vcx.read_entity(&control, |c, _| (c.lost.clone(), c.focus.clone()));
+        assert_eq!(lost, Some(had));
     }
 }

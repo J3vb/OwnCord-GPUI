@@ -1,5 +1,6 @@
 //! One connection attempt: sign in, run until it ends, and say how it ended.
 
+use super::heard::{Heard, Probe};
 use super::socket::{auth_text, reader_task, writer_task};
 use crate::session::{
     AttemptCtx, AttemptEnd, AttemptId, CseqTracker, DropCause, Inbound, Live, Outbound,
@@ -10,7 +11,7 @@ use owncord_proto::PROTOCOL_EPOCH;
 use owncord_proto::payloads::{Auth, Ping};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
@@ -44,18 +45,17 @@ impl Task {
         let mut ctx = AttemptCtx {
             phase: Phase::AwaitingAuth,
             cseq: CseqTracker::default(),
-            base: now,
-            last_rx: Arc::new(AtomicU64::new(0)),
+            heard: Arc::new(Heard::new(now)),
             overflow: Arc::new(Notify::new()),
             overflowed: Arc::new(AtomicBool::new(false)),
             writer_failed: Arc::new(Notify::new()),
             auth_deadline: now + self.cfg.auth_reply,
             gap: None,
             lost: None,
-            wake_at: None,
-            wake_deadline: None,
+            probe: None,
             last_tick: now,
             last_tick_wall: self.clock.now_ms(),
+            clock_step: 0,
             expect_ready: false,
             source_unknown: false,
             asked_from: self.seq.last_seq(),
@@ -70,8 +70,7 @@ impl Task {
             reader,
             in_tx,
             cancel.clone(),
-            ctx.base,
-            Arc::clone(&ctx.last_rx),
+            Arc::clone(&ctx.heard),
             Arc::clone(&ctx.overflow),
             Arc::clone(&ctx.overflowed),
         ));
@@ -127,7 +126,7 @@ impl Task {
             };
             let connected = matches!(ctx.phase, Phase::Connected(_));
             let outbox_busy = !self.domain.outbox().is_empty();
-            self.follow_age_gates(connected.then_some(&live));
+            self.follow_access(connected.then_some(&live));
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -208,6 +207,8 @@ impl Task {
                     let wall = self.clock.now_ms();
                     let mono = now.saturating_duration_since(ctx.last_tick);
                     let wall_elapsed = Duration::from_millis(wall.saturating_sub(ctx.last_tick_wall));
+                    let moved = wall.cast_signed().saturating_sub_unsigned(ctx.last_tick_wall);
+                    Self::note_clock(&mut ctx, mono, moved);
                     ctx.last_tick = now;
                     ctx.last_tick_wall = wall;
                     let suspended = wall_elapsed.saturating_sub(mono) > self.cfg.wake_gap
@@ -304,22 +305,18 @@ impl Task {
     }
 
     pub(in crate::session) fn silence_deadline(&self, ctx: &AttemptCtx) -> Instant {
-        let last = ctx.base + Duration::from_millis(ctx.last_rx.load(Ordering::Acquire));
-        let silence = last + self.cfg.silence;
-        match (ctx.wake_at, ctx.wake_deadline) {
-            (Some(at), Some(d)) if last <= at => silence.min(d),
-            _ => silence,
-        }
+        let silence = ctx.heard.last() + self.cfg.silence;
+        let probe = ctx.probe.and_then(|p| p.waits_until(&ctx.heard));
+        probe.map_or(silence, |d| silence.min(d))
     }
 
-    /// A suspected wake: ping now, shorten the deadline to 15 s (never
-    /// extending one due sooner), and mark the next dials `wake`.
+    /// The connection may have died unseen (a wake, another network): asks for
+    /// a sign of life now and gives it 15 s (never extending a wait that
+    /// already runs), and marks the next dials `wake`.
     pub(in crate::session) fn wake(&mut self, live: &Live, ctx: &mut AttemptCtx) {
-        let now = Instant::now();
+        let deadline = Instant::now() + self.cfg.wake_deadline;
+        ctx.probe = Some(Probe::ask(ctx.probe, &ctx.heard, deadline));
         let _ = write(live, None, &Ping {});
-        let d = now + self.cfg.wake_deadline;
-        ctx.wake_deadline = Some(ctx.wake_deadline.map_or(d, |old| old.min(d)));
-        ctx.wake_at = Some(now);
         self.wake_next_dial = true;
     }
 
@@ -339,6 +336,7 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request,
                 code: None,
+                sent: true,
             });
         }
     }

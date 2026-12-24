@@ -13,10 +13,10 @@ use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
-    Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, WindowBounds,
-    WindowId, WindowOptions, black, div, linear_color_stop, linear_gradient, point,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Point, Render, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    WindowBounds, WindowId, WindowOptions, black, div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::types::{VideoKind, VideoSource, VideoState};
@@ -488,23 +488,30 @@ impl PopOut {
                 } else {
                     (IconName::Pin, Key::CallKeepAbove)
                 };
-                d.child(button("pop-out-above", glyph, label, move |window, cx| {
-                    me.update(cx, |v, cx| {
-                        if v.actions.keep_above(window, !above) {
-                            v.above = Some(!above);
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                }))
+                d.child(button(
+                    "pop-out-above",
+                    glyph,
+                    label,
+                    cx,
+                    move |window, cx| {
+                        me.update(cx, |v, cx| {
+                            if v.actions.keep_above(window, !above) {
+                                v.above = Some(!above);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    },
+                ))
             })
-            .child(button("pop-out-full", glyph, label, |window, _| {
+            .child(button("pop-out-full", glyph, label, cx, |window, _| {
                 window.toggle_fullscreen();
             }))
             .child(button(
                 "pop-out-close",
                 IconName::X,
                 Key::CallCloseWindow,
+                cx,
                 |window, _| window.remove_window(),
             ))
     }
@@ -515,8 +522,9 @@ fn button(
     id: &'static str,
     glyph: IconName,
     label: Key,
+    cx: &App,
     f: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> AnyElement {
     div()
         .debug_selector(move || id.into())
         .flex_none()
@@ -524,8 +532,10 @@ fn button(
         .child(
             Button::icon(id, glyph, Text::new(label))
                 .small()
+                .on_dark(cx)
                 .on_click(f),
         )
+        .into_any_element()
 }
 
 impl Render for PopOut {
@@ -535,7 +545,7 @@ impl Render for PopOut {
         self.keyed = (self.keyed || window.last_input_was_keyboard())
             && !self.focus.is_focused(window)
             && self.focus.contains_focused(window, cx);
-        let controls = self.controls || self.keyed;
+        let controls = self.controls || self.keyed || self.surface.read(cx).info_open(cx);
         let header = controls.then(|| self.header(window, cx));
         let ended = ended_cover(self.models.read(cx).call_grid.read(cx), self.source, cx);
         let volume = (self.volume.as_ref().filter(|_| controls && ended.is_none()))

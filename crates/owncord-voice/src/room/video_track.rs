@@ -17,6 +17,7 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use owncord_voice_api::{PictureSize, ShareMode, VideoFormat};
 
 use super::livekit::{Checked, Gate, withdraw};
+use super::stream_stats::{self, StreamCounters};
 use super::{BoxFuture, LocalVideo};
 use crate::outlets::PictureSink;
 
@@ -233,6 +234,11 @@ impl LocalVideo for LiveKitVideo {
             tracing::warn!(target: "owncord_voice", "own video not changed: {e}");
         }
         changed.is_ok()
+    }
+
+    fn counters(&self) -> BoxFuture<Option<StreamCounters>> {
+        let track = self.sink.track.clone();
+        Box::pin(async move { stream_stats::counters(track.get_stats()).await })
     }
 
     fn is_published(&self) -> bool {

@@ -48,8 +48,7 @@ pub(crate) fn framed(
     let from: Vec<SharedString> = (known.iter().cloned()).chain(when.map(time_text)).collect();
     let jump = known.and(forward.source_message_id).map(|message| {
         let (shell, channel) = (shell.clone(), forward.source_channel_id);
-        div()
-            .id(("forward-jump", ix))
+        owncord_ui::pressable(div().id(("forward-jump", ix)), cx)
             .debug_selector(move || format!("forward-jump-{ix}"))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.colors.text_link)

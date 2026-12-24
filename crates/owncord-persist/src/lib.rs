@@ -33,7 +33,7 @@ pub use blobs::{
 };
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
-pub use files::clean_up::clean_up;
+pub use files::clean_up::{clean_up, is_part_file};
 pub use games::{
     AddedGame, GamesFile, MAX_ADDED_GAMES, MAX_GAME_CHOICES, MAX_GAME_NAME_CHARS,
     MAX_GAME_PATH_CHARS, MAX_SEEN_GAMES,
@@ -61,7 +61,7 @@ pub use paths::{
 };
 pub use peer_volumes::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
-    SavedVolume,
+    SavedVolume, SavedVolumes,
 };
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{

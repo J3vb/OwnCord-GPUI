@@ -1,14 +1,14 @@
 //! The window around the chat: connection state, status, toasts, tray and notices.
 
 keys! {
-    /// "Connection lost. Retrying in {seconds} s".
-    OfflineRetryIn = "Connection lost. Retrying in {seconds} s";
+    /// "Connection lost. Retrying in {seconds} s.".
+    OfflineRetryIn = "Connection lost. Retrying in {seconds} s.";
     /// "Connection lost. Reconnecting…".
     OfflineReconnecting = "Connection lost. Reconnecting…";
-    /// "The server is restarting. Retrying in {seconds} s".
-    OfflineRestart = "The server is restarting. Retrying in {seconds} s";
+    /// "The server is restarting. Retrying in {seconds} s.".
+    OfflineRestart = "The server is restarting. Retrying in {seconds} s.";
     /// Offline banner after a failed try: no network on this computer.
-    LostOffline = "This computer looks offline.";
+    LostOffline = "This PC looks offline.";
     /// The same when nothing answers at the address. Argument: server.
     LostDown = "Can't reach {server}.";
     /// The same when the server took too long. Argument: server.
@@ -16,24 +16,24 @@ keys! {
     /// The same when a filter answers instead of the server. Argument: server.
     LostFiltered = "The security filter of {server} is blocking the app.";
     /// Behind each of these. Argument: seconds.
-    TryAgainIn = "Trying again in {seconds} s";
+    TryAgainIn = "Trying again in {seconds} s.";
     /// Behind each of these while it is tried.
     TryingAgain = "Trying again…";
     /// Offline banner, before an announced restart. Argument: seconds.
-    RestartIn = "Server restarting in {seconds} seconds…";
+    RestartIn = "Server restarting in {seconds} s…";
     /// Offline banner, at the end of the restart countdown.
     RestartNow = "Server restarting…";
-    /// "The server is busy. Reconnecting soon".
-    OfflineBusy = "The server is busy. Reconnecting soon";
+    /// "The server is busy. Reconnecting soon.".
+    OfflineBusy = "The server is busy. Reconnecting soon.";
     /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
     OfflineUnreadable =
-        "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s";
+        "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s.";
     /// "Retry now".
     OfflineRetryNow = "Retry now";
     /// The narrow layout's menu button for the channel list (UI-10).
     ChannelsMenu = "Channels";
-    /// "Member List".
-    MemberListToggle = "Member List";
+    /// "Member list".
+    MemberListToggle = "Member list";
     /// "Connected".
     Connected = "Connected";
     /// "Connecting…".
@@ -48,8 +48,8 @@ keys! {
     CountOver99 = "99+";
     /// "Idle" (UI-14 status menu).
     StatusIdle = "Idle";
-    /// "Do Not Disturb".
-    StatusDnd = "Do Not Disturb";
+    /// "Do not disturb".
+    StatusDnd = "Do not disturb";
     /// "Invisible".
     StatusInvisible = "Invisible";
     /// Settings > Account: heading of the status section.
@@ -57,7 +57,10 @@ keys! {
     /// Row: the status others see.
     StatusShowMeAs = "Show me as";
     /// Note under it.
-    StatusShowMeAsNote = "Do Not Disturb also silences desktop notifications";
+    StatusShowMeAsNote =
+        "The same on every server. Do not disturb also silences desktop notifications.";
+    /// A server did not take the status the user chose.
+    StatusRefused = "Couldn't change your status on {server}. Try again.";
     /// The note under Do Not Disturb.
     StatusDndNote = "You will not receive desktop notifications";
     /// The note under Invisible.
@@ -70,6 +73,13 @@ keys! {
     StatusEmoji = "Add an emoji to your custom status";
     /// A custom status past the limit: `{max}`.
     StatusTooLong = "At most {max} characters";
+    /// The server did not take the custom status.
+    CustomStatusRefused = "Couldn't set your custom status. Try again.";
+    /// The same, during a moderator's timeout.
+    CustomStatusTimedOut = "You can't set a custom status while you are timed out.";
+    /// The same, during the server's wait for new members.
+    CustomStatusNewMember =
+        "New members wait a few minutes before they can set a custom status.";
     /// When the custom status goes away by itself.
     StatusClearAfter = "Clear after";
     /// "Today": at midnight.
@@ -106,8 +116,8 @@ keys! {
     StatusTimes = "Choose how long";
     /// Opens the status menu (the user bar's tooltip).
     StatusChange = "Change status";
-    /// "Copy User ID".
-    CopyUserId = "Copy User ID";
+    /// "Copy user ID".
+    CopyUserId = "Copy user ID";
     /// "Close".
     Close = "Close";
     /// "Dismiss notification" (a toast's close button).
@@ -116,16 +126,16 @@ keys! {
     ToastCopied = "Copied";
     /// "Link copied" (a web link's address).
     ToastLinkCopied = "Link copied";
-    /// "Show/Hide" (tray menu).
-    TrayShowHide = "Show/Hide";
+    /// "Show / hide" (tray menu).
+    TrayShowHide = "Show / hide";
     /// "Status" (tray menu).
     TrayStatus = "Status";
-    /// "Mute / Unmute" (tray menu).
-    TrayMute = "Mute / Unmute";
-    /// "Deafen / Undeafen" (tray menu).
-    TrayDeafen = "Deafen / Undeafen";
-    /// "Open Log Folder" (tray menu).
-    TrayOpenLogs = "Open Log Folder";
+    /// "Mute / unmute" (tray menu).
+    TrayMute = "Mute / unmute";
+    /// "Deafen / undeafen" (tray menu).
+    TrayDeafen = "Deafen / undeafen";
+    /// "Open log folder" (tray menu).
+    TrayOpenLogs = "Open log folder";
     /// What the first close to the tray says.
     TrayStillRunning = "OwnCord is still running in the tray";
     /// "Quit" (tray menu).

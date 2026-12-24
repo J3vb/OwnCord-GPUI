@@ -2,7 +2,7 @@
 //! sessions: the frames reduced by `ring` and
 //! `rooms`, and the commands the user starts.
 
-use super::{Live, Task, decode, write};
+use super::{LeaveOutcome, Live, Task, VoiceSignal, decode, write};
 use crate::delta::DeltaKind;
 use crate::rows::CallsView;
 use crate::session::{ActionOutcome, CallAction, LiveAlert, Waits};
@@ -169,7 +169,7 @@ impl Task {
 
     fn calls_view(&self) -> CallsView {
         let mut view = self.desk.calls.view();
-        view.dnd = self.presence.own() == Some(UserStatus::Dnd);
+        view.dnd = self.presence.dnd();
         view
     }
 
@@ -201,6 +201,27 @@ impl Task {
             self.desk.calls.message_from_other(channel);
             self.calls_changed(Vec::new(), Vec::new());
         }
+    }
+
+    /// The socket was down when the user joined a call.
+    pub(super) fn join_not_sent(&mut self, request: RequestId) {
+        self.voice(VoiceSignal::JoinFailed {
+            request,
+            code: None,
+            sent: false,
+        });
+    }
+
+    /// The user leaves the call held here.
+    pub(super) fn leave_call(&mut self, live: Option<&Live>, reply: oneshot::Sender<LeaveOutcome>) {
+        self.call_left();
+        self.queue_leave(live, Some(reply));
+    }
+
+    /// The user leaves their call.
+    pub(super) fn call_left(&mut self) {
+        self.desk.calls.hung_up();
+        self.calls_changed(Vec::new(), Vec::new());
     }
 
     /// The DM is gone.

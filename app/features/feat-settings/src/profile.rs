@@ -207,11 +207,17 @@ impl ProfileEditor {
     }
 
     /// The field problem to show under the fields, checked as the user
-    /// types; `None` when both are fine.
+    /// types; `None` when both are fine. What the server already has is not
+    /// sent, so it is not checked either.
     pub fn field_problem(&self, cx: &gpui::App) -> Option<Key> {
         let v = self.current(cx);
-        if let Err(e) = check_display_name(&v.display_name) {
+        if v.display_name != self.saved.display_name
+            && let Err(e) = check_display_name(&v.display_name)
+        {
             return Some(name_problem(e));
+        }
+        if v.about == self.saved.about {
+            return None;
         }
         check_about(&v.about)
             .err()

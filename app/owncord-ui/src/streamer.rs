@@ -104,7 +104,7 @@ pub fn server_text(key: &str, name: &str, cx: &App) -> SharedString {
     if on(cx) && name_is_address(key, name) {
         "\u{2022}".repeat(8).into()
     } else {
-        name.to_owned().into()
+        UserText::new(name.to_owned()).0
     }
 }
 
@@ -185,7 +185,7 @@ mod tests {
         let reads = |cx: &mut TestAppContext| cx.read(|cx| written(text, cx));
         assert_eq!(reads(cx), text);
         cx.update(|cx| set(true, cx));
-        assert_eq!(reads(cx), "||a|| Join with an invite\n**b**");
+        assert_eq!(reads(cx), "||a|| Join with an invite link\n**b**");
 
         for link in [
             "owncord-next://invite/ab?host=chat.example&fp=00",
@@ -193,7 +193,7 @@ mod tests {
         ] {
             let status = format!("play here: {link}!");
             let shown = cx.read(|cx| line(&status, cx).0);
-            assert_eq!(shown, "play here: Join with an invite!");
+            assert_eq!(shown, "play here: Join with an invite link!");
         }
     }
 

@@ -7,7 +7,11 @@
 //! the remembered password is read from the keychain here too, so it never
 //! reaches the form.
 
+mod keeping;
+mod notes;
 mod phone;
+
+pub use notes::SignInNote;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -30,12 +34,12 @@ use super::{
 use crate::client::{ClientHandle, TeardownKind};
 use crate::device_codes::sign_in::{PhoneStep, Waiting};
 use crate::error::ClientError;
-use crate::leftovers::Parts;
 use crate::platform::deep_link::InviteInput;
 use crate::platform::server_key_for;
 use crate::profiles::{ProfileStore, SavedServer};
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 use crate::types::{FailureKind, RegistrationMode};
+use keeping::Keep;
 
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
@@ -62,7 +66,8 @@ pub struct SignInForm {
     pub use_saved: bool,
     /// Remember the password once the session starts (Remember password).
     pub remember: bool,
-    /// Sign in at launch from now on (Auto connect); needs `remember`.
+    /// Sign in at launch from now on (Auto connect). Without `remember` only
+    /// the session is kept for that.
     pub auto_login: bool,
 }
 
@@ -71,7 +76,8 @@ pub struct SignInForm {
 pub struct KeepChoice {
     /// Remember the password once the session starts.
     pub remember: bool,
-    /// Sign in at launch from now on; needs `remember`.
+    /// Sign in at launch from now on. Without `remember` only the session is
+    /// kept for that.
     pub auto_login: bool,
 }
 
@@ -98,23 +104,6 @@ impl From<FailureKind> for StepFailure {
     fn from(kind: FailureKind) -> Self {
         Self { kind, said: None }
     }
-}
-
-/// What the user should know after a sign-in or a log out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SignInNote {
-    /// A recovery code was used; so many are left.
-    RecoveryCodesLeft(u32),
-    /// The password was to be remembered and could not be saved.
-    PasswordNotSaved,
-    /// The system keychain did not open.
-    NoKeychain,
-    /// A log out left something in the keychain or on disk.
-    LogOutNotRemoved,
-    /// The server did not get the log out.
-    LogOutNotTold,
-    /// A removed server left something behind on this PC.
-    ServerNotCleared,
 }
 
 /// Where a step led.
@@ -204,32 +193,6 @@ struct Pending {
     /// The account whose saved password this attempt sent, so a refusal
     /// forgets it.
     saved_from: Option<UserId>,
-}
-
-/// The Remember password and Auto connect choice of an attempt.
-#[derive(Default)]
-enum Keep {
-    /// Remember nothing; a password remembered before is forgotten.
-    #[default]
-    Nothing,
-    /// Whatever was chosen before stays.
-    AsItWas,
-    /// The password remembered before stays; sign in at launch when `auto`.
-    Saved { auto: bool },
-    /// Remember this password, and sign in at launch when `auto`.
-    Password { password: SecretString, auto: bool },
-}
-
-impl Keep {
-    fn chosen(choice: KeepChoice, password: &SecretString) -> Self {
-        if !choice.remember {
-            return Self::Nothing;
-        }
-        Self::Password {
-            password: password.clone(),
-            auto: choice.auto_login,
-        }
-    }
 }
 
 /// The saved server and account a live session signed in as.
@@ -453,7 +416,7 @@ impl SignIns {
             } = request;
             let (step, keep) = if use_saved {
                 let user = this
-                    .remembered(target.key().as_str(), &username)
+                    .password_of(target.key().as_str(), &username)
                     .ok_or(FailureKind::SavedPasswordGone)?;
                 let username = username.clone();
                 let step = Resume::Kept {
@@ -472,7 +435,11 @@ impl SignIns {
             this.with(|s| {
                 s.who = Some((target.address().to_owned(), username));
                 s.target = Some(target);
-                s.keep = if remember { keep } else { Keep::Nothing };
+                s.keep = if remember {
+                    keep
+                } else {
+                    Keep::without_password(auto)
+                };
             });
             this.resume(step).await
         })
@@ -822,22 +789,21 @@ impl SignIns {
     /// launch signs in with them. The call returned tears the session down
     /// as a sign-out (its token and saved password leave the keychain and
     /// the server is told) and says what the user should know, about the
-    /// server named. `None` for a session that is not live any more (a
-    /// second press).
+    /// server given by its key and name. `None` for a session that is not
+    /// live any more (a second press).
     pub fn log_out(
         &self,
         session: SessionId,
     ) -> Option<(
-        String,
+        (String, String),
         impl Future<Output = Vec<SignInNote>> + Send + 'static,
     )> {
         let account = self.forget_login(session)?;
         let name = self.server_name(&account.key);
         let this = self.clone();
-        Some((
-            name,
-            async move { this.end_sign_in(session, &account).await },
-        ))
+        Some(((account.key.clone(), name), async move {
+            this.end_sign_in(session, &account).await
+        }))
     }
 
     fn server_name(&self, key: &str) -> String {
@@ -859,10 +825,10 @@ impl SignIns {
     }
 
     /// Whether this PC remembers the password of `account`.
-    pub(super) fn remembers(&self, account: &Live) -> bool {
+    pub(super) fn remembers_password(&self, account: &Live) -> bool {
         account.user.is_some()
             && (self.profiles.list().iter())
-                .any(|s| s.key == account.key && s.remembered == account.user)
+                .any(|s| s.key == account.key && s.password_of() == account.user)
     }
 
     /// Ends the sign-in of `session`, which [`Self::forget_login`] took, and
@@ -1072,77 +1038,11 @@ impl SignIns {
         }
     }
 
-    /// Whether the sign-in of `user` is to outlive this run: Remember
-    /// password was ticked, now or when the account was saved. A list that
-    /// is not saved could never name it to remove it again, so then only an
-    /// account the list on the disk has counts.
-    fn keeps(&self, target: &Target, user: Option<UserId>) -> bool {
-        let known = || {
-            (self.profiles.list().iter())
-                .any(|p| p.key == target.key().as_str() && p.remembered == user)
-        };
-        self.with(|s| match s.keep {
-            Keep::Password { .. } => self.profiles.is_saved() || known(),
-            Keep::Saved { .. } => true,
-            Keep::Nothing => false,
-            Keep::AsItWas => known(),
-        })
-    }
-
-    /// Remembers (or forgets) the password of the account that just
-    /// connected, after `connect` returned `Ok` (section 3.5), and records
-    /// the choice on the saved server. It is remembered only with `keeps`
-    /// ([`Self::keeps`]). The login of another account remembered before is
-    /// noted, to be removed after this sign-in.
-    /// When the server did not name the account, nothing is remembered.
-    /// A save that failed (or timed out and may still land) is followed by
-    /// a delete, which the keychain's per-account lock orders after it.
-    /// Returns `false` when the password was to be remembered and is not.
-    async fn keep_login(
-        &self,
-        flow: &dyn SignInSteps,
-        key: &str,
-        user: Option<UserId>,
-        keep: Keep,
-        keeps: bool,
-    ) -> bool {
-        if matches!(keep, Keep::AsItWas) {
-            return true;
-        }
-        let wanted = !matches!(keep, Keep::Nothing);
-        let (saved, auto) = match (user, keep) {
-            (Some(u), Keep::Password { password, auto }) if keeps => {
-                (flow.save_password(key, u, password).await, auto)
-            }
-            // A sign-out may have removed it while this sign-in ran.
-            (Some(u), Keep::Saved { auto }) => {
-                let found = flow.saved_password(key, u).await;
-                (!matches!(found, SavedPassword::Missing), auto)
-            }
-            _ => (false, false),
-        };
-        let remembered = user.filter(|_| saved);
-        let recorded = self.profiles.set_login(key, remembered, auto);
-        if let Err(e) = recorded {
-            tracing::warn!(error = %e, "the sign-in choice was not saved");
-        }
-        let saved = saved && recorded.is_ok();
-        if let (false, Some(u)) = (saved, user) {
-            // Not remembered: the token lasts this run only.
-            match flow.remove_login(key, u, true).await {
-                Removed::All => self.profiles.removed(key, u, Parts::LOGIN),
-                // Nothing was saved now, and what was is noted.
-                Removed::Unasked => {}
-                Removed::Failed => self.profiles.leave(key, u, Parts::LOGIN),
-            }
-        }
-        saved || !wanted
-    }
-
-    /// The account remembered for `username` at the saved server `key`.
-    fn remembered(&self, key: &str, username: &str) -> Option<UserId> {
+    /// The account of `username` at the saved server `key`, when its
+    /// password is remembered.
+    fn password_of(&self, key: &str, username: &str) -> Option<UserId> {
         let server = self.profiles.list().into_iter().find(|s| s.key == key)?;
-        server.remembered.filter(|_| server.username == username)
+        server.password_of().filter(|_| server.username == username)
     }
 
     /// The password the keychain remembers for `user` at the saved server
@@ -1175,12 +1075,13 @@ impl SignIns {
     }
 
     /// A recovery gave `username` at `key` a new password: the one saved
-    /// before it goes, whether or not a session follows.
+    /// before it goes, whether or not a session follows. A session kept
+    /// without a password leaves the choice made as it is.
     async fn forget_old_password(&self, key: &str, username: &str) {
         let server = self.profiles.list().into_iter().find(|s| s.key == key);
         let user = server
             .filter(|s| s.username.eq_ignore_ascii_case(username))
-            .and_then(|s| s.remembered);
+            .and_then(|s| s.password_of());
         if let Some(user) = user {
             self.forget_saved(key, user).await;
         }
@@ -1230,12 +1131,26 @@ impl SignIns {
         if let Some(prompt) = self.cert_step(e) {
             return Ok(prompt);
         }
-        self.with(std::mem::take);
-        Err(failure(e))
+        let target = self.with(std::mem::take).target;
+        let mut failed = failure(e);
+        // A web page instead of a server that worked before is a filter's; at
+        // an address that never worked it is most likely the wrong address,
+        // which carried nothing out.
+        if e.is_from_a_website() && !target.is_some_and(|t| self.has_worked(t.key().as_str())) {
+            failed.kind = FailureKind::NotOwnCord;
+        }
+        Err(failed)
     }
 
-    /// The kept session of an account, which asks for no code; the password
-    /// remembered for it (`saved`) only when the server ended that session.
+    /// Whether a sign-in to the server `key` has worked before.
+    fn has_worked(&self, key: &str) -> bool {
+        (self.profiles.list().iter()).any(|s| s.key == key && s.last_connected.is_some())
+    }
+
+    /// The kept session of an account (`saved`), which asks for no code; the
+    /// password remembered for it only when the server ended that session.
+    /// Without one the user signs in again; the choice made stays. A keychain
+    /// that did not answer says nothing about the session.
     async fn kept_step(self, username: String, user: UserId, saved: bool) -> StepResult {
         let target = self.stepping(Resume::Kept {
             username: username.clone(),
@@ -1252,20 +1167,26 @@ impl SignIns {
             asked.await
         };
         // Whatever kept the server from answering, the session waits it out.
+        let unread = matches!(asked, Err(FlowError::Keychain));
         if launch
             && asked.is_err()
+            && !unread
             && let Some(signed) = flow.unasked_session(&target, user, username.clone()).await
         {
             return self.connect(signed).await;
         }
         match asked {
             Ok(Some(signed)) => return self.connect(signed).await,
-            Ok(None) => {}
+            // A remembered password may be read all the same.
+            Ok(None) | Err(FlowError::Keychain) => {}
             Err(e) if e.kind() == FailureKind::Busy => return Ok(busy(&e)),
             Err(e) => return self.stopped(&e),
         }
-        let found = if saved {
-            self.saved_password(target.key().as_str(), user).await
+        let key = target.key().as_str();
+        let found = if saved && self.password_of(key, &username) == Some(user) {
+            self.saved_password(key, user).await
+        } else if unread {
+            Err(FailureKind::Keychain)
         } else {
             Err(FailureKind::SignInAgain)
         };
@@ -1420,6 +1341,7 @@ impl SignIns {
                 let Pending {
                     who, keep, launch, ..
                 } = self.with(std::mem::take);
+                let session_only = matches!(keep, Keep::Session);
                 // A server that waits is saved in full, and did not connect
                 // yet; one removed during its launch stays away.
                 let key = target.key().as_str();
@@ -1429,14 +1351,19 @@ impl SignIns {
                     self.remember(&target, &address, &username, done.user);
                     // A server that is not listed could never be removed:
                     // its sign-in lasts this run only.
-                    let kept = self.keep_login(&*flow, key, done.user, keep, remembered);
-                    if !kept.await {
+                    let keeps = (remembered, done.token_saved);
+                    let kept = self.keep_login(&*flow, key, done.user, keep, keeps).await;
+                    if !kept && !session_only {
                         notes.push(SignInNote::PasswordNotSaved);
+                    } else if !kept && done.has_keychain {
+                        // Without a keychain its own note says it all.
+                        notes.push(SignInNote::SessionNotKept);
                     }
                 }
                 if !done.has_keychain {
                     notes.push(SignInNote::NoKeychain);
                 }
+                notes.extend(done.unsent_trouble.map(SignInNote::from));
                 self.client.note_sign_in(
                     done.session,
                     Live {

@@ -34,7 +34,7 @@ fn told(
 
 fn edit(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, id: i64) {
     let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-    choose(vcx, &items, &["Edit Channel"]);
+    choose(vcx, &items, &["Edit channel"]);
     assert!(shown(vcx, "edit-channel"));
 }
 
@@ -57,7 +57,7 @@ fn save(vcx: &mut VisualTestContext) {
 fn an_edit_sends_what_was_touched(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
-    assert!(!labels(&items).contains(&"Edit Channel".into()));
+    assert!(!labels(&items).contains(&"Edit channel".into()));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
 
@@ -195,6 +195,25 @@ fn a_deleted_category_is_not_asked_for(cx: &mut TestAppContext) {
     assert_eq!(asked(&sent, GAMES), [there, want(ChannelCategory::Same)]);
 }
 
+/// The server sends its list of categories with the sign-in and after a
+/// change of it, not to somebody who is let to manage the channels
+/// meanwhile: the ones the channels are in are offered all the same.
+#[gpui::test]
+fn the_categories_of_the_channels_are_offered_without_a_list(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    edit(&shell, &mut vcx, GAMES);
+    click(&mut vcx, "edit-channel-category");
+    vcx.simulate_keystrokes("down down down enter");
+    vcx.run_until_parked();
+    save(&mut vcx);
+    let voice = ChannelChanges {
+        category: ChannelCategory::Is(cat(2)),
+        ..ChannelChanges::default()
+    };
+    assert_eq!(asked(&sent, GAMES), [voice]);
+}
+
 /// The dialog goes with its channel. Delete Channel in it asks first.
 #[gpui::test]
 fn a_deleted_channel_closes_its_settings(cx: &mut TestAppContext) {
@@ -237,6 +256,11 @@ fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
     told(&models, &mut vcx, 71, GAMES, |c| {
         c.kind = ChannelKind::Forum
     });
+    let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
+    assert!(
+        !labels(&items).contains(&"Mark as read".into()),
+        "its posts are read one by one"
+    );
     edit(&shell, &mut vcx, GAMES);
     unsaved.set(Some(1));
     vcx.simulate_keystrokes("escape");
@@ -287,4 +311,18 @@ impl gpui::Render for Tags {
         use gpui::{InteractiveElement as _, Styled as _};
         gpui::div().h(px(40.)).debug_selector(|| "the-tags".into())
     }
+}
+
+/// Tab reaches the parts and Delete Channel, and Enter presses them.
+#[gpui::test]
+fn the_parts_open_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    categories(&models, &mut vcx, 71, LIST);
+    edit(&shell, &mut vcx, GAMES);
+    // The name has the keyboard; Delete Channel and the parts are before it.
+    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
+    assert!(shown(&mut vcx, "edit-nsfw"), "the chat's part");
+    row_keys::press(&mut vcx, "tab enter");
+    assert!(shown(&mut vcx, "delete-channel-confirm"));
 }

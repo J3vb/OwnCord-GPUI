@@ -2,6 +2,8 @@
 //! the reply bar (UI-26), edit in place and the delete dialog (UI-28). The rules for who
 //! may do what are core's (`affordances`); the server decides again.
 
+mod act;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,13 +14,14 @@ use gpui::{
 };
 use owncord_client::types::{
     ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
-    RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
+    PostingLock, RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
+use owncord_ui::errors::refusal;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, MessageListEvent,
-    Text, Theme, Toast, ToastKind,
+    Text, Theme, Toast, ToastKind, streamer, toast,
 };
 use owncord_viewmodel::autocomplete::{
     PickedMention, apply_picked_mentions, named_mentions, readable_mentions,
@@ -26,13 +29,12 @@ use owncord_viewmodel::autocomplete::{
 use owncord_viewmodel::now_unix_ms;
 
 use super::message_box::MessageBox;
+use super::message_menu::Quick;
+use super::messages::author_names;
+use super::plain::{plain_text, say_time};
 use super::questions;
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
-
-/// How many quick reactions the hover bar shows (the newest picks, padded
-/// with the current client's fixed ones).
-pub(crate) const QUICK_REACTIONS: usize = 3;
 
 /// Where a conversation is shown: its message box and its list.
 pub(super) struct Shown {
@@ -80,17 +82,36 @@ impl Acted {
 fn outcome_toast(acted: Acted, outcome: ActionOutcome) -> Option<(ToastKind, Key)> {
     use ActionOutcome::{Done, NotSent, Refused, Unconfirmed};
     let limited = outcome == Refused(Some(WsErrorCode::RateLimited));
+    // Why the server said no to deleting, pinning or unpinning.
+    let why = |code, failed| {
+        refusal(
+            code,
+            &[
+                (WsErrorCode::Forbidden, Key::VoiceActionForbidden),
+                (WsErrorCode::NotFound, Key::JumpGone),
+                (WsErrorCode::AlreadyDeleted, Key::JumpGone),
+                (WsErrorCode::TimedOut, Key::PollTimedOut),
+            ],
+            failed,
+        )
+    };
+    let code = match outcome {
+        Refused(code) => code,
+        _ => None,
+    };
     let failed = match (acted, outcome) {
         (Acted::Pin(true), Done) => return Some((ToastKind::Success, Key::ToastPinned)),
         (Acted::Pin(false), Done) => return Some((ToastKind::Success, Key::ToastUnpinned)),
         (_, Done) | (Acted::Edit | Acted::React, Unconfirmed) => return None,
-        (Acted::Pin(true), _) => Key::ToastPinFailed,
-        (Acted::Pin(false), _) => Key::ToastUnpinFailed,
-        (Acted::Delete, _) => Key::ToastDeleteFailed,
+        (Acted::Pin(_) | Acted::Delete, NotSent) => Key::ErrorNotConnected,
+        (Acted::Pin(_) | Acted::Delete, Unconfirmed) => Key::ToastActionUnconfirmed,
+        (Acted::Pin(true), Refused(code)) => why(code, Key::ToastPinFailed),
+        (Acted::Pin(false), Refused(code)) => why(code, Key::ToastUnpinFailed),
+        (Acted::Delete, Refused(code)) => why(code, Key::ToastDeleteFailed),
         (Acted::Edit, _) => Key::ToastEditFailed,
         (Acted::React, _) if limited => Key::ReactionSlowDown,
         (Acted::React, Refused(Some(WsErrorCode::ReactionLimit))) => Key::ReactionLimit,
-        (Acted::React, _) => Key::ReactionFailed,
+        (Acted::React, _) => refusal(code, &[], Key::ReactionFailed),
         (Acted::MarkUnread, _) if limited => Key::MarkUnreadSlowDown,
         (Acted::MarkUnread, NotSent | Unconfirmed) => Key::MarkUnreadNotSent,
         (Acted::MarkUnread, Refused(_)) => Key::MarkUnreadFailed,
@@ -158,6 +179,7 @@ impl ServerShell {
         let mut gates = affordances(row, channel.as_deref(), me);
         // Only a DM lets everyone pin; a channel nobody knows does not.
         gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(session, row.channel);
+        gates.mark_unread &= thread.is_none_or(|t| t.following == Some(true));
         // A reply is written in the message box of the row's pane.
         let shown = self.shown(row.channel, cx).is_some();
         gates.reply &= shown;
@@ -223,9 +245,18 @@ impl ServerShell {
         }
         let threads = m.threads.read(cx);
         let authority = threads.get(session, channel).map_or(channel, |t| t.parent);
-        let channel = m.shown_tree().read(cx).channel(authority);
-        (channel.is_some_and(|c| c.can_react == Some(false)))
-            .then(|| Text::new(Key::ReactionChannelLocked).resolve())
+        let row = m.shown_tree().read(cx).channel(authority);
+        if row.is_none_or(|c| c.can_react != Some(false)) {
+            return None;
+        }
+        let why = match m.posting_lock(session, authority, now_ms, cx) {
+            Some(PostingLock::NewMember { until_ms }) => {
+                let time = super::posting::moment(m, until_ms, cx);
+                Text::new(Key::ReactionNewMember).arg("time", time)
+            }
+            _ => Text::new(Key::ReactionChannelLocked),
+        };
+        Some(why.resolve())
     }
 
     /// The message box and list `channel` is shown with: the main pane's,
@@ -345,11 +376,9 @@ impl ServerShell {
             return;
         }
         let drafts = self.models.read(cx).drafts.read(cx);
-        let kept = self
-            .open
-            .as_ref()
+        let kept = (self.session(cx))
             .zip(row.server_id())
-            .and_then(|(o, id)| drafts.edit(o.session, id, &row.content))
+            .and_then(|(session, id)| drafts.edit(session, id, &row.content))
             .map(str::to_owned);
         let content = kept.unwrap_or_else(|| row.content.to_string());
         self.open_edit(row, &content, window, cx);
@@ -400,8 +429,8 @@ impl ServerShell {
         };
         if focused {
             match self.shown(e.row.channel, cx) {
-                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
-                None => self.composer.focus(window, cx),
+                Some(p) => p.message_box.update(cx, |b, cx| b.focus_box(window, cx)),
+                None => self.focus_composer(window, cx),
             }
         }
         if deleted && let Some(id) = e.row.server_id() {
@@ -493,8 +522,8 @@ impl ServerShell {
             }
             self.remeasure_row(&e.row, cx);
             match self.shown(e.row.channel, cx) {
-                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
-                None => self.composer.focus(window, cx),
+                Some(p) => p.message_box.update(cx, |b, cx| b.focus_box(window, cx)),
+                None => self.focus_composer(window, cx),
             }
             cx.notify();
         }
@@ -513,8 +542,10 @@ impl ServerShell {
         }
         let typed = e.field.value(cx);
         let mut text = apply_picked_mentions(typed.trim(), &e.picks);
-        // An untouched text is not an edit, shortcodes in it or not.
-        if text != *e.row.content {
+        // An untouched text is not an edit, shortcodes and outer spaces in it
+        // or not.
+        let stored = e.row.content.trim();
+        if text != stored {
             let typed = self.models.read(cx).with_emoji(e.session, typed.trim(), cx);
             text = apply_picked_mentions(&typed, &e.picks);
         }
@@ -532,7 +563,7 @@ impl ServerShell {
         // A caption can be emptied: the files stay.
         if text.is_empty() && row.attachments.is_empty() {
             self.ask_delete(&row, window, cx);
-        } else if text != *row.content {
+        } else if text != row.content.trim() {
             self.send_edit(row, message, text, window, cx);
         }
     }
@@ -602,9 +633,10 @@ impl ServerShell {
                     }
                     return;
                 };
-                // Text being written keeps the focus.
+                // Text being written keeps the focus, and so do the settings.
                 let composer = shown.message_box.read(cx).composer.clone();
                 let writing = !composer.value(cx).is_empty();
+                let settings = s.under_settings(cx).then(|| window.focused(cx)).flatten();
                 s.open_edit(&row, &content, window, cx);
                 if let Some(e) = s.editing.as_mut() {
                     e.error = Some(Text::new(if unconfirmed {
@@ -613,8 +645,10 @@ impl ServerShell {
                         Key::EditFailed
                     }));
                 }
-                if writing {
-                    composer.focus(window, cx);
+                if let Some(focus) = settings {
+                    window.focus(&focus, cx);
+                } else if writing {
+                    (shown.message_box).update(cx, |b, cx| b.focus_box(window, cx));
                 }
                 s.remeasure_edited(cx);
                 cx.notify();
@@ -718,9 +752,9 @@ impl ServerShell {
 
     /// Opens the window that reports `row` to the moderators.
     fn ask_report(&self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self.open.as_ref() {
+        if let Some(session) = self.session(cx) {
             self.chat
-                .report_message(&self.overlay, open.session, row, window, cx);
+                .report_message(&self.overlay, session, row, window, cx);
         }
     }
 
@@ -731,7 +765,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.open.as_ref().map(|o| o.session) else {
+        let Some(session) = self.session(cx) else {
             return;
         };
         let me = cx.entity().downgrade();
@@ -816,42 +850,6 @@ impl ServerShell {
         self.act(channel, message, MessageAction::Delete, cx);
     }
 
-    pub(super) fn act(
-        &mut self,
-        channel: ChannelId,
-        message: MessageId,
-        action: MessageAction,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session) = self.session(cx) else {
-            return;
-        };
-        let acted = Acted::of(&action);
-        if action == MessageAction::MarkUnread {
-            let main = self.open.as_ref().filter(|o| o.channel == channel);
-            if let Some(pane) = main.map(|o| o.pane.clone()) {
-                pane.update(cx, |c, _| c.forget_seen());
-            }
-            self.dock.update(cx, |d, cx| d.forget_seen(channel, cx));
-        }
-        let answer = self
-            .chat
-            .message_action(session, channel, message, action, cx);
-        cx.spawn(async move |this, cx| {
-            let Some((kind, key)) = answer.await.and_then(|o| outcome_toast(acted, o)) else {
-                return;
-            };
-            let said = this.update(cx, |s, cx| {
-                // An answer for a server no longer on screen says nothing here.
-                if s.session(cx) == Some(session) {
-                    Toast::new(kind, Text::new(key)).show(cx);
-                }
-            });
-            drop(said);
-        })
-        .detach();
-    }
-
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
     /// Cancel has the focus. With Shift held the message goes at once.
     pub fn ask_delete(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
@@ -867,12 +865,11 @@ impl ServerShell {
         // A server row's text is the server's fallback sentence, never
         // shown: its dialog has no preview line.
         let shown = (!row.is_server_row()).then(|| {
-            let text = super::plain::plain_text(
-                &row.content,
-                &self.names.borrow(),
-                owncord_ui::streamer::on(cx),
-            );
-            (row.author_name.to_string(), text)
+            let names = self.names.borrow();
+            let time = say_time(self.models.read(cx), None, cx);
+            let text = plain_text(&row.content, &names, streamer::on(cx), &time);
+            let text = super::delete_preview::says(row, text);
+            (author_names(row, &names).0.to_string(), text)
         });
         let dialog = ConfirmDialog::ask(
             &self.overlay,
@@ -998,7 +995,8 @@ fn menu_items(
             MenuItem::new(Text::new(Key::MenuEdit), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
             })
-            .icon(IconName::Pencil),
+            .icon(IconName::Pencil)
+            .key(MenuKey::Letter('E')),
         );
     }
     if gates.create_thread {
@@ -1067,11 +1065,9 @@ fn menu_items(
         }
         items.push(report_item(row, shell));
     }
-    if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
+    if let Some(copy) = copy_id_item(row, &gates) {
         divide(&mut items);
-        items.push(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(message.get().to_string()));
-        }));
+        items.push(copy);
     }
     if items.last().is_some_and(MenuItem::is_separator) {
         items.pop();
@@ -1091,6 +1087,14 @@ fn delete_item(
     .icon(IconName::Trash)
     .danger();
     usable(delete, off, Some(MenuKey::Delete))
+}
+
+/// Copy Message ID, for developer mode.
+fn copy_id_item(row: &MessageRow, can: &Affordances) -> Option<MenuItem> {
+    let message = row.server_id().filter(|_| can.copy_id)?;
+    Some(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
+        toast::copy(message.to_string(), Key::ToastMessageIdCopied, cx);
+    }))
 }
 
 fn report_item(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>) -> MenuItem {
@@ -1121,27 +1125,34 @@ pub(crate) fn menu_source(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>
     })
 }
 
-/// The menu of a server-written row (a pin line, a welcome): Delete only,
-/// where the viewer may delete it.
+/// The menu of a server-written row (a pin line, a welcome): Delete where
+/// the viewer may delete it, and Copy Message ID.
 pub(crate) fn server_row_menu(
     row: &Arc<MessageRow>,
     gates: &Gates,
     shell: &WeakEntity<ServerShell>,
 ) -> Vec<MenuItem> {
-    if !gates.can.delete {
-        return Vec::new();
+    let mut items = Vec::new();
+    if gates.can.delete {
+        items.push(delete_item(row, gates.offline.as_ref(), shell));
     }
-    vec![delete_item(row, gates.offline.as_ref(), shell)]
+    if let Some(copy) = copy_id_item(row, &gates.can) {
+        divide(&mut items);
+        items.push(copy);
+    }
+    items
 }
 
 /// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)
-/// or Reply (others'), Pin, Delete and More. `None` when the row offers nothing.
+/// or Reply (others'), Pin, Delete and More with `menu`. `None` when the row
+/// offers nothing.
 pub(crate) fn hover_bar(
     row: &Arc<MessageRow>,
     ix: usize,
     gates: &Gates,
     shell: &WeakEntity<ServerShell>,
-    quick: &[(Arc<str>, Option<owncord_ui::EmojiPicture>)],
+    quick: Vec<Quick>,
+    menu: MenuSource,
 ) -> Option<HoverBar> {
     let message = row.server_id()?;
     let channel = row.channel;
@@ -1151,26 +1162,15 @@ pub(crate) fn hover_bar(
     let (offline, gates) = (gates.offline.clone(), gates.can);
     let mut buttons = Vec::new();
     if gates.react {
-        let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
-        for (n, (emoji, picture)) in quick.iter().enumerate() {
-            let on = row.reactions.iter().find(|r| r.emoji == *emoji);
-            // A new emoji on a message at the cap is left out.
-            if full && on.is_none() {
-                continue;
-            }
-            let mine = on.is_some_and(|r| r.me);
-            let (shell, emoji) = (shell.clone(), Arc::clone(emoji));
+        for q in quick {
+            let give = q.give(channel, message, shell);
             buttons.push(
                 HoverButton::emoji(
-                    id(&format!("quick-{n}")),
-                    SharedString::from(Arc::clone(&emoji)),
-                    picture.clone(),
-                    Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
-                    move |_, cx| {
-                        drop(shell.update(cx, |s, cx| {
-                            s.toggle_reaction(channel, message, emoji.to_string(), mine, cx);
-                        }));
-                    },
+                    id(&format!("quick-{}", q.place)),
+                    q.emoji.clone().into(),
+                    q.picture,
+                    Text::new(Key::ActionReactWith).arg("name", q.emoji.to_string()),
+                    move |_, cx| give(cx),
                 )
                 .locked(react_off.clone()),
             );
@@ -1241,7 +1241,6 @@ pub(crate) fn hover_bar(
             .locked(offline),
         );
     }
-    let menu = menu_source(row, shell);
     if buttons.is_empty() && menu_items(row, String::new(), &all, shell).is_empty() {
         return None;
     }

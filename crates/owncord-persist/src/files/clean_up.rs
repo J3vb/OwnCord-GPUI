@@ -75,7 +75,8 @@ fn notes(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether `path` has a name that a part file gets.
-fn is_part_file(path: &Path) -> bool {
+#[must_use]
+pub fn is_part_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| n.strip_prefix(PART_PREFIX))

@@ -60,7 +60,12 @@ pub struct Fake {
     pub profile_hold: std::cell::Cell<bool>,
     pub dm: std::cell::Cell<DmPrivacy>,
     pub dm_unavailable: std::cell::Cell<bool>,
+    /// How long the server takes to change them.
+    pub dm_delay: std::cell::Cell<Duration>,
     pub blocked: RefCell<Vec<UserId>>,
+    /// The microphones, speakers and cameras that are connected.
+    pub devices: RefCell<Vec<DeviceInfo>>,
+    pub shares_screens: std::cell::Cell<bool>,
     /// The previews asked for; the n-th has id n.
     pub played: RefCell<Vec<AppSound>>,
     pub stopped: RefCell<Vec<u64>>,
@@ -135,17 +140,7 @@ impl SettingsActions for Actions {
         Arc::clone(&self.0.store)
     }
     fn audio_devices(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
-        let device = |id: &str, name: &str, kind| DeviceInfo {
-            id: DeviceId(Arc::from(id)),
-            name: Arc::from(name),
-            kind,
-            is_default: false,
-        };
-        Task::ready(vec![
-            device("mic-1", "Desk mic", DeviceKind::AudioInput),
-            device("out-1", "Headset", DeviceKind::AudioOutput),
-            device("cam-1", "Webcam", DeviceKind::Camera),
-        ])
+        Task::ready(self.0.devices.borrow().clone())
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
@@ -155,7 +150,7 @@ impl SettingsActions for Actions {
         (Task::ready(cards), problem)
     }
     fn can_share_screens(&self) -> bool {
-        true
+        self.0.shares_screens.get()
     }
     fn camera_preview(&self, _: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| Preview(Rc::clone(&self.0.camera))).into()
@@ -193,14 +188,22 @@ impl SettingsActions for Actions {
         &self,
         session: SessionId,
         value: DmPrivacy,
-        _: &mut App,
+        cx: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
         fixtures::here(session);
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
         self.0.dm.set(value);
-        Task::ready(Ok(value))
+        let delay = self.0.dm_delay.get();
+        if delay.is_zero() {
+            return Task::ready(Ok(value));
+        }
+        let timer = cx.background_executor().timer(delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            Ok(value)
+        })
     }
     fn blocked_users(
         &self,
@@ -359,6 +362,15 @@ pub fn session() -> SessionId {
     SessionId::new(3).unwrap()
 }
 
+pub fn device(id: &str, name: &str, kind: DeviceKind) -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId(Arc::from(id)),
+        name: Arc::from(name),
+        kind,
+        is_default: false,
+    }
+}
+
 /// The app: default settings, two blocked users, an account without
 /// two-factor or a recovery kit.
 pub fn fake() -> Fake {
@@ -375,7 +387,14 @@ pub fn fake() -> Fake {
             message_requests: true,
         }),
         dm_unavailable: std::cell::Cell::new(false),
+        dm_delay: std::cell::Cell::default(),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
+        devices: RefCell::new(vec![
+            device("mic-1", "Desk mic", DeviceKind::AudioInput),
+            device("out-1", "Headset", DeviceKind::AudioOutput),
+            device("cam-1", "Webcam", DeviceKind::Camera),
+        ]),
+        shares_screens: std::cell::Cell::new(true),
         played: RefCell::default(),
         stopped: RefCell::default(),
         allowed: std::cell::Cell::default(),

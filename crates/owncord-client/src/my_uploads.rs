@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use owncord_core::history::path_encode;
 use owncord_core::search::query_encode;
 use owncord_proto::RestErrorCode;
 use owncord_transport::{Transport, TransportError};
@@ -144,7 +145,7 @@ impl UploadsApi for MyUploads {
 
     fn remove(&self, id: String) -> BoxFuture<'_, Result<(), UploadsError>> {
         Box::pin(async move {
-            let path = format!("/api/v1/users/me/uploads/{}", query_encode(&id));
+            let path = format!("/api/v1/users/me/uploads/{}", path_encode(&id));
             (self.transport)
                 .delete(&path, Some(&self.token), None)
                 .await

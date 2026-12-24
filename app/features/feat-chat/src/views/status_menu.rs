@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
-use gpui::{ClipboardItem, Context, SharedString, Window};
+use gpui::{Context, SharedString, Window};
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::status_label;
-use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_ui::{Key, Text, toast};
+use owncord_viewmodel::{Member, ServerEntry};
 
 use super::shell::ServerShell;
 
@@ -92,6 +93,34 @@ pub struct OwnPresence {
     pub custom_until_ms: Option<i64>,
 }
 
+impl OwnPresence {
+    fn new(server: Option<&ServerEntry>, me: Option<&Member>) -> Self {
+        let me = me.map(|m| &m.presence);
+        let status = me
+            .map(|p| p.status)
+            .filter(|s| *s != UserStatus::Offline)
+            .unwrap_or(UserStatus::Online);
+        Self {
+            session: server.and_then(|e| e.session),
+            user: server.and_then(|e| e.user),
+            status,
+            until_ms: me.and_then(|p| p.until_ms),
+            custom_until_ms: me.and_then(|p| p.custom_until_ms),
+            custom: me
+                .and_then(|p| p.custom_status.clone())
+                .filter(|c| !c.trim().is_empty()),
+        }
+    }
+
+    /// The line under the own name: the custom status, or the status.
+    pub(super) fn line(&self) -> SharedString {
+        match &self.custom {
+            Some(text) => SharedString::from(text.to_string()),
+            None => status_name(self.status),
+        }
+    }
+}
+
 /// The status name the user bar shows.
 pub fn status_name(status: UserStatus) -> SharedString {
     Text::new(status_label(status)).resolve()
@@ -101,24 +130,16 @@ impl ServerShell {
     /// The viewer's own presence, from the member list.
     pub fn own_presence(&self, cx: &gpui::App) -> OwnPresence {
         let m = self.models.read(cx);
-        let entry = m.servers.read(cx).active().cloned();
-        let (session, user) = entry.map_or((None, None), |e| (e.session, e.user));
-        let me = m.own_member(cx).map(|x| Arc::clone(&x.presence));
-        let status = me
-            .as_ref()
-            .map(|p| p.status)
-            .filter(|s| *s != UserStatus::Offline)
-            .unwrap_or(UserStatus::Online);
-        OwnPresence {
-            session,
-            user,
-            status,
-            until_ms: me.as_ref().and_then(|p| p.until_ms),
-            custom_until_ms: me.as_ref().and_then(|p| p.custom_until_ms),
-            custom: me
-                .and_then(|p| p.custom_status.clone())
-                .filter(|c| !c.trim().is_empty()),
-        }
+        let entry = m.servers.read(cx).active();
+        OwnPresence::new(entry, m.own_member(cx))
+    }
+
+    /// The viewer's own presence on `server`, shown or not.
+    pub(super) fn presence_on(&self, server: &ServerEntry, cx: &gpui::App) -> OwnPresence {
+        let m = self.models.read(cx);
+        let me = (server.session.zip(server.user))
+            .and_then(|(session, me)| m.members_of(session, cx)?.member(me));
+        OwnPresence::new(Some(server), me)
     }
 
     /// Opens the settings window (the user bar's gear) on the tab it showed
@@ -155,7 +176,7 @@ impl ServerShell {
         };
         // The dialog hands the focus back on close. The menu that had it
         // is closed now, so the composer takes it.
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         self.confirm_log_out_of(session, window, cx);
     }
 
@@ -171,8 +192,7 @@ impl ServerShell {
 
     pub(super) fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
-            cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
-            Toast::new(ToastKind::Success, Text::new(Key::ToastUserIdCopied)).show(cx);
+            toast::copy(user.to_string(), Key::ToastUserIdCopied, cx);
         }
         self.status_menu = false;
         cx.notify();

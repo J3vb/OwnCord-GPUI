@@ -17,9 +17,10 @@ use livekit::webrtc::video_stream::native::NativeVideoStream;
 use owncord_voice_api::{PictureSize, VideoKind, VideoSource};
 use tokio::task::AbortHandle;
 
-use super::identity_user;
 use super::livekit::{Subscription, classify_subscription};
 use super::newest::{Candidate, Candidates, Turn};
+use super::stream_stats::{self, StreamCounters};
+use super::{BoxFuture, identity_user};
 use crate::video::{Frame, fits};
 
 /// Decoded frames of one remote track; only the newest waits.
@@ -195,6 +196,19 @@ impl VideoReceiver {
             self.settle(&mut receiving);
         }
         refused
+    }
+
+    /// How `source` arrives now.
+    pub(super) fn counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        let track = (self.lock().published.get(&source))
+            .and_then(Candidates::newest)
+            .and_then(|newest| newest.publication.track());
+        Box::pin(async move {
+            match track {
+                Some(RemoteTrack::Video(track)) => stream_stats::counters(track.get_stats()).await,
+                _ => None,
+            }
+        })
     }
 
     /// Treats a new publication as wanted or not. The signal says it was

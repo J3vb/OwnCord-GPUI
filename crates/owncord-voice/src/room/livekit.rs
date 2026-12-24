@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, ROOM_EVENT_CAPACITY, Rights, RoomConnector, RoomRequest,
-    receive_sound::SoundReceiver, receive_video::VideoReceiver,
+    RoomSignal, receive_sound::SoundReceiver, receive_video::VideoReceiver,
 };
 use crate::video::Encoders;
 
@@ -114,6 +114,17 @@ struct Receivers {
 }
 
 async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
+    let (room, events, rights) = open(request).await?;
+    Ok(Joined {
+        room: Box::new(room),
+        events,
+        rights,
+    })
+}
+
+async fn open(
+    request: RoomRequest,
+) -> Result<(LiveKitRoom, mpsc::Receiver<RoomSignal>, Rights), JoinFailed> {
     let RoomRequest {
         url,
         token,
@@ -173,18 +184,22 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         checked.clone(),
         receivers.clone(),
     ));
-    Ok(Joined {
-        room: Box::new(LiveKitRoom {
-            room,
-            provider,
-            checked,
-            receivers,
-            forward: Mutex::new(Some(forward)),
-        }),
-        events: rx,
-        rights,
-    })
+    let room = LiveKitRoom {
+        room,
+        provider,
+        checked,
+        receivers,
+        forward: Mutex::new(Some(forward)),
+    };
+    Ok((room, rx, rights))
 }
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod real_server_tests;
 
 #[cfg(test)]
 #[expect(

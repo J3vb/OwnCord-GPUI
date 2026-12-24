@@ -114,6 +114,7 @@ pub fn loaded<T>(result: Result<T, PrivacyError>) -> Load<T> {
 pub fn change_problem(e: &PrivacyError) -> Key {
     match e {
         PrivacyError::RateLimited => Key::PrivacyRateLimited,
+        PrivacyError::Unconfirmed => Key::AccountUnconfirmed,
         _ => Key::PrivacySaveFailed,
     }
 }

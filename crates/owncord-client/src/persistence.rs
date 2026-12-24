@@ -19,6 +19,8 @@
 //! ([`Persistence::pins_blocked`]): an empty pin store would show a changed
 //! certificate as a first use.
 
+mod optional;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,8 +29,7 @@ use std::time::Duration;
 
 use owncord_persist::{
     AppPaths, DocFile, GamesFile, ImportStateFile, NotifyChoicesFile, PeerVolumeFile, PersistError,
-    PersistWriter, PinFile, ProfileFile, SettingsFile, ThemePictureDir, ThemesFile,
-    TrustedSitesFile, WriterHandle,
+    PersistWriter, PinFile, ProfileFile, SettingsFile, ThemesFile, TrustedSitesFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
@@ -41,9 +42,14 @@ use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore};
 use crate::settings::{SettingsSink, SettingsStore, registry};
-use crate::themes::{ThemePictures, ThemeStore, ThemesSink};
+use crate::themes::{ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
+
+use optional::{
+    load_games, load_layout, load_notify_choices, load_peer_volumes, load_themes,
+    load_trusted_sites,
+};
 
 /// Where the files live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +59,17 @@ pub enum PersistRoot {
     /// `config/`, `data/` and `cache/` under one folder (tests, portable
     /// runs).
     At(PathBuf),
+}
+
+impl PersistRoot {
+    /// The folder with the saved state; `None` when the system names no home.
+    #[must_use]
+    pub fn data_dir(&self) -> Option<PathBuf> {
+        match self {
+            Self::Discover => AppPaths::discover().ok().map(|p| p.data_dir().to_owned()),
+            Self::At(dir) => Some(AppPaths::from_root(dir).data_dir().to_owned()),
+        }
+    }
 }
 
 /// Bytes waiting for the writer, newest per file.
@@ -259,6 +276,17 @@ pub enum SavedDoc {
     /// `settings.json`. Unreadable: muted, no game shared and defaults for
     /// the rest this run, nothing saved.
     Settings,
+    /// `notifications.json`. Unreadable: every server follows the global
+    /// level.
+    NotifyChoices,
+    /// `layout.json`. Unreadable: the window starts as new.
+    Layout,
+    /// `peer_volumes.json`. Unreadable: everyone plays at the default.
+    Volumes,
+    /// `trusted_sites.json`. Unreadable: every link asks.
+    TrustedSites,
+    /// `themes.json`. Unreadable: only the built-in themes are there.
+    Themes,
     /// `games.json`. Unreadable: no game is shared this run.
     Games,
     /// A folder the saved files live in. Unreadable: none was loaded.
@@ -298,9 +326,6 @@ pub struct Persistence {
     pub import_state: Arc<ImportState>,
     /// The user's notification levels and mutes per server.
     pub notify_choices: Arc<NotifyChoices>,
-    /// Its file did not load or is from a newer version: changes to the
-    /// choices last for this run only.
-    pub notify_blocked: bool,
     /// The window layout as loaded, and where its changes are saved.
     pub layout: (LayoutFile, Option<Arc<dyn LayoutSink>>),
     /// The user's own themes.
@@ -318,9 +343,6 @@ pub struct Persistence {
     pub peer_volumes: Arc<PeerVolumeStore>,
     /// `None` when they are not saved this run.
     volumes_saver: Option<Arc<DebouncedSaver<PeerVolumeFile>>>,
-    /// Their file did not load or is from a newer version: changes last for
-    /// this run only.
-    pub volumes_blocked: bool,
     /// The sites whose links open without asking.
     pub trusted_sites: Arc<TrustedSites>,
     /// `None` when they are not saved this run.
@@ -348,7 +370,6 @@ impl Persistence {
             peer_pins: PeerPinStore::in_memory(),
             import_state: Arc::new(ImportState::new(None, None)),
             notify_choices: Arc::default(),
-            notify_blocked: false,
             layout: (LayoutFile::default(), None),
             themes: Arc::default(),
             games: Arc::default(),
@@ -357,7 +378,6 @@ impl Persistence {
             layout_saver: None,
             peer_volumes: Arc::default(),
             volumes_saver: None,
-            volumes_blocked: false,
             trusted_sites: Arc::default(),
             sites_saver: None,
             stop: None,
@@ -423,12 +443,12 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
-        let (layout, layout_saver) = load_layout(&paths.layout_file(), &outbox);
+        let (layout, layout_saver) = load_layout(paths.layout_file(), &outbox, &mut problems);
         let layout_sink = layout_saver
             .as_ref()
             .map(|s| Arc::clone(s) as Arc<dyn LayoutSink>);
-        let (notify_choices, notify_blocked) =
-            load_notify_choices(&paths.notifications_file(), &outbox);
+        let notify_choices =
+            load_notify_choices(paths.notifications_file(), &outbox, &mut problems);
         let pins_path = paths.identity_pins_file();
         let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
         if peer_pins.unreadable() {
@@ -442,24 +462,25 @@ impl Persistence {
         }
         let (settings, settings_saver) =
             load_settings(paths.settings_file(), &outbox, &mut problems);
-        let games = Arc::new(load_games(&paths, &outbox, &mut problems));
-        let (peer_volumes, volumes_saver) = load_peer_volumes(&paths.peer_volumes_file(), &outbox);
-        let (trusted_sites, sites_saver) = load_trusted_sites(&paths.trusted_sites_file(), &outbox);
+        let (peer_volumes, volumes_saver) =
+            load_peer_volumes(paths.peer_volumes_file(), &outbox, &mut problems);
+        let (trusted_sites, sites_saver) =
+            load_trusted_sites(paths.trusted_sites_file(), &outbox, &mut problems);
+        let themes = load_themes(&paths, &outbox, &mut problems);
+        let games = load_games(&paths, &outbox, &mut problems);
         Self {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
             peer_pins,
             import_state,
             notify_choices: Arc::new(notify_choices),
-            notify_blocked,
             layout: (layout, layout_sink),
-            themes: Arc::new(load_themes(&paths, &outbox)),
-            games,
+            themes: Arc::new(themes),
+            games: Arc::new(games),
             settings,
             settings_saver,
             layout_saver,
             peer_volumes: Arc::new(peer_volumes),
-            volumes_blocked: volumes_saver.is_none(),
             volumes_saver,
             trusted_sites: Arc::new(trusted_sites),
             sites_saver,
@@ -612,48 +633,6 @@ fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
     }
 }
 
-/// The saved notification choices. A file that does not load is left as it
-/// is: every server follows the global level, and changes last for this run
-/// only (the flag). Not one of [`Persistence::problems`]: only an import
-/// depends on it.
-fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> (NotifyChoices, bool) {
-    let doc = match NotifyChoicesFile::load(path) {
-        Ok(doc) => doc,
-        Err(e) => {
-            tracing::warn!(error = %e, "notification choices not loaded; the file is left as it is");
-            return (NotifyChoices::default(), true);
-        }
-    };
-    let file = doc.value.clone();
-    let sink = (doc.access() == owncord_persist::Access::ReadWrite).then(|| {
-        Arc::new(DocSink {
-            doc: Mutex::new(doc),
-            outbox: Arc::clone(outbox),
-        }) as Arc<dyn NotifyChoicesSink>
-    });
-    let blocked = sink.is_none();
-    (NotifyChoices::new(file, sink), blocked)
-}
-
-/// The saved window layout. A file that does not load is left as it is and
-/// the window starts as new; changes last for this run only.
-fn load_layout(
-    path: &std::path::Path,
-    outbox: &Arc<Outbox>,
-) -> (LayoutFile, Option<Arc<DebouncedSaver<LayoutFile>>>) {
-    let doc = match LayoutFile::load(path) {
-        Ok(doc) => doc,
-        Err(e) => {
-            tracing::warn!(error = %e, "window layout not loaded; the file is left as it is");
-            return (LayoutFile::default(), None);
-        }
-    };
-    let file = doc.value.clone();
-    let saver = (doc.access() == owncord_persist::Access::ReadWrite)
-        .then(|| DebouncedSaver::spawn(doc, outbox));
-    (file, saver)
-}
-
 fn load_profiles(
     path: PathBuf,
     outbox: &Arc<Outbox>,
@@ -722,100 +701,6 @@ fn load_settings(
         return (global, None);
     }
     (global, Some(DebouncedSaver::spawn(doc, outbox)))
-}
-
-/// The saved call volumes. A file that does not load is left as it is:
-/// everyone plays at the default, and changes last for this run only. Not
-/// one of [`Persistence::problems`]: a call still works without it.
-fn load_peer_volumes(
-    path: &std::path::Path,
-    outbox: &Arc<Outbox>,
-) -> (PeerVolumeStore, Option<Arc<DebouncedSaver<PeerVolumeFile>>>) {
-    let doc = match PeerVolumeFile::load(path) {
-        Ok(doc) => doc,
-        Err(e) => {
-            tracing::warn!(error = %e, "saved volumes not loaded; the file is left as it is");
-            return (PeerVolumeStore::default(), None);
-        }
-    };
-    let file = doc.value.clone();
-    let saver = (doc.access() == owncord_persist::Access::ReadWrite)
-        .then(|| DebouncedSaver::spawn(doc, outbox));
-    let sink = saver
-        .as_ref()
-        .map(|s| Arc::clone(s) as Arc<dyn PeerVolumeSink>);
-    (PeerVolumeStore::new(file, sink), saver)
-}
-
-/// The trusted sites. As [`load_peer_volumes`]: a file that does not load is
-/// left as it is, and every link asks again this run.
-fn load_trusted_sites(
-    path: &std::path::Path,
-    outbox: &Arc<Outbox>,
-) -> (TrustedSites, Option<Arc<DebouncedSaver<TrustedSitesFile>>>) {
-    let doc = match TrustedSitesFile::load(path) {
-        Ok(doc) => doc,
-        Err(e) => {
-            tracing::warn!(error = %e, "trusted sites not loaded; the file is left as it is");
-            return (TrustedSites::default(), None);
-        }
-    };
-    let file = doc.value.clone();
-    let saver = (doc.access() == owncord_persist::Access::ReadWrite)
-        .then(|| DebouncedSaver::spawn(doc, outbox));
-    let sink = saver
-        .as_ref()
-        .map(|s| Arc::clone(s) as Arc<dyn TrustedSitesSink>);
-    (TrustedSites::new(file, sink), saver)
-}
-
-/// The user's own themes. A file that does not load is left as it is: the
-/// built-in theme shows, and changes last for this run only.
-fn load_themes(paths: &AppPaths, outbox: &Arc<Outbox>) -> ThemeStore {
-    let doc = match ThemesFile::load(&paths.themes_file()) {
-        Ok(doc) => doc,
-        Err(e) => {
-            tracing::warn!(error = %e, "own themes not loaded; the file is left as it is");
-            return ThemeStore::default();
-        }
-    };
-    let file = doc.value.clone();
-    if doc.access() != owncord_persist::Access::ReadWrite {
-        return ThemeStore::new(file, None);
-    }
-    let sink = Arc::new(DocSink {
-        doc: Mutex::new(doc),
-        outbox: Arc::clone(outbox),
-    });
-    let pictures = ThemePictureDir::new(paths.theme_pictures_dir());
-    ThemeStore::new(file, Some(sink)).with_pictures(ThemePictures::new(pictures))
-}
-
-/// What the user decided about their games. A file that does not load is left
-/// as it is.
-fn load_games(
-    paths: &AppPaths,
-    outbox: &Arc<Outbox>,
-    problems: &mut Vec<LoadProblem>,
-) -> GameStore {
-    let path = paths.games_file();
-    let doc = match GamesFile::load(&path) {
-        Ok(doc) => doc,
-        Err(e) => {
-            tracing::warn!(error = %e, "the games are not loaded; the file is left as it is");
-            problems.push(problem(SavedDoc::Games, LoadIssue::Unreadable, path));
-            return GameStore::unread();
-        }
-    };
-    let file = doc.value.clone();
-    if doc.access() != owncord_persist::Access::ReadWrite {
-        return GameStore::new(file, None);
-    }
-    let sink = Arc::new(DocSink {
-        doc: Mutex::new(doc),
-        outbox: Arc::clone(outbox),
-    });
-    GameStore::new(file, Some(sink))
 }
 
 async fn forward(
@@ -1381,6 +1266,43 @@ mod tests {
             store.set(THEME, theme("midnight")).unwrap();
             p.stop().await;
             assert_eq!(std::fs::read(paths.settings_file()).unwrap(), body);
+        }
+    }
+
+    /// The files the app runs without are named too when they do not load or
+    /// are from a newer version, and are left as they are.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn every_file_that_is_not_saved_is_named() {
+        let dir = Scratch::new("named");
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        let files = [
+            (SavedDoc::NotifyChoices, paths.notifications_file()),
+            (SavedDoc::Layout, paths.layout_file()),
+            (SavedDoc::Volumes, paths.peer_volumes_file()),
+            (SavedDoc::TrustedSites, paths.trusted_sites_file()),
+            (SavedDoc::Themes, paths.themes_file()),
+            (SavedDoc::Games, paths.games_file()),
+        ];
+        for (body, issue) in [
+            (&br#"{"version":99}"#[..], LoadIssue::Newer),
+            (&b"{not json"[..], LoadIssue::Unreadable),
+        ] {
+            for (_, path) in &files {
+                std::fs::write(path, body).unwrap();
+            }
+            let p = Persistence::open(&PersistRoot::At(dir.path().to_owned()));
+            for (doc, path) in &files {
+                let of = |x: &&LoadProblem| x.doc == *doc;
+                let found = p.problems().iter().find(of).unwrap();
+                assert_eq!((found.issue, &found.path), (issue, path));
+            }
+            assert_eq!(p.problems().len(), files.len());
+            assert!(!p.pins_blocked());
+            p.stop().await;
+            for (_, path) in &files {
+                assert_eq!(std::fs::read(path).unwrap(), body);
+            }
         }
     }
 }

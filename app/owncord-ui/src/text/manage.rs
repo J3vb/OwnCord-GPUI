@@ -3,33 +3,33 @@
 
 keys! {
     /// The menu entry, the dialog's title and its button (UI-111).
-    CategoryCreate = "Create Category";
+    CategoryCreate = "Create category";
     /// The same for another name.
-    CategoryRename = "Rename Category";
+    CategoryRename = "Rename category";
     /// The same for removing one.
-    CategoryDelete = "Delete Category";
+    CategoryDelete = "Delete category";
     /// The menu's order entries.
-    CategoryMoveUp = "Move Category Up";
+    CategoryMoveUp = "Move category up";
     /// Down.
-    CategoryMoveDown = "Move Category Down";
+    CategoryMoveDown = "Move category down";
     /// The field's label.
     CategoryName = "Category name";
     /// The empty field.
     CategoryNamePlaceholder = "New category";
     /// Nothing was typed.
-    CategoryNameRequired = "Enter a category name";
+    CategoryNameRequired = "Enter a category name.";
     /// More than `{max}` characters.
-    CategoryNameTooLong = "Use at most {max} characters";
+    CategoryNameTooLong = "Use at most {max} characters.";
     /// The server has one of that name.
-    CategoryNameTaken = "A category with that name already exists";
+    CategoryNameTaken = "A category with that name already exists.";
     /// The server did not make it.
-    CategoryCreateFailed = "Failed to create category";
+    CategoryCreateFailed = "Couldn't create the category. Try again.";
     /// The server did not rename it.
-    CategoryRenameFailed = "Failed to rename category";
+    CategoryRenameFailed = "Couldn't rename the category. It keeps its old name. Try again.";
     /// The server did not remove it.
-    CategoryDeleteFailed = "Failed to delete category";
+    CategoryDeleteFailed = "Couldn't delete the category. It is still there. Try again.";
     /// The server did not move it.
-    CategoryOrderFailed = "Failed to save category order";
+    CategoryOrderFailed = "Couldn't save the order of the categories. It is as it was. Try again.";
     /// Another manager was first.
     CategoryListChanged = "The category list changed. Showing the latest order.";
     /// What deleting `{category}` does.
@@ -38,13 +38,13 @@ keys! {
     /// Under a category without a channel.
     CategoryEmpty = "No channels here yet";
     /// A channel's menu: one place up in its group.
-    ChannelMoveUp = "Move Up";
+    ChannelMoveUp = "Move up";
     /// One place down.
-    ChannelMoveDown = "Move Down";
+    ChannelMoveDown = "Move down";
     /// The server did not take a channel's new place.
-    ChannelMoveFailed = "Failed to move channel";
+    ChannelMoveFailed = "Couldn't move the channel. It is where it was. Try again.";
     /// The menu entry and the "+" that open the dialog.
-    ChannelCreateMenu = "Create Channel";
+    ChannelCreateMenu = "Create channel";
     /// The dialog's title and its button (UI-109).
     ChannelCreate = "Create channel";
     /// Beside the title: `{group}`.
@@ -72,9 +72,9 @@ keys! {
     /// The empty name of a voice channel.
     ChannelNameVoice = "lounge";
     /// Nothing was typed.
-    ChannelNameRequired = "Channel name is required";
+    ChannelNameRequired = "Channel name is required.";
     /// The server refused the name.
-    ChannelNameTaken = "A channel with that name already exists";
+    ChannelNameTaken = "A channel with that name already exists.";
     /// A field that may stay empty.
     ChannelTopicOptional = "Topic (optional)";
     /// The empty topic.
@@ -92,9 +92,11 @@ keys! {
     /// Under the preview.
     ChannelPreviewLands = "Lands last in its group. Drag it in the tree to move it.";
     /// The server did not make it.
-    ChannelCreateFailed = "Failed to create channel";
+    ChannelCreateFailed = "Couldn't create the channel. Try again.";
+    /// A change to a channel or a category that is not there any more.
+    ChangeGone = "It was deleted, or you no longer have access to it.";
     /// The menu entry that opens the settings of a channel (UI-110).
-    ChannelEdit = "Edit Channel";
+    ChannelEdit = "Edit channel";
     /// A part of them, on the left.
     ChannelPartGeneral = "General";
     /// The part about its messages.
@@ -108,7 +110,8 @@ keys! {
     /// A setting, and what it does.
     ChannelSlowMode = "Slow mode";
     /// Slow mode.
-    ChannelSlowModeHint = "How long people wait between messages. Who manages messages does not wait.";
+    ChannelSlowModeHint =
+        "How long people wait between messages. People who can manage messages don't wait.";
     /// A choice of it.
     ChannelSlowOff = "Off";
     /// A choice: `{count}`.
@@ -134,13 +137,13 @@ keys! {
     /// Video limit.
     ChannelVideoLimitHint = "Cameras and shared screens at the same time, 0 is no limit";
     /// What was typed is no such number: `{max}`.
-    ChannelLimitRange = "A limit is a number from 0 to {max}";
+    ChannelLimitRange = "A limit is a number from 0 to {max}.";
     /// A setting of a voice channel, and what it does.
     ChannelTextChat = "Text chat beside the call";
     /// Its choice.
     ChannelTextChatHint = "Off hides the chat. Old messages are kept.";
     /// A choice of it.
-    ChannelTextChatFollow = "As the server";
+    ChannelTextChatFollow = "Same as the server";
     /// A choice of it.
     ChannelTextChatOn = "On";
     /// A choice of it.
@@ -152,7 +155,8 @@ keys! {
     /// It has one.
     ChannelPasswordIsSet = "Password is set";
     /// While one is typed.
-    ChannelPasswordTyping = "People enter it the first time they join, then not again until it changes. Who manages channels is never asked.";
+    ChannelPasswordTyping =
+        "People enter it the first time they join, then not again until it changes. People who can manage channels are never asked.";
     /// It goes with the next save.
     ChannelPasswordGone = "The password will be removed when you save";
     /// A button: type the first one.
@@ -170,28 +174,28 @@ keys! {
     /// The button.
     ChannelSave = "Save";
     /// The server did not take the settings.
-    ChannelUpdateFailed = "Failed to update channel";
+    ChannelUpdateFailed = "Couldn't save the channel. Nothing was changed. Try again.";
     /// The mark of a voice channel with "Join to create" (UI-114).
     RoomCreateMark = "Create";
     /// That mark on hover.
-    RoomCreateHint = "Join to create — joining opens your own voice room";
+    RoomCreateHint = "Join to create. Joining opens your own voice room.";
     /// The mark of a voice room somebody made that way.
     RoomTempMark = "Temp";
     /// That mark on hover.
-    RoomTempHint = "Temporary room — deleted once it has been empty for 30 seconds";
+    RoomTempHint = "Temporary room. It is deleted once it has been empty for 30 seconds.";
     /// The menu entry that changes the user's own room.
-    RoomEdit = "Edit Room";
+    RoomEdit = "Edit room";
     /// Its dialog.
-    RoomEditTitle = "Edit Your Room";
+    RoomEditTitle = "Edit room";
     /// The server did not take the change.
-    RoomUpdateFailed = "Could not update the room";
+    RoomUpdateFailed = "Couldn't save the room. Nothing was changed. Try again.";
     /// The menu entry, the question's title and its button.
-    ChannelDelete = "Delete Channel";
+    ChannelDelete = "Delete channel";
     /// The question: `{channel}`.
     ChannelDeleteWarning =
         "Delete {channel} for everyone? This can't be undone and all its messages are deleted. To keep them, archive the channel in the admin panel instead.";
     /// The server did not remove it.
-    ChannelDeleteFailed = "Failed to delete channel";
+    ChannelDeleteFailed = "Couldn't delete the channel. It is still there. Try again.";
     /// A server without a channel (UI-113).
     ChannelsEmpty = "No channels yet";
     /// Under it, for someone who cannot make one.

@@ -182,7 +182,7 @@ fn a_members_menu_follows_the_users_rights(cx: &mut TestAppContext) {
     for (rights, menu, roles) in [
         (
             Right::KICK_MEMBERS,
-            &["Report", "Log out everywhere"][..],
+            &["Report", "Sign out everywhere"][..],
             0,
         ),
         (Right::BAN_MEMBERS, &["Report", "Ban"], 0),

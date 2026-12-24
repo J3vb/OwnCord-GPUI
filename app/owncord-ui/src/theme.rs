@@ -10,10 +10,13 @@
 
 mod adjust;
 mod contrast;
+mod marks;
+mod over_picture;
 mod own;
 mod palettes;
 
 pub use adjust::{Adjust, BASE_TEXT_PX, Density, LARGE_TEXT_PX};
+pub use over_picture::{over_picture, over_picture_button};
 pub use own::{OWN_THEME, PICKED, follows, to_hex};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
@@ -52,9 +55,11 @@ pub struct Colors {
     pub text_normal: Hsla,
     /// Secondary text (>= 4.5:1).
     pub text_muted: Hsla,
-    /// Category headers and roles.
+    /// Headings of lists, muted channels, times (>= 4.5:1 on the surfaces,
+    /// not on a hovered or selected row).
     pub text_faint: Hsla,
-    /// Incidental text.
+    /// What says nothing by itself, such as the icon in the place of a
+    /// picture that loads. Never words.
     pub text_micro: Hsla,
     /// Headings.
     pub header_primary: Hsla,
@@ -108,23 +113,10 @@ pub struct Colors {
     pub scrollbar_thumb: Hsla,
 }
 
-impl Colors {
-    /// The fill of what picks up a call: the green, dark enough for the
-    /// label on it.
-    pub fn call_fill(&self) -> Hsla {
-        Hsla {
-            l: self.green.l * 0.78,
-            ..self.green
-        }
-    }
-
-    /// [`Colors::call_fill`] hovered.
-    pub fn call_fill_hover(&self) -> Hsla {
-        Hsla {
-            l: self.green.l * 0.7,
-            ..self.green
-        }
-    }
+/// The contrast of two colours.
+#[cfg(test)]
+pub(crate) fn contrast_of(a: Hsla, b: Hsla) -> f64 {
+    contrast::ratio(contrast::rgb8(a), contrast::rgb8(b))
 }
 
 /// The 4 px spacing scale (`--space-1` .. `--space-8`).
@@ -507,7 +499,6 @@ mod tests {
         assert_eq!(d.bg_primary, c(0x313338));
         assert_eq!(d.accent, c(0x5865f2));
         assert_eq!(d.accent_text, c(0xa3aaf8));
-        assert_eq!(d.scrollbar_thumb, c(0x1a1b1e));
 
         let n = ThemeTokens::neon_glow().colors;
         assert_eq!(n.bg_primary, c(0x17181b));
@@ -563,6 +554,42 @@ mod tests {
                 let r = contrast(k.text_normal, bg);
                 assert!(r >= 4.5, "{name}: text_normal on {what} is {r:.2}:1");
             }
+        }
+    }
+
+    #[test]
+    fn a_scroll_bar_shows_on_every_surface_of_every_theme() {
+        for name in NAMES {
+            let k = ThemeTokens::by_name(name).unwrap().colors;
+            for bg in [k.bg_primary, k.bg_secondary, k.bg_tertiary] {
+                let r = contrast(k.scrollbar_thumb, bg);
+                assert!(r >= 3., "{name}: {r:.2}:1");
+            }
+        }
+    }
+
+    /// Green, yellow and red words and signs, those in the accent, and the
+    /// quieter ones.
+    #[test]
+    fn coloured_words_read_on_every_surface_of_every_theme() {
+        for name in NAMES {
+            let k = ThemeTokens::by_name(name).unwrap().colors;
+            for (what, text) in [
+                ("text_positive", k.text_positive),
+                ("text_warning", k.text_warning),
+                ("text_danger", k.text_danger),
+                ("accent_text", k.accent_text),
+                ("text_muted", k.text_muted),
+                ("text_faint", k.text_faint),
+            ] {
+                for bg in [k.bg_primary, k.bg_secondary, k.bg_tertiary] {
+                    let r = contrast(text, bg);
+                    assert!(r >= 4.5, "{name}: {what} is {r:.2}:1");
+                }
+            }
+            let pointed_at = k.bg_secondary.blend(k.modifier_hover);
+            let r = contrast(k.text_danger, pointed_at);
+            assert!(r >= 4.5, "{name}: a red menu entry is {r:.2}:1");
         }
     }
 }

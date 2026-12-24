@@ -13,18 +13,18 @@ use owncord_client::channel_media::{
 use owncord_client::my_uploads::StorageUsage;
 use owncord_client::settings::registry;
 use owncord_client::types::{
-    ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, PresenceChange,
-    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
-    TrustedKey, UserId, WindowKey, WsErrorCode,
+    ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, JumpLanding,
+    KeyChange, MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert,
+    PresenceChange, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
+    SessionId, TrustedKey, UserId, WindowKey, WsErrorCode,
 };
 use owncord_client::{
-    ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
-    SendTicket, SettingGroup,
+    ClientError, ClientHandle, DmError, IdentityError, PeerSound, SavedServer, SendTicket,
+    SettingGroup,
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
+use owncord_viewmodel::{DmCallView, JoinBy, ViewModels, VoiceControl, call_channel};
 
 use crate::connect_backend::ClientConnect;
 
@@ -53,7 +53,7 @@ pub(crate) fn control_voice(client: &ClientHandle, control: VoiceControl) {
     }
 }
 
-fn failed(key: Key, cx: &mut App) {
+pub(crate) fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
 }
 
@@ -66,8 +66,26 @@ fn not_queued(what: &str, error: ClientError, cx: &mut App) {
     }
 }
 
+/// Reads `thread` alone.
+pub(crate) fn read_thread(
+    client: &ClientHandle,
+    session: SessionId,
+    thread: ChannelId,
+    cx: &App,
+) -> gpui::Task<JumpLanding> {
+    match client.load_thread(session, thread) {
+        Ok(answer) => cx
+            .background_executor()
+            .spawn(async move { answer.await.unwrap_or(JumpLanding::Failed) }),
+        Err(e) => {
+            tracing::warn!(error = %e, "thread not read");
+            gpui::Task::ready(JumpLanding::Failed)
+        }
+    }
+}
+
 /// What to say about a join that was not sent.
-fn join_error(error: &ClientError) -> Key {
+pub(crate) fn join_error(error: &ClientError) -> Key {
     match error {
         ClientError::VoiceKey(IdentityError::Keychain) => Key::VoiceIdentityUnavailable,
         ClientError::VoiceKey(IdentityError::Unreadable) => Key::VoiceIdentityDamaged,
@@ -176,8 +194,9 @@ impl Place {
 }
 
 impl ClientChat {
-    /// Opens or creates the DM with `user` and shows it, then hands its
-    /// channel to `then`.
+    /// Opens or creates the DM with `user` and shows it, unless the user
+    /// opened another conversation meanwhile, then hands its channel to
+    /// `then`.
     fn open_dm_then(
         &self,
         session: SessionId,
@@ -190,6 +209,9 @@ impl ClientChat {
         let chat = self.clone();
         let client = self.0.clone();
         let models = self.2.clone();
+        let asked_at = models
+            .upgrade()
+            .map(|m| m.read(cx).navigator.read(cx).on_screen());
         cx.spawn(async move |cx| {
             let task =
                 cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
@@ -200,6 +222,8 @@ impl ClientChat {
                     let failed = match e {
                         DmError::RateLimited => Key::ErrorRateLimited,
                         DmError::Refused => Key::DmRefused,
+                        DmError::NewMember => Key::ErrorNewMember,
+                        DmError::TimedOut => Key::ErrorTimedOut,
                         _ => Key::DmCreateFailed,
                     };
                     cx.update(|cx| {
@@ -219,7 +243,8 @@ impl ClientChat {
             models
                 .update(cx, |m, cx| {
                     m.navigator.update(cx, |n, cx| {
-                        if n.session() == Some(session) && n.open_dm_popup(channel) {
+                        let here = n.session() == Some(session);
+                        if here && asked_at.is_some_and(|at| n.show_asked_dm(channel, at)) {
                             cx.notify();
                         }
                     });
@@ -271,10 +296,7 @@ fn answer(sent: Result<SendTicket, ClientError>, cx: &mut App) -> Result<SendAns
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "the outbox did not take the message");
-                Err(match e {
-                    OutboxError::Full => SendRejected::Full,
-                    _ => SendRejected::Refused,
-                })
+                Err(e.into())
             }
             Err(_) => Err(SendRejected::NoSession),
         }
@@ -530,16 +552,7 @@ impl ChatActions for ClientChat {
         thread: ChannelId,
         cx: &mut App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
-        use owncord_client::types::JumpLanding;
-        let rx = match self.0.load_thread(session, thread) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "thread not read");
-                return gpui::Task::ready(JumpLanding::Failed);
-            }
-        };
-        cx.background_executor()
-            .spawn(async move { rx.await.unwrap_or(JumpLanding::Failed) })
+        read_thread(&self.0, session, thread, cx)
     }
 
     fn thread_action(
@@ -780,15 +793,17 @@ impl ChatActions for ClientChat {
 
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
-            tracing::warn!(error = %e, "voice join not sent");
-            failed(join_error(&e), cx);
+            self.join_not_sent(e, (session, channel), JoinBy::Channel, cx);
         }
+    }
+
+    fn keep_identity_key(&self, cx: &mut App) {
+        self.keep_key_and_join(cx);
     }
 
     fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.answer_dm_call(session, channel) {
-            tracing::warn!(error = %e, "call join not sent");
-            failed(join_error(&e), cx);
+            self.join_not_sent(e, (session, channel), JoinBy::Answer, cx);
         }
     }
 
@@ -834,15 +849,14 @@ impl ChatActions for ClientChat {
             cx,
             async move { client.start_dm_call(session, channel).await },
         );
-        let models = self.2.clone();
+        let (this, models) = (self.clone(), self.2.clone());
         let number = try_ring(&models, cx);
         cx.spawn(async move |cx| match call.await {
             Ok(Ok(outcome)) => {
                 cx.update(|cx| rang(&models, (session, channel), number, outcome, cx));
             }
             Ok(Err(e)) => {
-                tracing::warn!(error = %e, "DM call not started");
-                cx.update(|cx| failed(join_error(&e), cx));
+                cx.update(|cx| this.join_not_sent(e, (session, channel), JoinBy::Ring, cx));
             }
             Err(_) => {}
         })

@@ -218,6 +218,11 @@ fn what_is_shared_and_heard_reaches_the_engine(cx: &mut TestAppContext) {
             ..music
         };
         assert_eq!(call.sound_volume(here, screen, cx), 100);
+        call.set_sound_muted(here, music, true, cx);
+        assert_eq!(call.sound_volume(here, music, cx), 0);
+        assert_eq!(call.sound_volume(here, screen, cx), 100);
+        call.set_sound_muted(here, music, false, cx);
+        assert_eq!(call.sound_volume(here, music, cx), 40);
     });
 
     let volume = |percent| {
@@ -244,6 +249,18 @@ fn what_is_shared_and_heard_reaches_the_engine(cx: &mut TestAppContext) {
         volume(0),
     );
     assert_eq!(sound(), (150, true));
+    rig.directs(
+        "the end of the mute, from the call's own window",
+        |cx| call.set_peer_muted(here, uid(2), false, cx),
+        volume(150),
+    );
+    rig.directs(
+        "a volume from there",
+        |cx| call.set_peer_volume(here, uid(2), 60, cx),
+        volume(60),
+    );
+    let heard = rig.cx.update(|cx| call.peer_sound(here, uid(2), cx));
+    assert_eq!((heard.volume.percent(), heard.muted), (60, false));
 }
 
 /// What the call offers without a share: the fake engine has no screens.
@@ -278,8 +295,9 @@ fn what_can_be_shared_is_the_engines_answer(cx: &mut TestAppContext) {
     rig.cx.update(|cx| {
         cx.set_global(ReopenMain(Rc::new(move |_| count.set(count.get() + 1))));
         call.show_main_window(cx);
+        rig.people.show_main_window(cx);
     });
-    assert_eq!(opened.get(), 1);
+    assert_eq!(opened.get(), 2);
 }
 
 #[gpui::test]

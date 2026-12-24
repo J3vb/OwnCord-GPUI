@@ -13,8 +13,7 @@ use std::time::Duration;
 use gpui::{App, AsyncApp, Entity};
 use owncord_client::SavedServer;
 use owncord_client::types::{FailureKind, Unreached};
-use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Key, Text, UserText, streamer};
+use owncord_ui::{Key, Text, Toast, ToastKind, dismiss_toast, streamer};
 use owncord_viewmodel::{ComeBack, OnConnect, ViewModels};
 
 use crate::backend::{BackendStep, ConnectBackend, SignedInfo, StepFailure};
@@ -221,16 +220,17 @@ impl Launch {
         }
     }
 
-    /// Says that the server `key` waits for the user, with the way there.
+    /// Says that the server `key` waits for the user, with the way there. It
+    /// stays until it is closed or the user is signed in there.
     fn tell(&self, key: Arc<str>, saved: &[SavedServer], cx: &mut App) {
         let name = (saved.iter())
             .find(|s| *s.key == *key)
             .map_or(&*key, SavedServer::shown_name);
-        let name = streamer::server_text(&key, &UserText::new(name.to_owned()).0, cx);
-        let to = come_back_to(key, saved);
+        let name = streamer::server_text(&key, name, cx);
+        let to = come_back_to(Arc::clone(&key), saved);
         let models = self.models.downgrade();
         let words = Text::new(Key::LaunchNeedsUser).arg("server", name);
-        Toast::new(ToastKind::Warning, words)
+        let toast = Toast::new(ToastKind::Warning, words)
             .action(Text::new(Key::SignInTitle), move |_, cx| {
                 let Some(models) = models.upgrade() else {
                     return;
@@ -244,6 +244,14 @@ impl Launch {
             })
             .sticky()
             .show(cx);
+        let servers = self.models.read(cx).servers.clone();
+        cx.observe(&servers, move |servers, cx| {
+            let entries = servers.read(cx).entries();
+            if entries.iter().any(|e| e.key == key && e.session.is_some()) {
+                dismiss_toast(toast, cx);
+            }
+        })
+        .detach();
     }
 }
 
@@ -273,6 +281,9 @@ fn try_again(result: &Result<BackendStep, StepFailure>) -> Option<Duration> {
         // The keychain opens with the user's desktop.
         FailureKind::Unreachable(_)
         | FailureKind::Server
+        | FailureKind::Unavailable
+        | FailureKind::NotOwnCord
+        | FailureKind::Unreadable
         | FailureKind::Busy
         | FailureKind::SignOutPending
         | FailureKind::Session

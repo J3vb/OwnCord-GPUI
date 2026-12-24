@@ -7,7 +7,7 @@ keys! {
     QrSignInTitle = "Sign in with your phone";
     /// What to do with the code.
     QrSignInSteps =
-        "Open OwnCord on your phone, go to Settings › Account and tap {button}.";
+        "Open OwnCord on your phone, go to Settings > Account and tap {button}.";
     /// The button on the phone, inside the two texts that name it.
     QrScanButton = "Scan QR code";
     /// Under the code: its server and when a new one comes.
@@ -23,9 +23,9 @@ keys! {
     QrSignInNumber = "Enter this number on your phone";
     /// What the number is for.
     QrSignInNumberHint =
-        "{username} is approving. Your phone asks for it before it signs this computer in.";
+        "{username} is approving. Your phone asks for it before it signs this PC in.";
     /// The code cannot be drawn.
-    QrSignInNoCode = "The QR code could not be drawn.";
+    QrSignInNoCode = "Couldn't draw the QR code.";
     /// The server is too old.
     ErrorNoPhoneSignIn = "This server does not support signing in with a QR code yet.";
     /// The phone said no, or the number was wrong.
@@ -77,7 +77,7 @@ keys! {
     /// The phone is in.
     AddPhoneDone = "Your phone is signed in.";
     /// No answer to the password.
-    AddPhoneCodeFailed = "Could not get a code. Try again.";
+    AddPhoneCodeFailed = "Couldn't get a code. Try again.";
     /// No answer to the number.
-    AddPhoneFailed = "Could not sign the phone in. Try again.";
+    AddPhoneFailed = "Couldn't sign the phone in. Try again.";
 }

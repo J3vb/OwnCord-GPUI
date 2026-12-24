@@ -17,9 +17,12 @@ use owncord_client::types::{
     ThreadAction, WsErrorCode, thread_name_is_valid,
 };
 use owncord_ui::errors::refusal;
-use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, streamer};
+use owncord_ui::{
+    FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind, streamer,
+};
 use owncord_viewmodel::search::breaks_line;
 
+use super::messages::author_names;
 use super::plain::{lines, named};
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -60,14 +63,14 @@ pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
                 (WsErrorCode::Forbidden, Key::ThreadCreateForbidden),
                 (WsErrorCode::NotFound, Key::ThreadCreateGone),
                 (WsErrorCode::RateLimited, Key::ThreadCreateRateLimited),
-                (WsErrorCode::SlowMode, Key::ThreadCreateRateLimited),
+                (WsErrorCode::SlowMode, Key::SendFailSlowMode),
                 (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
                 (WsErrorCode::TimedOut, Key::ThreadCreateTimedOut),
             ],
             Key::ThreadCreateFailed,
         )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
-        Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
+        Some(ActionOutcome::NotSent) => Some(Key::ErrorNotConnected),
         None => Some(Key::ThreadCreateFailed),
     }
 }
@@ -107,7 +110,10 @@ impl CreateThreadDialog {
         });
         field.set_value(name, window, cx);
         let handle = window.window_handle();
-        let (channel, author) = (row.channel, SharedString::from(row.author_name.to_string()));
+        let (channel, author) = (
+            row.channel,
+            SharedString::from(author_names(row, &names.borrow()).0),
+        );
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit(window, cx),
@@ -179,7 +185,13 @@ impl CreateThreadDialog {
         );
         cx.spawn(async move |me, cx| {
             let outcome = task.await;
-            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
+            // The dialog was closed before the answer came.
+            if told.is_err()
+                && let Some(key) = outcome_error(outcome)
+            {
+                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+            }
         })
         .detach();
     }
@@ -285,7 +297,7 @@ mod tests {
         let text = "**at** owncord://invite/ab?host=chat.example\nnow";
         let name = |streaming| suggest_name(text, streaming, str::to_owned);
         assert_eq!(name(false), "at owncord://invite/ab?host=chat.example");
-        assert_eq!(name(true), "at Join with an invite");
+        assert_eq!(name(true), "at Join with an invite link");
     }
 
     #[test]
@@ -303,7 +315,7 @@ mod tests {
         );
         assert_eq!(
             outcome_error(Some(ActionOutcome::NotSent)),
-            Some(Key::ThreadCreateOffline)
+            Some(Key::ErrorNotConnected)
         );
         assert_eq!(outcome_error(None), Some(Key::ThreadCreateFailed));
     }

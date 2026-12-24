@@ -60,6 +60,17 @@ fn a_message_goes_to_a_channel_and_a_dm_with_a_text(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("forward").is_none(), "closed");
 }
 
+/// A click beside the window closes it, but not once a text was typed.
+#[gpui::test]
+fn a_click_beside_keeps_a_typed_text(cx: &mut TestAppContext) {
+    let (_, mut vcx) = start(cx);
+    click(&mut vcx, "forward-note");
+    vcx.simulate_input("look");
+    vcx.simulate_click(gpui::point(px(5.), px(450.)), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("forward").is_some());
+}
+
 /// Edge case (b): one target fails; the window says so, and Retry sends
 /// that one again under the same id.
 #[gpui::test]

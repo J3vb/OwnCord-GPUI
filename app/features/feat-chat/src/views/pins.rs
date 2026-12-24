@@ -16,15 +16,19 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
 use owncord_ui::kit::IconName;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{ConnectionBadge, Popout, ShownAgain};
 
+use super::messages::Revealed;
 use super::popout::{Body, Frame, most_height, popout};
 use super::shell::ServerShell;
 
 mod blocked;
 mod card;
+mod card_text;
 mod in_view;
+mod retry;
 
 use blocked::Shown;
 use card::card;
@@ -36,6 +40,7 @@ const THREAD_PINS: f32 = 440.;
 
 /// A list of pinned messages being shown.
 pub(crate) struct PinsList {
+    slot: Slot,
     session: SessionId,
     channel: ChannelId,
     /// `None` until the first read lands.
@@ -44,6 +49,8 @@ pub(crate) struct PinsList {
     shown_again: ShownAgain,
     /// The last read failed.
     failed: bool,
+    /// Spoilers opened in the list.
+    revealed: Revealed,
     /// The channel's pin change count the last read started at.
     seen: u64,
     /// The session was connected at the last look.
@@ -134,6 +141,16 @@ impl ServerShell {
         }
     }
 
+    /// Reads a list whose read failed again (its Retry).
+    fn retry_pins(&mut self, slot: Slot, cx: &mut Context<Self>) {
+        let Some(p) = self.slot(slot).as_ref().filter(|p| p.failed) else {
+            return;
+        };
+        let (session, channel, seen, connected) = (p.session, p.channel, p.seen, p.connected);
+        self.read_pins(slot, session, channel, seen, connected, cx);
+        cx.notify();
+    }
+
     /// Follows the navigator, the pin changes and the connection: reads
     /// the pins when their list opens, when its channel's pins changed and
     /// when the session connects again.
@@ -204,17 +221,19 @@ impl ServerShell {
             .ok();
         });
         let list = self.slot(slot);
-        let (rows, shown_again) = list
+        let (rows, revealed, shown_again) = list
             .take()
             .filter(|p| p.session == session && p.channel == channel)
-            .map(|p| (p.rows, p.shown_again))
+            .map(|p| (p.rows, p.revealed, p.shown_again))
             .unwrap_or_default();
         *list = Some(PinsList {
+            slot,
             session,
             channel,
             rows,
             shown_again,
             failed: false,
+            revealed,
             seen,
             connected,
             ticket,
@@ -251,9 +270,9 @@ pub(crate) fn pins_popout(
     let body = match in_view {
         Some(drawn) => {
             let edge = Theme::of(cx).space.s2;
-            Body::in_view(cards_in_view(drawn, shown, Slot::Channel, edge, cx))
+            cards_in_view(drawn, list.slot, shown, edge, cx)
         }
-        None => Body::Whole(cards(shell, Slot::Channel, list, shown, window, cx)),
+        None => Body::Whole(cards(shell, list, shown, window, cx)),
     };
     let frame = Frame {
         id: "pins-panel",
@@ -268,7 +287,6 @@ pub(crate) fn pins_popout(
 /// The cards of `shown` in `list`, or the line that stands for them.
 fn cards(
     shell: &ServerShell,
-    slot: Slot,
     list: &PinsList,
     shown: Shown,
     window: &Window,
@@ -286,16 +304,19 @@ fn cards(
             .child(Text::new(key).resolve())
             .into_any_element()
     };
-    let none = match &list.rows {
-        Some(rows) if rows.is_empty() => Some(note(Key::PinsEmpty, "pins-empty")),
-        None if list.failed => Some(note(Key::PinsLoadFailed, "pins-failed")),
-        _ => None,
+    let mut body = match &list.rows {
+        Some(rows) if rows.is_empty() => vec![note(Key::PinsEmpty, "pins-empty")],
+        Some(_) => Vec::new(),
+        None if list.failed => {
+            let failed = note(Key::PinsLoadFailed, "pins-failed");
+            vec![failed, retry::retry_button(list.slot, cx)]
+        }
+        None => vec![retry::loading(cx)],
     };
-    let mut body: Vec<_> = none.into_iter().collect();
     for (ix, row) in shown.rows.iter().enumerate() {
-        body.push(card(shell, row, ix, window.scale_factor(), cx));
+        body.push(card(shell, list, row, ix, window.scale_factor(), cx));
     }
-    body.extend(blocked::line(slot, shown.left_out, cx));
+    body.extend(blocked::line(list.slot, shown.left_out, cx));
     body
 }
 
@@ -316,8 +337,8 @@ pub(crate) fn thread_pins(
     let scroll = &held.thread_pins_scroll;
     let in_view = (held.thread_pins).in_view(fill, lines, scroll, window, cx);
     let body = match in_view {
-        Some(drawn) => Body::in_view(cards_in_view(drawn, shown, Slot::Thread, t.space.s3, cx)),
-        None => Body::Whole(cards(shell, Slot::Thread, list, shown, window, cx)),
+        Some(drawn) => cards_in_view(drawn, list.slot, shown, t.space.s3, cx),
+        None => Body::Whole(cards(shell, list, shown, window, cx)),
     };
     Some(
         div()
@@ -354,14 +375,15 @@ pub(crate) fn thread_pins(
                         Body::Whole(cards) => d
                             .max_h(px(THREAD_PINS))
                             .overflow_y_scroll()
-                            .track_scroll(scroll)
                             .p(t.space.s3)
                             .flex()
                             .flex_col()
                             .gap(t.space.s2)
                             .child(thread_pins_title(cx))
-                            .children(cards),
-                        Body::InView(list) => d.h(px(THREAD_PINS)).child(list.size_full()),
+                            .children(cards)
+                            .with_bar_of(scroll, Bar::List)
+                            .into_any_element(),
+                        Body::InView(list) => d.h(px(THREAD_PINS)).child(*list).into_any_element(),
                     }),
             )
             .into_any_element(),

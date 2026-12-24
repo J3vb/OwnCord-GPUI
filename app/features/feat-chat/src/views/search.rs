@@ -2,13 +2,15 @@
 //! the JUMP TO list under it holds the open server's channels, the user's
 //! DMs there and the other servers, all of them until the user types; typing
 //! also finds people. Up and Down pick, Enter opens (a voice channel is
-//! joined), Escape leaves. Ctrl+F focuses it for message search instead
-//! (`search_panel`).
+//! joined), Escape leaves. Under the list a row searches the messages for
+//! what is typed (`search_start`). Ctrl+F focuses the field for message
+//! search instead (`search_panel`).
 //!
 //! What the list holds and marks follows the current client's
 //! `features/navigation/QuickSwitcher.ts` (J3vb/OwnCord, AGPL-3.0).
 
 use owncord_ui::dialog::popup;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -21,18 +23,20 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, ChannelKind, SessionId, UserId};
 use owncord_ui::chrome::TopBarControl as _;
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text, Theme, UserText, streamer};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{DmEntry, ViewModels};
 
 use super::autocomplete::kind_label;
 use super::dm_bar::count_pill;
 use super::dm_data::Pill;
 use super::search_panel::SearchMode;
+use super::search_start::message_search;
 use super::shell::ServerShell;
 
 /// A result's height, and how many show before the list scrolls.
-const ROW_H: f32 = 32.;
+pub(super) const ROW_H: f32 = 32.;
 const ROWS_SHOWN: usize = 10;
 
 /// Where a result leads.
@@ -91,6 +95,13 @@ fn rank(name: &str, query: &str) -> Option<u8> {
     })
 }
 
+/// The [`rank`] of a DM: by its title, or by any name of someone in it.
+fn dm_rank(dm: &DmEntry, query: &str) -> Option<u8> {
+    let peers = (dm.row.peers.iter()).flat_map(|p| [&p.display_name, &p.username]);
+    let names = peers.chain([&dm.title]);
+    names.filter_map(|name| rank(name, query)).min()
+}
+
 /// The JUMP TO results for `query`: the open server's channels and DMs, then
 /// people the user has no DM with, then the servers, each part ranked by
 /// [`rank`] and then in the order the sidebar and the Direct panel have.
@@ -133,7 +144,7 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             }
         }
         for dm in m.direct.read(cx).entries(session) {
-            let Some(rank) = rank(&dm.title, &query) else {
+            let Some(rank) = dm_rank(dm, &query) else {
                 continue;
             };
             let (unread, mentions) = marks(dm.id(), false);
@@ -172,7 +183,7 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             people.push((rank, item));
         }
     }
-    let mut servers: Vec<(u8, JumpItem)> = Vec::new();
+    let mut servers = Vec::new();
     for e in m.servers.read(cx).entries() {
         let (Some(session), Some(rank)) = (e.session, rank(&e.name, &query)) else {
             continue;
@@ -192,10 +203,8 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     if let Some(session) = open.filter(|_| query.is_empty()) {
         let navigator = m.navigator.read(cx);
         let here = navigator.main_channel();
-        let recent: Vec<ChannelId> = (navigator.recent(session).iter())
-            .copied()
-            .filter(|c| Some(*c) != here)
-            .collect();
+        let recent = navigator.recent(session).iter().copied();
+        let recent: Vec<_> = recent.filter(|c| Some(*c) != here).collect();
         for (rank, item) in &mut places {
             let channel = match item.target {
                 JumpTarget::Channel(_, c, _) | JumpTarget::Dm(_, c, _) => c,
@@ -218,9 +227,8 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     all.map(|(_, i)| i).collect()
 }
 
-/// The list as it stands under the field: kept while its [`JumpKey`] stays
-/// the same, so that a new message cannot move a row away from
-/// the pick or the pointer.
+/// The list as it stands under the field: kept while its key stays the same,
+/// so that a new message cannot move a row away from the pick or the pointer.
 #[derive(Default)]
 pub(crate) struct JumpList(RefCell<Option<(JumpKey, Rc<Vec<JumpItem>>)>>);
 
@@ -329,7 +337,7 @@ impl ServerShell {
         if self.search_panel.is_none() {
             self.set_search_mode(SearchMode::Jump, window, cx);
         }
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
@@ -337,7 +345,7 @@ impl ServerShell {
     pub(crate) fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_pick = 0;
         self.search.set_value("", window, cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
@@ -362,7 +370,9 @@ impl ServerShell {
             cx.stop_propagation();
             return;
         }
-        let count = self.jump_results(cx).len();
+        // The row that searches the messages comes after the places.
+        let places = self.jump_results(cx).len();
+        let count = places + usize::from(self.offers_message_search(cx));
         self.search_pick = self.search_pick.min(count.saturating_sub(1));
         match k.key.as_str() {
             "down" if count > 0 => self.search_pick = (self.search_pick + 1) % count,
@@ -374,8 +384,10 @@ impl ServerShell {
             }
             _ => return,
         }
-        self.jump_scroll
-            .scroll_to_item(self.search_pick, ScrollStrategy::Nearest);
+        if self.search_pick < places {
+            self.jump_scroll
+                .scroll_to_item(self.search_pick, ScrollStrategy::Nearest);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -429,7 +441,7 @@ fn jump_row(
                 .max_w(px(120.))
                 .truncate()
                 .text_size(t.text.xs)
-                .text_color(c.text_faint)
+                .text_color(c.text_muted)
                 .child(UserText::new(d).0)
         }))
         .when(item.mentions > 0, |d| {
@@ -446,6 +458,17 @@ fn jump_row(
             )
         })
         .into_any_element()
+}
+
+/// The heading over a part of the list.
+pub(super) fn heading(key: Key, t: &ThemeTokens) -> gpui::Div {
+    div()
+        .px(t.space.s3)
+        .py(t.space.s1)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.text_faint)
+        .child(Text::new(key).resolve().to_uppercase())
 }
 
 /// The field and, while it has the focus for jumping, the results under it.
@@ -475,17 +498,18 @@ pub fn search_field(
         Rc::default()
     };
     let count = results.len();
-    let pick = shell.search_pick.min(count.saturating_sub(1));
+    let messages = focused && jumping && shell.offers_message_search(cx);
+    let last = (count + usize::from(messages)).saturating_sub(1);
+    let pick = shell.search_pick.min(last);
     let me = cx.entity().downgrade();
     let rows = (count > 0).then(|| {
-        uniform_list("jump-list", count, move |range, _, cx| {
+        let rows = uniform_list("jump-list", count, move |range, _, cx| {
             range
                 .filter_map(|i| Some(jump_row(i, results.get(i)?, i == pick, &me, cx)))
                 .collect()
         })
-        .track_scroll(&shell.jump_scroll)
-        .w_full()
-        .h(px(ROW_H * count.min(ROWS_SHOWN) as f32))
+        .track_scroll(&shell.jump_scroll);
+        barred_list(rows, &shell.jump_scroll, Bar::List).h(px(ROW_H * count.min(ROWS_SHOWN) as f32))
     });
     let empty = rows.is_none();
     let popup = (focused && jumping).then(|| {
@@ -501,15 +525,7 @@ pub fn search_field(
                         .w(px(360.))
                         .p(t.space.s2)
                         .text_size(t.text.sm)
-                        .child(
-                            div()
-                                .px(t.space.s3)
-                                .py(t.space.s1)
-                                .text_size(t.text.xs)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c.text_faint)
-                                .child(Text::new(Key::SearchJumpTo).resolve().to_uppercase()),
-                        )
+                        .child(heading(Key::SearchJumpTo, &t))
                         .children(rows)
                         .when(empty, |d| {
                             d.child(
@@ -519,17 +535,19 @@ pub fn search_field(
                                     .text_color(c.text_muted)
                                     .child(Text::new(Key::SearchNoResults).resolve()),
                             )
-                        }),
+                        })
+                        .children(message_search(shell, pick == count, cx)),
                 ),
         )
         .with_priority(1);
-        // A place of its own: the field centers what stands in it, and a long
-        // list would rise over the field.
-        div().absolute().top(px(32.)).left_0().child(list)
+        list.into_any_element()
     });
     let filters = (focused && !jumping)
         .then(|| super::search_suggest::filter_list(shell, cx))
         .flatten();
+    // A place of its own: the field centers what stands in it, and a long
+    // list would rise over the field.
+    let below = |list| div().absolute().top(px(32.)).left_0().child(list);
     div()
         .id("search")
         .debug_selector(|| "search".into())
@@ -537,7 +555,8 @@ pub fn search_field(
         .relative()
         .map(|d| {
             if folded {
-                d.w(px(28.))
+                d.tooltip(tooltip(Text::new(Key::SearchJumpPlaceholder).resolve()))
+                    .w(px(28.))
                     .flex_none()
                     .overflow_hidden()
                     .pl(px(6.))
@@ -575,8 +594,7 @@ pub fn search_field(
                 .min_w_0()
                 .child(shell.search.render_plain("search-input".into())),
         )
-        .children(popup)
-        .children(filters)
+        .children(popup.or(filters).map(below))
 }
 
 #[cfg(test)]

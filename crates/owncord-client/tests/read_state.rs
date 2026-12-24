@@ -226,6 +226,7 @@ async fn a_channel_marked_read_offline_stays_read_through_the_next_ready() {
 async fn read_state_replaces_and_the_read_channel_ignores_mention_totals() {
     let server = FakeServer::new();
     server.add_account(A, 7, "me");
+    let shown = server.post(1, 9, "hello");
     let (_client, h, sid) = connect(&server).await;
     let mut view = DeltaView::default();
     h.navigate(VisiblePanes {
@@ -235,8 +236,10 @@ async fn read_state_replaces_and_the_read_channel_ignores_mention_totals() {
         main_at_bottom: true,
         ..VisiblePanes::default()
     });
-    view_until(&h, &mut view, "ready counters", |v| {
-        v.unread.contains_key(&cid(2))
+    // Until its rows are there, what comes for the channel counts.
+    view_until(&h, &mut view, "the read channel", |v| {
+        let read = v.unread.get(&cid(1));
+        read.is_some_and(|r| r.last_read == MessageId::new(shown)) && v.unread.contains_key(&cid(2))
     })
     .await;
     server.broadcast("mention_count", json!({"channel_id": 1, "count": 4}));

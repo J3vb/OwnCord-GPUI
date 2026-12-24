@@ -131,6 +131,15 @@ fn a_window_that_went_to_another_app_is_refused() {
 }
 
 #[test]
+fn a_window_that_does_not_show_is_hidden() {
+    assert!(hidden(SourceId::Window {
+        window: 1,
+        process: 0,
+    }));
+    assert!(!hidden(SourceId::Screen { monitor: 1 }));
+}
+
+#[test]
 fn a_share_runs_or_says_why_not() {
     let screen = monitors().first().map(|m| number(m.handle.0));
     let Some(screen) = needs("screen", screen) else {

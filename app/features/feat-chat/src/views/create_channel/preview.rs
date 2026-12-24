@@ -9,6 +9,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, ChannelRow};
 use owncord_ui::components::ChannelRowView;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{ChannelGroup, GroupKey};
 
@@ -77,7 +78,8 @@ impl CreateChannel {
                 Line::Channel(c) => {
                     let id = ("preview-channel", c.id.get().unsigned_abs());
                     let name = UserText::new(c.name.to_string());
-                    let row = ChannelRowView::new(id, name, glyph(c));
+                    let ground = Theme::of(cx).colors.bg_primary;
+                    let row = ChannelRowView::new(id, name, glyph(c)).ground(ground);
                     let id = c.id;
                     let row = div()
                         .debug_selector(move || format!("preview-channel-{id}"))
@@ -105,7 +107,11 @@ impl CreateChannel {
                     .px(t.space.s2)
                     .child(label(&t, Key::ChannelPreview, None)),
             )
-            .child(div().h(px(300.)).child(rows.size_full()))
+            .child(
+                div()
+                    .h(px(300.))
+                    .child(barred_list(rows, &self.rows.list(), Bar::List)),
+            )
             .child(
                 div()
                     .p(t.space.s2)

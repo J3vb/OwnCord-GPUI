@@ -23,6 +23,8 @@ pub(super) const GAP: f32 = 8.;
 pub(super) const MORE_W: f32 = 48.;
 /// The Direct button's width.
 pub(super) const DIRECT_W: f32 = 116.;
+/// Its width as an icon, where the user card leaves less than that.
+pub(super) const DIRECT_ICON_W: f32 = 48.;
 pub(super) const PANEL_W: f32 = 380.;
 pub(super) const PANEL_H: f32 = 420.;
 pub(super) const MORE_MENU_W: f32 = 300.;
@@ -140,7 +142,8 @@ pub(super) struct ChatLine {
     pub(crate) typing: bool,
     /// Its call.
     pub(crate) call: Option<CallMark>,
-    /// Unread plus mentions.
+    /// Its mentions when it has any (each is one of the unread messages too),
+    /// else its unread messages.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
     pub(crate) muted: bool,
@@ -324,7 +327,7 @@ pub(super) fn chat_line(
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
         call: m.dm_call(session, entry.id(), cx).mark(),
-        count: unread.saturating_add(mentions),
+        count: if mentions > 0 { mentions } else { unread },
         mentions,
         muted: m.muted(session, entry.id(), cx).is_some(),
         time: ago_text(&entry.row.last_at, now),

@@ -1061,8 +1061,9 @@ Requirements with stable IDs; PRs and tests cite them.
 - **NET-5** Checked or saturating arithmetic on every wire counter.
 - **NET-6** Server strings are plain text: control characters stripped, length
   capped, bidi isolated.
-- **NET-7** Timeouts on connect, handshake, auth reply, each REST call, each
-  download (idle and total), LiveKit connect, keychain calls.
+- **NET-7** Timeouts on connect, handshake, auth reply, each REST call (a
+  `GET` idle and total), each download (idle and total), LiveKit connect,
+  keychain calls.
 
 ### 7.3 Secrets
 
@@ -1075,7 +1076,8 @@ Requirements with stable IDs; PRs and tests cite them.
   TOTP data, identity private keys, room and frame keys, LiveKit tokens,
   unsent message text.
 - **KEY-4** No Secret Service available (D-486): default "do not remember" with an
-  explanation; an opt-in sealed-file fallback with a visible warning.
+  explanation; an opt-in sealed-file fallback with a visible warning, offered at
+  the sign-in and at the join of a call (D-516).
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the
@@ -1348,7 +1350,11 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     join was granted meanwhile, an unanswered or refused join is also taken
     back with a `voice_leave`. A grant for another channel that comes after
     its join was given up ends the held call, since the server moved the
-    user out of it, and is left too. A call held on another
+    user out of it, and is left too. A join whose socket drops before the
+    answer is given up the same way; out of a held call, a `ready` or
+    replayed `voice_state` that shows the user in its channel means the
+    server made the switch, and the client leaves and joins there once more
+    for a token. A call held on another
     session's server gets its `voice_leave` only once the new token is here.
   - `voice_disconnected` "Call moved to another device" sets
     `ElsewhereOnAccount` and never triggers a rejoin.
@@ -1379,7 +1385,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     followed after 1 s by one join without `user_initiated`. When a
     `voice_state` in that second shows the user in a call on another device,
     the call is there now and no join follows. A refusal of that join, or a
-    `voice_disconnected`, ends the call and tells the user.
+    `voice_disconnected`, ends the call and tells the user. After more than
+    5 min without the server, time asleep included, the call is over instead
+    (D-515).
   - A `voice_moved` rejoins the
     new channel with one ordinary `voice_join`, also when it answers the
     session's outstanding join (a join-to-create hub is answered with
@@ -1399,8 +1407,8 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_moved` from a session that neither owns the call, has a join
     outstanding nor had its call ended by the server in the last 15 s, are
     ignored for the call.
-- libwebrtc and audio devices initialise on first join only. Linux raises
-  `RLIMIT_RTPRIO` through `owncord-platform` before first join.
+- libwebrtc and audio devices initialise on first join only. The device
+  callbacks run at raised priority on Windows, not on Linux (D-514).
 
 ### 9.3 Signalling TLS
 
@@ -1529,6 +1537,9 @@ VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread 
 - Ceilings (16,384 px side, 8K) before allocating. Local previews use the
   same path, capped to tile size and 30 fps.
 - Pop-out tiles are separate GPUI windows with a view of their own.
+- How a stream goes (rate, codec, loss, what holds one of the user's own back)
+  is read from its counters once a second, and only while an `InfoWatch` of it
+  is open (UI-183).
 - The call announces the video formats libwebrtc finds a decoder for on this
   PC, out of VP8, H.264 and VP9 (D-281).
 
@@ -1950,6 +1961,8 @@ source path in a comment at the top.
 - **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
   the pinned commit and `scripts/realserver.sh test` runs the scenarios against
   it, one fresh server and LiveKit per test (D-32).
+- **No plain HTTP for local work:** a local server is reached over HTTPS like
+  any other (NET-2); the app asks about its own certificate once.
 - **Checks** before a push: `cargo fmt --all -- --check`, `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` (or
   `cargo test`), `cargo xtask`, `scripts/check-rules.sh` (Node) and

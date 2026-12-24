@@ -6,14 +6,17 @@ mod keyboard;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{FocusHandle, ListAlignment, ListOffset, ListState, px};
+use gpui::{FocusHandle, ListAlignment, ListOffset, ListState, Pixels, px};
 
 pub(crate) use keyboard::bring_edge;
 
 /// How far past the top row to look for one that is still there.
 const ANCHOR_SEARCH: usize = 32;
+/// The height of a row while none was laid out, for the scroll bar.
+const USUAL_ROW: Pixels = px(40.);
 
 /// The rows and their list.
 pub struct VirtualRows<K> {
@@ -26,6 +29,8 @@ pub struct VirtualRows<K> {
     on: RefCell<Option<FocusHandle>>,
     /// Rows came that count as having no height until they are drawn.
     flat: Cell<bool>,
+    /// The rows not drawn yet count as [`USUAL_ROW`] high.
+    usual: Cell<bool>,
 }
 
 impl<K> std::fmt::Debug for VirtualRows<K> {
@@ -49,6 +54,7 @@ impl<K: Eq + Hash> VirtualRows<K> {
             focus: RefCell::new(Rc::default()),
             on: RefCell::new(None),
             flat: Cell::new(false),
+            usual: Cell::new(false),
         }
     }
 
@@ -74,12 +80,29 @@ impl<K: Eq + Hash> VirtualRows<K> {
         let from = list.logical_scroll_top().item_ix;
         let mut drawn = (from..list.item_count()).map_while(|ix| list.bounds_for_item(ix));
         let Some(first) = drawn.next() else {
+            self.list().with_uniform_item_height(USUAL_ROW);
+            self.usual.set(true);
             return;
         };
-        let (count, bottom) = drawn.fold((1., first.bottom()), |(n, _), b| (n + 1., b.bottom()));
+        let (count, bottom) = drawn.fold((1, first.bottom()), |(n, _), b| (n + 1, b.bottom()));
+        if self.usual.take() {
+            self.forget_heights(from + count..list.item_count());
+            self.forget_heights(0..from);
+        }
         self.list()
-            .with_uniform_item_height((bottom - first.top()) / count);
+            .with_uniform_item_height((bottom - first.top()) / count as f32);
         self.flat.set(false);
+    }
+
+    /// The list keeps the first height it was told of a row until the row is
+    /// drawn, or comes anew.
+    fn forget_heights(&self, rows: Range<usize>) {
+        if rows.is_empty() {
+            return;
+        }
+        let focus = self.focus.borrow();
+        let same = rows.clone().map(|ix| focus.get(ix).cloned());
+        self.list.splice_focusable(rows, same);
     }
 
     fn splice(&self, keys: Vec<K>, new_focus: Option<&dyn Fn() -> FocusHandle>) {

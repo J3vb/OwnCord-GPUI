@@ -8,17 +8,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
-    SessionId, UserId, is_sticker_text,
+    Byline, ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
+    UserId, is_sticker_text,
 };
 use owncord_services::{Person, Spot, open_profile, opens_profile};
-use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
+use owncord_ui::components::{AuthorTag, ChannelGlyph, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{
@@ -31,12 +31,17 @@ use owncord_viewmodel::{
 };
 
 use super::blocked_run::blocked_line;
+use super::chat_bar::Place;
 use super::memo::Memo;
-use super::plain::{named, one_line};
+use super::panels::glyph;
+use super::plain::{SayTime, one_line, say_time, worded};
 use super::reactors::{ChipTarget, WhoReacted};
 use super::revealed::Opened;
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
+use channel_heading::channel_heading;
+
+mod channel_heading;
 
 /// How far the text of a message that was not sent fades (UI-50).
 const FAILED_OPACITY: f32 = 0.55;
@@ -87,6 +92,13 @@ pub(crate) struct RowContext {
     pub(crate) quotes: Quotes,
     /// Embed plans by the message's parsed text.
     pub(crate) plans: super::links::Plans,
+}
+
+impl RowContext {
+    /// The focus and the place of `row` while it is picked with the keyboard.
+    fn picked(&self, row: &MessageRow, cx: &App) -> Option<(FocusHandle, Place)> {
+        self.shell.upgrade()?.read(cx).picked_row(row)
+    }
 }
 
 /// A quoted text as one line, its mentions not yet named: by the text, and
@@ -141,7 +153,12 @@ fn alt_press_stays(ev: &MouseDownEvent, _: &mut Window, cx: &mut App) {
 /// Draws the main pane's rows.
 pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
     let ctx = Rc::new(ctx);
-    Rc::new(move |r, ix, window, cx| row(r, ix, &ctx, window, cx))
+    Rc::new(move |r, ix, window, cx| {
+        // Tab goes through the parts of the picked message only: a chat has
+        // hundreds of them.
+        let picked = ctx.picked(&r.row, cx).is_some();
+        owncord_ui::with_stops(picked, || row(r, ix, &ctx, window, cx))
+    })
 }
 
 fn day_text(label: DayLabel) -> SharedString {
@@ -154,7 +171,7 @@ fn day_text(label: DayLabel) -> SharedString {
 
 /// The colour of the author's name: the member's role colour, an imported
 /// author's own, none for a webhook.
-fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
+pub(super) fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
     let raw = match row.byline {
         Byline::Imported { color } => color.map(|c| gpui::rgb(c).into()),
         Byline::Webhook { .. } => None,
@@ -167,13 +184,8 @@ fn live_quote(
     author: &str,
     byline: &Byline,
     picture: Option<AvatarPicture>,
-    text: &RichText,
-    names: &NameIndex,
-    (quotes, streaming): (&Quotes, bool),
+    line: &str,
 ) -> ReplyQuote {
-    let key = (text.clone(), streaming);
-    let line = quotes.get(&key, |_| true, || one_line(text, streaming).into());
-    let line = super::sticker::quoted(&line).map_or_else(|| named(&line, names), |s| s.to_string());
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
@@ -184,14 +196,15 @@ fn live_quote(
 }
 
 /// The quote above a reply: the original's author (a member's name of now)
-/// and its text on one line, or "deleted" when it is gone or not loaded. A
-/// reply that came without the server's snippet (a local echo, a replayed
-/// frame) quotes the original from the open window when it is loaded there.
+/// and its text on one line, or "deleted" when it is gone. A reply that came
+/// without the server's snippet (a local echo, a replayed frame) quotes the
+/// original from the open window when it is loaded there.
 fn reply_quote(
     row: &MessageRow,
     window: &MessageWindow,
     names: &NameIndex,
-    quotes: (&Quotes, bool),
+    (quotes, streaming): (&Quotes, bool),
+    time: SayTime<'_>,
 ) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     let author = match &reply.snippet {
@@ -203,6 +216,12 @@ fn reply_quote(
         return Some(ReplyQuote::Blocked);
     }
     let spot = Spot("reply", row.server_id().map_or(0, |id| id.get()));
+    let line = |text: &RichText| {
+        let key = (text.clone(), streaming);
+        let line = quotes.get(&key, |_| true, || one_line(text, streaming).into());
+        super::sticker::quoted(&line)
+            .map_or_else(|| worded(&line, names, time), |name| name.to_string())
+    };
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
             author,
@@ -214,19 +233,23 @@ fn reply_quote(
         }) => {
             let picture = names.byline_picture(*author, byline, avatar.as_deref(), spot);
             match author.and_then(|id| names.member_name(id)) {
-                Some(name) => live_quote(&name, byline, picture, text, names, quotes),
-                None => live_quote(author_name, byline, picture, text, names, quotes),
+                Some(name) => live_quote(&name, byline, picture, &line(text)),
+                None => live_quote(author_name, byline, picture, &line(text)),
             }
         }
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
-        None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
-            let p = &p.row;
-            let picture = names.author_picture(p, spot);
-            // As in a snippet: the name of a sticker is no markup.
-            let name = is_sticker_text(&p.content).then(|| RichText::plain(&p.content));
-            let text = name.as_ref().unwrap_or(&p.rich);
-            live_quote(&p.author_name, &p.byline, picture, text, names, quotes)
-        }),
+        None if window.was_deleted(reply.id) => ReplyQuote::Deleted,
+        None => window
+            .row_by_id(reply.id)
+            .map_or(ReplyQuote::Unloaded, |p| {
+                let p = &p.row;
+                let picture = names.author_picture(p, spot);
+                let author = author_names(p, names).0;
+                // As in a snippet: the name of a sticker is no markup.
+                let name = is_sticker_text(&p.content).then(|| RichText::plain(&p.content));
+                let text = line(name.as_ref().unwrap_or(&p.rich));
+                live_quote(&author, &p.byline, picture, &text)
+            }),
     })
 }
 
@@ -344,6 +367,7 @@ fn reactions(
 pub(crate) fn kind_line(
     row: &MessageRow,
     models: &Entity<ViewModels>,
+    names: &NameIndex,
     session: SessionId,
     cx: &App,
 ) -> Option<super::kind_row::KindLine> {
@@ -370,9 +394,10 @@ pub(crate) fn kind_line(
             .flatten()
             .map(|x| SharedString::from(x.name.to_string()))
     };
+    let (author, _) = author_names(row, names);
     let who = super::kind_row::Who {
         me,
-        author: &row.author_name,
+        author: &author,
         name_of: &name_of,
     };
     use super::kind_row::{call_line, fallback_line, group_line, pin_line, welcome_line};
@@ -463,11 +488,38 @@ fn row(
     };
     let dividers = (day, new_line, look);
     let line = blocked_line((ix, r.row.key), (count, open), dividers, ctx, cx);
+    let picked = ctx.picked(&r.row, cx);
     if !open {
-        return line;
+        let el = div().id(("blocked-line", ix)).child(line);
+        return super::message_pick::picked_look(el, picked.as_ref(), cx).into_any_element();
     }
     let first = message(r, ix, (None, false, true, time), ctx, window, cx);
-    div().child(line).child(first).into_any_element()
+    let around = (picked.is_some().then(|| ctx.shell.upgrade()).flatten())
+        .and_then(|s| s.read(cx).around_pick().cloned());
+    div()
+        .when_some(around, |d, around| d.track_focus(&around))
+        .child(line)
+        .child(first)
+        .into_any_element()
+}
+
+/// `row` in a wash of `color`, with a line of it down its left edge.
+fn tinted<E: gpui::Styled + ParentElement>(
+    row: E,
+    color: gpui::Hsla,
+    wash: f32,
+    line: &'static str,
+) -> E {
+    row.relative().bg(color.opacity(wash)).child(
+        div()
+            .debug_selector(move || line.into())
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(2.))
+            .bg(color),
+    )
 }
 
 /// The message of row `ix`, or its line when the server wrote it, under its
@@ -481,7 +533,7 @@ fn message(
     cx: &mut App,
 ) -> AnyElement {
     let look = ctx.look.get();
-    if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
+    if let Some(line) = kind_line(&r.row, &ctx.models, &ctx.names.borrow(), ctx.session, cx) {
         // The pins pop-out is the main channel's, and an open thread has its
         // own list; a DM popup's row has no link.
         let nav = ctx.models.read(cx).navigator.read(cx);
@@ -511,13 +563,17 @@ fn message(
                     .ok();
             }) as super::kind_row::Open
         });
+        let full = r.local_time.map(|local| {
+            let times = ctx.models.read(cx).times.read(cx);
+            SharedString::from(times.full_date_time(local))
+        });
         let el = super::kind_row::kind_row(
             (ix, &ctx.names.borrow()),
-            line,
-            time,
+            (line, super::kind_row::Opens { message, pins }),
+            (time, full),
             (day, new_line, look),
-            super::kind_row::Opens { message, pins },
             button,
+            window,
             cx,
         );
         let gates = ctx
@@ -525,15 +581,19 @@ fn message(
             .upgrade()
             .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
-        let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
-        if !gates.can.delete && picked.is_none() {
+        let picked = ctx.picked(&r.row, cx);
+        if !gates.can.delete && !gates.can.copy_id && picked.is_none() {
             return el;
         }
-        // A server row's menu holds Delete only (the current client's).
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
         let holder = div().id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64));
-        let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx).child(el);
-        return owncord_ui::kit::context_menu(holder, move |_: &App| {
+        let mark = super::message_menu::mark(r.row.key, window, cx);
+        let lit = (mark.read(cx).is_open()).then(|| owncord_ui::message_row::lit_line(cx));
+        let holder = super::message_pick::picked_look(holder, picked.as_ref(), cx)
+            .relative()
+            .child(el)
+            .children(lit);
+        return owncord_ui::kit::context_menu_marked(holder, mark, move |_, _| {
             super::message_actions::server_row_menu(&row, &gates, &shell)
         })
         .into_any_element();
@@ -617,25 +677,18 @@ fn message(
         .upgrade()
         .map(|s| s.read(cx).gates_for(&r.row, cx))
         .unwrap_or_default();
+    let head = super::message_menu::Head::new(r, ctx, window);
+    let mark = super::message_menu::mark(key, window, cx);
+    let lit = mark.read(cx).is_open();
     let toolbar = {
-        let (row, ctx, gates) = (Arc::clone(&r.row), Rc::clone(ctx), gates.clone());
-        let scale = window.scale_factor();
+        let (head, mark) = (head.clone(), mark.clone());
+        let (gates, shell) = (gates.clone(), ctx.shell.clone());
+        let items = super::message_actions::menu_source(&r.row, &shell);
         move |cx: &mut App| {
-            let names = Rc::clone(&ctx.names.borrow());
-            let recent = &ctx.models.read(cx).recent_emoji;
-            let quick = recent
-                .read(cx)
-                .quick(super::message_actions::QUICK_REACTIONS, |e| {
-                    names.has_emoji(e)
-                });
-            let quick: Vec<_> = quick
-                .into_iter()
-                .map(|e| {
-                    let picture = names.picture_of(&e, EMOJI_DECODE, scale, cx);
-                    (e, picture)
-                })
-                .collect();
-            super::message_actions::hover_bar(&row, ix, &gates, &ctx.shell, &quick)
+            let (row, quick) = (Arc::clone(&head.row), head.quick(cx));
+            let menu = Rc::new(move |cx: &App| head.over(items(cx), cx));
+            super::message_actions::hover_bar(&row, ix, &gates, &shell, quick, menu)
+                .map(|bar| bar.mark(mark))
         }
     };
     let menu = {
@@ -649,7 +702,7 @@ fn message(
             });
             let selected = owncord_ui::selected_in(place_in_text(key, ix), window, cx);
             all.extend(super::message_actions::with_selection(items(cx), selected));
-            all
+            head.over(all, cx)
         }
     };
     let opener = || {
@@ -708,10 +761,11 @@ fn message(
         window,
         cx,
     );
-    let editing = ctx
-        .shell
-        .upgrade()
-        .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
+    let editing = ctx.shell.upgrade().and_then(|s| {
+        owncord_ui::with_stops(true, || {
+            super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx)
+        })
+    });
     let poll = r
         .row
         .poll
@@ -788,7 +842,7 @@ fn message(
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    let picked = (ctx.shell.upgrade()).and_then(|s| s.read(cx).picked_row(&r.row).cloned());
+    let picked = ctx.picked(&r.row, cx);
     let el = play_on_hover(div().id(row_element(key)), &picture);
     let el = super::message_pick::picked_look(el, picked.as_ref(), cx)
         .debug_selector(move || format!("message-row-{ix}"))
@@ -809,34 +863,15 @@ fn message(
         )
         // The message being replied to, marked like the flash.
         .when(replied_to && !flash, |d| {
-            d.relative().bg(accent.opacity(0.1)).child(
-                div()
-                    .debug_selector(|| "reply-target".into())
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(2.))
-                    .bg(accent),
-            )
+            tinted(d, accent, 0.1, "reply-target")
         })
-        .when(flash, |d| {
-            d.relative().bg(yellow.opacity(0.12)).child(
-                div()
-                    .debug_selector(|| "jump-flash".into())
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(2.))
-                    .bg(yellow),
-            )
-        })
+        .when(flash, |d| tinted(d, yellow, 0.12, "jump-flash"))
         .child(
             MessageRowView::new(UserText::new(author), body, time, starts_group)
                 .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
                 .picture(picture)
                 .picked(picked.is_some())
+                .lit(lit)
                 .look(look)
                 .day(day)
                 .new_line(new_line)
@@ -857,6 +892,11 @@ fn message(
                         ctx.window.read(cx),
                         &ctx.names.borrow(),
                         (&ctx.quotes, owncord_ui::streamer::on(cx)),
+                        &say_time(
+                            ctx.models.read(cx),
+                            Some((&ctx.clock, window.current_view())),
+                            cx,
+                        ),
                     )
                     .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
@@ -881,12 +921,12 @@ fn message(
                     )
                 }),
         );
-    owncord_ui::kit::context_menu_in(el, menu).into_any_element()
+    owncord_ui::kit::context_menu_marked(el, mark, menu).into_any_element()
 }
 
 /// The author's name and username. A member's name is the one they have
 /// now; who is no member any more keeps the one the message came with.
-fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
+pub(super) fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
     let member = (row.byline == Byline::Member).then_some(row.author);
     (
         member
@@ -899,7 +939,7 @@ fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedSt
 /// The element of a row. By message and not by place: what its elements
 /// keep between frames (a text's selection) stays with the message when
 /// rows come and go around it.
-fn row_element(key: MessageKey) -> ElementId {
+pub(super) fn row_element(key: MessageKey) -> ElementId {
     match key {
         MessageKey::Server(id) => {
             ElementId::NamedInteger("message-row".into(), id.get().unsigned_abs())
@@ -1204,59 +1244,6 @@ pub(crate) fn start_view(
     }
 }
 
-/// "#" or the icon of its kind, a channel's name and its topic.
-fn channel_heading(
-    name: SharedString,
-    topic: Option<SharedString>,
-    kind: ChannelKind,
-    cx: &App,
-) -> Vec<AnyElement> {
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let mut parts = vec![
-        div()
-            .flex_none()
-            .text_color(c.channel_icon)
-            .text_size(t.text.xl)
-            .child(match kind {
-                ChannelKind::Text => "#".into_any_element(),
-                _ => owncord_ui::kit::icon(super::autocomplete::kind_label(kind).0)
-                    .size(px(20.))
-                    .into_any_element(),
-            })
-            .into_any_element(),
-        div()
-            .debug_selector(|| "main-title".into())
-            .font_weight(FontWeight::BOLD)
-            .text_size(t.text.lg)
-            .text_color(c.header_primary)
-            .child(name)
-            .into_any_element(),
-    ];
-    if let Some(topic) = topic {
-        parts.push(
-            div()
-                .w(px(1.))
-                .h(px(24.))
-                .mx(t.space.s2)
-                .bg(c.border)
-                .into_any_element(),
-        );
-        parts.push(
-            div()
-                .id("channel-topic")
-                .debug_selector(|| "channel-topic".into())
-                .truncate()
-                .text_size(t.text.md)
-                .text_color(c.text_muted)
-                .tooltip(owncord_ui::kit::tooltip(topic.clone()))
-                .child(topic)
-                .into_any_element(),
-        );
-    }
-    parts
-}
-
 /// The main pane card.
 pub fn main_pane(
     shell: &mut ServerShell,
@@ -1282,7 +1269,8 @@ pub fn main_pane(
     let dm = shell
         .dm_heading(cx)
         .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
-    let kind = channel.as_ref().map_or(ChannelKind::Text, |c| c.kind);
+    let locked = channel.as_ref().is_some_and(|c| c.voice.locked);
+    let mark = (channel.as_ref()).map_or_else(|| ChannelGlyph::Text.into(), |c| glyph(c));
     let (name, topic): (SharedString, Option<SharedString>) =
         channel.map_or_else(Default::default, |ch| {
             (
@@ -1345,7 +1333,7 @@ pub fn main_pane(
                 .border_color(c.border)
                 .map(|d| match dm {
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
-                    None => d.children(channel_heading(name, topic, kind, cx)),
+                    None => d.children(channel_heading(name, topic, (mark, locked), cx)),
                 })
                 .children(call_button)
         }))
@@ -1394,7 +1382,7 @@ fn chat_body(
             ),
     };
     match call {
-        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        Some(view) => super::call::call_pane(shell, view, chat, window, cx),
         None => chat.flex_1().into_any_element(),
     }
 }
@@ -1493,11 +1481,13 @@ mod tests {
         });
         let mut reply = (*rows[2]).clone();
         let names = super::NameIndex::default();
+        let plain = |_, _| "".into();
         let quoted =
-            |reply: &_| super::reply_quote(reply, &w, &names, (&Default::default(), false));
+            |reply: &_| super::reply_quote(reply, &w, &names, (&Default::default(), false), &plain);
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Blocked) => Some("blocked".into()),
+            Some(ReplyQuote::Unloaded) => Some("unloaded".into()),
             Some(ReplyQuote::Deleted) => Some("deleted".into()),
             None => None,
         };
@@ -1516,20 +1506,31 @@ mod tests {
             panic!("the original is loaded")
         };
         assert_eq!(text.unwrap().0, "Sticker: _wave_");
-        // An original that is not loaded reads as deleted.
+        // An original that is not loaded is not called deleted: it can be
+        // there, and a click finds out.
         reply.reply = Some(Arc::new(ReplyRef {
             id: owncord_client::types::MessageId::new(999_999).unwrap(),
             snippet: None,
         }));
-        assert_eq!(quote(&reply).as_deref(), Some("deleted"));
+        assert_eq!(quote(&reply).as_deref(), Some("unloaded"));
         // The words of someone the viewer blocked are not quoted.
         reply.reply = Some(Arc::new(ReplyRef {
             id: rows[0].server_id().unwrap(),
             snippet: None,
         }));
         w.set_blocked(&[rows[0].author]);
-        let quoted = super::reply_quote(&reply, &w, &names, (&Default::default(), false));
+        let quoted = super::reply_quote(&reply, &w, &names, (&Default::default(), false), &plain);
         assert!(matches!(quoted, Some(ReplyQuote::Blocked)));
+        w.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(2),
+            kind: DeltaKind::MessageRemoved {
+                window: key,
+                key: rows[0].key,
+            },
+        });
+        let quoted = super::reply_quote(&reply, &w, &names, (&Default::default(), false), &plain);
+        assert!(matches!(quoted, Some(ReplyQuote::Deleted)));
     }
 
     #[test]
@@ -1555,7 +1556,8 @@ mod tests {
                     has_attachments: false,
                 }),
             }));
-            match super::reply_quote(&reply, &w, &names, (&quotes, streaming)) {
+            let plain = |_, _| "".into();
+            match super::reply_quote(&reply, &w, &names, (&quotes, streaming), &plain) {
                 Some(ReplyQuote::Live { author, text, .. }) => {
                     (author.0.to_string(), text.map(|t| t.0.to_string()))
                 }
@@ -1578,7 +1580,7 @@ mod tests {
         );
         // An invite names its server, until the viewer streams.
         let invite = "at owncord://invite/ab?host=chat.example";
-        for (streaming, shown) in [(false, invite), (true, "at Join with an invite")] {
+        for (streaming, shown) in [(false, invite), (true, "at Join with an invite link")] {
             let (_, text) = quote_while(streaming, Some(u(2)), invite);
             assert_eq!(text.as_deref(), Some(shown));
         }
@@ -1591,20 +1593,17 @@ mod tests {
         let l = list(&["ada", "bo", "cy", "di"]);
         let t = |users: &[UserId]| typing_text(users, &l).map(|s| s.to_string());
         assert_eq!(t(&[]), None);
-        assert_eq!(t(&[u(1)]).as_deref(), Some("ada is typing..."));
-        assert_eq!(
-            t(&[u(1), u(2)]).as_deref(),
-            Some("ada and bo are typing...")
-        );
+        assert_eq!(t(&[u(1)]).as_deref(), Some("ada is typing…"));
+        assert_eq!(t(&[u(1), u(2)]).as_deref(), Some("ada and bo are typing…"));
         assert_eq!(
             t(&[u(1), u(2), u(3)]).as_deref(),
-            Some("ada, bo, and cy are typing...")
+            Some("ada, bo, and cy are typing…")
         );
         assert_eq!(
             t(&[u(1), u(2), u(3), u(4)]).as_deref(),
-            Some("Several people are typing...")
+            Some("Several people are typing…")
         );
         // A typist the member list does not hold yet.
-        assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing..."));
+        assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing…"));
     }
 }

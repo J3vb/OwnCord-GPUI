@@ -1,9 +1,9 @@
 //! What a frame from the server does.
 
 use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, DropCause, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode,
-    new_request_id, role_frames, server_frames, write,
+    AttemptCtx, AttemptEnd, ConnectionState, DropCause, Inbound, JOIN_REFUSAL_CODES, Live, Phase,
+    RestartPlan, Task, VoiceSignal, bump, calls, decode, new_request_id, role_frames,
+    server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
@@ -58,6 +58,9 @@ impl Task {
         live: &Live,
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
+        if matches!(msg, Inbound::Activity | Inbound::Text(..)) {
+            self.note_heard(ctx);
+        }
         match msg {
             Inbound::Activity => None,
             Inbound::Lost(cause) => {
@@ -290,30 +293,12 @@ impl Task {
         self.flush_game(live);
     }
 
-    /// Tells the orchestrator when somebody watches or hears something else.
-    pub(super) fn signal_watching(&mut self) {
-        let watching = self.domain.voice_watching();
-        if watching != self.watching {
-            self.watching = Arc::clone(&watching);
-            self.voice(VoiceSignal::Watching(watching));
-        }
-    }
-
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(super) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
-        }
-    }
-
-    pub(super) fn signal_resumed(&mut self) {
-        if let Some(me) = self.domain.me().map(|m| m.id) {
-            let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.domain.forget_voice_watching();
-            self.signal_watching();
-            self.voice(VoiceSignal::Resumed { me, after_restart });
+    /// A whole `ready` is taken in: no full state is owed any more.
+    fn ready_read(&mut self, live: &Live) {
+        self.seq.settle();
+        self.full_state_owed = false;
+        if std::mem::take(&mut self.unreadable) {
+            self.set_connected(live);
         }
     }
 
@@ -383,6 +368,7 @@ impl Task {
                         .map(|now| t.saturating_sub(now))
                 });
                 if let Some(offset) = offset {
+                    self.clock_measured(ctx);
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
@@ -451,6 +437,7 @@ impl Task {
                         roster: self.domain.voice_roster(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
+                        away: self.away(),
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -460,11 +447,7 @@ impl Task {
                     self.revalidate_all(true);
                 }
                 // Last: a `ready` that panics on the way was not read.
-                self.seq.settle();
-                self.full_state_owed = false;
-                if std::mem::take(&mut self.unreadable) {
-                    self.set_connected(live);
-                }
+                self.ready_read(live);
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
@@ -534,9 +517,7 @@ impl Task {
                     let w = WindowKey(e.channel_id);
                     if self.subs.is_live(w) && !self.domain.is_dm(w) {
                         self.domain.hint_activity(w, e.message_id);
-                        if self.domain.take_behind(w) {
-                            self.start_fetch(w);
-                        }
+                        self.read_if_behind(w);
                     }
                 }
                 if !fresh.is_empty() {
@@ -565,16 +546,16 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.read_if_behind(WindowKey(e.channel_id));
                 self.reread_dms();
                 self.actions.deleted(e.message_id);
             }),
             ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
                 let d = self.domain.apply_chat_bulk_deleted(&b);
                 self.emit(d);
+                self.read_if_behind(WindowKey(b.channel_id));
                 self.reread_dms();
-                for id in &b.ids {
-                    self.actions.deleted(*id);
-                }
+                b.ids.iter().for_each(|id| self.actions.deleted(*id));
             }),
             ServerMsgType::ChatPinned => decode(env).map(|p: ChatPinned| {
                 let d = self.domain.apply_chat_pinned(&p);
@@ -667,6 +648,8 @@ impl Task {
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
                 self.emit(d);
+                // At once: it may be back with the next frame.
+                self.follow_access(Some(live));
             }),
             ServerMsgType::VoiceToken => {
                 decode(env).map(|t: VoiceTokenFrame| self.voice_token(t, env.id))
@@ -727,7 +710,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -760,6 +743,7 @@ impl Task {
                 self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Pong => {
+                self.follow_clock_step(ctx);
                 for reply in self.pings.drain(..) {
                     let _ = reply.send(());
                 }
@@ -825,20 +809,17 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
-            if self.presence.refused(req, code, Instant::now()) {
-                self.show_own_status();
+            if let Some(text_lost) = self.presence.refused(req, code, Instant::now()) {
+                self.own_status_refused();
+                if text_lost {
+                    self.alert(LiveAlert::CustomStatusRefused(code));
+                }
                 return None;
             }
             if self.game.refused(req, code) {
                 return None;
             }
-            if self.thread_focus_sent == Some(req) {
-                // Threads opened faster than the server allows: without the
-                // focus the newest one gets no messages, so it asks again.
-                if code == Some(WsErrorCode::RateLimited) {
-                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
-                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
-                }
+            if self.thread_focus_refused(req, e) {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -878,7 +859,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -909,7 +894,10 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }
@@ -965,29 +953,6 @@ impl Task {
     /// This device's clock, Unix ms.
     pub(super) fn wall_ms(&self) -> i64 {
         i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX)
-    }
-
-    /// Puts the status this device shows for the viewer in their member
-    /// row, where every view reads it.
-    pub(super) fn show_own_status(&mut self) {
-        let row = self.domain.me().map(|m| m.id).and_then(|me| {
-            let row = self.domain.members().presence(me)?;
-            Some((me, crate::rows::PresenceRow::clone(row)))
-        });
-        if let Some((me, mut row)) = row
-            && let Some(own) = self.presence.own()
-        {
-            let before = row.clone();
-            row.status = own;
-            row.until_ms = self.presence.timer().map(|t| t.until_ms);
-            row.custom_until_ms = self.presence.clears_at(row.custom_status.as_deref());
-            if row == before {
-                return self.calls_changed(Vec::new(), Vec::new());
-            }
-            let d = self.domain.members_mut().set_presence(me, row);
-            self.emit(d);
-        }
-        self.calls_changed(Vec::new(), Vec::new());
     }
 
     pub(super) fn set_connected(&mut self, live: &Live) {

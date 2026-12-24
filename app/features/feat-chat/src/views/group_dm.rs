@@ -21,8 +21,13 @@ use owncord_services::{Spot, avatar_picture, change_picture, remove_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::play_on_hover;
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind, streamer};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme, Toast, ToastKind, streamer};
 use owncord_viewmodel::ViewModels;
+
+use panel_buttons::{add_button, member_actions};
+
+mod panel_buttons;
 
 use super::group_dialogs::{AddPeopleDialog, RenameDialog};
 use super::panels::member_line;
@@ -169,8 +174,11 @@ pub(crate) fn group_error(err: DmError, op: Op) -> Key {
     match (err, op) {
         (_, Op::Leave) => Key::DmLeaveFailed,
         (DmError::RateLimited, _) => Key::ErrorRateLimited,
+        (DmError::NewMember, _) => Key::ErrorNewMember,
         (_, Op::Rename) => Key::DmRenameFailed,
         (DmError::Refused, Op::Create) => Key::DmGroupRefused,
+        (DmError::TimedOut, Op::Create) => Key::ErrorTimedOut,
+        (DmError::Unconfirmed, Op::Create) => Key::DmCreateGroupUnconfirmed,
         (_, Op::Create) => Key::DmCreateGroupFailed,
         (DmError::Full, _) => Key::GroupErrFull,
         (DmError::TimedOut, _) => Key::GroupErrTimedOut,
@@ -233,7 +241,9 @@ impl ServerShell {
         cx: &App,
     ) -> Option<String> {
         let open = self.open.as_ref()?;
-        super::messages::kind_line(row, &self.models, open.session, cx).map(|l| l.text.to_string())
+        let names = self.names.borrow();
+        super::messages::kind_line(row, &self.models, &names, open.session, cx)
+            .map(|l| l.text.to_string())
     }
 
     /// The Rename dialog's field text and refusal while it is open (tests).
@@ -282,7 +292,7 @@ impl ServerShell {
 
     /// Closes the open group dialog when the group closed, or the viewer
     /// stopped owning it, or its member left (the DM list changed under it).
-    pub(crate) fn drop_stale_group_dialog(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn drop_stale_group_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(guard) = self.group.guard else {
             return;
         };
@@ -292,15 +302,15 @@ impl ServerShell {
         }
         if !self.guard_holds(guard, cx) {
             self.overlay
-                .update(cx, |o, cx| o.close_view(guard.dialog, cx));
+                .update(cx, |o, cx| o.close(guard.dialog, window, cx));
             self.group.guard = None;
         }
     }
 
     // ---- the owner's actions ---------------------------------------------
 
-    /// The menu of `user` in the member panel: Make Group Owner and Remove
-    /// From Group, only for the owner and only on another member.
+    /// The menu of `user` in the member panel: Make group owner and Remove
+    /// from group, only for the owner and only on another member.
     pub fn group_member_menu(
         &self,
         shell: &WeakEntity<Self>,
@@ -672,126 +682,96 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
     let t = *Theme::of(cx);
     let c = t.colors;
     let me = cx.entity().downgrade();
-    let rows: Vec<AnyElement> =
-        view.members
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let user = m.user;
-                let label = if m.me {
-                    Text::new(Key::GroupSelf)
-                        .arg("name", m.name.clone())
-                        .resolve()
-                } else {
-                    m.name.clone()
-                };
-                let actions = (view.can_manage && !m.me).then(|| {
-                    let shell = me.clone();
-                    let button = Button::icon(
-                        ("group-member-actions", i),
-                        IconName::Ellipsis,
-                        Text::new(Key::GroupMoreActions).arg("name", m.name.clone()),
-                    )
-                    .small()
-                    .with_menu_from(move |cx| {
-                        shell
-                            .upgrade()
-                            .map(|s| s.read(cx).group_member_menu(&shell, user, cx))
-                            .unwrap_or_default()
-                    });
+    let rows: Vec<AnyElement> = view
+        .members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let user = m.user;
+            let label = if m.me {
+                Text::new(Key::GroupSelf)
+                    .arg("name", m.name.clone())
+                    .resolve()
+            } else {
+                m.name.clone()
+            };
+            let actions = (view.can_manage && !m.me).then(|| member_actions(&me, i, user, &m.name));
+            let picture = m
+                .avatar
+                .as_deref()
+                .and_then(|a| avatar_picture(view.session, a, Spot("group-member", user.get())));
+            let row = play_on_hover(div().id(("group-member", i)), &picture)
+                .debug_selector(move || format!("group-member-{}", user.get()))
+                .mx(t.space.s2)
+                .px(t.space.s2)
+                .py(px(6.))
+                .rounded(t.radius.sm)
+                .flex()
+                .items_center()
+                .gap(t.space.s3)
+                .text_size(t.text.lg)
+                .hover(move |s| s.bg(c.bg_hover))
+                .child(
+                    div().flex_none().child(
+                        Avatar::new(m.name.clone(), px(32.))
+                            .picture(picture)
+                            .status(m.status, c.bg_secondary),
+                    ),
+                )
+                .child(
                     div()
-                        .debug_selector(move || format!("group-member-actions-{}", user.get()))
-                        .flex_none()
-                        .child(button)
-                });
-                let picture = m.avatar.as_deref().and_then(|a| {
-                    avatar_picture(view.session, a, Spot("group-member", user.get()))
-                });
-                let row = play_on_hover(div().id(("group-member", i)), &picture)
-                    .debug_selector(move || format!("group-member-{}", user.get()))
-                    .mx(t.space.s2)
-                    .px(t.space.s2)
-                    .py(px(6.))
-                    .rounded(t.radius.sm)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .text_size(t.text.lg)
-                    .hover(move |s| s.bg(c.bg_hover))
-                    .child(
-                        div().flex_none().child(
-                            Avatar::new(m.name.clone(), px(32.))
-                                .picture(picture)
-                                .status(m.status, c.bg_secondary),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space.s1)
+                                .child(div().truncate().text_color(c.text_normal).child(label))
+                                .when(m.owner, |d| {
+                                    d.child(
+                                        div()
+                                            .id(("group-owner", i))
+                                            .debug_selector(move || {
+                                                format!("group-owner-{}", user.get())
+                                            })
+                                            .flex_none()
+                                            .text_color(c.text_warning)
+                                            .tooltip(owncord_ui::kit::tooltip(
+                                                Text::new(Key::GroupOwnerBadge).resolve(),
+                                            ))
+                                            .child(icon(IconName::Crown).size(px(14.))),
+                                    )
+                                }),
+                        )
+                        .when_some(m.line.clone(), |d, line| {
+                            d.child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(t.space.s1)
-                                    .child(div().truncate().text_color(c.text_normal).child(label))
-                                    .when(m.owner, |d| {
-                                        d.child(
-                                            div()
-                                                .id(("group-owner", i))
-                                                .debug_selector(move || {
-                                                    format!("group-owner-{}", user.get())
-                                                })
-                                                .flex_none()
-                                                .text_color(c.text_warning)
-                                                .tooltip(owncord_ui::kit::tooltip(
-                                                    Text::new(Key::GroupOwnerBadge).resolve(),
-                                                ))
-                                                .child(icon(IconName::Crown).size(px(14.))),
-                                        )
-                                    }),
+                                    .truncate()
+                                    .text_size(t.text.sm)
+                                    .text_color(c.text_muted)
+                                    .child(streamer::line(&line, cx).0),
                             )
-                            .when_some(m.line.clone(), |d, line| {
-                                d.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(t.text.sm)
-                                        .text_color(c.text_muted)
-                                        .child(streamer::line(&line, cx).0),
-                                )
-                            }),
-                    )
-                    .children(actions);
-                if view.can_manage && !m.me {
-                    let shell = me.clone();
-                    context_menu(row, move |cx| {
-                        shell
-                            .upgrade()
-                            .map(|s| s.read(cx).group_member_menu(&shell, user, cx))
-                            .unwrap_or_default()
-                    })
-                    .into_any_element()
-                } else {
-                    row.into_any_element()
-                }
-            })
-            .collect();
-    let add = view.can_add.then(|| {
-        let shell = me.clone();
-        div().debug_selector(|| "group-add-people".into()).child(
-            Button::new(
-                "group-add-people",
-                ButtonKind::Secondary,
-                Text::new(Key::GroupAddPeople),
-            )
-            .small()
-            .on_click(move |window, cx| {
-                drop(shell.update(cx, |s, cx| s.open_add_people(window, cx)));
-            }),
-        )
-    });
+                        }),
+                )
+                .children(actions);
+            if view.can_manage && !m.me {
+                let shell = me.clone();
+                context_menu(row, move |cx| {
+                    shell
+                        .upgrade()
+                        .map(|s| s.read(cx).group_member_menu(&shell, user, cx))
+                        .unwrap_or_default()
+                })
+                .into_any_element()
+            } else {
+                row.into_any_element()
+            }
+        })
+        .collect();
+    let add = view.can_add.then(|| add_button(&me));
     div()
         .id("member-list")
         .debug_selector(|| "member-list".into())
@@ -828,6 +808,7 @@ pub(crate) fn group_panel(view: &GroupView, cx: &mut Context<ServerShell>) -> An
                 .children(add),
         )
         .children(rows)
+        .with_bar(Bar::List)
         .into_any_element()
 }
 

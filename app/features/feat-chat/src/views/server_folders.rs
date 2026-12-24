@@ -8,43 +8,37 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, Entity,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, ElementId,
+    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use owncord_client::layout::MAX_FOLDER_NAME_CHARS;
 use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
-use owncord_ui::kit::{IconName, context_menu, icon, mention_pill, tooltip};
+use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
 use owncord_ui::streamer;
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
-    Button, FieldEvent, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme, UserText,
+    Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme,
+    UserText, name_tooltip,
 };
 use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
 };
 
+use super::channel_fields::label;
 use super::chrome::open_server;
+use super::refused::keep_changed;
+use super::server_away;
 use super::server_menu::tab_items;
 use super::shell::ServerShell;
 use super::tabs::TabMode;
 use crate::ChatActions;
+pub(super) use faces::folder_extra;
 
-/// The icons of a folder's tab: how many show, and how large.
-const FOLDER_ICONS: usize = 2;
-const FOLDER_ICON: f32 = 16.;
-const FOLDER_ICON_GAP: f32 = 2.;
-/// The arrow at the end of a folder's tab, with the gap before it.
-const FOLDER_ARROW: f32 = 14. + 8.;
-
-/// How much wider a folder's tab is than its name and count, without the
-/// padding a tab has.
-pub(super) fn folder_extra(servers: usize) -> f32 {
-    let shown = if servers > 1 { 2. } else { 1. };
-    shown * (FOLDER_ICON + FOLDER_ICON_GAP) - FOLDER_ICON_GAP + FOLDER_ARROW
-}
+mod faces;
 
 /// The tabs of the open servers in the order the user gave them.
 pub(super) fn tab_slots(models: &ViewModels, cx: &App) -> Vec<TabSlot> {
@@ -208,6 +202,13 @@ pub(super) struct FolderLook {
     pub mode: TabMode,
     pub width: f32,
     pub active: Option<usize>,
+    /// Its name does not show whole.
+    pub cut: bool,
+}
+
+/// What the tab of the folder `id` is called among those of the keyboard.
+pub(super) fn folder_row(id: u32) -> ElementId {
+    ("server-folder-button", u64::from(id)).into()
 }
 
 /// The tab of a folder: a click lists its servers, a right click its menu.
@@ -225,36 +226,13 @@ pub(super) fn folder_tab(
         .collect();
     let active = look.active.is_some_and(|a| folder.servers.contains(&a));
     let mentions = all_mentions(inside.iter().map(|e| e.mentions));
-    let unread = mentions == 0 && inside.iter().any(|e| e.unread);
     let name = folder_name(folder);
     let full = look.mode == TabMode::Full;
-    let size = if full || inside.len() < 2 {
-        FOLDER_ICON
-    } else {
-        // Two of them in the room of one icon.
-        9.
-    };
-    let icons = (inside.iter().take(FOLDER_ICONS))
-        .map(|e| ServerIcon::new(e.key.to_string(), e.name.to_string(), px(size)));
-    let faces = div()
-        .flex_none()
-        .relative()
-        .flex()
-        .gap(px(FOLDER_ICON_GAP))
-        .children(icons)
-        .when(unread, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(-2.))
-                    .right(px(-2.))
-                    .size(px(8.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(c.bg_tertiary)
-                    .bg(c.accent),
-            )
-        });
+    let id = folder.id;
+    let group = SharedString::from(format!("server-folder-{id}"));
+    let ground = Ground::new(if active { c.bg_primary } else { c.bg_tertiary });
+    let ground = ground.hover(group.clone(), c.bg_hover);
+    let faces = faces::faces(folder, &entries, look, &ground, cx);
     let content = div()
         .w_full()
         .flex()
@@ -276,24 +254,20 @@ pub(super) fn folder_tab(
                         .text_color(c.text_muted),
                 )
         });
-    let id = folder.id;
     let (models, chat, me) = (
         shell.models.clone(),
         Rc::clone(&shell.chat),
         cx.entity().downgrade(),
     );
     let (list_models, list_me) = (models.clone(), me.clone());
-    let button = Button::filled_by(
-        ("server-folder-button", u64::from(id)),
-        t.layout.top_bar_height,
-        px(0.),
-        content,
-    )
-    .with_menu_from(move |cx| folder_list(&list_models, &list_me, id, cx));
+    let button = Button::filled_by(folder_row(id), t.layout.top_bar_height, px(0.), content);
+    let button = (shell.server_tabs.row(folder_row(id), cx).on_button(button))
+        .with_menu_from(move |cx| folder_list(&list_models, &list_me, id, cx));
     let tab = div()
         .id(("server-folder", u64::from(id)))
         .debug_selector(move || format!("server-folder-{id}"))
         .top_bar_control()
+        .group(group)
         .relative()
         .flex_none()
         .h_full()
@@ -308,13 +282,12 @@ pub(super) fn folder_tab(
                 .right_0()
                 .bottom_0()
                 .h(px(2.))
-                .bg(folder_color(folder.color)),
+                .bg(c.sign(folder_color(folder.color))),
         )
-        .when(!full, |d| {
-            d.tooltip(tooltip(name.clone())).when(mentions > 0, |d| {
-                let pill = mention_pill(mentions, cx);
-                d.child(div().absolute().top(px(4.)).right(px(2.)).child(pill))
-            })
+        .when(look.cut, |d| d.tooltip(name_tooltip(name.clone(), None)))
+        .when(!full && mentions > 0, |d| {
+            let pill = mention_pill(mentions, cx);
+            d.child(div().absolute().top(px(4.)).right(px(2.)).child(pill))
         });
     let first = inside.first().map_or_else(SharedString::default, |e| {
         SharedString::from(e.key.to_string())
@@ -343,15 +316,19 @@ pub(super) fn server_rows<'a>(
     servers: impl IntoIterator<Item = &'a ServerEntry>,
     cx: &App,
 ) -> Vec<MenuItem> {
+    let shown = models.read(cx).servers.read(cx).active().map(|e| &e.key);
     let row = |e: &ServerEntry| {
+        let away = server_away::sign(e, shown);
         let (models, session) = (models.clone(), e.session?);
         let name = UserText::new(streamer::server_text(&e.key, &e.name, cx));
-        Some(MenuItem::server(
+        let row = MenuItem::server(
             e.key.to_string(),
             name,
+            e.unread,
             e.mentions,
             move |_, cx| open_server(&models, session, cx),
-        ))
+        );
+        Some(row.away(away))
     };
     servers.into_iter().filter_map(row).collect()
 }
@@ -546,6 +523,8 @@ pub(crate) struct RenameFolderDialog {
     host: WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
     folder: u32,
+    /// Its name as the dialog opened.
+    was: String,
     field: TextField,
     _field_events: gpui::Subscription,
 }
@@ -561,12 +540,15 @@ impl RenameFolderDialog {
         let host = shell.overlay.clone();
         let me = cx.entity().downgrade();
         let field = TextField::new(Text::new(Key::FolderUnnamed), false, window, cx);
-        field.set_value(name, window, cx);
+        field.set_value(name.clone(), window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
-            let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
-                if ev == FieldEvent::Submit {
-                    this.submit(cx);
+            let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {
+                FieldEvent::Submit => this.submit(cx),
+                FieldEvent::Changed => {
+                    let changed = *this.field.value(cx) != *this.was;
+                    keep_changed(&this.host, changed, cx);
+                    cx.notify();
                 }
             });
             Self {
@@ -574,6 +556,7 @@ impl RenameFolderDialog {
                 host: host.downgrade(),
                 window: handle,
                 folder,
+                was: name,
                 field,
                 _field_events: sub,
             }
@@ -582,7 +565,16 @@ impl RenameFolderDialog {
         dialog.update(cx, |d, cx| d.field.focus_all(window, cx));
     }
 
+    /// How many characters the name has.
+    fn length(&self, cx: &App) -> usize {
+        self.field.value(cx).trim().chars().count()
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
+        // The counter is red.
+        if self.length(cx) > MAX_FOLDER_NAME_CHARS {
+            return;
+        }
         let edit = TabEdit::Rename(self.folder, self.field.value(cx).to_string());
         close_later(&self.host, cx.entity_id(), self.window, cx);
         self.shell.update(cx, |s, cx| s.edit_tabs(&edit, cx)).ok();
@@ -594,16 +586,10 @@ impl Render for RenameFolderDialog {
         let t = *Theme::of(cx);
         let me = cx.entity().downgrade();
         let (host, window, view) = (self.host.clone(), self.window, cx.entity_id());
+        let count = (self.length(cx), MAX_FOLDER_NAME_CHARS);
         frame(&t, Text::new(Key::FolderRename))
             .debug_selector(|| "rename-folder-dialog".into())
-            .child(
-                div()
-                    .mb(t.space.s2)
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::FolderNameLabel).resolve().to_uppercase()),
-            )
+            .child(label(&t, Key::FolderNameLabel, Some(count)).mb(t.space.s2))
             .child(self.field.render("rename-folder-input".into()))
             .child(buttons(
                 &t,

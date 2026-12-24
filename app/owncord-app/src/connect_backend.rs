@@ -4,6 +4,8 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod notice;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,7 +19,6 @@ use owncord_bridge::spawn_tokio;
 use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SecretStore, SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
-use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
@@ -28,11 +29,12 @@ use owncord_client::{
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
 
+use notice::notice;
+
 /// Runs `step` on the runtime and tells the user what it found about the
 /// server `key`, shown as `name`.
 fn show_notes(
-    key: String,
-    name: String,
+    (key, name): (String, String),
     step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
     cx: &mut App,
 ) {
@@ -49,23 +51,6 @@ fn show_notes(
         });
     })
     .detach();
-}
-
-/// The sign-in screen's notice for a saved file that did not load.
-fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
-    let path = SharedString::from(p.path.display().to_string());
-    match (p.doc, p.issue) {
-        (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),
-        (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
-        (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
-        (SavedDoc::Servers, LoadIssue::Unreadable) => SavedFileNotice::ServersUnreadable(path),
-        // Voice stays off this run (D-53); sign-in still works.
-        (SavedDoc::IdentityPins, LoadIssue::Unreadable) => {
-            SavedFileNotice::VoicePinsUnreadable(path)
-        }
-        (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
-        (SavedDoc::Games, LoadIssue::Unreadable) => SavedFileNotice::GamesUnreadable(path),
-    }
 }
 
 /// The production backend.
@@ -95,7 +80,7 @@ impl ClientConnect {
     /// A backend over `client` and the saved stores of `persistence`; the
     /// keychain opens on first use.
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
-        let notices = persistence.problems().iter().map(notice).collect();
+        let notices = persistence.problems().iter().filter_map(notice).collect();
         let import = ImportTarget::new(persistence).with_settings(client.settings());
         let paths = persistence.disk().map(|(p, _)| p.clone());
         let sign_ins = SignIns::new(
@@ -157,11 +142,10 @@ impl ClientConnect {
     /// Logs out of `session` (UI-17); see [`SignIns::log_out`]. Returns
     /// whether the session ends now; `false` when it does already.
     pub fn log_out(&self, session: SessionId, cx: &mut App) -> bool {
-        let key = self.sign_ins.server_of(session).unwrap_or_default();
-        let Some((name, end)) = self.sign_ins.log_out(session) else {
+        let Some((server, end)) = self.sign_ins.log_out(session) else {
             return false;
         };
-        show_notes(key, name, end, cx);
+        show_notes(server, end, cx);
         true
     }
 
@@ -221,8 +205,8 @@ impl ClientConnect {
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
-        let (key, name) = (server.key.clone(), server.shown_name().to_owned());
-        show_notes(key, name, self.sign_ins.forget_server(server), cx);
+        let name = (server.key.clone(), server.shown_name().to_owned());
+        show_notes(name, self.sign_ins.forget_server(server), cx);
     }
 
     fn blocked(&self) -> bool {
@@ -435,6 +419,10 @@ impl ConnectBackend for ClientConnect {
         })
     }
 
+    fn close_ended(&self, session: SessionId, cx: &mut App) {
+        self.close_server(session, cx);
+    }
+
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.profiles.list()
     }
@@ -473,8 +461,10 @@ impl ConnectBackend for ClientConnect {
         Ok(now)
     }
 
-    fn set_auto_login(&self, key: &str, on: bool) -> bool {
-        self.profiles.set_auto_login(key, on).unwrap_or(false)
+    fn set_auto_login(&self, key: &str, on: bool, cx: &mut App) -> gpui::Task<bool> {
+        let task = spawn_tokio(cx, self.sign_ins.set_auto_login(key, on));
+        cx.background_executor()
+            .spawn(async move { task.await.unwrap_or(false) })
     }
 
     fn launch_servers(&self) -> Vec<String> {
@@ -620,37 +610,10 @@ mod tests {
 
     use super::*;
 
-    type StepResult = Result<BackendStep, StepFailure>;
+    mod auto_connect;
+    mod web_page;
 
-    /// Every saved file that did not load is named on the sign-in screen:
-    /// unreadable voice peer pins with a notice that leaves sign-in on.
-    #[test]
-    fn every_unreadable_saved_file_has_a_notice() {
-        use owncord_client::persistence::LoadProblem;
-        let at = |doc, issue| {
-            notice(&LoadProblem {
-                doc,
-                issue,
-                path: std::path::PathBuf::from("/data/f.json"),
-            })
-        };
-        let path = SharedString::from("/data/f.json");
-        let voice = at(SavedDoc::IdentityPins, LoadIssue::Unreadable);
-        assert_eq!(voice, SavedFileNotice::VoicePinsUnreadable(path.clone()));
-        assert!(!voice.blocks_sign_in());
-        assert_eq!(
-            at(SavedDoc::Pins, LoadIssue::Unreadable),
-            SavedFileNotice::PinsUnreadable(path.clone())
-        );
-        assert_eq!(
-            at(SavedDoc::Servers, LoadIssue::Unreadable),
-            SavedFileNotice::ServersUnreadable(path.clone())
-        );
-        assert_eq!(
-            at(SavedDoc::IdentityPins, LoadIssue::Newer),
-            SavedFileNotice::Newer(path)
-        );
-    }
+    type StepResult = Result<BackendStep, StepFailure>;
 
     type Release = tokio::sync::oneshot::Receiver<()>;
 
@@ -661,6 +624,7 @@ mod tests {
         Fail,
         Refused,
         Busy,
+        WebPage,
     }
 
     #[derive(Clone)]
@@ -862,6 +826,7 @@ mod tests {
                         Err(owncord_client::test_support::refused_password())
                     }
                     Some(Password::Busy) => Err(owncord_client::test_support::busy_server(20)),
+                    Some(Password::WebPage) => Err(owncord_client::test_support::web_page()),
                     Some(Password::Fail) | None => Err(FlowError::Client(ClientError::Busy)),
                 }
             })
@@ -966,9 +931,10 @@ mod tests {
                         server: "chat.example:443".to_owned(),
                         user: UserId::new(7),
                         user_name: None,
-                        token_saved: false,
+                        token_saved: remembered,
                         last_channel: None,
                         drafts: Vec::new(),
+                        unsent_trouble: None,
                         waiting,
                     }),
                     Some(Connect::SignOutPending) => Err(Box::new(Retry {
@@ -984,6 +950,22 @@ mod tests {
         }
 
         fn drop_held(&self, _key: &str, _user: UserId) {}
+
+        fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+            let mut run_only = self.run_only.lock().unwrap();
+            let held = run_only
+                .iter()
+                .position(|t| *t == (key.to_owned(), user.get()));
+            Box::pin(std::future::ready(
+                held.map(|at| run_only.remove(at)).is_some(),
+            ))
+        }
+
+        fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+            let account = (key.to_owned(), user.get());
+            self.kept.lock().unwrap().remove(&account);
+            Box::pin(std::future::ready(true))
+        }
 
         fn remove_login<'a>(
             &'a self,
@@ -1084,10 +1066,10 @@ mod tests {
     }
 
     fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
-        setup_over(cx, steps, owncord_client::test_support::saved_profiles())
+        setup_with(cx, steps, owncord_client::test_support::saved_profiles())
     }
 
-    fn setup_over(cx: &mut TestAppContext, steps: Arc<FakeSteps>, profiles: ProfileStore) -> Setup {
+    fn setup_with(cx: &mut TestAppContext, steps: Arc<FakeSteps>, profiles: ProfileStore) -> Setup {
         // Real runtime threads wake test tasks: allowed once parking is.
         cx.executor().allow_parking();
         let slot = RuntimeSlot::build().unwrap();
@@ -1098,8 +1080,8 @@ mod tests {
             Client::start(engine, outputs, ClientTimings::default(), || {}).unwrap()
         };
         cx.update(|cx| Tokio::init(cx, slot));
-        let (client_handle, profiles) = (client.handle(), Arc::new(profiles));
-        let backend = ClientConnect::with_steps(client_handle, steps.clone() as _, profiles);
+        let profiles = Arc::new(profiles);
+        let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _, profiles);
         Setup {
             backend,
             steps,
@@ -1627,7 +1609,7 @@ mod tests {
     #[gpui::test]
     fn without_a_saved_list_the_sign_in_lasts_this_run(cx: &mut TestAppContext) {
         let steps = FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]);
-        let s = setup_over(cx, steps, ProfileStore::new(None));
+        let s = setup_with(cx, steps, ProfileStore::new(None));
         let b = s.backend.clone();
         let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx))
         else {
@@ -2505,6 +2487,7 @@ mod tests {
             last_connected: None,
             accounts: Vec::new(),
             remembered: None,
+            session_only: false,
             auto_login: false,
             external_content: None,
             own_name: String::new(),

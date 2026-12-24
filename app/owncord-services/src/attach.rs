@@ -7,10 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{App, ClipboardEntry, ClipboardItem, Image, ImageFormat};
-use owncord_client::images::bmp_to_png;
 use owncord_client::types::{UploadError, UploadPolicy};
 use owncord_client::uploads::{
-    AddRefusal, MAX_ATTACHMENTS, UploadData, UploadFailure, UploadFile, plain_name,
+    AddRefusal, Bitmap, MAX_ATTACHMENTS, UploadData, UploadFailure, UploadFile, plain_name,
 };
 use owncord_ui::{Key, Text};
 use owncord_viewmodel::DraftKey;
@@ -123,8 +122,8 @@ pub fn pasted(item: &ClipboardItem) -> Option<Pasted> {
     })
 }
 
-/// A pasted picture as a file. A bitmap (a Windows screen capture) becomes a
-/// PNG first, which others can see inline; call it off the UI thread.
+/// A pasted picture as a file. A bitmap (a Windows screen capture) goes up as
+/// a PNG, which others can see inline.
 pub fn picture_file(image: Image) -> UploadFile {
     let ext = match image.format {
         ImageFormat::Png => "png",
@@ -137,10 +136,12 @@ pub fn picture_file(image: Image) -> UploadFile {
         ImageFormat::Ico => "ico",
         ImageFormat::Pnm => "pnm",
     };
-    let png = (ext == "bmp").then(|| bmp_to_png(&image.bytes)).flatten();
-    let ext = if png.is_some() { "png" } else { ext };
+    let (ext, data) = match Bitmap::new(image.bytes) {
+        Ok(bitmap) => ("png", UploadData::Bitmap(bitmap)),
+        Err(bytes) => (ext, UploadData::Bytes(Arc::from(bytes))),
+    };
     UploadFile {
         name: format!("image.{ext}"),
-        data: UploadData::Bytes(Arc::from(png.unwrap_or(image.bytes))),
+        data,
     }
 }

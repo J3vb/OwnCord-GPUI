@@ -19,6 +19,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "video",
     "set_peer_volume",
     "set_peer_muted",
+    "set_shared_sound_muted",
     "peer_sound",
     "trusted_keys",
     "confirm_peer_key",
@@ -45,6 +46,10 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "resume_after_certificate",
     // The connection test calls it.
     "ping",
+    // They read what this client holds, or what its PC tells it.
+    "unsent_unwritten",
+    "lacks_identity_key",
+    "follow_network",
 ];
 
 /// How the scenarios call the functions of a trait: by a receiver that says

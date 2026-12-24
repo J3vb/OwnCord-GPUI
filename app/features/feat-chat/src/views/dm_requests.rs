@@ -26,6 +26,7 @@ use gpui::{
 use owncord_client::DmError;
 use owncord_client::types::{DmRequestId, InboxState, RequestRow, SessionId};
 use owncord_ui::Avatar;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, VirtualRows};
 use owncord_viewmodel::{ConnectionBadge, DirectTab, now_unix};
 
@@ -224,7 +225,7 @@ impl DirectDock {
     /// The list or the viewer's server moved: rows of requests that left
     /// lose their state, and so does a confirm for one that left (or for
     /// another server), which then sends nothing.
-    pub(super) fn requests_moved(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn requests_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let session = m.navigator.read(cx).session();
         let still = |s: SessionId, id: DmRequestId| {
@@ -254,21 +255,17 @@ impl DirectDock {
             self.requests_ui.rows.retain(|id, _| live.contains(id));
         }
         if confirm_gone {
-            self.close_request_confirm(cx);
+            self.close_request_confirm(window, cx);
         }
         cx.notify();
     }
 
-    fn close_request_confirm(&mut self, cx: &mut Context<Self>) {
+    fn close_request_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(confirm) = self.requests_ui.confirm.take() else {
             return;
         };
-        if confirm.dialog.upgrade().is_some()
-            && let Some(shell) = self.shell.upgrade()
-        {
-            let overlay = shell.read(cx).overlay.clone();
-            overlay.update(cx, |o, cx| o.clear(cx));
-        }
+        let dialog = confirm.dialog.entity_id();
+        self.overlay.update(cx, |o, cx| o.close(dialog, window, cx));
     }
 
     /// A click on a row's button: Accept and Ignore go at once, Delete and
@@ -383,6 +380,7 @@ impl DirectDock {
         self.requests_ui.outcome = None;
         cx.notify();
         let name = sender_name(&row);
+        let asked_at = self.models.read(cx).navigator.read(cx).on_screen();
         let dock = cx.entity().downgrade();
         match how {
             Decision::Accept => self.chat.accept_request(
@@ -396,12 +394,13 @@ impl DirectDock {
                     if let Some(channel) = channel {
                         // The DM opens in a later step (the answer may come
                         // from inside a window update, G-413), and only while
-                        // the viewer is on the server that asked (G-414).
+                        // the viewer is on the server that asked (G-414) and
+                        // opened nothing else.
                         cx.defer(move |cx| {
                             drop(window.update(cx, |_, window, cx| {
                                 let narrow = DirectDock::narrow(window);
                                 drop(dock.update(cx, |d, cx| {
-                                    d.show_created(session, channel, narrow, cx);
+                                    d.show_asked(session, channel, asked_at, narrow, cx);
                                 }));
                             }));
                         });
@@ -589,7 +588,8 @@ impl DirectDock {
                             .child(Text::new(Key::RequestsEmpty).resolve()),
                     )
                 } else {
-                    let list = self.requests_list(session, now, window, cx);
+                    let rows = self.requests_list(session, now, window, cx);
+                    let list = barred_list(rows, &self.requests_ui.list.list(), Bar::List);
                     d.child(div().flex_1().min_h_0().child(list))
                 }
             })

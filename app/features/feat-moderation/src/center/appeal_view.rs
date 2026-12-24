@@ -136,7 +136,7 @@ impl ModerationCenter {
 
     fn send_appeal(&mut self, write: AppealWrite, cx: &mut Cx) {
         if let Some(q) = &self.appeals {
-            q.update(cx, |q, cx| q.write(write, cx));
+            self.send(q, write, cx);
         }
     }
 

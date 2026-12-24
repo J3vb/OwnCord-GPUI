@@ -209,6 +209,9 @@ mod tests {
         assert!(vcx.debug_bounds("theme-keep").is_some());
         // "Keep theme" has the focus.
         vcx.simulate_keystrokes("enter");
+        // A click by key comes when the key goes up.
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("theme-keep").is_none());
         assert!(themes.active().is_some() && !themes.on_trial());

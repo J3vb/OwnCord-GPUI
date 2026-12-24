@@ -14,18 +14,21 @@ use owncord_client::types::ChannelId;
 use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::CallMark;
 
 use super::direct::DirectDock;
-use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right};
+use super::dm_data::{
+    ChatLine, DIRECT_ICON_W, DIRECT_W, MORE_MENU_W, MORE_W, Pill, TAB_W, more_right,
+};
 
-/// The colour of a conversation's name: faint while it is muted.
+/// The colour of a conversation's name: quiet while it is muted.
 pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
     let c = Theme::of(cx).colors;
     if line.quiet() {
-        c.text_faint
+        c.text_muted
     } else {
         c.header_primary
     }
@@ -35,7 +38,7 @@ pub(super) fn title_color(line: &ChatLine, cx: &App) -> gpui::Hsla {
 pub(super) fn count_pill(count: u32, pill: Pill, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     let (fill, ink) = match pill {
-        Pill::Mention => (t.colors.red, t.colors.on_fill),
+        Pill::Mention => (t.colors.danger_fill, t.colors.on_fill),
         Pill::Unread => (t.colors.accent, t.colors.on_accent),
         Pill::Muted => (t.colors.text_faint, t.colors.bg_tertiary),
     };
@@ -231,7 +234,8 @@ impl DirectDock {
     pub(super) fn more(&self, hidden: &[ChatLine], cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let any_unread = hidden.iter().any(|l| l.count > 0);
+        // A mute hides messages, never a mention.
+        let any_unread = (hidden.iter()).any(|l| l.mentions > 0 || (l.count > 0 && !l.muted));
         let bounds = Rc::clone(&self.more_bounds);
         owncord_ui::pressable(div().id("dm-tabs-more"), cx)
             .debug_selector(|| "dm-tabs-more".into())
@@ -384,7 +388,8 @@ impl DirectDock {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .children(rows),
+                    .children(rows)
+                    .with_bar(Bar::List),
             )
             .child(div().h(px(1.)).my(t.space.s1).bg(c.border))
             .child(
@@ -405,9 +410,10 @@ impl DirectDock {
             .into_any_element()
     }
 
+    /// `small`: only the icon, with its name on hover.
     pub(super) fn direct_button(
         &self,
-        open: bool,
+        (open, small): (bool, bool),
         (any_unread, mentions): (bool, u32),
         requests: usize,
         ringing: bool,
@@ -430,7 +436,7 @@ impl DirectDock {
             .debug_selector(|| "direct-button".into())
             .relative()
             .flex_none()
-            .w(px(DIRECT_W))
+            .w(px(if small { DIRECT_ICON_W } else { DIRECT_W }))
             .h_full()
             .flex()
             .items_center()
@@ -464,7 +470,14 @@ impl DirectDock {
                 })
                 .size(px(16.)),
             )
-            .child(Text::new(Key::Direct).resolve())
+            .map(|d| {
+                let name = Text::new(Key::Direct).resolve();
+                if small {
+                    d.tooltip(owncord_ui::kit::tooltip(name))
+                } else {
+                    d.child(name)
+                }
+            })
             .when(number > 0, |d| {
                 d.child(
                     div()
@@ -539,6 +552,25 @@ pub(super) fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .top_0()
         .left_0()
         .size_full()
+}
+
+/// An invisible element that keeps its width in `cell`: the view it is in,
+/// fitted to it, is drawn again when it changes.
+pub(super) fn width_probe(cell: Rc<Cell<f32>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let w = f32::from(bounds.size.width);
+            if (cell.get() - w).abs() > 0.5 {
+                cell.set(w);
+                let view = window.current_view();
+                // A frame asked for while this one is drawn is lost (G-583).
+                window.defer(cx, move |_, cx| cx.notify(view));
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 /// An invisible element that adds the tab's bounds, and the 6 px its x

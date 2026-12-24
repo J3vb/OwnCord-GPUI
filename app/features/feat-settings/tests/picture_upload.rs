@@ -22,7 +22,7 @@ use std::time::Duration;
 use common::{bounds, click, open, open_tab, session};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    point, px,
+    point, px, size,
 };
 use owncord_client::images::{DecodedImage, decode, encode_png};
 use owncord_client::types::{
@@ -239,7 +239,7 @@ fn a_window_closed_while_it_sends_still_tells(cx: &mut TestAppContext) {
     r.answer();
     assert_eq!(
         r.toasts(),
-        ["Your storage is full \u{2014} delete files or ask a server admin."]
+        ["Your storage is full. Delete files or ask a server admin."]
     );
 }
 
@@ -285,4 +285,34 @@ fn only_a_picture_that_is_there_can_be_removed(cx: &mut TestAppContext) {
     let sent = r.server.got.lock().unwrap().last().cloned().unwrap();
     assert_eq!(sent, (PicturePlace::Banner, None));
     assert_eq!(r.toasts(), ["Banner removed"]);
+}
+
+/// Edge case: the window is lower than the dialog. The dialog scrolls, so its
+/// buttons can be reached.
+#[gpui::test]
+fn the_buttons_are_reached_in_a_small_window(cx: &mut TestAppContext) {
+    for (w, h) in [(640., 400.), (320., 240.)] {
+        let mut r = start(cx);
+        r.pick("settings-avatar-change", "small.png", &stripes());
+        r.vcx.simulate_resize(size(px(w), px(h)));
+        r.vcx.run_until_parked();
+        let below = bounds(&mut r.vcx, "picture-confirm").bottom() - px(h);
+        assert!(below > px(0.), "the dialog is higher than the window");
+        // Beside the picture, which the wheel makes larger.
+        r.vcx.simulate_event(ScrollEvent {
+            position: point(px(w / 2.), px(10.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-900.))),
+            ..Default::default()
+        });
+        r.vcx.run_until_parked();
+        for button in ["picture-confirm", "picture-cancel"] {
+            let b = bounds(&mut r.vcx, button);
+            assert!(b.top() > px(0.) && b.bottom() < px(h), "{button} {b:?}");
+            assert!(b.left() > px(0.) && b.right() < px(w), "{button} {b:?}");
+        }
+        let confirm = bounds(&mut r.vcx, "picture-confirm").center();
+        r.vcx.simulate_click(confirm, Modifiers::none());
+        r.answer();
+        assert_eq!(r.got(), 1);
+    }
 }

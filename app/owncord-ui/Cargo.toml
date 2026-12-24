@@ -62,5 +62,9 @@ name = "menu"
 required-features = ["test-support"]
 
 [[test]]
+name = "scroll_bar"
+required-features = ["test-support"]
+
+[[test]]
 name = "virtual_rows"
 required-features = ["test-support"]

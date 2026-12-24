@@ -10,12 +10,16 @@
 
 mod common;
 
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{bounds, click, open, open_tab};
-use gpui::{TestAppContext, VisualTestContext, px, size};
-use owncord_client::themes::{SavedTheme, ThemeStore};
+use common::{Actions, bounds, click, open, open_tab, press};
+use feat_settings::SettingsWindow;
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
+use owncord_bridge::{RuntimeSlot, Tokio};
+use owncord_client::themes::{MAX_THEMES, SavedTheme, ThemeStore};
 use owncord_services::ThemeDesk;
 use owncord_services::themes::{KEEP_SECONDS, css, tokens};
 use owncord_ui::theme::to_hex;
@@ -23,6 +27,15 @@ use owncord_viewmodel::SettingsTab;
 
 /// Appearance with one theme of the user's own; its id is `a`.
 fn page(cx: &mut TestAppContext) -> (Arc<ThemeStore>, VisualTestContext) {
+    let store = one_theme(cx);
+    let (_, _, mut vcx, models) = open(cx);
+    // The whole page in view: nothing to scroll under the sample chat.
+    vcx.simulate_resize(size(px(1280.), px(1800.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    (store, vcx)
+}
+
+fn one_theme(cx: &mut TestAppContext) -> Arc<ThemeStore> {
     let store = Arc::new(ThemeStore::new(
         owncord_client::themes::ThemesFile {
             themes: vec![SavedTheme {
@@ -38,11 +51,7 @@ fn page(cx: &mut TestAppContext) -> (Arc<ThemeStore>, VisualTestContext) {
     ));
     let themes = Arc::clone(&store);
     cx.update(|cx| owncord_services::init_themes(themes, cx));
-    let (_, _, mut vcx, models) = open(cx);
-    // The whole page in view: nothing to scroll under the sample chat.
-    vcx.simulate_resize(size(px(1280.), px(1800.)));
-    open_tab(&mut vcx, &models, SettingsTab::Appearance);
-    (store, vcx)
+    store
 }
 
 fn left(vcx: &mut VisualTestContext) -> Option<u32> {
@@ -114,6 +123,45 @@ fn a_copied_theme_imports_as_it_looks(cx: &mut TestAppContext) {
         let hex = |c: &owncord_ui::theme::Colors| to_hex(c.named(name).unwrap());
         assert_eq!(hex(&a), hex(&b), "{name}");
     }
+}
+
+/// Edge case: a place that cannot be written to.
+#[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the file is written on real runtime threads, outside the test clock"
+)]
+fn an_exported_theme_says_where_it_went(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    vcx.executor().allow_parking();
+    vcx.update(|_, cx| Tokio::init(cx, RuntimeSlot::build().unwrap()));
+    let dir = std::env::temp_dir().join(format!("oc-theme-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut export = |to: PathBuf| {
+        let before = vcx.update(|_, cx| owncord_ui::toast::shown(cx).len());
+        click(&mut vcx, "own-theme-export-a");
+        vcx.simulate_new_path_selection(|_| Some(to));
+        for _ in 0..500 {
+            vcx.run_until_parked();
+            let shown = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+            if shown.len() > before {
+                return shown.last().unwrap().message.clone();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("nothing was said");
+    };
+    let file = dir.join("plum.css");
+    assert_eq!(export(file.clone()), "Saved plum.css");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(written, css(&store.list()[0]));
+    let nowhere = dir.join("none").join("plum.css");
+    assert_eq!(
+        export(nowhere),
+        "Couldn't save the theme file. Try another folder."
+    );
+    vcx.update(|_, cx| Tokio::shutdown(cx, Duration::from_secs(1)));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The text a field of the editor shows.
@@ -189,4 +237,127 @@ fn leaving_the_editor_with_changes_asks_first(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-unsaved-confirm");
     assert!(vcx.debug_bounds("own-theme-editor").is_none());
     assert_eq!(store.list()[0].name, "Evening plum");
+}
+
+/// The window closes to the tray over a theme being made: the editor is open
+/// again, with everything in it, when the page is next shown. A theme that
+/// was cancelled does not come back.
+#[gpui::test]
+fn an_unsaved_theme_comes_back_after_the_window_closes(cx: &mut TestAppContext) {
+    let store = Arc::new(ThemeStore::new(Default::default(), None));
+    let themes = Arc::clone(&store);
+    cx.update(|cx| owncord_services::init_themes(themes, cx));
+    let (view, fake, mut vcx, models) = open(cx);
+    vcx.simulate_resize(size(px(1280.), px(1800.)));
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    click(&mut vcx, "own-theme-new");
+    typed(&mut vcx, "own-theme-name", "Forest");
+    typed(&mut vcx, "own-theme-chat", "#10201a");
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+
+    let (m, actions) = (models.clone(), Rc::clone(&fake));
+    let (view, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(m, Rc::new(Actions(actions)), w, cx))
+        });
+    vcx.run_until_parked();
+    bounds(&mut vcx, "own-theme-editor");
+    click(&mut vcx, "own-theme-save");
+    let made = store.list().remove(0);
+    assert_eq!(made.name, "Forest");
+    assert_eq!(made.colors.get("bg-primary").unwrap(), "#10201a");
+
+    click(&mut vcx, "own-theme-new");
+    typed(&mut vcx, "own-theme-name", "Not this one");
+    click(&mut vcx, "own-theme-cancel");
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    let (_view, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(models, Rc::new(Actions(fake)), w, cx))
+        });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("own-theme-editor").is_none());
+}
+
+/// Edge case: the list is full, so the two buttons take no click. The page
+/// says why until one is deleted.
+#[gpui::test]
+fn a_full_list_says_why_nothing_can_be_added(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    let name = "own-themes-full";
+    assert!(vcx.debug_bounds(name).is_none());
+    let copy = css(&store.list().remove(0));
+    while store.list().len() < MAX_THEMES {
+        store.import("Copy.css", &copy, "light", "").unwrap();
+    }
+    click(&mut vcx, "settings-tab-accessibility");
+    click(&mut vcx, "settings-tab-appearance");
+    bounds(&mut vcx, name);
+    click(&mut vcx, "own-theme-delete-a");
+    click(&mut vcx, "own-theme-delete-confirm");
+    assert!(vcx.debug_bounds(name).is_none());
+}
+
+/// Edge case: a colour field left with something else in it says what one
+/// looks like, not while it is still typed.
+#[gpui::test]
+fn a_wrong_colour_code_is_named_once_the_field_is_left(cx: &mut TestAppContext) {
+    let (_, mut vcx) = page(cx);
+    let problem = "settings-accent-hex-problem";
+    typed(&mut vcx, "settings-accent-hex", "#ff7");
+    assert!(vcx.debug_bounds(problem).is_none(), "still typing");
+    press(&mut vcx, "tab");
+    bounds(&mut vcx, problem);
+    typed(&mut vcx, "settings-accent-hex", "#ff7a45");
+    press(&mut vcx, "tab");
+    assert!(vcx.debug_bounds(problem).is_none());
+}
+
+/// Edge case: a window with no room beside the page. The buttons of a theme
+/// and the parts of its editor go on more lines, none leaves the page.
+#[gpui::test]
+fn a_theme_fits_a_small_window(cx: &mut TestAppContext) {
+    fn inside(vcx: &mut VisualTestContext, names: &[&'static str]) {
+        let page = bounds(vcx, "settings-page");
+        for name in names {
+            let b = bounds(vcx, name);
+            assert!(
+                b.left() >= page.left() && b.right() <= page.right(),
+                "{name} {b:?} in {page:?}"
+            );
+        }
+    }
+    let (_, mut vcx) = page(cx);
+    for (w, h) in [(640., 480.), (320., 240.)] {
+        vcx.simulate_resize(size(px(w), px(h)));
+        vcx.run_until_parked();
+        inside(
+            &mut vcx,
+            &[
+                "own-theme-use-a",
+                "own-theme-edit-a",
+                "own-theme-copy-a",
+                "own-theme-export-a",
+                "own-theme-delete-a",
+            ],
+        );
+        click(&mut vcx, "own-theme-edit-a");
+        inside(
+            &mut vcx,
+            &[
+                "own-theme-name",
+                "own-theme-cancel",
+                "own-theme-save",
+                "own-theme-preview",
+                "own-theme-chat",
+                "own-theme-accent",
+                "theme-picture-choose",
+            ],
+        );
+        click(&mut vcx, "own-theme-cancel");
+    }
 }

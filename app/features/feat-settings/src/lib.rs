@@ -15,13 +15,17 @@ pub mod appearance;
 pub mod bad_ending;
 pub mod camera;
 mod controls;
+mod devices;
 pub mod diagnostics;
 pub mod first_start;
+mod fold;
+mod keep_focus;
 pub mod kept_secret;
 pub mod keybinds;
 mod keyed_rows;
 pub mod microphone;
 pub mod my_uploads;
+mod narrow;
 pub mod notifications;
 mod notify_lists;
 pub mod own_themes;
@@ -118,7 +122,8 @@ pub trait SettingsActions: 'static {
     /// each asks again.
     fn reset_external_content(&self, cx: &mut App);
 
-    /// Shows the user as `status` on `session`'s server.
+    /// Shows the user as `status` on every server; `session` is the one on
+    /// screen.
     fn set_status(&self, session: SessionId, status: UserStatus, cx: &mut App);
 
     /// Logs out of `session` after the user confirmed (UI-17).

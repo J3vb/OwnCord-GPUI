@@ -5,6 +5,8 @@
 //! safe button (Cancel, Disconnect) has the focus. Texts come from the
 //! current client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `cert.*`).
 
+use std::time::Instant;
+
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -12,6 +14,7 @@ use gpui::{
 };
 
 use crate::confirm::OnChoice;
+use crate::dialog::SETTLE;
 use crate::fonts::MONO_FONT;
 use crate::kit::{Button, ButtonKind, CheckBox, IconName, TextField, icon};
 use crate::text::{Key, Text};
@@ -72,6 +75,7 @@ pub struct CertificateCard {
     checked: bool,
     copied: bool,
     safe_button: FocusHandle,
+    opened: Instant,
     _subscription: Subscription,
 }
 
@@ -96,6 +100,7 @@ impl CertificateCard {
             checked: false,
             copied: false,
             safe_button: cx.focus_handle(),
+            opened: cx.background_executor().now(),
             _subscription: subscription,
         }
     }
@@ -134,9 +139,11 @@ impl CertificateCard {
         self.safe_button.is_focused(window)
     }
 
-    /// Accept or Trust: does nothing until [`Self::can_accept`].
+    /// Accept or Trust: does nothing until [`Self::can_accept`], nor for a key
+    /// that was meant for the form underneath.
     pub fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_accept() {
+        let open_for = (cx.background_executor().now()).saturating_duration_since(self.opened);
+        if !self.can_accept() || open_for < SETTLE {
             return;
         }
         // After this update: the screen reads this card to check the tick.
@@ -162,13 +169,13 @@ impl CertificateCard {
         let (glyph, tint, heading) = if self.is_change() {
             (
                 IconName::TriangleAlert,
-                t.colors.yellow,
+                t.colors.text_warning,
                 Key::CertMismatchHeading,
             )
         } else {
             (
                 IconName::ShieldCheck,
-                t.colors.accent,
+                t.colors.accent_text,
                 Key::CertFirstUseHeading,
             )
         };

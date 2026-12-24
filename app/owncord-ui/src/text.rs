@@ -7,8 +7,9 @@
 //! (composer), `messageStatus.ts` (dates) and `shell.ts` (shell labels); the
 //! tray words from `Client/src-tauri/src/text.rs`.
 //! The step-1 catalog is this table, one file per area under `text/` with each
-//! key next to its English text (D-442); Fluent catalogs with generated keys
-//! (D-21) replace it without changing the `Text` interface.
+//! key next to its English text (D-442) and one set of rules for the words
+//! (D-548); Fluent catalogs with generated keys (D-21) replace it without
+//! changing the `Text` interface.
 
 use gpui::SharedString;
 
@@ -36,6 +37,10 @@ macro_rules! keys {
                 english: $english,
             };)*
         }
+
+        /// The keys of this file, for the checks of the wording.
+        #[cfg(test)]
+        pub(super) const ALL: &[crate::text::Key] = &[$(crate::text::Key::$name,)*];
     };
 }
 
@@ -75,6 +80,8 @@ mod voice;
 mod voice_keys_trust;
 mod voice_messages;
 mod watching;
+#[cfg(test)]
+mod wording;
 
 /// UI text: a key and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,7 +224,7 @@ impl Text {
                 Some(close) => {
                     let name = tail.get(1..close).unwrap_or("");
                     match self.args.iter().find(|(n, _)| *n == name) {
-                        Some((_, v)) => out.push_str(v),
+                        Some((_, v)) => out.push_str(&owncord_text::isolate(v)),
                         None => out.push_str(tail.get(..=close).unwrap_or("")),
                     }
                     rest = tail.get(close + 1..).unwrap_or("");
@@ -256,6 +263,9 @@ mod tests {
         let t = Text::new(Key::DateToday).arg("time", "18:02");
         assert_eq!(t.resolve().as_ref(), "Today at 18:02");
         assert_eq!(Text::new(Key::Direct).resolve().as_ref(), "Direct");
+        // A right-to-left name does not move the words around it.
+        let t = Text::new(Key::ComposerPlaceholder).arg("channel", "דנה");
+        assert_eq!(t.resolve().as_ref(), "Message #\u{2068}דנה\u{2069}");
         assert_eq!(
             Text::new(Key::ComposerPlaceholder).template(),
             "Message #{channel}"

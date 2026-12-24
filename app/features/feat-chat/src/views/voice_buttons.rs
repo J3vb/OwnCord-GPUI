@@ -44,10 +44,10 @@ pub(super) fn panel_button(
 }
 
 /// The button that shares a screen or music: lit while that is shared,
-/// dimmed until the call is held.
+/// dimmed while it is `off`.
 pub(super) fn share_button(
     (id, glyph, label): (&'static str, IconName, Key),
-    (on, held): (bool, bool),
+    (on, off): (bool, bool),
     press: super::call::Press,
     cx: &App,
 ) -> AnyElement {
@@ -60,14 +60,13 @@ pub(super) fn share_button(
                 .hover(move |s| s.bg(c.accent).opacity(0.9))
         })
         .map(|d| {
-            // One that is on stops also while a lost call is joined again.
-            if held || on {
-                d.cursor_pointer()
-            } else {
+            if off {
                 d.opacity(0.4)
+            } else {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| press(window, cx))
             }
         })
         .tooltip(tooltip(Text::new(label).resolve()))
-        .on_click(move |_, window, cx| press(window, cx))
         .into_any_element()
 }

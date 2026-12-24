@@ -52,9 +52,13 @@ pub struct SavedServer {
     /// The accounts that signed in here, oldest first; removing the server
     /// clears their keychain entries.
     pub accounts: Vec<UserId>,
-    /// The account whose password the keychain remembers here, if any.
+    /// The account whose sign-in the keychain keeps here, if any: its
+    /// session, and its password unless `session_only`.
     pub remembered: Option<UserId>,
-    /// Sign in with the remembered password at launch.
+    /// Only the session of `remembered` is kept, for Auto connect without
+    /// Remember password.
+    pub session_only: bool,
+    /// Sign in with what is kept at launch.
     pub auto_login: bool,
     /// Content from other sites on this server; `None` until the user
     /// chooses.
@@ -79,12 +83,19 @@ impl SavedServer {
             last_connected: None,
             accounts: Vec::new(),
             remembered: None,
+            session_only: false,
             auto_login: false,
             external_content: None,
             own_name: String::new(),
             icon: None,
             epoch: None,
         }
+    }
+
+    /// The account whose password is remembered here, if any.
+    #[must_use]
+    pub fn password_of(&self) -> Option<UserId> {
+        self.remembered.filter(|_| !self.session_only)
     }
 
     /// The name the user gave the server, if any.
@@ -138,6 +149,7 @@ impl From<ProfileEntry> for SavedServer {
             last_connected: e.last_connected,
             accounts: e.accounts.into_iter().filter_map(UserId::new).collect(),
             remembered: e.remembered.and_then(UserId::new),
+            session_only: e.session_only,
             auto_login: e.auto_login && e.remembered.and_then(UserId::new).is_some(),
             external_content: e
                 .external_content
@@ -161,6 +173,7 @@ impl From<&SavedServer> for ProfileEntry {
             accounts: s.accounts.iter().map(|u| u.get()).collect(),
             unremoved: Vec::new(),
             remembered: s.remembered.map(UserId::get),
+            session_only: s.session_only,
             auto_login: s.auto_login,
             external_content: s.external_content.map(|c| c.as_str().to_owned()),
             own_name: s.own_name.clone(),

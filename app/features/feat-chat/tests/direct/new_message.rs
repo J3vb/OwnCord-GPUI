@@ -161,7 +161,7 @@ fn two_picks_create_a_group_with_the_collapsed_name(cx: &mut TestAppContext) {
     let v = r.picker().unwrap();
     assert_eq!(v.picked, [u(4), u(2)]);
     assert!(v.name_shown && r.drawn("new-message-name"));
-    assert_eq!(v.confirm, "Create Group DM (3)");
+    assert_eq!(v.confirm, "Create group DM (3)");
     r.click("new-message-name");
     r.vcx.simulate_input("  Road \u{3000}  trip  ");
     r.click("new-message-confirm");
@@ -230,7 +230,7 @@ fn the_picker_stops_at_nine_picks(cx: &mut TestAppContext) {
     }
     let v = r.picker().unwrap();
     assert_eq!(v.picked.len(), 9);
-    assert_eq!(v.confirm, "Create Group DM (10)", "nine and the viewer");
+    assert_eq!(v.confirm, "Create group DM (10)", "nine and the viewer");
     // The tenth person is not taken.
     toggle(&mut r, 12);
     assert!(!r.picker().unwrap().picked.contains(&u(13)));
@@ -343,7 +343,7 @@ fn a_refusal_keeps_the_picks_and_shows_the_words(cx: &mut TestAppContext) {
     r.answer_create(Err(DmError::Failed));
     assert_eq!(
         r.picker().unwrap().error.as_deref(),
-        Some("Failed to create group DM")
+        Some("Couldn't create the group DM. Try again.")
     );
     r.click("new-message-pick-2");
     assert_eq!(r.picker().unwrap().error, None);
@@ -451,6 +451,22 @@ fn a_server_switch_closes_the_picker_and_a_late_reply_opens_nothing(cx: &mut Tes
     r.nav(|n| n.open_server(session()));
     r.vcx.run_until_parked();
     assert_eq!(r.open_dm(), None);
+}
+
+/// The viewer cancels the picker while its create is in flight and opens
+/// another conversation: that one stays, and the group gets its tab.
+#[gpui::test]
+fn a_late_group_does_not_take_over_another_conversation(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_picker();
+    r.click("new-message-pick-0");
+    r.click("new-message-pick-1");
+    r.click("new-message-confirm");
+    r.open_tab(0);
+    r.hold_group();
+    r.answer_create(Ok(ch(GROUP)));
+    assert_eq!(r.open_dm(), Some(ch(DM)));
+    assert_eq!(r.tabs(), [ch(GROUP), ch(DM)]);
 }
 
 /// Enter twice in a row sends one request: the second finds the picker

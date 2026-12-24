@@ -149,7 +149,7 @@ mod tests {
         };
         assert_eq!(cx.update(line), "Join chat.example");
         cx.update(|cx| owncord_ui::streamer::set(true, cx));
-        assert_eq!(cx.update(line), "Join with an invite");
+        assert_eq!(cx.update(line), "Join with an invite link");
     }
 
     /// A post by one person that opens with the words of somebody blocked.

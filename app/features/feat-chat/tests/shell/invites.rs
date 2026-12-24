@@ -61,7 +61,7 @@ fn inviting_is_offered_by_right(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let offered = |vcx: &mut VisualTestContext, id| {
         let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-        labels(&items).contains(&"Invite People".into())
+        labels(&items).contains(&"Invite people".into())
     };
     assert!(!shown(&mut vcx, "server-buttons"));
     assert!(!offered(&mut vcx, 1) && !offered(&mut vcx, 10));
@@ -181,7 +181,8 @@ fn links_are_made_and_ended(cx: &mut TestAppContext) {
         max_uses: 1,
     };
     assert_eq!(sent.invites.take(), [made]);
-    assert!(shown(&mut vcx, "invite-5"));
+    let (new, old) = (bounds(&mut vcx, "invite-5"), bounds(&mut vcx, "invite-2"));
+    assert!(new.bottom() <= old.top(), "the new one is on top");
 
     sent.invite_wait.set(Duration::ZERO);
     click(&mut vcx, "invite-revoke-2");

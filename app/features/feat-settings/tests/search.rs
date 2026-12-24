@@ -12,6 +12,7 @@
 mod common;
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use common::fake_updates::Host;
 use common::{bounds, click, open, open_now, open_tab};
@@ -109,6 +110,33 @@ fn what_a_page_shows_is_what_the_search_finds_it_by(cx: &mut TestAppContext) {
     }
 }
 
+/// Edge case: this PC cannot share a screen and has no choice of graphics
+/// card, and the system does not say whether the app starts by itself. Their
+/// rows are not drawn, so the search finds no page by them.
+#[gpui::test]
+fn settings_this_pc_has_not_are_not_found(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let found = |words: &str, tab, vcx: &mut VisualTestContext| {
+        search(vcx, words);
+        vcx.update(|_, cx| view.read(cx).visible_tabs(cx).contains(&tab))
+    };
+    let (voice, advanced) = (SettingsTab::VoiceVideo, SettingsTab::Advanced);
+    open_tab(&mut vcx, &models, voice);
+    assert!(found("frame rate", voice, &mut vcx) && found("launch on", advanced, &mut vcx));
+    assert!(!found("gpu", voice, &mut vcx));
+
+    fake.shares_screens.set(false);
+    fake.login.set(None);
+    vcx.simulate_keystrokes("escape escape");
+    vcx.run_until_parked();
+    open_tab(&mut vcx, &models, voice);
+    for words in ["frame rate", "screen share"] {
+        assert!(!found(words, voice, &mut vcx), "{words}");
+    }
+    assert!(!found("launch on", advanced, &mut vcx));
+    assert!(found("headphones", voice, &mut vcx), "the rest is found");
+}
+
 struct NoGames;
 
 impl Playground for NoGames {
@@ -121,9 +149,8 @@ impl Playground for NoGames {
     fn share(&self, _: Option<&PlayedGame>) {}
 }
 
-/// The other way: what the search finds a page by is marked on that page.
-#[gpui::test]
-fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
+/// What the search finds `tab` by is marked on that page.
+fn every_text_is_marked(tab: SettingsTab, cx: &mut TestAppContext) {
     cx.update(|cx| owncord_services::init_themes(std::sync::Arc::default(), cx));
     let (_, fake, mut vcx, models) = open(cx);
     vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
@@ -132,22 +159,51 @@ fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
         owncord_services::games::init_games_with(games, settings, &models, Rc::new(NoGames), cx);
     });
     vcx.simulate_resize(size(px(1400.), px(2400.)));
-    for &tab in BUILT {
-        // Its rows show only with the whole app's keymap.
-        if tab == SettingsTab::Keybinds {
-            continue;
-        }
+    open_tab(&mut vcx, &models, tab);
+    for key in pages::page_texts(tab) {
+        let text = Text::new(key).resolve();
+        paste(&mut vcx, &text);
         open_tab(&mut vcx, &models, tab);
-        for key in pages::page_texts(tab) {
-            let text = Text::new(key).resolve();
-            paste(&mut vcx, &text);
-            open_tab(&mut vcx, &models, tab);
-            assert!(
-                hit(&mut vcx, &text).is_some() || hit(&mut vcx, &text.to_uppercase()).is_some(),
-                "{tab:?} does not show {text:?}"
-            );
-        }
+        assert!(
+            hit(&mut vcx, &text).is_some() || hit(&mut vcx, &text.to_uppercase()).is_some(),
+            "{tab:?} does not show {text:?}"
+        );
     }
+}
+
+/// A test for each page: all in one took a minute.
+macro_rules! pages_found_by_their_texts {
+    ($($name:ident: $tab:ident,)+) => {
+        $(
+            #[gpui::test]
+            fn $name(cx: &mut TestAppContext) {
+                every_text_is_marked(SettingsTab::$tab, cx);
+            }
+        )+
+
+        #[test]
+        fn every_page_is_looked_up() {
+            // The rows of Keybinds show only with the whole app's keymap.
+            let tested = [SettingsTab::Keybinds, $(SettingsTab::$tab),+];
+            let left: Vec<_> = BUILT.iter().filter(|t| !tested.contains(t)).collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+    };
+}
+
+pages_found_by_their_texts! {
+    account_is_found_by_its_texts: Account,
+    privacy_is_found_by_its_texts: PrivacySafety,
+    uploads_are_found_by_their_texts: MyUploads,
+    appearance_is_found_by_its_texts: Appearance,
+    accessibility_is_found_by_its_texts: Accessibility,
+    voice_is_found_by_its_texts: VoiceVideo,
+    images_are_found_by_their_texts: TextImages,
+    notifications_are_found_by_their_texts: Notifications,
+    streamer_mode_is_found_by_its_texts: StreamerMode,
+    advanced_is_found_by_its_texts: Advanced,
+    logs_are_found_by_their_texts: Logs,
+    about_is_found_by_its_texts: About,
 }
 
 #[gpui::test]
@@ -221,6 +277,26 @@ fn the_search_keys(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-close");
     open_tab(&mut vcx, &models, SettingsTab::About);
     bounds(&mut vcx, "settings-tab-keybinds");
+}
+
+/// The dots of the banner say their colour, and the X that it takes it away.
+#[gpui::test]
+fn a_banner_colour_has_a_name_on_hover(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    assert!(vcx.debug_bounds("tooltip").is_none());
+    for dot in ["settings-banner-none", "settings-banner-6c5fc7"] {
+        let at = bounds(&mut vcx, dot).center();
+        vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tooltip").is_some(), "{dot}");
+        let away = point(px(1.), px(1.));
+        vcx.simulate_mouse_move(away, None, gpui::Modifiers::none());
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tooltip").is_none(), "{dot}");
+    }
 }
 
 /// Edge case: words typed while the profile has unsaved edits mark the

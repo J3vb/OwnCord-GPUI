@@ -1,93 +1,91 @@
-//! The lasting notices: a saved file can't be written, or did not load.
+//! The lasting notice while saved files can't be written.
 
-use feat_connect::SavedFileNotice;
-use gpui::{App, Entity, Subscription, Task};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use gpui::{App, Task};
+use owncord_ui::toast::ToastId;
 use owncord_ui::{Key, Text, Toast, ToastKind, dismiss_toast};
-use owncord_viewmodel::ViewModels;
 use tokio::sync::watch;
 
-/// Shows the notice while `unsaved` says so and closes it once everything is
-/// on disk.
-pub(crate) fn follow(mut unsaved: watch::Receiver<bool>, cx: &mut App) -> Task<()> {
-    cx.spawn(async move |cx| {
-        let mut shown = None;
-        loop {
-            let failing = *unsaved.borrow_and_update();
-            cx.update(|cx| match (failing, shown) {
-                (true, None) => {
-                    let toast = Toast::new(ToastKind::Warning, Text::new(Key::SaveFailing));
-                    shown = Some(toast.sticky().show(cx));
-                }
-                (false, Some(id)) => {
-                    dismiss_toast(id, cx);
-                    shown = None;
-                }
-                (true, Some(_)) | (false, None) => {}
-            });
-            if unsaved.changed().await.is_err() {
-                return;
-            }
-        }
-    })
+/// What the notice is about: the places in the list that say so now.
+#[derive(Default)]
+struct Notice {
+    failing: BTreeSet<usize>,
+    shown: Option<ToastId>,
 }
 
-/// Shows `files`, the saved files that did not load, once a server is open:
-/// the sign-in screen names them, but a server that connects by itself leaves
-/// that screen before anybody read it.
-pub fn follow_unread(
-    files: Vec<SavedFileNotice>,
-    models: &Entity<ViewModels>,
-    cx: &mut App,
-) -> Subscription {
-    let navigator = models.read(cx).navigator.clone();
-    let mut files = Some(files);
-    cx.observe(&navigator, move |navigator, cx| {
-        if navigator.read(cx).session().is_none() {
-            return;
+impl Notice {
+    fn says(&mut self, at: usize, failing: bool, cx: &mut App) {
+        if failing {
+            self.failing.insert(at);
+        } else {
+            self.failing.remove(&at);
         }
-        for file in files.take().into_iter().flatten() {
-            Toast::new(ToastKind::Warning, file.text())
-                .sticky()
-                .show(cx);
+        match (self.failing.is_empty(), self.shown) {
+            (false, None) => {
+                let toast = Toast::new(ToastKind::Warning, Text::new(Key::SaveFailing));
+                self.shown = Some(toast.sticky().show(cx));
+            }
+            (true, Some(id)) => {
+                dismiss_toast(id, cx);
+                self.shown = None;
+            }
+            (false, Some(_)) | (true, None) => {}
         }
-    })
+    }
+}
+
+/// Shows the notice while any of `unsaved` says so and closes it once
+/// everything is on disk.
+pub(crate) fn follow(unsaved: Vec<watch::Receiver<bool>>, cx: &mut App) -> Vec<Task<()>> {
+    let notice = Rc::new(RefCell::new(Notice::default()));
+    (unsaved.into_iter().enumerate())
+        .map(|(at, mut unsaved)| {
+            let notice = Rc::clone(&notice);
+            cx.spawn(async move |cx| {
+                loop {
+                    let failing = *unsaved.borrow_and_update();
+                    cx.update(|cx| notice.borrow_mut().says(at, failing, cx));
+                    if unsaved.changed().await.is_err() {
+                        return;
+                    }
+                }
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
-    use gpui::{AppContext as _, TestAppContext};
-    use owncord_client::types::SessionId;
-    use owncord_viewmodel::TimeZone;
+    use gpui::TestAppContext;
+    use owncord_ui::toast::{clear, shown};
 
     use super::*;
 
+    /// The writer of the saved files and the unsent text each say when the
+    /// disk refuses them. One notice stands for both: another server on
+    /// screen leaves it, and it goes when both are written.
     #[gpui::test]
-    fn a_file_that_did_not_load_is_named_once_a_server_is_open(cx: &mut TestAppContext) {
-        let models = cx.update(|cx| {
-            owncord_ui::init(cx);
-            cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})))
-        });
-        let files = vec![SavedFileNotice::SettingsUnreadable(
-            "/x/settings.json".into(),
-        )];
-        let _following = cx.update(|cx| follow_unread(files, &models, cx));
-        let told = |cx: &mut TestAppContext| cx.update(|cx| owncord_ui::toast::shown(cx).len());
-        let open = |cx: &mut TestAppContext, n| {
-            models.update(cx, |m, cx| {
-                m.navigator.update(cx, |nav, cx| {
-                    nav.open_server(SessionId::new(n).unwrap());
-                    cx.notify();
-                });
-            });
+    fn one_notice_stays_until_everything_is_written(cx: &mut TestAppContext) {
+        cx.update(owncord_ui::init);
+        let (files, unsent) = (watch::Sender::new(false), watch::Sender::new(false));
+        let _tasks = cx.update(|cx| follow(vec![files.subscribe(), unsent.subscribe()], cx));
+        let notices = |cx: &mut TestAppContext| {
             cx.run_until_parked();
+            cx.update(|cx| {
+                clear(cx);
+                shown(cx).iter().map(|t| t.count).collect::<Vec<_>>()
+            })
         };
-        cx.run_until_parked();
-        assert_eq!(told(cx), 0, "the sign-in screen has it");
-        open(cx, 1);
-        assert_eq!(told(cx), 1);
-        open(cx, 2);
-        assert_eq!(told(cx), 1, "once");
+        assert!(notices(cx).is_empty());
+        unsent.send_replace(true);
+        assert_eq!(notices(cx), [1]);
+        files.send_replace(true);
+        unsent.send_replace(false);
+        assert_eq!(notices(cx), [1]);
+        files.send_replace(false);
+        assert!(notices(cx).is_empty());
     }
 }

@@ -9,7 +9,7 @@ use gpui::{
 };
 use owncord_client::types::SecretString;
 use owncord_ui::fonts::MONO_FONT;
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::{Button, ButtonKind, FieldEvent, Key, Reveal, Text, TextField, Theme};
 
 use crate::backend::RecoverForm;
 use crate::flow::{Job, Stage};
@@ -26,6 +26,8 @@ pub struct RecoverDialog {
     secret: TextField,
     password: TextField,
     error: Option<Key>,
+    /// Shows the reason of a refusal in a window too low for the form.
+    reveal: Reveal,
     /// The fields as `error` found them. The kit reports a change after each
     /// Enter, also when the text stayed as it was; that one keeps the error.
     refused: [SharedString; 3],
@@ -62,6 +64,7 @@ impl RecoverDialog {
             secret,
             password,
             error: None,
+            reveal: Reveal::default(),
             refused: Default::default(),
             _subscriptions: subscriptions,
         }
@@ -114,16 +117,19 @@ impl RecoverDialog {
         let username = self.username.value(cx).trim().to_owned();
         let secret = self.secret.value(cx).trim().to_owned();
         let password = self.password.value(cx);
-        self.error = if username.is_empty() {
-            Some(Key::UsernameRequired)
+        let wrong = if username.is_empty() {
+            Some((Key::UsernameRequired, &self.username))
         } else if secret.is_empty() {
-            Some(Key::RecoverSecretRequired)
+            Some((Key::RecoverSecretRequired, &self.secret))
         } else if password.chars().count() < MIN_PASSWORD_CHARS {
-            Some(Key::PasswordTooShort)
+            Some((Key::PasswordTooShort, &self.password))
         } else {
             None
         };
-        if self.error.is_some() {
+        self.error = wrong.map(|(error, _)| error);
+        if let Some((_, field)) = wrong {
+            field.focus(window, cx);
+            self.reveal.ask();
             self.refused = self.values(cx);
             cx.notify();
             return;
@@ -202,7 +208,8 @@ impl Render for RecoverDialog {
                 .into_any_element(),
             muted(min(Key::PasswordHint)),
         ];
-        body.extend(error_text(lines, cx));
+        self.reveal.follow(&lines);
+        body.extend(error_text(lines, &self.reveal, cx));
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let buttons = footer(cx)
             .child(
@@ -225,6 +232,6 @@ impl Render for RecoverDialog {
                         me2.update(cx, |d, cx| d.submit(window, cx)).ok();
                     }),
             );
-        frame(Key::RecoverTitle, body, buttons, window, cx)
+        frame(Key::RecoverTitle, body, buttons, &self.reveal, window, cx)
     }
 }

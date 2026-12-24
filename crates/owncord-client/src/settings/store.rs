@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_persist::MAX_SETTINGS_ENTRIES;
 use owncord_voice_api::{
-    AudioProcessing, CameraQuality, DeviceId, DeviceSelection, PeerVolume, Sensitivity,
+    AudioProcessing, CameraQuality, DeviceId, DeviceKind, DeviceSelection, PeerVolume, Sensitivity,
     VideoFormat, VideoSettings,
 };
 use serde_json::{Map, Value};
@@ -445,6 +445,19 @@ impl SettingsStore {
             (registry::OUTPUT_DEVICE, id(&value.output)),
             (registry::CAMERA_DEVICE, id(&value.camera)),
         ])
+    }
+
+    /// The camera `wanted` does not work and `kept` is still used: that is
+    /// the chosen one again, unless another was picked meanwhile. Its name is
+    /// saved when the devices are listed next.
+    pub(crate) fn camera_kept(&self, wanted: Option<&DeviceId>, kept: Option<DeviceId>) {
+        if self.voice().camera.as_ref() != wanted {
+            return;
+        }
+        let kept = kept.as_ref().map_or("", |id| &*id.0);
+        if let Err(e) = self.pick_device(DeviceKind::Camera, kept, "") {
+            tracing::warn!(target: "owncord_client", error = %e, "the camera in use was not saved");
+        }
     }
 }
 

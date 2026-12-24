@@ -19,7 +19,7 @@ use owncord_services::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::AvatarPicture;
 use owncord_ui::components::ChannelRowView;
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme, streamer};
 use owncord_viewmodel::{
     ConnectionBadge, VoiceChannelInfo, call_channel, can_drag, now_unix_ms, session_timer,
@@ -27,7 +27,7 @@ use owncord_viewmodel::{
 };
 
 use super::shell::ServerShell;
-use super::status_menu::custom_status_text;
+use super::status_menu::{CUSTOM_STATUS_MAX, custom_status_text, one_line};
 use super::voice_person;
 
 pub(super) mod each_second;
@@ -56,7 +56,9 @@ impl Render for RoomTimer {
         let t = Theme::of(cx);
         let green = t.colors.green;
         div()
+            .id("voice-room-timer")
             .debug_selector(|| "voice-room-timer".into())
+            .tooltip(tooltip(Text::new(Key::RoomTimerTip).resolve()))
             .flex_none()
             .px(px(7.))
             .py(px(1.))
@@ -78,6 +80,13 @@ pub(crate) struct EditingStatus {
     pub(super) channel: ChannelId,
     field: TextField,
     _subscriptions: [Subscription; 2],
+}
+
+impl EditingStatus {
+    /// Whether the text is longer than a status can be.
+    pub(super) fn too_long(&self, cx: &App) -> bool {
+        one_line(&self.field.value(cx)).chars().count() > CUSTOM_STATUS_MAX
+    }
 }
 
 /// The voice rows' state in the shell.
@@ -204,10 +213,9 @@ impl ServerShell {
         let field = TextField::new(Text::new(Key::RoomStatusPlaceholder), false, window, cx);
         field.set_value(info.status.to_string(), window, cx);
         field.focus(window, cx);
-        let submit = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
-            if ev == FieldEvent::Submit {
-                this.commit_room_status(window, cx);
-            }
+        let submit = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
+            FieldEvent::Submit => this.commit_room_status(window, cx),
+            FieldEvent::Changed => cx.notify(),
         });
         let blur = field.on_blur(window, cx, |this: &mut Self, _, cx| {
             this.rooms.editing = None;
@@ -223,7 +231,7 @@ impl ServerShell {
     }
 
     fn commit_room_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(e) = self.rooms.editing.take() else {
+        let Some(e) = self.rooms.editing.take_if(|e| !e.too_long(cx)) else {
             return;
         };
         let status = custom_status_text(&e.field.value(cx));
@@ -239,7 +247,7 @@ impl ServerShell {
             self.chat
                 .voice_action(e.session, CallAction::Status { channel, status }, cx);
         }
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
@@ -252,7 +260,7 @@ impl ServerShell {
         if self.rooms.editing.take().is_none() {
             return false;
         }
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
         true
     }
@@ -297,10 +305,18 @@ pub(super) fn row_marks(
     if let Some((people, most)) = info.people {
         view = view.trailing(
             div()
+                .id(("voice-room-count", row.id.get().unsigned_abs()))
+                .debug_selector(|| "voice-room-count".into())
                 .flex_none()
                 .text_size(t.text.sm)
                 .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(muted)
+                .tooltip(tooltip(
+                    Text::new(Key::RoomCountTip)
+                        .arg("connected", people.to_string())
+                        .arg("max", most.to_string())
+                        .resolve(),
+                ))
                 .child(format!("{people}/{most}"))
                 .into_any_element(),
         );
@@ -322,7 +338,11 @@ pub(super) fn row_marks(
                 .into_any_element(),
         );
     }
-    view
+    // Last: why it cannot be joined is the row's own hover text.
+    match super::voice_gate::join_lock(shell.models.read(cx), session, row.id, cx) {
+        Some(why) => view.muted(true).hint(why.resolve()),
+        None => view,
+    }
 }
 
 /// "Create" on a channel that makes a room for whoever joins, or "Temp" on
@@ -394,8 +414,18 @@ pub(super) fn status_line(
                         .mr(t.space.s2)
                         .pb(px(3.))
                         .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(Text::new(Key::RoomStatusHint).resolve()),
+                        .map(|d| {
+                            if e.too_long(cx) {
+                                let most = CUSTOM_STATUS_MAX.to_string();
+                                let text = Text::new(Key::StatusTooLong).arg("max", most);
+                                d.debug_selector(|| "voice-room-status-long".into())
+                                    .text_color(c.text_danger)
+                                    .child(text.resolve())
+                            } else {
+                                d.text_color(c.text_muted)
+                                    .child(Text::new(Key::RoomStatusHint).resolve())
+                            }
+                        }),
                 )
                 .into_any_element(),
         );
@@ -427,7 +457,7 @@ pub(super) fn status_line(
         .py(px(3.))
         .text_color(if empty { c.text_muted } else { c.text_normal })
         .truncate()
-        .tooltip(owncord_ui::kit::tooltip(tip))
+        .tooltip(tooltip(tip))
         .when(info.can_set_status, |d| {
             let me = me.clone();
             let keys = &shell.channel_rows.keys;

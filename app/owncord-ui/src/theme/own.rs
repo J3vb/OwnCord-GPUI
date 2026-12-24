@@ -6,7 +6,7 @@
 use gpui::Hsla;
 
 use super::adjust::Fill;
-use super::contrast::{TEXT_MIN, clamp_text, from_rgb8, mix, ratio, rgb8};
+use super::contrast::{TEXT_MIN, clamp_text, from_rgb8, mix, ratio, reads, rgb8};
 use super::{Colors, ThemeTokens, palettes};
 
 /// The name of every theme the user made, in [`ThemeTokens::name`].
@@ -195,8 +195,8 @@ impl Colors {
         self.modifier_selected = self.text_normal.opacity(0.14);
         self.border = toward(chat, text, 0.12);
         self.border_strong = toward(chat, text, 0.2);
-        self.border_control = toward(chat, text, 0.45);
-        self.text_faint = toward(muted, chat, 0.2);
+        self.border_control = self.sign(toward(chat, text, 0.45));
+        self.text_faint = self.quieter();
         self.text_micro = toward(muted, chat, 0.35);
         self.header_primary = toward(text, strong, 0.5);
         self.header_secondary = toward(text, muted, 0.5);
@@ -205,7 +205,17 @@ impl Colors {
         self.interactive_hover = self.text_normal;
         self.interactive_active = self.header_primary;
         self.interactive_muted = toward(muted, chat, 0.5);
-        self.scrollbar_thumb = toward(chat, text, 0.25);
+        self.scrollbar_thumb = self.border_control;
+    }
+
+    /// The muted text a step nearer to the chat, as far as it still reads.
+    pub(super) fn quieter(&self) -> Hsla {
+        let surfaces = [self.bg_primary, self.bg_secondary, self.bg_tertiary].map(rgb8);
+        let muted = rgb8(self.text_muted);
+        let faint = mix(muted, rgb8(self.bg_primary), 0.2);
+        // Nothing helps where the quiet text itself does not.
+        let read = reads(muted, &surfaces).then(|| clamp_text(faint, &surfaces));
+        from_rgb8(read.flatten().unwrap_or(faint))
     }
 
     /// The accent's states and the text on it; as text it is made lighter or

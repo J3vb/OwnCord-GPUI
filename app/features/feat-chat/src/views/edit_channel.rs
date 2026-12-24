@@ -10,19 +10,19 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::ChannelError;
 use owncord_client::types::{
     CategoryId, ChannelCategory, ChannelChanges, ChannelId, ChannelKind, ChannelOp,
     ChannelPassword, ChannelRow,
 };
-use owncord_ui::dialog::{buttons, close_later, error_line};
+use owncord_ui::dialog::{buttons, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem, Toggle, icon};
 use owncord_ui::overlay::OnDismiss;
-use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{FieldEvent, Ground, Key, Text, TextField, Theme};
 use owncord_viewmodel::Right;
 
 use super::channel_fields::{MAX_NAME_CHARS, MAX_USERS, label, limit};
@@ -30,6 +30,7 @@ use super::channel_menu::MenuSource;
 use super::content::ForumSettings;
 use super::create_channel::{MAX_TOPIC_CHARS, category_button};
 use super::panels::glyph;
+use super::refused::{channel_change, close_without, keep_changed};
 
 /// The server's caps.
 const MAX_VIDEO: u32 = 99;
@@ -65,7 +66,7 @@ enum Password {
 }
 
 impl MenuSource {
-    /// "Edit Channel" for `channel`; none without the right to manage
+    /// "Edit channel" for `channel`; none without the right to manage
     /// channels.
     pub(super) fn edit_channel_item(&self, channel: ChannelId, cx: &App) -> Option<MenuItem> {
         let m = self.models.read(cx);
@@ -137,9 +138,11 @@ fn texts(row: &ChannelRow) -> [String; 4] {
     ]
 }
 
-fn slow_label(seconds: u32) -> Text {
+/// How long people wait between messages: "Off", "1 minute", "6 hours".
+pub(super) fn slow_label(seconds: u32) -> Text {
     let (one, many, count) = match seconds {
         0 => return Text::new(Key::ChannelSlowOff),
+        1 => return Text::new(Key::RelSecond),
         s if s % 3600 == 0 => (Key::ChannelSlowHour, Key::ChannelSlowHours, s / 3600),
         s if s % 60 == 0 => (Key::ChannelSlowMinute, Key::ChannelSlowMinutes, s / 60),
         s => return Text::new(Key::ChannelSlowSeconds).arg("count", s.to_string()),
@@ -179,6 +182,20 @@ impl EditChannel {
                 .into();
             subs.push(cx.observe_in(&tree, window, |this, _, window, cx| {
                 this.follow(window, cx);
+            }));
+            let (models, right) = (&source.models, Right::MANAGE_CHANNELS);
+            subs.extend(close_without(
+                models,
+                source.session,
+                right,
+                Self::close,
+                cx,
+            ));
+            // Whatever was changed, a field or a choice, draws the dialog.
+            subs.push(cx.observe_self(|this, cx| {
+                let same = |c: ChannelChanges| c == ChannelChanges::default();
+                let changed = !this.changes(cx).is_ok_and(same);
+                keep_changed(&this.source.overlay, changed, cx);
             }));
             Self {
                 source: source.clone(),
@@ -416,16 +433,17 @@ impl EditChannel {
         };
         let answer = (self.source.chat).manage_channels(self.source.session, op, cx);
         cx.spawn_in(window, async move |me, cx| {
-            let result = answer.await;
-            me.update_in(cx, |d, window, cx| {
+            let why = |e| Text::new(channel_change(e, Key::ChannelUpdateFailed));
+            let why = answer.await.err().map(why);
+            let told = me.update_in(cx, |d, window, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.leave(window, cx),
-                    Err(e) => d.error = Some(Text::new(refusal(e))),
+                d.error.clone_from(&why);
+                if d.error.is_none() {
+                    d.leave(window, cx);
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|_, cx| tell_if_closed(&told, why, cx)).ok();
         })
         .detach();
     }
@@ -441,8 +459,7 @@ impl EditChannel {
             (Part::Forum, IconName::MessagesSquare, Key::ChannelPartForum),
         ];
         let line = |id: &'static str, mark: IconName, text: Key| {
-            div()
-                .id(id)
+            owncord_ui::pressable(div().id(id), cx)
                 .debug_selector(move || id.into())
                 .px(t.space.s3)
                 .py(px(6.))
@@ -480,8 +497,13 @@ impl EditChannel {
                     .border_l_2()
                     .border_color(if on { c.accent } else { c.accent.opacity(0.) })
                     .when(on, |d| d.bg(c.bg_active).font_weight(FontWeight::SEMIBOLD))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // The keyboard stays on the part, to go on from there.
+                        let row = window.focused(cx).filter(|_| event.is_keyboard());
                         this.open_part(part, window, cx);
+                        if let Some(row) = row {
+                            window.focus(&row, cx);
+                        }
                     })),
             );
         }
@@ -723,15 +745,6 @@ impl EditChannel {
     }
 }
 
-/// What to say when the server refused the settings.
-fn refusal(error: ChannelError) -> Key {
-    match error {
-        ChannelError::NameTaken => Key::ChannelNameTaken,
-        ChannelError::RateLimited => Key::ErrorRateLimited,
-        _ => Key::ChannelUpdateFailed,
-    }
-}
-
 /// A setting: its name and what it does, with the control at the right.
 fn setting(name: Key, hint: Key, control: AnyElement, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
@@ -803,7 +816,7 @@ impl Render for EditChannel {
                     .border_color(c.border)
                     .text_size(t.text.xl)
                     .text_color(c.text_muted)
-                    .child(glyph(&self.row).mark())
+                    .child(glyph(&self.row).draw(16., &Ground::new(c.bg_primary), cx))
                     .child(
                         div()
                             .flex_1()
@@ -837,7 +850,8 @@ impl Render for EditChannel {
                         .flex()
                         .flex_col()
                         .gap(if lines { t.space.s3 } else { t.space.s4 })
-                        .children(rows),
+                        .children(rows)
+                        .with_bar(Bar::Page),
                 ),
             )
             .child(
@@ -876,11 +890,12 @@ mod tests {
     #[test]
     fn slow_mode_reads_as_time() {
         let read = |s| slow_label(s).resolve().to_string();
-        let all = [0, 45, 60, 90, 600, 3600, 21600].map(read);
+        let all = [0, 1, 45, 60, 90, 600, 3600, 21600].map(read);
         assert_eq!(
             all,
             [
                 "Off",
+                "1 second",
                 "45 seconds",
                 "1 minute",
                 "90 seconds",

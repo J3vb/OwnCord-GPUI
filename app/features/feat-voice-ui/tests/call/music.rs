@@ -95,7 +95,7 @@ impl Call {
         self.vcx.run_until_parked();
     }
 
-    fn press(&mut self, keys: &str) {
+    pub(super) fn press(&mut self, keys: &str) {
         self.vcx.simulate_keystrokes(keys);
         self.vcx.run_until_parked();
     }
@@ -207,6 +207,11 @@ fn the_keyboard_listens_to_the_music(cx: &mut TestAppContext) {
         c.type_keys("tab enter");
         if c.asked().contains(&Asked::Listen(Some(user(4)))) {
             break;
+        }
+        // A stop before it opened its menu, which the next Tab only closes.
+        let menu = |k: &gpui::KeyContext| k.contains("PopupMenu");
+        if (c.vcx).update(|window, _| window.context_stack().iter().any(menu)) {
+            c.type_keys("tab");
         }
     }
     assert!(c.shown("listening-bar"));

@@ -15,6 +15,7 @@ use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::streamer;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
@@ -425,19 +426,20 @@ impl DirectDock {
                             .child(Text::new(Key::DmPeopleEmpty).resolve()),
                     )
                 } else {
+                    let people = gpui::list(
+                        list.list(),
+                        cx.processor(move |this, i: usize, _, cx| {
+                            let row = rows.get(i).map(|p| this.person_row(i, p, cx));
+                            div().w_full().children(row).into_any_element()
+                        }),
+                    )
+                    .px(t.space.s2)
+                    .pb(t.space.s2);
                     d.child(
-                        div().id("dm-people-list").flex_1().min_h_0().child(
-                            gpui::list(
-                                list.list(),
-                                cx.processor(move |this, i: usize, _, cx| {
-                                    let row = rows.get(i).map(|p| this.person_row(i, p, cx));
-                                    div().w_full().children(row).into_any_element()
-                                }),
-                            )
-                            .size_full()
-                            .px(t.space.s2)
-                            .pb(t.space.s2),
-                        ),
+                        barred_list(people, &list.list(), Bar::List)
+                            .id("dm-people-list")
+                            .flex_1()
+                            .min_h_0(),
                     )
                 }
             })

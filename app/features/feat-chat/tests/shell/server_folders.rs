@@ -6,7 +6,7 @@ use owncord_viewmodel::{TabSlot, arranged};
 use super::*;
 
 /// Three servers: the fixture's own at 0, "Book club" and "Work chat".
-fn open_three(
+pub(super) fn open_three(
     cx: &mut TestAppContext,
     width: f32,
 ) -> (Entity<ServerShell>, VisualTestContext, Entity<ViewModels>) {
@@ -47,7 +47,7 @@ fn within(b: Bounds<Pixels>, part: f32) -> Point<Pixels> {
 }
 
 /// Drags the tab `from` to `part` of the way over the tab `to`.
-fn drag(vcx: &mut VisualTestContext, from: &'static str, to: &'static str, part: f32) {
+pub(super) fn drag(vcx: &mut VisualTestContext, from: &'static str, to: &'static str, part: f32) {
     let start = bounds(vcx, from).center();
     let end = within(bounds(vcx, to), part);
     let (left, none) = (MouseButton::Left, Modifiers::none());
@@ -117,6 +117,10 @@ fn a_folder_lists_its_servers_and_has_a_menu(cx: &mut TestAppContext) {
     right_click(&mut vcx, "server-folder-1");
     keys(&mut vcx, "down enter");
     bounds(&mut vcx, "rename-folder-dialog");
+    vcx.simulate_input(&"a".repeat(33));
+    keys(&mut vcx, "enter");
+    bounds(&mut vcx, "rename-folder-dialog");
+    vcx.simulate_keystrokes("ctrl-a");
     vcx.simulate_input("Hobby");
     keys(&mut vcx, "enter");
     assert!(vcx.debug_bounds("rename-folder-dialog").is_none());
@@ -151,6 +155,12 @@ fn a_folder_fits_a_narrow_bar(cx: &mut TestAppContext) {
     bounds(&mut vcx, "server-tab-0");
 }
 
+fn active(models: &Entity<ViewModels>, vcx: &mut VisualTestContext) -> Option<SessionId> {
+    vcx.read_entity(models, |m, cx| {
+        m.servers.read(cx).active().and_then(|e| e.session)
+    })
+}
+
 /// Edge case: servers that each say the highest number of mentions, in one
 /// folder and behind "+N".
 #[gpui::test]
@@ -176,17 +186,85 @@ fn mentions_of_several_servers_have_no_end(cx: &mut TestAppContext) {
     }
 }
 
-/// A folder is a stop of its own for Tab, after the servers beside it; Enter
-/// opens its list.
+/// A folder is one of the tabs for the arrow keys (D-496); Enter opens its
+/// list, and Tab stops at it once its server is the open one.
 #[gpui::test]
 fn a_folder_opens_with_the_keyboard(cx: &mut TestAppContext) {
     let (shell, mut vcx, models) = open_three(cx, 1280.);
-    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
-    assert_eq!(row(&models, &mut vcx), "0 [1 2]");
+    drag(&mut vcx, "server-tab-1", "server-tab-0", 0.5);
+    assert_eq!(row(&models, &mut vcx), "[0 1] 2");
     row_keys::tab_to(&shell, &mut vcx, "servers");
-    row_keys::press(&mut vcx, "tab enter down enter");
-    let active = vcx.read_entity(&models, |m, cx| {
-        m.servers.read(cx).active().and_then(|e| e.session)
+    row_keys::press(&mut vcx, "right enter");
+    assert_eq!(active(&models, &mut vcx), SessionId::new(101));
+    row_keys::tab_to(&shell, &mut vcx, "servers");
+    row_keys::press(&mut vcx, "left enter down down enter");
+    assert_eq!(active(&models, &mut vcx), SessionId::new(100));
+    row_keys::tab_to(&shell, &mut vcx, "servers");
+    row_keys::press(&mut vcx, "enter down enter");
+    assert_eq!(active(&models, &mut vcx), Some(session()));
+}
+
+/// The button for the tabs that do not fit is the last of them for the arrow
+/// keys.
+#[gpui::test]
+fn the_tabs_that_do_not_fit_open_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, mut vcx, models) = open_three(cx, 1280.);
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            for n in 0..20 {
+                let session = SessionId::new(200 + n).unwrap();
+                s.signed_in(&format!("s{n}"), &format!("Server number {n}"), session);
+            }
+            s.activate(session());
+            cx.notify();
+        });
     });
-    assert_eq!(active, SessionId::new(100));
+    for _ in 0..2 {
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+    }
+    bounds(&mut vcx, "server-tabs-more");
+    row_keys::tab_to(&shell, &mut vcx, "servers");
+    row_keys::press(&mut vcx, "end enter");
+    // Its list starts with the first server without a tab.
+    let hidden = (0..23).find(|i| {
+        let tab = Box::leak(format!("server-tab-{i}").into_boxed_str());
+        vcx.debug_bounds(tab).is_none()
+    });
+    row_keys::press(&mut vcx, "down enter");
+    let opened = vcx.read_entity(&models, |m, cx| {
+        let servers = m.servers.read(cx);
+        let active = servers.active().map(|e| Arc::clone(&e.key));
+        (servers.entries().iter()).position(|e| Some(&e.key) == active.as_ref())
+    });
+    assert!(
+        hidden.is_some() && opened == hidden,
+        "{opened:?} {hidden:?}"
+    );
+}
+
+/// The list of a folder marks a server with unread messages; one with
+/// mentions has their number instead.
+#[gpui::test]
+fn a_folders_list_marks_unread_servers(cx: &mut TestAppContext) {
+    let (_, mut vcx, models) = open_three(cx, 1280.);
+    drag(&mut vcx, "server-tab-2", "server-tab-1", 0.5);
+    let marked = |vcx: &mut VisualTestContext, unread, mentions| {
+        vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                s.set_unread(SessionId::new(101).unwrap(), unread, mentions);
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+        click(vcx, "server-folder-1");
+        let dot = vcx.debug_bounds("server-unread-work:8443").is_some();
+        keys(vcx, "escape");
+        dot
+    };
+    assert!(!marked(&mut vcx, false, 0));
+    assert!(marked(&mut vcx, true, 0));
+    assert!(!marked(&mut vcx, true, 2));
 }

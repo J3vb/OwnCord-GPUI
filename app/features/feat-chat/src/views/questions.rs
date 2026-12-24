@@ -62,15 +62,6 @@ pub(super) fn end_poll() -> Question {
     )
 }
 
-/// Whether to take the server `name` out of the app.
-pub(super) fn remove_server(name: SharedString) -> Question {
-    Question::new(
-        Text::new(Key::ServersRemoveTitle),
-        Text::new(Key::ServersRemoveBody).arg("name", name),
-        Key::ServersRemoveConfirm,
-    )
-}
-
 /// Whether to delete the message request of `name`, or also to `block` them.
 pub(super) fn refuse_request(name: SharedString, block: bool) -> Question {
     let (title, body, confirm) = if block {
@@ -166,12 +157,6 @@ mod tests {
                 t(Key::PollEndTitle),
                 t(Key::PollEndBody),
                 Key::PollEnd,
-            ),
-            (
-                remove_server("Home".into()),
-                t(Key::ServersRemoveTitle),
-                of(Key::ServersRemoveBody, "Home"),
-                Key::ServersRemoveConfirm,
             ),
             (
                 refuse_request("Kai".into(), false),

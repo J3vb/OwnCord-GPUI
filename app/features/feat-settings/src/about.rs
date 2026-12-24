@@ -17,6 +17,7 @@ use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use crate::SettingsActions;
 use crate::controls::{SetSwitch, on_off};
+use crate::fold::fold_line;
 use crate::pages::{Setting, row, section};
 use crate::release_notes::{self, REPO_URL, Release, is_release, release_url};
 use crate::search::marked;
@@ -243,40 +244,12 @@ impl AboutPage {
     }
 
     fn history_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (at, (release, open, focus)) in self.others.iter().enumerate() {
-            let arrow = if *open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            };
             let title = Text::new(Key::AboutVersion).arg("version", release.version.clone());
-            let line = div()
-                .id(("about-history", at))
-                .debug_selector(move || format!("about-history-{at}"))
-                .track_focus(focus)
-                .min_h(px(34.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .rounded(t.radius.sm)
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .when(focus.is_focused(window), |d| d.border_color(c.focus_ring))
-                .text_size(t.text.sm)
-                .text_color(c.text_normal)
-                .child(icon(arrow).size(px(14.)).text_color(c.text_muted))
+            let line = fold_line(format!("about-history-{at}"), *open, focus, window, cx)
                 .child(title.resolve())
-                .on_click(cx.listener(move |this, _, _, cx| this.unfold(at, cx)))
-                .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                        this.unfold(at, cx);
-                        cx.stop_propagation();
-                    }
-                }));
+                .on_click(cx.listener(move |this, _, _, cx| this.unfold(at, cx)));
             let notes = open.then(|| {
                 let id = format!("about-history-notes-{at}");
                 div()
@@ -337,7 +310,7 @@ impl AboutPage {
             .child(muted(Key::AboutNoticesDesc, cx))
             .child(
                 div()
-                    .flex()
+                    .max_w_full()
                     .debug_selector(|| "about-notices".into())
                     .child(notices),
             );

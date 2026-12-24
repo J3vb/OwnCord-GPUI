@@ -31,7 +31,7 @@ keys! {
     /// A page is on its way.
     ForumLoading = "Loading posts\u{2026}";
     /// A page did not come.
-    ForumFailed = "Couldn't load posts";
+    ForumFailed = "Couldn't load posts.";
     /// Asks for it again.
     ForumRetry = "Retry";
     /// A forum without posts.
@@ -57,9 +57,9 @@ keys! {
     /// Replies the user has not read.
     ForumNewReplies = "+{count} new";
     /// Writes a post (button), and the window's title.
-    ForumNewPost = "New Post";
+    ForumNewPost = "New post";
     /// Under "No posts yet", for who can post.
-    ForumEmptyHint = "Start the first conversation with New Post.";
+    ForumEmptyHint = "Start the first conversation with New post.";
     /// The post's title.
     ForumPostTitle = "Title";
     /// Placeholder of the title.
@@ -83,49 +83,53 @@ keys! {
     /// A file is on its way.
     ForumPostUploading = "Uploading\u{2026}";
     /// A file did not arrive.
-    ForumPostUploadFailed = "Upload failed";
+    ForumPostUploadFailed = "Couldn't upload it.";
     /// Sends the post.
     ForumPostSubmit = "Post";
     /// The post is on its way.
     ForumPostSending = "Posting\u{2026}";
     /// The post is there without one of its files.
-    ForumPostSkippedOne = "Posted, but 1 attachment couldn't be added";
+    ForumPostSkippedOne = "Posted, but 1 attachment couldn't be added.";
     /// The post is there without some of its files.
-    ForumPostSkipped = "Posted, but {count} attachments couldn't be added";
+    ForumPostSkipped = "Posted, but {count} attachments couldn't be added.";
     /// No title.
-    ForumPostNoTitle = "Give your post a title";
+    ForumPostNoTitle = "Give your post a title.";
     /// A title over the limit.
-    ForumPostTitleTooLong = "The title is too long. Shorten it to {max} characters or fewer";
+    ForumPostTitleTooLong = "The title is too long. Shorten it to {max} characters or fewer.";
     /// No tag where one is asked for.
-    ForumPostNoTag = "Pick at least one tag";
+    ForumPostNoTag = "Pick at least one tag.";
     /// Neither text nor a file.
-    ForumPostNoMessage = "Write a message or attach a file";
+    ForumPostNoMessage = "Write a message or attach a file.";
     /// A message over the limit.
-    ForumPostTooLong = "The message is too long. Shorten it to {max} characters or fewer";
+    ForumPostTooLong = "The message is too long. Shorten it to {max} characters or fewer.";
     /// A file is still on its way.
-    ForumPostWaitForFiles = "Wait for the uploads to finish";
+    ForumPostWaitForFiles = "Wait for the uploads to finish.";
     /// A file did not arrive.
-    ForumPostFailedFile = "Remove the file that failed, or try it again";
+    ForumPostFailedFile = "Remove the file that failed, or try it again.";
     /// The server did not take what was written.
-    ForumPostRejected = "Check the title, tags and message, then try again";
+    ForumPostRejected = "Check the title, tags and message, then try again.";
     /// The user may not post here.
-    ForumPostForbidden = "You can't post in this forum";
+    ForumPostForbidden = "You can't post in this forum.";
     /// The forum was deleted.
-    ForumPostGone = "This forum is no longer available";
+    ForumPostGone = "This forum is no longer available.";
     /// Too many posts.
-    ForumPostRateLimited = "You're posting too fast. Try again in a few minutes";
+    ForumPostRateLimited = "You're posting too fast. Try again in a few minutes.";
+    /// The forum's slow mode.
+    ForumPostSlowMode = "Slow mode is on in this forum.";
+    /// The viewer is timed out.
+    ForumPostTimedOut = "You're timed out.";
     /// The same post was sent again with other words.
-    ForumPostConflict = "That post changed while it was being sent. Review it and post again";
+    ForumPostConflict = "That post changed while it was being sent. Review it and post again.";
     /// No answer; sending it again is safe.
-    ForumPostUnconfirmed = "No answer from the server. Post again to retry; it won't be duplicated";
+    ForumPostUnconfirmed = "No answer from the server. Post again: it won't appear twice.";
     /// Not connected.
-    ForumPostOffline = "Not connected. Your post is kept; try again when you're back online";
+    ForumPostOffline = "Not connected. Your post is kept. Try again when you're back online.";
     /// Changes the tags of a post (menu entry and title).
     PostEditTags = "Edit tags";
     /// Saves them.
     PostTagsSave = "Save";
     /// Any other refusal.
-    ForumPostFailed = "Couldn't create the post";
+    ForumPostFailed = "Couldn't create the post. Your text is still here. Try again.";
     /// Saves the forum's settings.
     ForumSettingsSave = "Save forum settings";
     /// While they are on their way.
@@ -133,17 +137,21 @@ keys! {
     /// They are saved.
     ForumSettingsSaved = "Forum settings saved";
     /// Another manager's change was taken in.
-    ForumSettingsMerged = "Another admin changed these settings; their changes were merged in";
+    ForumSettingsMerged =
+        "Another admin changed these settings too. Their changes were added to yours.";
     /// The user may not change them.
-    ForumSettingsForbidden = "You can't change this forum's settings";
+    ForumSettingsForbidden = "You can't change this forum's settings.";
     /// The server did not take them.
-    ForumSettingsRefused = "The server didn't accept these settings. Check the tags, then try again";
+    ForumSettingsRefused =
+        "The server didn't accept these settings. Check the tags, then try again.";
     /// No answer; saving again is safe.
-    ForumSettingsUnconfirmed = "No answer from the server. Save again to be sure";
+    ForumSettingsUnconfirmed = "No answer from the server. Save again to be sure.";
     /// Any other refusal.
-    ForumSettingsFailed = "Couldn't save the forum settings";
+    ForumSettingsFailed =
+        "Couldn't save the forum settings. Your changes are still here. Try again.";
     /// Under the tags.
-    ForumTagsHint = "Members pick up to 5 per post. Renaming a tag keeps it on its posts; removing one takes it off them.";
+    ForumTagsHint =
+        "Members pick up to 5 per post. Renaming a tag keeps it on its posts. Removing one takes it off them.";
     /// How many tags there are.
     ForumTagsCount = "{count}/{max} tags";
     /// A forum without tags.
@@ -171,13 +179,13 @@ keys! {
     /// Under it.
     ForumArchiveHint = "How long a new post may sit idle before it is archived.";
     /// A tag without a name, or with a long one.
-    ForumTagNameWrong = "Every tag needs a name of 1 to {max} characters";
+    ForumTagNameWrong = "Every tag needs a name of 1 to {max} characters.";
     /// Two tags with one name.
-    ForumTagTwice = "Tag names must be different";
+    ForumTagTwice = "Tag names must be different.";
     /// A tag's emoji is something else.
-    ForumTagEmojiWrong = "A tag's emoji must be a single emoji";
+    ForumTagEmojiWrong = "A tag's emoji must be a single emoji.";
     /// Over the limit.
-    ForumTagsTooMany = "A forum holds at most {max} tags";
+    ForumTagsTooMany = "A forum holds at most {max} tags.";
     /// A tag is asked for and there is none.
-    ForumTagsNone = "Add a tag before requiring one on every post";
+    ForumTagsNone = "Add a tag before requiring one on every post.";
 }

@@ -17,6 +17,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use owncord_proto::RestErrorCode;
@@ -40,6 +41,13 @@ use tokio_tungstenite::tungstenite::Message;
 enum Reply {
     /// Raw HTTP response bytes.
     Http(Vec<u8>),
+    /// A `200` whose body comes one byte at a time, this far apart; one that
+    /// names more bytes than it sends falls silent.
+    Slow {
+        body: &'static str,
+        named: usize,
+        gap: Duration,
+    },
     /// Read the request, then close without an answer.
     Hangup,
     /// Read the request, then send bytes that are no TLS record.
@@ -117,6 +125,21 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
             *last.lock().unwrap() = String::from_utf8_lossy(&request).into_owned();
             let _ = stream.write_all(&bytes).await;
             let _ = stream.shutdown().await;
+        }
+        Reply::Slow { body, named, gap } => {
+            read_request(&mut stream).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {named}\r\n\r\n"
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            for byte in body.as_bytes() {
+                tokio::time::sleep(gap).await;
+                let _ = stream.write_all(&[*byte]).await;
+                let _ = stream.flush().await;
+            }
+            if named > body.len() {
+                std::future::pending::<()>().await;
+            }
         }
         Reply::Hangup | Reply::BadRecord => {
             let request = read_request(&mut stream).await;
@@ -246,7 +269,7 @@ async fn first_use_pauses_before_any_byte_then_confirm_connects() {
         if server.refused.load(Ordering::SeqCst) >= 1 {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(server.refused.load(Ordering::SeqCst) >= 1);
     assert_eq!(server.app_bytes.load(Ordering::SeqCst), 0);
@@ -362,6 +385,10 @@ async fn redirects_are_errors_not_followed() {
 }
 
 async fn pinned(reply: Reply) -> (Server, Transport) {
+    pinned_with(reply, TransportOptions::default()).await
+}
+
+async fn pinned_with(reply: Reply, options: TransportOptions) -> (Server, Transport) {
     let server = start_tls(reply).await;
     let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();
     let mut snapshot = PinSnapshot::default();
@@ -370,8 +397,31 @@ async fn pinned(reply: Reply) -> (Server, Transport) {
         fingerprint_hex(server.cert.as_ref()),
     );
     let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
-    let t = Transport::new(addr, pins, TransportOptions::default()).unwrap();
+    let t = Transport::new(addr, pins, options).unwrap();
     (server, t)
+}
+
+/// A page of long messages over a slow line takes longer than one request
+/// timeout: it goes on while pieces come, and ends when they stop.
+#[tokio::test]
+async fn a_read_goes_on_while_its_answer_keeps_coming() {
+    let options = TransportOptions {
+        request_timeout: Duration::from_secs(1),
+        ..TransportOptions::default()
+    };
+    let slow = |named| Reply::Slow {
+        body: "[1,2]",
+        named,
+        gap: Duration::from_millis(300),
+    };
+    let (_s, t) = pinned_with(slow(5), options).await;
+    assert_eq!(t.get("/api/v1/x", None, None).await.unwrap(), b"[1,2]");
+
+    let (_s, t) = pinned_with(slow(6), options).await;
+    assert!(matches!(
+        t.get("/api/v1/x", None, None).await,
+        Err(TransportError::Timeout(_))
+    ));
 }
 
 #[tokio::test]

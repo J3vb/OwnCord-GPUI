@@ -173,7 +173,7 @@ impl Task {
 
     /// The second reads that are due, for windows still on screen whose first
     /// read landed, and the next try for one that shows rows and could not be
-    /// brought up to date. A read, page or send in flight is left to finish first:
+    /// brought up to date, also when they only came live. A read, page or send in flight is left to finish first:
     /// history could name a send before its answer does.
     pub(in crate::session) fn read_late(&mut self) {
         let now = Instant::now();
@@ -190,9 +190,18 @@ impl Task {
                 || self.domain.outbox().awaiting(w.0)
             {
                 self.read_again_later(w);
-            } else if !self.domain.needs_fetch(w) && !self.domain.is_detached(w) {
+            } else if !self.domain.is_detached(w)
+                && (!self.domain.needs_fetch(w) || self.domain.is_behind(w))
+            {
                 self.fetch(w, true);
             }
+        }
+    }
+
+    /// Reads `w` again when it is known to miss messages.
+    pub(super) fn read_if_behind(&mut self, w: WindowKey) {
+        if self.domain.take_behind(w) {
+            self.start_fetch(w);
         }
     }
 
@@ -233,13 +242,20 @@ impl Task {
         }
         if let Ok(page) = &result {
             self.learn_page_threads(&page.messages, ticket.threads_from);
+            self.note_landed(ticket.window, None);
         }
         let out = self
             .domain
             .finish_page(ticket, result.as_ref().map_err(|_| ()));
         self.emit(out.deltas);
-        if out.revalidate {
+        // History can be read again: a refresh that failed before is due.
+        let due = result.is_ok()
+            && self.subs.is_live(ticket.window)
+            && self.domain.is_behind(ticket.window);
+        if out.revalidate || due {
             self.start_fetch(ticket.window);
+        } else {
+            self.read_if_behind(ticket.window);
         }
         self.start_rechecks();
         while self.aux.try_join_next().is_some() {}
@@ -266,6 +282,9 @@ impl Task {
             self.note_consent_refusal(ticket.window.0, e);
         }
         let retry = (result.as_ref().err()).is_none_or(crate::error::ApiError::is_retryable);
+        if result.is_ok() {
+            self.note_landed(ticket.window, None);
+        }
         match result {
             Ok(FetchReply::Tail(fetched)) => {
                 for page in &fetched.pages {
@@ -281,10 +300,10 @@ impl Task {
                 );
                 self.emit(d);
                 self.start_rechecks();
-                if !online {
+                if online {
+                    self.read_if_behind(ticket.window);
+                } else {
                     self.domain.connection_lost();
-                } else if self.domain.take_behind(ticket.window) {
-                    self.start_fetch(ticket.window);
                 }
             }
             Ok(FetchReply::Around(page)) => {
@@ -296,10 +315,10 @@ impl Task {
                     self.start_fetch(ticket.window);
                 }
                 self.start_rechecks();
-                if !online {
+                if online {
+                    self.read_if_behind(ticket.window);
+                } else {
                     self.domain.connection_lost();
-                } else if self.domain.take_behind(ticket.window) {
-                    self.start_fetch(ticket.window);
                 }
             }
             Err(_) if ticket.anchor.is_some() && !online => {

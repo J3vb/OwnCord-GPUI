@@ -24,7 +24,7 @@ keys! {
     StreamerOnObs = "While OBS is running";
     /// When that counts.
     StreamerOnObsDesc =
-        "On while OBS Studio, Streamlabs or XSplit is open on this computer. OwnCord checks every 15 seconds and only looks at program names.";
+        "On while OBS Studio, Streamlabs or XSplit is open on this PC. OwnCord checks every 15 seconds and only looks at program names.";
     /// Keybinds: switches it.
     StreamerKey = "Toggle streamer mode";
     /// The key switched it on.

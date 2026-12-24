@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{ActivityEntry, ChatMessage};
-use owncord_proto::{ChannelId, MessageId, SessionId};
+use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
 
 /// One alert input, offered once.
 #[derive(Debug, Clone)]
@@ -32,6 +32,11 @@ pub enum LiveAlert {
     /// A voice channel is close to the largest room size (administrators
     /// only).
     VoiceRoomWarning(owncord_proto::payloads::VoiceRoomWarning),
+    /// The server refused the status the user chose.
+    StatusRefused,
+    /// The server refused the custom status the viewer typed, for the reason
+    /// in the code.
+    CustomStatusRefused(Option<WsErrorCode>),
 }
 
 /// Receives alert inputs from the session's reducer. Must not block: an

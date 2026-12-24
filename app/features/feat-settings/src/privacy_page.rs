@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
+use owncord_client::PrivacyError;
 use owncord_client::types::{SessionId, UserId};
 use owncord_services::{Spot, member_picture};
 use owncord_ui::Avatar;
@@ -155,7 +156,13 @@ impl PrivacyPage {
                 this.state.saving = false;
                 match result {
                     Ok(stored) => this.state.dm = Load::Ready(stored),
-                    Err(e) => this.state.dm_problem = Some(privacy::change_problem(&e)),
+                    Err(e) => {
+                        this.state.dm_problem = Some(privacy::change_problem(&e));
+                        // What the server holds now decides what is shown.
+                        if e == PrivacyError::Unconfirmed {
+                            this.fetch_dm(session, cx);
+                        }
+                    }
                 }
                 cx.notify();
             })
@@ -192,6 +199,9 @@ impl PrivacyPage {
                     }
                     Err(e) => {
                         this.state.blocks_problem = Some(privacy::change_problem(&e));
+                        if e == PrivacyError::Unconfirmed {
+                            this.fetch_blocks(session, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -242,7 +252,7 @@ impl PrivacyPage {
                 vec![Self::status_line(Key::PrivacyDmLoading, c.text_muted, cx)]
             }
             Load::Failed => vec![
-                Self::status_line(Key::PrivacyDmLoadFailed, c.red, cx),
+                Self::status_line(Key::PrivacyDmLoadFailed, c.text_danger, cx),
                 Self::retry("settings-dm-retry", cx, Self::fetch_dm),
             ],
             Load::Ready(v) => {
@@ -290,7 +300,7 @@ impl PrivacyPage {
                     ),
                 ];
                 if let Some(k) = self.state.dm_problem {
-                    rows.push(Self::status_line(k, c.red, cx));
+                    rows.push(Self::status_line(k, c.text_danger, cx));
                 }
                 rows
             }
@@ -298,21 +308,27 @@ impl PrivacyPage {
         Some(section(Key::PrivacyDmHeading, rows, cx))
     }
 
-    /// The name of `user` and, when a nickname hides it, "@username".
+    /// The name of `user` and, when a nickname hides it, "@username". Who
+    /// left the server may still be in a direct message.
     fn blocked_name(&self, user: UserId, cx: &App) -> (SharedString, Option<SharedString>) {
         let m = self.models.read(cx);
         let members = m.shown_members().read(cx);
-        members
+        let called = |name: &str, username: &str| {
+            let handle = (username != name).then(|| SharedString::from(format!("@{username}")));
+            (SharedString::from(name.to_owned()), handle)
+        };
+        let member = members
             .member(user)
-            .filter(|_| members.session() == self.state.session)
-            .map_or_else(
-                || (Text::new(Key::PrivacyUnknownUser).resolve(), None),
-                |x| {
-                    let handle = (x.row.username != x.row.name)
-                        .then(|| SharedString::from(format!("@{}", x.row.username)));
-                    (SharedString::from(x.row.name.to_string()), handle)
-                },
-            )
+            .filter(|_| members.session() == self.state.session);
+        if let Some(x) = member {
+            return called(&x.row.name, &x.row.username);
+        }
+        let direct = m.direct.read(cx);
+        match self.state.session.and_then(|s| direct.person(s, user)) {
+            Some(p) if p.display_name.trim().is_empty() => called(&p.username, &p.username),
+            Some(p) => called(&p.display_name, &p.username),
+            None => (Text::new(Key::PrivacyUnknownUser).resolve(), None),
+        }
     }
 
     /// The blocked users as listed: name and "@username" (tests).
@@ -334,7 +350,7 @@ impl PrivacyPage {
                 cx,
             )],
             Load::Failed => vec![
-                Self::status_line(Key::PrivacyBlockedLoadFailed, c.red, cx),
+                Self::status_line(Key::PrivacyBlockedLoadFailed, c.text_danger, cx),
                 Self::retry("settings-blocked-retry", cx, Self::fetch_blocks),
             ],
             Load::Ready(users) if users.is_empty() => {
@@ -406,7 +422,7 @@ impl PrivacyPage {
                     })
                     .collect();
                 if let Some(k) = self.state.blocks_problem {
-                    rows.push(Self::status_line(k, c.red, cx));
+                    rows.push(Self::status_line(k, c.text_danger, cx));
                 }
                 rows
             }

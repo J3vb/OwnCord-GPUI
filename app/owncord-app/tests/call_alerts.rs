@@ -509,6 +509,18 @@ fn a_call_nobody_takes_ends_with_a_tone_and_says_why(cx: &mut TestAppContext) {
     assert!(rig.heard().is_empty() && said(cx).is_empty());
 }
 
+/// The status goes to every server, so the notice names the one that said no.
+#[gpui::test]
+fn a_refused_status_names_its_server(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.queue.offer(session(), LiveAlert::StatusRefused);
+    cx.update(|cx| alerts::drain(&rig.queue, &rig.models, cx));
+    assert_eq!(
+        said(cx),
+        ["Couldn't change your status on chat.example:8443. Try again."]
+    );
+}
+
 #[gpui::test]
 fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
     let rig = rig(cx);
@@ -540,11 +552,11 @@ fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
     for (warning, text) in [
         (
             room(fixtures::LOUNGE, 50),
-            "Lounge has 45 people in voice. Its limit is 50; you can change it in the admin panel.",
+            "Lounge has 45 people in voice. Its limit is 50. You can change it in the admin panel.",
         ),
         (
             room(999, 0),
-            "A voice room has 45 people in voice. Rooms above 40 were not tested on a small server.",
+            "A voice channel has 45 people in voice. Voice channels with more than 40 were not tested on a small server.",
         ),
     ] {
         rig.queue

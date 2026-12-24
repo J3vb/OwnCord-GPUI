@@ -26,12 +26,12 @@ keys! {
     ProfileBannerNone = "No colour";
     /// "Save profile".
     ProfileSave = "Save profile";
-    /// "Saving...".
-    ProfileSaving = "Saving...";
+    /// "Saving…".
+    ProfileSaving = "Saving…";
     /// "Profile saved.".
     ProfileSaved = "Profile saved.";
-    /// "Failed to save profile.".
-    ProfileSaveFailed = "Failed to save profile.";
+    /// "Couldn't save your profile. Your changes are still here. Try again.".
+    ProfileSaveFailed = "Couldn't save your profile. Your changes are still here. Try again.";
     /// "You can't change your display name while you are timed out.".
     ProfileTimedOut = "You can't change your display name while you are timed out.";
     /// "Too many changes. Try again in a minute.".
@@ -67,7 +67,7 @@ keys! {
     /// That window's main button.
     PictureUse = "Use picture";
     /// The file could not be read.
-    PictureUnreadable = "That file could not be read.";
+    PictureUnreadable = "That file can't be read. Pick another picture.";
     /// The file is no picture this client opens.
     PictureNotImage = "Choose a PNG, JPEG, WebP or GIF picture.";
     /// The picture is over what this client opens.
@@ -78,9 +78,9 @@ keys! {
     /// The server stores no pictures.
     PictureOff = "Pictures are turned off on this server.";
     /// Any other refusal of an upload.
-    PictureFailed = "Failed to upload the picture.";
+    PictureFailed = "Couldn't upload the picture. Try again.";
     /// Any other refusal of a removal.
-    PictureRemoveFailed = "Failed to remove the picture.";
+    PictureRemoveFailed = "Couldn't remove the picture. It is still there. Try again.";
     /// The new profile picture is up.
     AvatarUpdated = "Profile picture updated";
     /// The profile picture is gone.
@@ -137,12 +137,12 @@ keys! {
     AccountSecuritySteps = "{count} recommended steps";
     /// "All set".
     AccountSecurityAllSet = "All set";
-    /// "Checking...".
-    AccountSecurityLoading = "Checking...";
+    /// "Checking…".
+    AccountSecurityLoading = "Checking…";
     /// "Unknown".
     AccountSecurityUnknown = "Unknown";
-    /// "Could not load this. Try again.".
-    AccountSecurityLoadFailed = "Could not load this. Try again.";
+    /// "Couldn't load this. Try again.".
+    AccountSecurityLoadFailed = "Couldn't load this. Try again.";
     /// "Enter your password".
     AccountSecurityOwnPassword = "Enter your password";
     /// "Close".
@@ -165,8 +165,7 @@ keys! {
              working, use the new one.";
     /// Turning two-factor on got no answer.
     AccountTwoFactorOnUnconfirmed =
-        "The server did not confirm. Two-factor may be on now: keep your backup codes and \
-             check the status here.";
+        "The server did not confirm. Two-factor may be on now: keep your recovery codes and check the status here.";
     /// Turning two-factor off got no answer.
     AccountTwoFactorOffUnconfirmed =
         "The server did not confirm. Check the status here before you try again.";
@@ -182,7 +181,7 @@ keys! {
     AccountSecurityFailed = "That did not work. Check your connection and try again.";
     /// Settings > Account text.
     AccountSecurityOthersStay =
-        "Changed, but your other devices or API tokens could not be signed out. Sign them out under Signed-in devices.";
+        "Changed, but your other devices or API tokens are still signed in. Sign them out under Signed-in devices.";
     /// "Close without saving it?".
     AccountSecretTitle = "Close without saving it?";
     /// Settings > Account text.
@@ -192,12 +191,19 @@ keys! {
     AccountSecretClose = "Close anyway";
     /// "Go back".
     AccountSecretStay = "Go back";
+    /// Leaving while the server makes codes.
+    AccountSecretWait = "Wait for the server to answer, or your new codes are lost.";
+    /// Leaving a two-factor setup before it is on.
+    AccountSetupTitle = "Stop turning on two-factor?";
+    /// What that means for the authenticator app.
+    AccountSetupBody =
+        "Two-factor is not on yet. If you stop now, the code you added to your authenticator app will not work: remove it there, and start again for a new one.";
     /// "Two-factor authentication".
     AccountTwoFactorTitle = "Two-factor authentication";
     /// "Enabled".
     AccountTwoFactorOn = "Enabled";
-    /// "Disabled, anyone with your password can sign in".
-    AccountTwoFactorOff = "Disabled, anyone with your password can sign in";
+    /// "Disabled: anyone with your password can sign in".
+    AccountTwoFactorOff = "Disabled: anyone with your password can sign in";
     /// "Enable 2FA".
     AccountTwoFactorEnable = "Enable 2FA";
     /// "Manage".
@@ -212,8 +218,8 @@ keys! {
     AccountTwoFactorCopyKey = "Copy key";
     /// "Show setup link".
     AccountTwoFactorShowLink = "Show setup link";
-    /// "Save these backup codes now. You won't see them again:".
-    AccountTwoFactorBackup = "Save these backup codes now. You won't see them again:";
+    /// "Save these recovery codes now. You won't see them again:".
+    AccountTwoFactorBackup = "Save these recovery codes now. You won't see them again:";
     /// "Copy codes".
     AccountTwoFactorCopyCodes = "Copy codes";
     /// "6-digit code".
@@ -242,7 +248,7 @@ keys! {
     AccountTwoFactorNowOff = "Two-factor authentication disabled.";
     /// Settings > Account text.
     AccountCodesAbout =
-        "Emergency recovery codes let you sign in without your authenticator app. Making new ones ends the old ones.";
+        "Recovery codes let you sign in without your authenticator app. Making new ones ends the old ones.";
     /// "Make new recovery codes".
     AccountCodesNew = "Make new recovery codes";
     /// "Recovery codes": the title over codes that still have to be saved.
@@ -255,10 +261,10 @@ keys! {
     AccountKitTitle = "Recovery kit";
     /// "Set up".
     AccountKitReady = "Set up";
-    /// "Used, you could be locked out if you lose your password".
-    AccountKitUsed = "Used, you could be locked out if you lose your password";
+    /// "Used: you could be locked out if you lose your password".
+    AccountKitUsed = "Used: you could be locked out if you lose your password";
     /// Settings > Account text.
-    AccountKitMissing = "Not set up, you could be locked out if you lose your password";
+    AccountKitMissing = "Not set up: you could be locked out if you lose your password";
     /// Settings > Account text.
     AccountKitAbout =
         "A recovery kit signs you back in if you lose your password and your two-factor device. Keep it offline: anyone with it and your username can take over this account. Creating a new kit replaces the old one, and a kit works once.";
@@ -275,8 +281,8 @@ keys! {
     AccountPasswordTitle = "Password";
     /// "Set".
     AccountPasswordSet = "Set";
-    /// "Change...".
-    AccountPasswordChange = "Change...";
+    /// "Change…".
+    AccountPasswordChange = "Change…";
     /// "Old password".
     AccountPasswordOld = "Old password";
     /// "New password".
@@ -308,8 +314,8 @@ keys! {
     /// Settings > Account text.
     AccountSignedInAbout =
         "Every device signed in to your account. To keep a device out for good, change your password too.";
-    /// "Could not load your devices.".
-    AccountSignedInFailed = "Could not load your devices.";
+    /// "Couldn't load your devices.".
+    AccountSignedInFailed = "Couldn't load your devices.";
     /// "This device".
     AccountSignedInThis = "This device";
     /// "This device".
@@ -332,8 +338,8 @@ keys! {
     AccountSignedInEnd = "Sign out";
     /// "Device signed out. Change your password if it must stay out.".
     AccountSignedInEnded = "Device signed out. Change your password if it must stay out.";
-    /// "Failed to sign out the device.".
-    AccountSignedInEndFailed = "Failed to sign out the device.";
+    /// "Couldn't sign out the device. It is still signed in. Try again.".
+    AccountSignedInEndFailed = "Couldn't sign out the device. It is still signed in. Try again.";
     /// "Sign out everywhere".
     AccountSignedInAll = "Sign out everywhere";
     /// Settings > Account text.
@@ -352,8 +358,8 @@ keys! {
     AccountTokensRevoke = "Revoke";
     /// "API token revoked. It can no longer be used.".
     AccountTokensRevoked = "API token revoked. It can no longer be used.";
-    /// "Failed to revoke the API token.".
-    AccountTokensRevokeFailed = "Failed to revoke the API token.";
+    /// "Couldn't revoke the API token. It still works. Try again.".
+    AccountTokensRevokeFailed = "Couldn't revoke the API token. It still works. Try again.";
     /// "Danger zone".
     AccountDeleteHeading = "Danger zone";
     /// "Permanently delete your account and all associated data.".
@@ -362,9 +368,9 @@ keys! {
     AccountDeleteTitle = "Delete account";
     /// Settings > Account text.
     AccountDeleteWarning =
-        "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out; if one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
-    /// "Confirm delete".
-    AccountDeleteConfirm = "Confirm delete";
+        "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out. If one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
+    /// "Delete account".
+    AccountDeleteConfirm = "Delete account";
     /// Settings > Account text.
     AccountDeleteLastAdmin =
         "You are the last admin of this server, so this account cannot be deleted.";
@@ -379,13 +385,13 @@ keys! {
     /// Privacy & safety text.
     PrivacyDmHeading = "Direct messages";
     /// Privacy & safety text.
-    PrivacyDmLoading = "Loading your direct message settings...";
+    PrivacyDmLoading = "Loading your direct message settings…";
     /// Privacy & safety text.
     PrivacyDmLoadFailed = "Couldn't load your direct message settings.";
     /// Privacy & safety text.
     PrivacyRetry = "Retry";
     /// Privacy & safety text.
-    PrivacySaveFailed = "Couldn't save that change. Your settings are unchanged.";
+    PrivacySaveFailed = "Couldn't save that change. Your settings are as they were. Try again.";
     /// Privacy & safety text.
     PrivacyRateLimited = "Too many changes in a minute. Try again shortly.";
     /// Privacy & safety text.
@@ -406,7 +412,7 @@ keys! {
     PrivacyBlockedDesc =
         "People you've blocked can't message you and their messages are hidden. Unblock someone to hear from them again.";
     /// Privacy & safety text.
-    PrivacyBlockedLoading = "Loading blocked users...";
+    PrivacyBlockedLoading = "Loading blocked users…";
     /// Privacy & safety text.
     PrivacyBlockedLoadFailed = "Couldn't load your blocked users.";
     /// Privacy & safety text.

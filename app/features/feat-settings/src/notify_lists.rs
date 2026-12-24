@@ -18,7 +18,7 @@ use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{Button, ButtonKind, MenuItem};
 use owncord_ui::text::UserText;
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{ViewModels, title_of};
+use owncord_viewmodel::ViewModels;
 
 use crate::notifications::NotificationsPage;
 use crate::pages::{row, section};
@@ -104,7 +104,7 @@ fn channel_name(
         return format!("#{}", c.name).into();
     }
     if let Some(dm) = models.direct.read(cx).entry(session, channel) {
-        return format!("@{}", title_of(&dm.row)).into();
+        return format!("@{}", dm.title).into();
     }
     Text::new(Key::NotifyUnknownChannel)
         .arg("id", channel.get().to_string())

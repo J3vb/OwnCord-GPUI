@@ -16,6 +16,7 @@ pub mod music;
 pub mod popout;
 pub mod preview;
 pub mod share;
+mod stream_info;
 pub mod surface;
 pub mod tile;
 mod volume;
@@ -36,7 +37,7 @@ use owncord_client::types::{
     ScreenSource, SessionId, ShareableScreen, SoundApp, SoundAppId, SoundShareProblem, SoundSource,
     UserId, VideoViews,
 };
-use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
+use owncord_client::{GroupValues, PeerSound, SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::chrome::SETTINGS_CONTEXT;
 use owncord_ui::kit::Paste;
 use owncord_ui::overlay::OVERLAY_CONTEXT;
@@ -124,6 +125,18 @@ pub trait CallActions: 'static {
 
     /// Changes that, until the app ends.
     fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, cx: &mut App);
+
+    /// Mutes that sound on this device, or plays it again as loud as before.
+    fn set_sound_muted(&self, session: SessionId, of: SoundSource, muted: bool, cx: &mut App);
+
+    /// How this device plays the voice of somebody on `session`'s server.
+    fn peer_sound(&self, session: SessionId, user: UserId, cx: &App) -> PeerSound;
+
+    /// Changes how loud that is, in percent; a mute ends.
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, cx: &mut App);
+
+    /// Mutes them on this device, or plays them again as loud as before.
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, cx: &mut App);
 
     /// Turns the user's camera on or off in the held call.
     fn set_camera(&self, on: bool, cx: &mut App);

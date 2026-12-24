@@ -197,6 +197,7 @@ impl ProfileStore {
             let was = is_remembered(&saved.servers, key, user);
             if let Some(entry) = saved.servers.iter_mut().find(|s| was && s.key == key) {
                 entry.remembered = None;
+                entry.session_only = false;
                 entry.auto_login = false;
             }
             let parts = Parts::SIGN_IN.and_login(was);

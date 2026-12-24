@@ -304,3 +304,19 @@ fn a_directory_others_can_enter_is_refused() {
         Err(InstanceError::InsecureDir)
     ));
 }
+
+/// A data folder that takes no lock keeps nobody from starting.
+#[cfg(unix)]
+#[test]
+fn a_data_folder_without_locks_still_starts() {
+    let opts = options();
+    let file = std::env::temp_dir().join(format!("{}-file", opts.name));
+    std::fs::write(&file, b"x").unwrap();
+    let opts = InstanceOptions {
+        data: Some(file.join("data")),
+        ..opts
+    };
+    let got = start(opts, &activate()).unwrap();
+    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
+    std::fs::remove_file(&file).unwrap();
+}

@@ -16,8 +16,11 @@ pub use backoff::{Backoff, gap_delay, jitter};
 pub use seq::{CseqTracker, SeqState, SeqVerdict};
 
 mod attempt;
+mod cert_wait;
+mod clock_step;
 mod dial;
 mod ended;
+mod heard;
 mod socket;
 mod teardown;
 mod unread;
@@ -26,6 +29,7 @@ pub(super) use attempt::Phase;
 pub(super) use dial::RestartPlan;
 pub(super) use ended::AttemptEnd;
 pub use ended::DropCause;
+pub(super) use heard::{Heard, Probe};
 pub(super) use socket::{Inbound, Outbound, decode, write};
 
 /// Timings of one session. [`SessionConfig::default`] is the production

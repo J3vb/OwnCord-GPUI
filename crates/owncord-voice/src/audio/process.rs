@@ -133,7 +133,7 @@ impl Processor {
 impl CaptureStage for Processor {
     fn sending_starts(&mut self) {
         if let Some(gated) = &mut self.gated {
-            gated.late.iter_mut().for_each(|f| f.fill(0));
+            gated.late.clear();
         }
         // A key that went up while nothing was sent leaves nothing to end.
         let talk = self.shared.talk();
@@ -175,9 +175,7 @@ impl CaptureStage for Processor {
             self.shared.learn(db);
         }
         self.shared.hear(level, Some(gated.threshold_db), open);
-        gated.late.push_back(*frame);
-        let late = gated.late.pop_front();
-        *frame = late.filter(|_| open).unwrap_or([0; FRAME]);
+        gated.late.pass(frame, open, gated.gate.quiet());
         Some(gated.gate.speaking())
     }
 }

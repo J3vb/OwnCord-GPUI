@@ -9,12 +9,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, IntoElement,
-    ParentElement as _, Render, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyWindowHandle, App, AppContext as _, Context, FontWeight, IntoElement, ParentElement as _,
+    Render, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelOp, SessionId};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ConfirmDialog, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -23,6 +23,7 @@ use owncord_viewmodel::{GroupKey, Right};
 
 use super::channel_menu::MenuSource;
 use super::questions;
+use super::refused::{channel_change, close_without, keep_changed};
 use crate::ChatActions;
 
 /// The server's cap on a category name.
@@ -30,15 +31,16 @@ const MAX_NAME_CHARS: usize = 100;
 
 /// What to say when the server refused `op`.
 fn refusal(op: &ChannelOp, error: ChannelError) -> Key {
-    match (error, op) {
-        (ChannelError::NameTaken, _) => Key::CategoryNameTaken,
-        (ChannelError::Stale, _) => Key::CategoryListChanged,
-        (ChannelError::RateLimited, _) => Key::ErrorRateLimited,
-        (_, ChannelOp::CreateCategory { .. }) => Key::CategoryCreateFailed,
-        (_, ChannelOp::RenameCategory { .. }) => Key::CategoryRenameFailed,
-        (_, ChannelOp::DeleteCategory { .. }) => Key::CategoryDeleteFailed,
-        (_, ChannelOp::DeleteChannel { .. }) => Key::ChannelDeleteFailed,
+    let failed = match op {
+        ChannelOp::CreateCategory { .. } => Key::CategoryCreateFailed,
+        ChannelOp::RenameCategory { .. } => Key::CategoryRenameFailed,
+        ChannelOp::DeleteCategory { .. } => Key::CategoryDeleteFailed,
+        ChannelOp::DeleteChannel { .. } => Key::ChannelDeleteFailed,
         _ => Key::CategoryOrderFailed,
+    };
+    match error {
+        ChannelError::NameTaken => Key::CategoryNameTaken,
+        _ => channel_change(error, failed),
     }
 }
 
@@ -63,20 +65,16 @@ pub(super) fn ask_server(
     .detach();
 }
 
-/// Opens the dialog that names a new category.
-pub(super) fn create_item(
-    host: &Entity<OverlayHost>,
-    chat: &Rc<dyn ChatActions>,
-    session: SessionId,
-) -> MenuItem {
-    let (host, chat) = (host.clone(), Rc::clone(chat));
-    MenuItem::new(Text::new(Key::CategoryCreate), move |window, cx| {
-        CategoryDialog::open(&host, &chat, session, None, window, cx);
-    })
-    .icon(IconName::FolderPlus)
-}
-
 impl MenuSource {
+    /// Opens the dialog that names a new category.
+    pub(super) fn create_category_item(&self) -> MenuItem {
+        let source = self.clone();
+        MenuItem::new(Text::new(Key::CategoryCreate), move |window, cx| {
+            CategoryDialog::open(&source, None, window, cx);
+        })
+        .icon(IconName::FolderPlus)
+    }
+
     /// What a manager's menu of the category header `key` offers besides
     /// reading and folding; empty for everybody else and for the pinned
     /// channels, which are no category.
@@ -93,22 +91,23 @@ impl MenuSource {
         let mut items = vec![
             MenuItem::separator(),
             self.create_channel_item(Some(key)),
-            create_item(&overlay, &self.chat, session),
+            self.create_category_item(),
         ];
-        // Only a category of the server's list: the voice group is none.
+        // Only a category: the voice group is none.
         let tree = m.shown_tree().read(cx);
         let GroupKey::Category(category) = *key else {
             return items;
         };
-        let Some(row) = tree.categories().iter().find(|c| c.id == category) else {
+        let known = tree.known_categories();
+        let Some((_, name)) = known.iter().find(|(id, _)| *id == category) else {
             return items;
         };
-        let (host, chat, name) = (overlay, Rc::clone(&self.chat), row.name.to_string());
+        let (host, chat, name) = (overlay, Rc::clone(&self.chat), name.to_string());
         let rename = {
-            let (host, chat, name) = (host.clone(), Rc::clone(&chat), name.clone());
+            let (source, name) = (self.clone(), name.clone());
             MenuItem::new(Text::new(Key::CategoryRename), move |window, cx| {
                 let of = Some((category, name.clone()));
-                CategoryDialog::open(&host, &chat, session, of, window, cx);
+                CategoryDialog::open(&source, of, window, cx);
             })
             .icon(IconName::Pencil)
         };
@@ -149,7 +148,7 @@ impl MenuSource {
     }
 }
 
-/// "Create Category" and "Rename Category": one line. A refusal shows in
+/// "Create category" and "Rename category": one line. A refusal shows in
 /// place and keeps what was typed.
 struct CategoryDialog {
     chat: Rc<dyn ChatActions>,
@@ -162,14 +161,12 @@ struct CategoryDialog {
     /// What is wrong, and the text it was wrong with.
     error: Option<(Text, String)>,
     busy: bool,
-    _field_events: gpui::Subscription,
+    _subs: Vec<gpui::Subscription>,
 }
 
 impl CategoryDialog {
     fn open(
-        host: &Entity<OverlayHost>,
-        chat: &Rc<dyn ChatActions>,
-        session: SessionId,
+        source: &MenuSource,
         of: Option<(CategoryId, String)>,
         window: &mut Window,
         cx: &mut App,
@@ -186,24 +183,35 @@ impl CategoryDialog {
                 // Enter reports a change too, with the same text (G-601).
                 FieldEvent::Changed => {
                     let name = this.field.value(cx);
+                    let was = this.of.as_ref().map_or("", |(_, name)| name);
+                    keep_changed(&this.host, *name != *was, cx);
                     if this.error.take_if(|e| e.1 != name).is_some() {
                         cx.notify();
                     }
                 }
             });
+            let mut subs = vec![events];
+            let (models, right) = (&source.models, Right::MANAGE_CHANNELS);
+            subs.extend(close_without(
+                models,
+                source.session,
+                right,
+                Self::close,
+                cx,
+            ));
             Self {
-                chat: Rc::clone(chat),
-                host: host.downgrade(),
+                chat: Rc::clone(&source.chat),
+                host: source.overlay.clone(),
                 window: handle,
-                session,
+                session: source.session,
                 of,
                 field,
                 error: None,
                 busy: false,
-                _field_events: events,
+                _subs: subs,
             }
         });
-        present(host, &dialog, window, cx);
+        source.show(&dialog, window, cx);
         dialog.read(cx).field.clone().focus(window, cx);
     }
 
@@ -242,16 +250,16 @@ impl CategoryDialog {
         cx.notify();
         let answer = (self.chat).manage_channels(self.session, op.clone(), cx);
         cx.spawn(async move |me, cx| {
-            let result = answer.await;
-            me.update(cx, |d, cx| {
+            let why = answer.await.err().map(|e| Text::new(refusal(&op, e)));
+            let told = me.update(cx, |d, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some((Text::new(refusal(&op, e)), typed)),
+                match why.clone() {
+                    None => d.close(cx),
+                    Some(why) => d.error = Some((why, typed)),
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
     }

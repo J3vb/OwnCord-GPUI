@@ -3,8 +3,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use owncord_proto::UserId;
 use owncord_proto::payloads::{DeviceCodeOpened, DeviceCodeOutcome, ServerInfo};
+use owncord_proto::{SessionId, UserId};
 use owncord_transport::{PendingCert, TransportError};
 use secrecy::SecretString;
 
@@ -13,6 +13,7 @@ use super::{
     Target,
 };
 use crate::client::ClientHandle;
+use crate::error::ClientError;
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 
 /// A boxed `Send` future.
@@ -118,6 +119,10 @@ pub trait SignInSteps: Send + Sync + 'static {
         user: UserId,
         live: bool,
     ) -> StepFuture<'a, Removed>;
+    /// See [`SignInFlow::drop_password`].
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::keep_session`].
+    fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::end_run_sessions`].
     fn end_run_sessions(&self) -> StepFuture<'_, ()>;
     /// See [`SignInFlow::end_session`].
@@ -147,6 +152,15 @@ pub trait SignInSteps: Send + Sync + 'static {
     /// See [`SignInFlow::keep_in_files`].
     fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
         self.secret_store()
+    }
+    /// See [`SignInFlow::identity_key`].
+    fn identity_key<'a>(
+        &'a self,
+        _client: &'a ClientHandle,
+        _session: SessionId,
+        _account: (&'a str, UserId),
+    ) -> StepFuture<'a, Result<(), ClientError>> {
+        Box::pin(std::future::ready(Err(ClientError::VoiceNotReady)))
     }
 }
 
@@ -282,6 +296,14 @@ impl SignInSteps for SignInFlow {
         Box::pin(SignInFlow::remove_login(self, key, user, live))
     }
 
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::drop_password(self, key, user))
+    }
+
+    fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::keep_session(self, key, user))
+    }
+
     fn end_run_sessions(&self) -> StepFuture<'_, ()> {
         Box::pin(SignInFlow::end_run_sessions(self))
     }
@@ -328,5 +350,14 @@ impl SignInSteps for SignInFlow {
 
     fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
         Box::pin(SignInFlow::keep_in_files(self))
+    }
+
+    fn identity_key<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        session: SessionId,
+        account: (&'a str, UserId),
+    ) -> StepFuture<'a, Result<(), ClientError>> {
+        Box::pin(SignInFlow::identity_key(self, client, session, account))
     }
 }

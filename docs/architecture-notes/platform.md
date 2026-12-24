@@ -37,7 +37,7 @@ it.
 ## 2. Single instance (DL-3, DL-4; D-41)
 
 Decided in `main` before logging, the runtime, the client or GPUI start, so a
-second launch touches no file of the primary and exits in milliseconds.
+second launch touches no saved file of the primary and exits in milliseconds.
 
 | | Linux | Windows |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ tray", default on):
 - `Activate`, `Open`, a link and a notification click open a new main window
   over the same view models when none exists, else bring it forward.
 - If the tray goes offline while no window is open, the app opens a window.
-- A start at login with "Start minimized" on opens no window and signs in
+- A start at login with "Start minimised" on opens no window and signs in
   without one (D-361); a tray that is not there after 10 s opens it.
 - `Quit::request` first tells the instance listener to answer `2`, drops the
   tray, and makes dispatch ignore every later event; then the shutdown of
@@ -193,16 +193,18 @@ attention (G-261).
      message.
   2. **`channel_activity`** entries (every other readable channel). Skipped:
      the main pane's channel, unknown ids, DMs (their own `chat_message`
-     arrives), and a message id at or below the channel's unread watermark
-     or the newest loaded row. The frame has no text, so the popup is a title
-     only ("Ana in #general", or "New message in #general" when the author
-     is not known); a click opens the message.
+     arrives), a thread the reader does not follow (the server tells every
+     reader of a forum about its posts), and a message id at or below the
+     channel's unread watermark or the newest loaded row. The frame has no
+     text, so the popup is a title only ("Ana in #general", or "New message
+     in #general" when the author is not known); a click opens the message.
   3. **`mention_count` rises** on a channel that is not the main pane's and
      not a DM. A rise waits 3 s for an activity entry that carries a mention;
      each such entry answers one rise, before or after it. An unanswered rise
      alerts "You were mentioned in #general" with no body and opens the
-     channel. A lowered total takes back pending rises. Off while "Suppress
-     @everyone" is on (the total does not say which kind raised it).
+     channel; not for a thread the reader still does not follow by then. A
+     lowered total takes back pending rises. Off while "Suppress @everyone"
+     is on (the total does not say which kind raised it).
   Core offers the three to an `AlertSink` (`SessionParams.alerts`, never
   blocks) as `LiveAlert`s from the reducer: every live message; activity
   entries newer than their channel's newest known message, judged entry by
@@ -223,9 +225,9 @@ attention (G-261).
      `@everyone`/`@here`. With "Suppress @everyone" on, an alert only
      `@everyone`/`@here` caused is dropped; a direct mention still passes.
   3. Viewing: the window is focused, the surface is open (the main pane's
-     channel, or the open thread) and the main pane is at the live tail
-     (a jump back in history does not count as viewing). Viewing means no
-     alert at all.
+     channel, the DM in the popup, or the open thread) and its loaded rows
+     go up to the live tail (scrolled up still counts as viewing, a jump
+     back in history does not). Viewing means no alert at all.
   4. Level and mute: the channel's level (server `notification_default`
      until per-channel levels exist) — "nothing" silences everything,
      "mentions" needs a mention, a DM passes every level; then the mute,

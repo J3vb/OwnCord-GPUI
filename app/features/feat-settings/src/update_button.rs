@@ -15,12 +15,13 @@ use gpui::{
     canvas, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::updater::{Offer, UpdateError};
-use owncord_services::updates::{Progress, Updates};
+use owncord_services::updates::{Answer, Progress, Updates};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::streamer::server_text;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens, pressable};
 
 /// What the app says about an update that did not work.
 #[must_use]
@@ -106,8 +107,8 @@ pub(crate) fn strangers(offer: &Offer, cx: &App) -> Option<AnyElement> {
 
 /// Opens the page of the offered version.
 pub(crate) fn open_page(offer: &Offer, cx: &App) {
-    if offer.notes_url.starts_with("https://") {
-        cx.open_url(&offer.notes_url);
+    if let Some(page) = offer.page() {
+        cx.open_url(page);
     }
 }
 
@@ -196,7 +197,7 @@ impl UpdateButton {
         }
     }
 
-    fn card(&self, offer: Offer, cx: &Context<Self>) -> AnyElement {
+    fn card(&self, offer: Offer, window: &Window, cx: &Context<Self>) -> AnyElement {
         let progress = self.updates.read(cx).progress();
         let shown = self.shown(&offer, progress, cx);
         let part = progress
@@ -207,8 +208,7 @@ impl UpdateButton {
         let c = t.colors;
         let warning = shown.asks.then(|| strangers(&offer, cx)).flatten();
         let link = shown.link.then(|| {
-            div()
-                .id("update-see-new")
+            pressable(div().id("update-see-new"), cx)
                 .debug_selector(|| "update-see-new".into())
                 .text_color(c.text_link)
                 .cursor_pointer()
@@ -222,6 +222,7 @@ impl UpdateButton {
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down_out(cx.listener(Self::press_outside))
             .w(CARD_WIDTH)
+            .max_h(window.viewport_size().height - EDGE * 2.)
             .p(px(14.))
             .flex()
             .flex_col()
@@ -245,7 +246,10 @@ impl UpdateButton {
                                     .child(shown.title),
                             )
                             .children(link.map(|link| div().flex().child(link)))
-                            .children(shown.detail),
+                            .children(shown.detail.map(|text| {
+                                let name = format!("update-detail {text}");
+                                div().debug_selector(move || name).child(text)
+                            })),
                     ),
             )
             .children(warning)
@@ -265,7 +269,10 @@ impl UpdateButton {
                         .children(shown.buttons),
                 )
             })
-            // Escape closes it only while the keyboard is inside.
+            .with_bar(Bar::List);
+        // Escape closes it only while the keyboard is inside.
+        let card = div()
+            .child(card)
             .focus_trap("update-card-trap", &self.focus);
         deferred(
             anchored()
@@ -379,7 +386,15 @@ impl UpdateButton {
             Progress::Failed(why) => Shown {
                 title: Text::new(Key::UpdateFailed).resolve(),
                 link: false,
-                detail: Some(Text::new(failure_text(*why)).resolve()),
+                // "Check for updates" is asked for here as well.
+                detail: Some(
+                    Text::new(match self.updates.read(cx).answer() {
+                        Answer::Checking => Key::UpdatesChecking,
+                        Answer::Failed(_) => Key::UpdatesFailed,
+                        _ => failure_text(*why),
+                    })
+                    .resolve(),
+                ),
                 failed: true,
                 asks: true,
                 buttons: vec![
@@ -397,7 +412,7 @@ impl UpdateButton {
 }
 
 impl Render for UpdateButton {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let updates = self.updates.read(cx);
         let Some(offer) = updates.offer().cloned() else {
             return div();
@@ -431,7 +446,7 @@ impl Render for UpdateButton {
                     me.update(cx, |this, cx| this.toggle(window, cx)).ok();
                 }),
             )
-            .when(self.open, |d| d.child(self.card(offer, cx)))
+            .when(self.open, |d| d.child(self.card(offer, window, cx)))
     }
 }
 

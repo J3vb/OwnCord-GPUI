@@ -548,6 +548,13 @@ pub fn encode_png(width: u32, height: u32, bgra: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Whether `bytes` begin as a bitmap [`bmp_to_png`] takes: it reads no
+/// further than the header.
+pub fn is_bmp(bytes: &[u8]) -> bool {
+    let decoder = BmpDecoder::new(Cursor::new(bytes));
+    decoder.is_ok_and(|mut d| limit(&mut d, false).is_ok())
+}
+
 /// A bitmap from this device's clipboard as a PNG, within the limits of
 /// [`decode`]; `None` when it is none or too large. BMP is not among the
 /// formats [`decode`] takes, so nothing from a server gets here.

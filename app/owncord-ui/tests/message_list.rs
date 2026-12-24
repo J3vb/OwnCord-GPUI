@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ListOffset,
-    ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
-    VisualTestContext, Window, div, point, px, size,
+    Modifiers, MouseButton, ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use owncord_client::types::{
     ChannelId, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageKey, MessageRow, Rev, SessionId,
@@ -24,8 +24,8 @@ use owncord_client::types::{
 };
 use owncord_ui::message_row::RowLook;
 use owncord_ui::theme::{Adjust, Density};
-use owncord_ui::{Anchor, MessageList, MessageListEvent, Page, RenderRow, Theme, ThemeTokens};
-use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
+use owncord_ui::{MessageList, MessageListEvent, Page, RenderRow, Theme, ThemeTokens};
+use owncord_viewmodel::{Anchor, MessageWindow, TimeZone, fixtures};
 
 const CH: i64 = 1;
 
@@ -833,4 +833,34 @@ fn changes_before_a_redraw_keep_a_reader_deep_in_history(cx: &mut TestAppContext
     o.vcx.run_until_parked();
     let after = o.vcx.read_entity(&o.list, |l, _| l.anchor().map(|a| a.key));
     assert_eq!(after, before);
+}
+
+/// The bar takes the reader to older messages and asks for the page before
+/// them, and back at its end the list follows the newest message again.
+#[gpui::test]
+fn the_scroll_bar_reaches_both_ends(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let drag = |o: &mut Open, from: f32, to: f32| {
+        let at = |y: f32| point(px(395.), px(y));
+        o.vcx.simulate_mouse_move(at(from), None, Modifiers::none());
+        o.vcx
+            .simulate_mouse_down(at(from), MouseButton::Left, Modifiers::none());
+        o.vcx
+            .simulate_mouse_move(at(to), MouseButton::Left, Modifiers::none());
+        o.vcx
+            .simulate_mouse_up(at(to), MouseButton::Left, Modifiers::none());
+        o.vcx.run_until_parked();
+    };
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+    // Half way is about half way, though no row there was laid out before.
+    drag(&mut o, 290., 145.);
+    let top = o.anchor().key;
+    let ix = o.rows.iter().position(|r| r.key == top).unwrap();
+    assert!((160..240).contains(&ix), "{ix}");
+    drag(&mut o, 145., 0.);
+    assert!(!o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+    assert_eq!(o.anchor().key, o.rows[100].key);
+    assert!(o.events.borrow().contains(&MessageListEvent::NeedOlder));
+    drag(&mut o, 5., 300.);
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
 }

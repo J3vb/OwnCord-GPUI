@@ -42,7 +42,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
 pub use file::{
-    LONG_TEXT_FILE, UploadData, UploadFile, has_preview, is_spoiler_name, plain_name,
+    Bitmap, LONG_TEXT_FILE, UploadData, UploadFile, has_preview, is_spoiler_name, plain_name,
     takes_long_text,
 };
 use file::{refusal, toggled_spoiler_name, trusted_for_ms};

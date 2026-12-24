@@ -15,6 +15,27 @@ use crate::kit::{Button, ButtonKind};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
 
+/// Asks before the saved server shown as `name` leaves this app; `open` when
+/// it is signed in to.
+pub fn ask_remove_server(
+    host: &Entity<crate::OverlayHost>,
+    name: SharedString,
+    open: bool,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ConfirmDialog> {
+    ConfirmDialog::ask(
+        host,
+        "remove-server",
+        Question::remove_server(name, open),
+        ButtonKind::Danger,
+        on_confirm,
+        window,
+        cx,
+    )
+}
+
 /// Called when a button is pressed.
 pub type OnChoice = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -37,6 +58,19 @@ impl Question {
             title,
             lines: vec![line],
             confirm: Text::new(confirm),
+        }
+    }
+
+    /// Whether to take the saved server `name` out of the app; `open` when
+    /// it is signed in to.
+    #[must_use]
+    pub fn remove_server(name: SharedString, open: bool) -> Self {
+        let body = Text::new(Key::ServersRemoveBody).arg("name", name);
+        let tab = open.then(|| Text::new(Key::ServersRemoveOpen));
+        Self {
+            title: Text::new(Key::ServersRemoveTitle),
+            lines: std::iter::once(body).chain(tab).collect(),
+            confirm: Text::new(Key::ServersRemoveConfirm),
         }
     }
 
@@ -159,8 +193,10 @@ impl Render for ConfirmDialog {
         );
         let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
         frame(&t, self.question.title.clone())
-            .children(self.question.lines.iter().map(|line| {
+            .children(self.question.lines.iter().enumerate().map(|(i, line)| {
+                let name = format!("{}-line-{i}", self.id);
                 div()
+                    .debug_selector(move || name)
                     .mb(t.space.s2)
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_muted)
@@ -200,6 +236,20 @@ impl Render for ConfirmDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removal_names_the_server_and_what_closes() {
+        let body = Text::new(Key::ServersRemoveBody).arg("name", "Home");
+        let closed = Question::new(
+            Text::new(Key::ServersRemoveTitle),
+            body,
+            Key::ServersRemoveConfirm,
+        );
+        let mut open = closed.clone();
+        open.lines.push(Text::new(Key::ServersRemoveOpen));
+        assert_eq!(Question::remove_server("Home".into(), false), closed);
+        assert_eq!(Question::remove_server("Home".into(), true), open);
+    }
 
     #[test]
     fn a_log_out_names_the_server_and_what_goes() {

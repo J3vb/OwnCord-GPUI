@@ -239,6 +239,22 @@ impl Layout {
         self.replace(next)
     }
 
+    /// The width and height the user gave the DM popup on `server`; `None`
+    /// while it has the default.
+    #[must_use]
+    pub fn dm_popup(&self, server: &str) -> Option<(u32, u32)> {
+        self.file.servers.get(server).and_then(|s| s.dm_popup)
+    }
+
+    /// The user gave the DM popup on `server` a size; `None` is the default
+    /// again. Returns whether anything changed.
+    pub fn set_dm_popup(&mut self, server: &str, size: Option<(u32, u32)>) -> bool {
+        let mut next = self.file.clone();
+        next.servers.entry(server.to_owned()).or_default().dm_popup = size;
+        next.servers.retain(|_, s| *s != Default::default());
+        self.replace(next)
+    }
+
     /// The stickers `user` sent last on `server`, newest first.
     #[must_use]
     pub fn recent_stickers(&self, server: &str, user: UserId) -> &[i64] {
@@ -355,6 +371,22 @@ mod tests {
         assert!(again.set_folded(HOME, [&cat(1), &GroupKey::VoiceFallback], false));
         assert!(again.file.servers.is_empty(), "nothing is left behind");
         assert_eq!(saved.0.lock().unwrap().len(), 1);
+    }
+
+    /// Each server has its own; the default leaves nothing behind, and a
+    /// size no window has is not kept.
+    #[test]
+    fn the_size_of_the_dm_popup_is_kept_per_server() {
+        let mut l = Layout::default();
+        assert!(!l.set_dm_popup(HOME, None));
+        assert!(l.set_dm_popup(HOME, Some((500, 600))));
+        assert!(!l.set_dm_popup(HOME, Some((500, 600))));
+        assert!(!l.set_dm_popup(HOME, Some((0, 600))));
+        let mut again = Layout::new(l.file.clone(), None);
+        assert_eq!(again.dm_popup(HOME), Some((500, 600)));
+        assert_eq!(again.dm_popup("other.example"), None);
+        assert!(again.set_dm_popup(HOME, None));
+        assert!(again.file.servers.is_empty());
     }
 
     /// Another account on the same server starts over.

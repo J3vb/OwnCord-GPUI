@@ -101,6 +101,7 @@ impl DomainState {
         live: bool,
         rev: Rev,
     ) -> Vec<DeltaKind> {
+        let clock_offset_ms = self.clock_offset_ms;
         let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return Vec::new();
@@ -133,9 +134,12 @@ impl DomainState {
         let listed: BTreeSet<MessageId> = pages.iter().flat_map(MessagePage::ids).collect();
         if let (Some(&lo), Some(&hi)) = (listed.first(), listed.last()) {
             // A gap: everything up to the newest fetched row is replaced,
-            // and so are older rows when nothing vouches for them. Rows
-            // above the pages stay when they arrived during the read.
-            let keep_below = contiguous && !win.unseen_changes && win.coverage != Coverage::Never;
+            // and so are older rows when nothing vouches for them or the
+            // newest page starts the conversation. Rows above the pages stay
+            // when they arrived during the read.
+            let starts = pages.first().is_some_and(|p| !p.has_more);
+            let keep_below =
+                contiguous && !starts && !win.unseen_changes && win.coverage != Coverage::Never;
             reread = contiguous && !keep_below;
             win.rows.retain(|id, _| {
                 (keep_below && *id < lo)
@@ -145,11 +149,12 @@ impl DomainState {
         } else if !contiguous {
             win.rows.clear();
         } else if pages.first().is_some_and(|p| !p.has_more) {
-            // The conversation is empty: only rows that arrived during the
-            // read are left.
+            // The conversation was empty: only rows that arrived during the
+            // read are left. An older one may have come after them and was
+            // not placed, so only a page says where they start.
             win.rows
                 .retain(|id, _| ticket.held_to.is_none_or(|held| *id > held));
-            win.older = HistoryEdge::End;
+            win.older = HistoryEdge::past(!win.rows.is_empty());
         }
         let newest_fetched = listed.last().copied();
         let from = win.fetch_edits_from;
@@ -158,7 +163,8 @@ impl DomainState {
             if win.deleted_during_fetch.contains(&m.id) {
                 continue;
             }
-            let mut row = win.with_edits_since(win.fetch_edits_from, MessageRow::from_wire(m));
+            let row = MessageRow::on_our_clock(m, clock_offset_ms);
+            let mut row = win.with_edits_since(win.fetch_edits_from, row);
             row.thread = threads.starter_link(m.id, row.thread);
             // REST rows carry no `client_message_id`: a row the live path
             // already reconciled keeps its own.
@@ -176,21 +182,12 @@ impl DomainState {
         }
         if !contiguous {
             // The rows are the pages now; the newest page says what is above.
-            let more = pages.first().is_none_or(|p| p.has_more);
             win.history = false;
-            win.older = if more {
-                HistoryEdge::More
-            } else {
-                HistoryEdge::End
-            };
+            win.older = HistoryEdge::past(pages.first().is_none_or(|p| p.has_more));
         } else if reread {
             // Nothing below the pages is kept, and such a read pages only
             // downwards: its last page says what is above the rows.
-            win.older = if pages.last().is_none_or(|p| p.has_more) {
-                HistoryEdge::More
-            } else {
-                HistoryEdge::End
-            };
+            win.older = HistoryEdge::past(pages.last().is_none_or(|p| p.has_more));
         } else if win.rows.len() <= pages.first().map_or(0, |p| p.messages.len())
             && pages.first().is_some_and(|p| !p.has_more)
         {
@@ -224,13 +221,8 @@ impl DomainState {
             (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
         });
         if live && !pages.is_empty() {
-            Self::note_gone(
-                &mut self.read,
-                ticket.window,
-                win,
-                ticket.heard,
-                newest_fetched,
-            );
+            let read = &mut self.read;
+            Self::note_gone(read, ticket.window, win, ticket.heard, newest_fetched);
         }
         let mut out = Vec::new();
         if !unchanged {

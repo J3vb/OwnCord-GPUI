@@ -521,8 +521,45 @@ fn followed_threads_keep_counters_of_their_own() {
         if unread == UnreadRow::default()));
     assert!(t.get(c(50)).is_none() && t.unfollow(c(50)).is_none());
 
+    // Marked while offline: the badge stays away until the mark is out.
+    t.mark(c(51));
+    t.ready_threads(&[thread(51, 200, 0, 30)]);
+    assert_eq!(row(&t, 51).unread, 0);
+
     t.ready_threads(&[]);
     assert!(t.get(c(51)).is_none());
+}
+
+/// The first mention in a thread nobody here follows: the server may tell
+/// the hint and the total before the follow it brings. Edge case: the thread
+/// was read on another device meanwhile.
+#[test]
+fn a_mention_told_before_the_follow_counts() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    let hint: ActivityEntry = serde_json::from_value(json!({
+        "channel_id": 50, "message_id": 20, "author_id": 9,
+        "mentions_you": true, "mentions_everyone": false
+    }))
+    .unwrap();
+    assert!(t.activity(&[hint]).is_empty() && t.mention_count(c(50), 1).is_empty());
+    assert!(t.get(c(50)).is_none(), "nothing before the follow");
+    assert!(t.follow(c(50)).is_some());
+    assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (1, 1));
+    assert!(t.mark(c(50)).is_some());
+    assert_eq!(row(&t, 50).mentions, 0);
+    assert_eq!(t.take_marks(Instant::now()), [(c(50), mid(20).unwrap())]);
+
+    t.mention_count(c(51), 1);
+    t.read_state(
+        &serde_json::from_value(json!({
+            "channel_id": 51, "last_read_message_id": 21,
+            "unread_count": 0, "mention_count": 0
+        }))
+        .unwrap(),
+    );
+    t.follow(c(51));
+    assert_eq!(row(&t, 51), UnreadRow::default());
 }
 
 /// The open thread is read beside the main pane.
@@ -554,4 +591,50 @@ fn marking_as_read_clears_what_was_read_already() {
     assert_eq!(row(&t, 2).unread, 0);
     let marks = t.take_marks(Instant::now());
     assert_eq!(marks.len(), 1);
+}
+
+/// A Mark Unread the server refuses, or one the reader takes back before its
+/// answer: the mark that waited goes out after all.
+#[test]
+fn a_mark_unread_that_comes_to_nothing_leaves_the_channel_read() {
+    for taken_back in [false, true] {
+        let mut t = ReadTracker::new();
+        t.ready(&[channel(1, 2, 0, 1, 3)]);
+        t.set_panes(panes(Some(1), true));
+        sync(&mut t, mid(3));
+        t.hold(c(1));
+        assert_eq!(t.next_mark_at(), None);
+        if taken_back {
+            t.mark(c(1));
+        } else {
+            t.release(c(1));
+        }
+        assert_eq!(
+            t.take_marks(Instant::now()),
+            [(c(1), MessageId::new(3).unwrap())]
+        );
+        // One that did happen brings nothing back.
+        t.hold(c(1));
+        t.release(c(1));
+        assert_eq!(t.next_mark_at(), None);
+    }
+}
+
+/// The word that a thread is followed may come after an own reply there:
+/// what the reply read is not counted.
+#[test]
+fn an_own_reply_before_the_follow_reads_the_thread() {
+    let mut t = ReadTracker::new();
+    t.message(&message(22, 62, 9, json!({})), Some(me()), true);
+    t.mention_count(c(62), 1);
+    t.message(&message(23, 62, 1, json!({})), Some(me()), false);
+    t.follow(c(62));
+    let r = row(&t, 62);
+    assert_eq!((r.unread, r.mentions, r.last_message), (0, 0, mid(23)));
+
+    // What comes after the reply counts.
+    t.message(&message(24, 63, 1, json!({})), Some(me()), false);
+    t.mention_count(c(63), 1);
+    t.follow(c(63));
+    assert_eq!(row(&t, 63).mentions, 1);
 }

@@ -1,5 +1,7 @@
 //! The audio path against a scripted device host (no audio device in CI).
 
+mod lost_microphone;
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -382,6 +384,8 @@ struct Rig {
     renewed: bool,
     /// Listing devices panics (the device thread ends).
     panic_on_list: bool,
+    /// The next capture stream does not start: it fails once this is told to.
+    input_hangs: Option<std::sync::mpsc::Receiver<()>>,
     input: Option<OpenIn>,
     output: Option<OpenOut>,
     /// Every open, in order.
@@ -459,6 +463,11 @@ impl Backend for FakeHost {
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
         rig.tried.push((Direction::Input, id.0.to_string()));
+        if let Some(given_up) = rig.input_hangs.take() {
+            drop(rig);
+            let _ = given_up.recv();
+            return Err(BackendError("no first sound".into()));
+        }
         if rig.refuse.contains(id) || !rig.inputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));
         }
@@ -1318,40 +1327,6 @@ fn a_chosen_device_that_does_not_open_is_told_once_as_switched() {
         open_output(&rig).as_deref() == Some("spk-3")
     });
     assert!(events.try_recv().is_err(), "told once");
-}
-
-/// The microphone's stream broke, the user muted, and the OS default moved
-/// meanwhile: the unmute opens the new default without a word, since the
-/// old device is still there.
-#[test]
-fn a_default_that_moved_while_muted_is_not_a_switch() {
-    let rig = rig();
-    let (a, _frames) = start(&rig);
-    let mut events = a.take_events().unwrap();
-    rig.lock()
-        .unwrap()
-        .input
-        .as_ref()
-        .unwrap()
-        .health
-        .report(Fault::Fatal);
-    until_blocking("the stream closed", || open_input(&rig).is_none());
-    a.set_muted(true);
-    {
-        let mut r = rig.lock().unwrap();
-        for d in &mut r.inputs {
-            d.is_default = d.id == id("mic-2");
-        }
-    }
-    let _ = a.devices();
-    nap(CHECK_EVERY * 2);
-    a.set_muted(false);
-    until_blocking("the new default", || {
-        open_input(&rig).as_deref() == Some("mic-2")
-    });
-    while let Ok(e) = events.try_recv() {
-        assert!(!matches!(e, AudioEvent::Device { .. }), "{e:?}");
-    }
 }
 
 /// A call ends and the next one starts before the device thread looks: the

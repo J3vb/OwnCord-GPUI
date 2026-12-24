@@ -3,10 +3,14 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity, Window};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
-use owncord_viewmodel::{ClockCycle, DateOrder, TimeFormats};
+use owncord_viewmodel::{
+    ClockCycle, DateOrder, TimeFormats, TimeZone, ViewModels, reset_system_time_zone_cache,
+};
+
+use crate::shell::AppShell;
 
 /// Sets how `times` writes, now and again on every change of the settings.
 /// `region` is the OS's, read at start.
@@ -40,6 +44,32 @@ pub fn follow(
             }
             // Pins, the search panel and Settings draw times too.
             cx.update(App::refresh_windows);
+        }
+    })
+    .detach();
+}
+
+/// The zone the OS is set to.
+pub fn system_zone() -> TimeZone {
+    TimeZone::try_system().unwrap_or(TimeZone::UTC)
+}
+
+/// Reads the zone again each time the user comes back to `window`: a laptop
+/// travels while the app runs.
+pub fn follow_zone(models: &Entity<ViewModels>, window: &mut Window, cx: &mut Context<AppShell>) {
+    let models = models.clone();
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            return;
+        }
+        // Kept for minutes otherwise, longer than the user stays away.
+        reset_system_time_zone_cache();
+        let zone = TimeZone::try_system().ok();
+        let zone = zone.filter(|z| z != models.read(cx).tz());
+        if let Some(zone) = zone {
+            models.update(cx, |m, cx| m.set_tz(zone, cx));
+            // Pins, the search panel and Settings draw times too.
+            cx.refresh_windows();
         }
     })
     .detach();

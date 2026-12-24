@@ -20,7 +20,7 @@ impl DirectDock {
         list.sync_focusable(requests.iter().map(|r| r.id).collect(), cx);
         list.follow_keyboard(window, cx);
         let me = cx.weak_entity();
-        let rows = list.element(move |i, _, cx| {
+        list.element(move |i, _, cx| {
             let gap = Theme::of(cx).space.s2;
             let row = me.update(cx, |dock, cx| {
                 let requests = dock.models.read(cx).requests.read(cx).rows(session);
@@ -30,7 +30,6 @@ impl DirectDock {
             (div().w_full().px(gap).pb(gap))
                 .children(row.ok().flatten())
                 .into_any_element()
-        });
-        rows.size_full()
+        })
     }
 }

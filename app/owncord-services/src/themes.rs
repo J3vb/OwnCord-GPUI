@@ -20,7 +20,7 @@ use owncord_ui::backdrop::backdrop;
 use owncord_ui::theme::{Colors, OWN_THEME, to_hex};
 use owncord_ui::{Key, Text, Theme, ThemeTokens, Toast, ToastKind, parse_hex};
 
-use crate::downloads::write;
+use crate::downloads::{saved, write};
 
 /// How long a theme just switched on waits for "Keep theme".
 pub const KEEP_SECONDS: u32 = 15;
@@ -351,10 +351,14 @@ impl ThemeDesk {
         let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&file_name(&theme.name)));
         cx.spawn(async move |cx| match chosen.await {
             Ok(Ok(Some(dest))) => {
-                let saved = cx.update(|cx| write(bytes, dest, cx)).await;
-                if !saved {
-                    cx.update(|cx| fail(Text::new(Key::ThemeExportFailed), cx));
-                }
+                let written = cx.update(|cx| write(bytes, dest.clone(), cx)).await;
+                cx.update(|cx| {
+                    if written {
+                        saved(&dest, cx);
+                    } else {
+                        fail(Text::new(Key::ThemeExportFailed), cx);
+                    }
+                });
             }
             Ok(Err(_)) => cx.update(|cx| fail(Text::new(Key::SaveUnavailable), cx)),
             Ok(Ok(None)) | Err(_) => {}

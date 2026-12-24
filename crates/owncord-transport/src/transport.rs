@@ -32,7 +32,8 @@ const USER_AGENT: &str = concat!("OwnCord-Client/", env!("CARGO_PKG_VERSION"), "
 pub struct TransportOptions {
     /// TCP connect, DNS included.
     pub connect_timeout: Duration,
-    /// One REST call, body included.
+    /// One REST call, body included. For a `GET` it bounds each part: the
+    /// wait for the answer and every silence while the body comes.
     pub request_timeout: Duration,
     /// TLS plus WebSocket upgrade.
     pub handshake_timeout: Duration,

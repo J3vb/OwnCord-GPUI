@@ -9,6 +9,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, RowFocus, Text, Theme, VirtualRows};
 use owncord_viewmodel::now_unix;
 
@@ -166,7 +167,11 @@ impl DirectDock {
                     cx.stop_propagation();
                 }
             }))
-            .child(list.size_full().px(gap).pb(gap))
+            .child(barred_list(
+                list.px(gap).pb(gap),
+                &held.rows.list(),
+                Bar::List,
+            ))
             .child(held.keys.entry())
             .into_any_element()
     }
@@ -219,7 +224,8 @@ impl DirectDock {
                     .flex_col()
                     .child(self.chat_row_title(ix, line, &hovered, cx))
                     .child(match &line.activity {
-                        Some(activity) if !line.typing => div()
+                        // A call and typing come before what they play.
+                        Some(activity) if line.call.is_none() && !line.typing => div()
                             .debug_selector(move || format!("direct-row-activity-{ix}"))
                             .truncate()
                             .text_size(t.text.xs)
@@ -323,7 +329,7 @@ impl DirectDock {
         let c = t.colors;
         let id = line.id;
         let words = if line.members.is_some() {
-            Key::DmLeaveShort
+            Key::DmLeaveGroup
         } else {
             Key::DmCloseDm
         };

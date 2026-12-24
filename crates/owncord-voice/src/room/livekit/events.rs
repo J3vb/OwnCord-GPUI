@@ -12,6 +12,7 @@ use owncord_proto::UserId;
 use tokio::sync::mpsc;
 
 use super::super::{RoomSignal, VideoSignal, identity_user, receive_sound, receive_video, stereo};
+use super::checked::ask_again;
 use super::{
     Checked, Receivers, Subscription, check, classify_subscription, rights, subscribe, unpublish,
 };
@@ -31,6 +32,7 @@ pub(super) async fn forward(
         let signal = match event {
             RoomEvent::Reconnecting => RoomSignal::Reconnecting,
             RoomEvent::Reconnected => {
+                ask_again(&room);
                 flags.reconnected(speaking(&room));
                 RoomSignal::Reconnected
             }

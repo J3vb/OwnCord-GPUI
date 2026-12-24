@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{App, EntityId, Hsla, SharedString, Task};
+use gpui::{App, Hsla, SharedString};
 use owncord_client::platform::deep_link::LinkHost;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{Byline, ChannelId, Mentions, MessageRow, RoleId, SessionId, UserId};
@@ -17,7 +17,13 @@ use owncord_services::{Spot, avatar_picture, file_picture};
 use owncord_ui::AvatarPicture;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{EmojiPicture, Key, Resolve, Text, TimestampStyle, invite_text, timestamp_text};
-use owncord_viewmodel::{Revision, TimeFormats, TimeZone, ViewModels};
+use owncord_viewmodel::{TimeFormats, TimeZone, ViewModels};
+
+mod clock;
+mod seen;
+
+pub(crate) use clock::{RelativeClock, relative_lasts};
+pub(crate) use seen::SeenNames;
 
 /// What message bodies look up, indexed once per change of the names in
 /// it, so drawing a row does no scans.
@@ -45,50 +51,9 @@ pub(crate) struct NameIndex {
     servers: HashSet<Arc<str>>,
 }
 
-/// The names an index was built with, or some rows measured.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct SeenNames {
-    /// What moves when a name does, and with less than that too.
-    revs: Cell<Option<Revs>>,
-    hash: Cell<u64>,
-}
-
-/// The viewer, the revisions of the members and of the channels (with the
-/// emoji), and a hash of the servers signed in to.
-type Revs = (Option<UserId>, Revision, Revision, u64);
-
-impl SeenNames {
-    /// The names as they are.
-    pub(crate) fn now(m: &ViewModels, cx: &App) -> Self {
-        let seen = Self::default();
-        seen.moved(m, cx);
-        seen
-    }
-
-    /// Whether a name changed since the last time this was asked. Who is
-    /// present and who speaks come several times a second and move no
-    /// revision, so only what is left has every name looked at.
-    pub(crate) fn moved(&self, m: &ViewModels, cx: &App) -> bool {
-        let mut servers = DefaultHasher::new();
-        signed_in(m, cx).for_each(|key| key.hash(&mut servers));
-        let revs = Some((
-            me(m, cx),
-            m.shown_members().read(cx).rows_rev(),
-            m.shown_tree().read(cx).rows_rev(),
-            servers.finish(),
-        ));
-        if self.revs.replace(revs) == revs {
-            debug_assert_eq!(self.hash.get(), NameIndex::fingerprint(m, cx));
-            return false;
-        }
-        let hash = NameIndex::fingerprint(m, cx);
-        self.hash.replace(hash) != hash
-    }
-}
-
 impl NameIndex {
-    /// A hash of every name, picture and name colour a row can show and of who the
-    /// reader is.
+    /// A hash of every name, picture and name colour a row can show, but
+    /// those of [`Self::places`], and of who the reader is.
     /// Presence and voice updates leave it unchanged.
     fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
         let mut h = DefaultHasher::new();
@@ -120,6 +85,18 @@ impl NameIndex {
             key.hash(&mut h);
         }
         h.finish()
+    }
+
+    /// A hash of the places a link can name outside the channel tree: the
+    /// known threads and the direct messages. A new message puts them in
+    /// another order, which names nothing else.
+    fn places(m: &ViewModels, cx: &App) -> u64 {
+        let one = |(id, sign, name)| {
+            let mut h = DefaultHasher::new();
+            (id, sign, name).hash(&mut h);
+            h.finish()
+        };
+        other_places(m, cx).map(one).fold(0, u64::wrapping_add)
     }
 
     /// The sign-in the names are of.
@@ -318,8 +295,26 @@ impl NameIndex {
                 .channel_labels
                 .insert(c.id, format!("#{}", c.name).into());
         }
+        for (id, sign, name) in other_places(m, cx) {
+            let label = || format!("{sign}{name}").into();
+            index.channel_labels.entry(id).or_insert_with(label);
+        }
         index
     }
+}
+
+/// The threads (forum posts too) and direct messages of the shown server,
+/// with the sign a link to them reads with.
+fn other_places<'a>(
+    m: &ViewModels,
+    cx: &'a App,
+) -> impl Iterator<Item = (ChannelId, char, &'a str)> + use<'a> {
+    let session = m.shown_tree().read(cx).session();
+    let threads = session.map(|s| m.threads.read(cx).all(s));
+    let direct = session.map(|s| m.direct.read(cx).entries(s));
+    let threads = threads.unwrap_or_default().iter();
+    let direct = direct.unwrap_or_default().iter();
+    (threads.map(|t| (t.id, '#', &*t.name))).chain(direct.map(|d| (d.id(), '@', &*d.title)))
 }
 
 /// The keys of the servers with a live session.
@@ -348,41 +343,6 @@ pub(crate) struct ChatResolve<'a> {
     pub(crate) emoji: Option<(&'a App, u32)>,
     /// The user streams: an invite does not say for which server it is.
     pub(crate) streaming: bool,
-}
-
-/// How long the relative text of `unix` may stay as it is: seconds count
-/// by the second and minutes are at most a third of one behind. Hours and
-/// longer follow with any other redraw.
-pub(crate) fn relative_lasts(unix: i64, now: i64) -> Option<Duration> {
-    match unix.abs_diff(now) {
-        0..60 => Some(Duration::from_secs(1)),
-        60..3_600 => Some(Duration::from_secs(20)),
-        3_600..86_400 => Some(Duration::from_secs(600)),
-        _ => None,
-    }
-}
-
-/// Draws the rows again when a relative time in them ("in 5 minutes")
-/// moves on. It waits only while such a time is on screen.
-#[derive(Default)]
-pub(crate) struct RelativeClock(RefCell<Option<(Instant, Task<()>)>>);
-
-impl RelativeClock {
-    /// Redraws `view` in `wait`, or sooner when that was asked already.
-    pub(crate) fn redraw_in(&self, wait: Duration, view: EntityId, cx: &App) {
-        let now = cx.background_executor().now();
-        let due = now + wait;
-        let mut next = self.0.borrow_mut();
-        if next.as_ref().is_some_and(|(at, _)| *at > now && *at <= due) {
-            return;
-        }
-        let timer = cx.background_executor().timer(wait);
-        let task = cx.spawn(async move |cx| {
-            timer.await;
-            cx.update(|cx| cx.notify(view));
-        });
-        *next = Some((due, task));
-    }
 }
 
 /// The code of `emoji` when it is a `:shortcode:`.
@@ -568,50 +528,6 @@ mod tests {
         assert!(revs(cx).0, "another server");
     }
 
-    /// A near time counts on by itself: the view is drawn again when it
-    /// reads differently, once, and not at all without such a time.
-    #[gpui::test]
-    fn a_relative_time_asks_for_a_redraw(cx: &mut gpui::TestAppContext) {
-        let index = NameIndex::default();
-        let asks = |unix, style| {
-            let (tz, times) = (TimeZone::UTC, TimeFormats::default());
-            let r = ChatResolve {
-                index: &index,
-                tz: &tz,
-                times: &times,
-                now: 1_000,
-                soonest: Cell::default(),
-                emoji: None,
-                streaming: false,
-            };
-            r.timestamp(unix, style);
-            r.soonest.get()
-        };
-        let secs = |s| Some(Duration::from_secs(s));
-        assert_eq!(asks(1_030, TimestampStyle::Relative), secs(1));
-        assert_eq!(asks(1_300, TimestampStyle::Relative), secs(20));
-        assert_eq!(asks(1_000_000, TimestampStyle::Relative), None);
-        assert_eq!(asks(1_030, TimestampStyle::ShortTime), None);
-
-        let view = cx.update(|cx| gpui::AppContext::new(cx, |_| ()));
-        let drawn = std::rc::Rc::new(Cell::new(0));
-        let count = std::rc::Rc::clone(&drawn);
-        cx.update(|cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)))
-            .detach();
-        let clock = RelativeClock::default();
-        cx.update(|cx| {
-            clock.redraw_in(Duration::from_secs(20), view.entity_id(), cx);
-            clock.redraw_in(Duration::from_secs(1), view.entity_id(), cx);
-            clock.redraw_in(Duration::from_secs(20), view.entity_id(), cx);
-        });
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert_eq!(drawn.get(), 1);
-        cx.executor().advance_clock(Duration::from_secs(30));
-        cx.run_until_parked();
-        assert_eq!(drawn.get(), 1);
-    }
-
     /// `@bob.` resolves to bob only when the server listed bob, and shows
     /// bob's display name with the dot kept.
     #[test]
@@ -653,7 +569,7 @@ mod tests {
             .invite(Some(&host))
         };
         assert_eq!(reads(false), "Join chat.example");
-        assert_eq!(reads(true), "Join with an invite");
+        assert_eq!(reads(true), "Join with an invite link");
     }
 
     #[test]

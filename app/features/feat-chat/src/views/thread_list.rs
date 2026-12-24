@@ -175,13 +175,14 @@ pub(crate) fn threads_popout(
         }
         held.keys.end(None);
         let (me, count) = (cx.weak_entity(), shown.len());
-        Body::in_view(drawn.element(move |ix, _, cx| {
+        let rows = drawn.element(move |ix, _, cx| {
             let line = shown.get(ix).cloned();
             let line = line.and_then(|line| draw_in(&me, ix, line, cx));
             let line = line.unwrap_or_else(|| div().into_any_element());
             let edge = Theme::of(cx).space.s2;
             spaced(ix, ix + 1 == count, edge, line, cx).into_any_element()
-        }))
+        });
+        Body::in_view(rows, &drawn.list())
     } else {
         held.keys.begin();
         let place = |id, cx: &App| held.keys.row(row_name(id), cx);

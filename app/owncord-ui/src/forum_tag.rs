@@ -10,6 +10,7 @@ use gpui::{
 use owncord_client::types::{ForumBoard, ForumTag, TagId};
 
 use crate::components::label_text;
+use crate::row_focus::focus_ring_in;
 use crate::theme::ThemeTokens;
 
 /// The height of [`tag_chip`], as that of a small button.
@@ -56,8 +57,8 @@ pub fn tag_chip(
     off: bool,
 ) -> Stateful<Div> {
     let c = t.colors;
-    div()
-        .id(SharedString::from(name.clone()))
+    let ring = focus_ring_in(if on { c.on_accent } else { c.focus_ring });
+    gpui_kit::base::revealed(div().id(SharedString::from(name.clone())))
         .debug_selector(move || name)
         .h(px(TAG_CHIP_HEIGHT))
         .px(t.space.s2)
@@ -69,7 +70,7 @@ pub fn tag_chip(
         .text_size(t.text.sm)
         .focusable()
         .tab_index(0)
-        .focus_visible(move |s| s.border_color(c.focus_ring))
+        .focus_visible(move |s| s.shadow(ring))
         .map(|d| match (on, off) {
             (true, _) => d.bg(c.accent).text_color(c.on_accent),
             (_, true) => d.opacity(0.5),

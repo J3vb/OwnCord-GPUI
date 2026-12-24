@@ -1,13 +1,13 @@
 //! Many pinned messages: the cards in view are built, the others are not.
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement as _, List, ParentElement as _, Pixels,
+    AnyElement, App, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels,
     Styled as _, div,
 };
 use owncord_client::types::MessageId;
 use owncord_ui::{Key, Text, Theme, VirtualRows};
 
-use super::super::popout::spaced;
+use super::super::popout::{Body, spaced};
 use super::super::shell::ServerShell;
 use super::blocked::Shown;
 use super::{Slot, blocked, card};
@@ -54,19 +54,19 @@ impl Shown {
     }
 }
 
-/// The [`Shown::lines`] of `shown`, each built while it is in view, with
-/// `edge` around them.
+/// The [`Shown::lines`] of `shown`, which are those of the list in `slot`,
+/// each built while it is in view, with `edge` around them.
 pub(super) fn cards_in_view(
     drawn: &VirtualRows<PinLine>,
-    shown: Shown,
     slot: Slot,
+    shown: Shown,
     edge: Pixels,
     cx: &Context<ServerShell>,
-) -> List {
+) -> Body {
     let me = cx.weak_entity();
     let above = above(slot);
     let count = above + shown.rows.len() + usize::from(shown.left_out > 0);
-    drawn.element(move |line, window, cx| {
+    let list = drawn.element(move |line, window, cx| {
         let scale = window.scale_factor();
         let row = match line.checked_sub(above) {
             None => Some(thread_pins_title(cx)),
@@ -75,14 +75,19 @@ pub(super) fn cards_in_view(
                     let Some(row) = shown.rows.get(ix) else {
                         return blocked::line(slot, shown.left_out, cx);
                     };
-                    Some(card(s, row, ix, scale, cx))
+                    let list = match slot {
+                        Slot::Channel => &s.pins,
+                        Slot::Thread => &s.thread_pins,
+                    };
+                    Some(card(s, list.as_ref()?, row, ix, scale, cx))
                 };
                 me.update(cx, build).ok().flatten()
             }
         };
         let row = row.unwrap_or_else(|| div().into_any_element());
         spaced(line, line + 1 == count, edge, row, cx).into_any_element()
-    })
+    });
+    Body::in_view(list, &drawn.list())
 }
 
 pub(super) fn thread_pins_title(cx: &App) -> AnyElement {

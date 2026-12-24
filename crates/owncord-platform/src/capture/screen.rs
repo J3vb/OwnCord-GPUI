@@ -23,10 +23,9 @@ mod listing;
     expect(dead_code, reason = "Linux needs a part")
 )]
 mod pace;
-#[cfg(any(windows, target_os = "linux", test))]
 #[cfg_attr(
     not(any(windows, test)),
-    expect(dead_code, reason = "Linux needs a part")
+    expect(dead_code, reason = "the others need a part")
 )]
 mod rules;
 #[cfg(target_os = "linux")]
@@ -201,12 +200,33 @@ pub struct Encoded {
 pub struct Picture<'a> {
     /// What it shows.
     pub pixels: Pixels<'a>,
-    /// The size to send it at.
+    /// The size to send it at. While a window changes its size this stays as
+    /// it was, and the pixels go where [`Self::place`] says.
     pub size: Size,
     /// When the screen showed it.
     pub at: Instant,
     /// The screen had not changed: the last picture once more.
     pub repeat: bool,
+}
+
+impl Picture<'_> {
+    /// Where the pixels go in a picture of [`Self::size`], with black around
+    /// them: from the left, from the top, and how large. The first two are
+    /// even.
+    #[must_use]
+    pub fn place(&self) -> (u32, u32, Size) {
+        let Pixels::Bgra { size, .. } = self.pixels else {
+            return (0, 0, self.size);
+        };
+        let [left, top, right, bottom] =
+            rules::placed(size, self.size).map(|v| u32::try_from(v).unwrap_or(0));
+        // One that is hundreds of times higher than wide still shows.
+        let size = Size {
+            width: right.saturating_sub(left).max(2),
+            height: bottom.saturating_sub(top).max(2),
+        };
+        (left, top, size)
+    }
 }
 
 impl std::fmt::Debug for Picture<'_> {
@@ -343,6 +363,7 @@ struct Link {
 struct Wishes {
     stop: bool,
     shape: Option<Shape>,
+    cursor: Option<bool>,
     key: bool,
     rest: bool,
 }
@@ -366,11 +387,12 @@ impl Link {
         self.bell.ring();
     }
 
-    /// The wishes now; a new shape and an asked keyframe are given once.
+    /// The wishes now; a change and an asked keyframe are given once.
     fn take(&self) -> Wishes {
         let mut wishes = lock(&self.wishes);
         let now = *wishes;
         wishes.shape = None;
+        wishes.cursor = None;
         wishes.key = false;
         now
     }
@@ -457,6 +479,13 @@ impl Share {
     /// rate of pictures makes a new encoder, which starts with a keyframe.
     pub fn set_shape(&self, shape: Shape) {
         self.link.wish(|w| w.shape = Some(shape));
+    }
+
+    /// Shows the mouse pointer from now on, or no more. A desktop that asked
+    /// what to share draws it as the share began: for another answer it would
+    /// ask again.
+    pub fn set_cursor(&self, cursor: bool) {
+        self.link.wish(|w| w.cursor = Some(cursor));
     }
 
     /// Makes the next picture a keyframe, at once, also when the screen does

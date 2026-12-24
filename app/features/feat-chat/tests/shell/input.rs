@@ -1,5 +1,6 @@
 //! Keys and clicks that must land in the right place.
 
+use super::editing::box_text;
 use super::*;
 
 #[gpui::test]
@@ -28,7 +29,11 @@ fn a_refused_follow_says_so(cx: &mut TestAppContext) {
     click(&mut vcx, "thread-chip-3");
     sent.thread_outcome.set(Some(ActionOutcome::NotSent));
     click(&mut vcx, "thread-follow");
-    assert!(toast_texts(&mut vcx).iter().any(|t| t == "Not connected"));
+    assert!(
+        toast_texts(&mut vcx)
+            .iter()
+            .any(|t| t == "Not connected. Try again when you're back online.")
+    );
 }
 
 /// A key in the composer draws neither the sidebar, the member list nor the
@@ -90,7 +95,7 @@ fn a_pick_shuts_the_list_until_the_text_there_changes(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     let last = sent.sends.borrow().last().map(|(_, _, t)| t.clone());
-    assert_eq!(last.as_deref(), Some("hey <@2> "));
+    assert_eq!(last.as_deref(), Some("hey <@2>"));
 }
 
 /// Typing after a press in the thread is for the thread, not the channel.

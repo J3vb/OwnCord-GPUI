@@ -18,8 +18,8 @@ use owncord_client::clips::{Speed, VoiceClip};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::clips::{ClipPlace, ClipView, Clips, VoiceView};
 use owncord_services::downloads::{Download, Downloads, failure_text};
-use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, Key, Text, Theme};
+use owncord_ui::kit::{IconName, icon, spinner_of, tooltip};
+use owncord_ui::{Button, Key, Text, Theme, pressable};
 use owncord_viewmodel::files::clip_time;
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
@@ -57,10 +57,14 @@ pub(crate) fn card(
     let id = |part: &str| ElementId::NamedInteger(format!("voice-{part}-{ix}").into(), row as u64);
     let playing = matches!(&state, ClipView::Active { head, .. } if head.is_playing());
     let loading = matches!(state, ClipView::Loading(_));
+    let shape = |name| icon(name).size(px(18.)).into_any_element();
     let (glyph, label) = match (loading, playing) {
-        (true, _) => (IconName::Loader, Key::VoiceMessageLoading),
-        (_, true) => (IconName::Pause, Key::VoiceMessagePause),
-        _ => (IconName::Play, Key::VoiceMessagePlay),
+        (true, _) => (
+            spinner_of(px(18.)).into_any_element(),
+            Key::VoiceMessageLoading,
+        ),
+        (_, true) => (shape(IconName::Pause), Key::VoiceMessagePause),
+        _ => (shape(IconName::Play), Key::VoiceMessagePlay),
     };
     let problem = match (&state, &saving) {
         (ClipView::Failed, _) => Some(Text::new(Key::VoiceMessageFailed)),
@@ -97,10 +101,11 @@ pub(crate) fn card(
                 .tooltip(tooltip(Text::new(label).resolve()))
                 .when(loading, |d| d.opacity(0.6))
                 .when(!loading, |d| {
-                    d.cursor_pointer()
+                    pressable(d, cx)
+                        .cursor_pointer()
                         .on_click(move |_, _, cx| Clips::toggle(session, &on_play, place, cx))
                 })
-                .child(icon(glyph).size(px(18.))),
+                .child(glyph),
         )
         .child(
             div()
@@ -124,8 +129,7 @@ pub(crate) fn card(
                                 .child(SharedString::from(time_left(clip.length, at))),
                         )
                         .child(
-                            div()
-                                .id(id("speed"))
+                            pressable(div().id(id("speed")), cx)
                                 .debug_selector(move || format!("voice-speed-{row}-{ix}"))
                                 .px(px(6.))
                                 .border_1()

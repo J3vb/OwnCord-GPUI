@@ -77,7 +77,7 @@ fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppConte
         gpui::MouseButton::Right,
         gpui::Modifiers::none(),
     );
-    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_keystrokes("down down enter");
     vcx.run_until_parked();
     assert_eq!(
         copied(&mut vcx).as_deref(),
@@ -89,14 +89,14 @@ fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppConte
         gpui::MouseButton::Right,
         gpui::Modifiers::none(),
     );
-    vcx.simulate_keystrokes("down down enter");
+    vcx.simulate_keystrokes("down down down enter");
     vcx.run_until_parked();
     assert_eq!(
         vcx.opened_url().as_deref(),
         Some("https://example.com/a/long/address")
     );
 
-    // Beside the link the menu starts with Add Reaction as always.
+    // Beside the link the first entry is Add Reaction as always.
     let beside = gpui::point(row.right() - px(300.), link.y);
     press(
         &mut vcx,
@@ -104,7 +104,7 @@ fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppConte
         gpui::MouseButton::Right,
         gpui::Modifiers::none(),
     );
-    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_keystrokes("down down enter");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("emoji-picker").is_some());
     vcx.simulate_keystrokes("escape");
@@ -278,7 +278,7 @@ fn a_reply_to_nobody_mentionable_has_no_toggle(cx: &mut TestAppContext) {
 fn copy_message_link_copies_a_link_the_chat_reads(cx: &mut TestAppContext) {
     let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Copy Message Link");
+    pick(&mut vcx, &menu, "Copy message link");
     let link = vcx
         .update(|_, cx| cx.read_from_clipboard())
         .and_then(|c| c.text())
@@ -323,12 +323,12 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     use owncord_client::types::ThreadAction;
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     assert!(
-        !has(&message_menu(&shell, &mut vcx, 3), "Create Thread"),
+        !has(&message_menu(&shell, &mut vcx, 3), "Create thread"),
         "the server has no threads"
     );
     threads_on(&models, &mut vcx, 2);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Create Thread");
+    pick(&mut vcx, &menu, "Create thread");
     assert!(vcx.debug_bounds("create-thread").is_some());
 
     vcx.simulate_keystrokes("enter");
@@ -360,7 +360,7 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     started.thread = Some(ch(50));
     let (weak, started) = (shell.downgrade(), Arc::new(started));
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &started, cx));
-    assert!(!has(&menu, "Create Thread"), "one thread per message");
+    assert!(!has(&menu, "Create thread"), "one thread per message");
 }
 
 /// Copy Text puts the message on the clipboard and says so.
@@ -368,7 +368,7 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
 fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
     let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Copy Text");
+    pick(&mut vcx, &menu, "Copy text");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert!(copied.is_some_and(|text| !text.is_empty()));
     let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
@@ -380,7 +380,7 @@ fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
     row.content = Arc::from("hey <@2>, **look** <@999>");
     let (row, weak) = (Arc::new(row), shell.downgrade());
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &row, cx));
-    pick(&mut vcx, &menu, "Copy Text");
+    pick(&mut vcx, &menu, "Copy text");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("hey @fox, **look** <@999>"));
 }
@@ -393,7 +393,7 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     threads_on(&models, &mut vcx, 2);
     let menu = message_menu(&shell, &mut vcx, 3);
-    pick(&mut vcx, &menu, "Create Thread");
+    pick(&mut vcx, &menu, "Create thread");
     vcx.simulate_keystrokes("ctrl-a backspace");
     click(&mut vcx, "create-thread-confirm");
     assert!(vcx.debug_bounds("create-thread-error").is_some(), "no name");
@@ -428,13 +428,14 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
 #[gpui::test]
 fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
-    assert!(!has(&message_menu(&shell, &mut vcx, 3), "Copy Message ID"));
+    assert!(!has(&message_menu(&shell, &mut vcx, 3), "Copy message ID"));
     DEVELOPER_MODE.set(true);
     let menu = message_menu(&shell, &mut vcx, 3);
-    assert_eq!(menu.last().unwrap().label(), "Copy Message ID");
-    pick(&mut vcx, &menu, "Copy Message ID");
+    assert_eq!(menu.last().unwrap().label(), "Copy message ID");
+    pick(&mut vcx, &menu, "Copy message ID");
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied, Some(row_id(3).get().to_string()));
+    assert_eq!(toast_texts(&mut vcx), ["Message ID copied"]);
 }
 
 /// The menu is built when it opens: a row drawn before Developer mode went
@@ -464,9 +465,9 @@ fn a_row_drawn_before_developer_mode_offers_the_message_id(cx: &mut TestAppConte
     assert!(ids.contains(&copied), "{copied:?}");
 }
 
-/// A "pinned a message" row's menu holds Delete only, which asks first
-/// and deletes it; a row the server writes for other things (a group
-/// rename) offers no menu at all.
+/// A "pinned a message" row's menu holds Delete, which asks first and
+/// deletes it; a row the server writes for other things (a group rename)
+/// has only the message's id, in developer mode.
 #[gpui::test]
 fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     use owncord_client::types::{ChatMessageKind, GroupEvent, MessageId};
@@ -482,8 +483,8 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     let weak = shell.downgrade();
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &pin, cx));
     let labels: Vec<&str> = menu.iter().map(|i| i.label()).collect();
-    assert_eq!(labels, ["Delete Message"]);
-    pick(&mut vcx, &menu, "Delete Message");
+    assert_eq!(labels, ["Delete message"]);
+    pick(&mut vcx, &menu, "Delete message");
     assert!(
         sent.actions.borrow().is_empty(),
         "nothing before the confirm"
@@ -507,4 +508,23 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     );
     let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &rename, cx));
     assert!(menu.is_empty(), "no menu on other server rows");
+
+    append(&models, &mut vcx, 3, rename);
+    let labels = |vcx: &mut VisualTestContext, row| {
+        let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, row, cx));
+        menu.iter()
+            .map(|i| i.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+    DEVELOPER_MODE.set(true);
+    assert_eq!(
+        labels(&mut vcx, &pin),
+        ["Delete message", "", "Copy message ID"]
+    );
+    shell.update(&mut vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    right_click(&mut vcx, "kind-row-13");
+    super::row_keys::press(&mut vcx, "down enter");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("501"));
 }

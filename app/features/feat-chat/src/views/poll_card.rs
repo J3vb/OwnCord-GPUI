@@ -23,7 +23,7 @@ use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::streamer;
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, pressable};
 use owncord_viewmodel::now_unix_ms;
 
 use super::message_actions::Gates;
@@ -84,7 +84,7 @@ fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
             Key::PollFailed,
         ),
         Some(ActionOutcome::Unconfirmed) => Key::PollUnconfirmed,
-        Some(ActionOutcome::NotSent) | None => Key::PollOffline,
+        Some(ActionOutcome::NotSent) | None => Key::ErrorNotConnected,
     })
 }
 
@@ -317,7 +317,7 @@ fn choice(
         (false, false) => icon(IconName::Circle),
     };
     let mark_color = if picked {
-        t.colors.accent
+        t.colors.accent_text
     } else {
         t.colors.text_muted
     };
@@ -353,7 +353,8 @@ fn choice(
             if !on {
                 return d.opacity(0.6);
             }
-            d.cursor_pointer()
+            pressable(d, cx)
+                .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     drop(shell.update(cx, |s, cx| s.pick_answer(at, id, multi, cx)));
@@ -384,14 +385,14 @@ fn result(
             .id(ElementId::Name(format!("poll-mine-{ix}-{id}").into()))
             .debug_selector(move || format!("poll-mine-{ix}-{id}"))
             .flex_none()
-            .text_color(t.colors.accent)
+            .text_color(t.colors.accent_text)
             .tooltip(tooltip(Text::new(Key::PollYourVote).resolve()))
             .child(icon(IconName::Check).size(px(14.)))
     });
     let fill = if a.mine || won {
         t.colors.accent
     } else {
-        t.colors.interactive_muted
+        t.colors.border_control
     };
     let share = percent as f32 / 100.;
     div()
@@ -489,7 +490,8 @@ fn foot(
             .child(Text::new(key).resolve())
             .when_some(why.filter(|_| !on), |d, why| d.tooltip(tooltip(why)))
             .when(on, |d| {
-                d.cursor_pointer()
+                pressable(d, cx)
+                    .cursor_pointer()
                     .on_click(move |_: &ClickEvent, window, cx| {
                         drop(shell.update(cx, |s, cx| act(s, window, cx)));
                     })
@@ -622,7 +624,7 @@ mod tests {
             outcome_error(refused(WsErrorCode::Internal)),
             Some(Key::PollFailed)
         );
-        assert_eq!(outcome_error(None), Some(Key::PollOffline));
+        assert_eq!(outcome_error(None), Some(Key::ErrorNotConnected));
         assert_eq!(countdown(TimeLeft::Hours(1)).resolve(), "Ends in 1 hour");
         assert_eq!(countdown(TimeLeft::Days(3)).resolve(), "Ends in 3 days");
     }

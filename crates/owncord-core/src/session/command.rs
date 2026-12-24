@@ -167,7 +167,7 @@ pub enum SessionCommand {
     /// a resume, section 9.4).
     VoiceFrame(VoiceFrame),
     /// The viewer's own status and, when set, custom status line (`""`
-    /// clears it). Waits for the server's budget ([`crate::presence`]).
+    /// clears it). Waits for the server's budget ([`crate::session::PresenceOut`]).
     SetPresence(crate::session::PresenceChange),
     /// The user is away (no input for the auto-idle delay) or back: an
     /// Online becomes an automatic Idle, and only that Idle becomes Online

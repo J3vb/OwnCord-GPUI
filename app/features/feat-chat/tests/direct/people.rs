@@ -196,5 +196,5 @@ fn an_invite_in_a_status_hides_its_server_while_streaming(cx: &mut TestAppContex
     assert_eq!(says(&mut r), [invite]);
     r.vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
     r.vcx.run_until_parked();
-    assert_eq!(says(&mut r), ["Join with an invite"]);
+    assert_eq!(says(&mut r), ["Join with an invite link"]);
 }

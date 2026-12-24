@@ -406,6 +406,7 @@ impl DomainState {
         ticket: RecheckTicket,
         page: Result<&MessagePage, ()>,
     ) -> (Vec<DeltaKind>, Option<RecheckTicket>) {
+        let clock_offset_ms = self.clock_offset_ms;
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return (Vec::new(), None);
         };
@@ -433,7 +434,8 @@ impl DomainState {
         let Some(m) = page.messages.iter().find(|m| m.id == ticket.message) else {
             return (Vec::new(), None);
         };
-        let mut fresh = win.with_marks_since(ticket.from, MessageRow::from_wire(m));
+        let row = MessageRow::on_our_clock(m, clock_offset_ms);
+        let mut fresh = win.with_marks_since(ticket.from, row);
         win.keep_newer_poll(ticket.message, &mut fresh);
         let row = win.change_row(ticket.message, |row| {
             row.reactions = Arc::clone(&fresh.reactions);

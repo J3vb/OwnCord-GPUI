@@ -40,6 +40,30 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
     );
 }
 
+/// During a timeout the server takes no join: the click says until when and
+/// asks nothing.
+#[gpui::test]
+fn a_voice_channel_click_during_a_timeout_says_until_when(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let click = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            owncord_ui::toast::clear(cx);
+            shell.update(cx, |s, cx| {
+                s.click_voice_channel(ch(fixtures::LOUNGE), cx);
+            });
+            owncord_ui::toast::shown(cx).pop().map(|t| t.message)
+        })
+    };
+    let year_2100 = 4_102_444_800_000;
+    posting(&models, &mut vcx, 50, (false, false), Some(year_2100));
+    let said = click(&mut vcx).unwrap();
+    assert!(said.starts_with("You can't join voice until "), "{said}");
+    assert!(sent.voice.borrow().is_empty());
+    posting(&models, &mut vcx, 51, (true, true), None);
+    assert_eq!(click(&mut vcx), None);
+    assert_eq!(sent.voice.borrow().len(), 1);
+}
+
 /// UI-74: a camera icon on a person whose camera is on, and a red LIVE on
 /// one who shares their screen; both go when they stop.
 #[gpui::test]
@@ -228,6 +252,57 @@ fn the_volume_menu_turns_a_person_up_down_and_off(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("volume-menu").is_none());
+}
+
+/// In a low window the volume menu stays inside it, and scrolls.
+#[gpui::test]
+fn the_volume_menu_fits_a_low_window(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, _models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let row = bounds(&mut vcx, "participant-2").center();
+    vcx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    vcx.run_until_parked();
+    let whole = bounds(&mut vcx, "volume-menu").size.height;
+    let low = whole - px(40.);
+    vcx.simulate_resize(size(px(1280.), low));
+    vcx.run_until_parked();
+    let menu = bounds(&mut vcx, "volume-menu");
+    assert!(menu.top() >= px(0.) && menu.bottom() <= low, "{menu:?}");
+    let before = bounds(&mut vcx, "volume-mute");
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    let after = bounds(&mut vcx, "volume-mute");
+    assert!(after.top() < before.top(), "{before:?} {after:?}");
+    assert!(after.bottom() <= menu.bottom(), "{after:?} in {menu:?}");
+}
+
+/// The user's own picture has a ring while they are heard.
+#[gpui::test]
+fn the_user_bar_shows_that_the_user_is_heard(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(vcx.debug_bounds("own-speaking").is_none());
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
+    });
+    vcx.run_until_parked();
+    let ring = bounds(&mut vcx, "own-speaking");
+    let bar = bounds(&mut vcx, "user-bar");
+    assert!(bar.contains(&ring.center()), "{ring:?} in {bar:?}");
+    vcx.update(|_, cx| {
+        let mut status = models.read(cx).voice.read(cx).status().clone();
+        if let CallStatus::Held { media, .. } = &mut status {
+            media.own_speaking = false;
+        }
+        models.update(cx, |m, cx| {
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("own-speaking").is_none());
 }
 
 /// UI-59: a refused join asks for the channel's password; a wrong one is

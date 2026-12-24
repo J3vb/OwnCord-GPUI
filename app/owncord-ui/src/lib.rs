@@ -13,12 +13,14 @@ pub mod avatar;
 pub mod backdrop;
 mod capped_rows;
 pub mod certificate;
+mod channel_icon;
 pub mod chrome;
 mod clean;
 pub mod color_field;
 pub mod components;
 pub mod confirm;
 pub mod crop;
+pub mod cut_name;
 pub mod destinations;
 pub mod dialog;
 mod edge;
@@ -28,16 +30,22 @@ pub mod forum_tag;
 pub mod import_card;
 pub mod kit;
 pub mod left_out;
+mod link_stops;
 pub mod logo;
 pub mod message_list;
 pub mod message_row;
 pub mod moderation_words;
 pub mod overlay;
+pub mod popover;
 pub mod qr;
+mod reveal;
 pub mod rich_text;
 mod row_focus;
+pub mod scroll_bar;
 mod selectable;
 pub mod server_icon;
+pub mod server_marks;
+pub mod sign_in;
 mod span_tips;
 pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
@@ -51,33 +59,41 @@ pub mod voice;
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use capped_rows::CappedRows;
 pub use certificate::{CertPrompt, CertificateCard};
+pub use channel_icon::ChannelIcon;
 pub use components::{OnPerson, file_icon, opens_person};
-pub use confirm::{ConfirmDialog, OnChoice, Question};
+pub use confirm::{ConfirmDialog, OnChoice, Question, ask_remove_server};
 pub use crop::{CropFrame, CropView};
+pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;
 pub use edge::edge;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuHandler, MenuItem, MenuKey, MenuSide, SliderField, TextField, Toggle,
+    MenuHandler, MenuItem, MenuKey, MenuMark, MenuSide, MenuTile, SliderField, TextField, Toggle,
 };
 pub use left_out::{LeftOut, left_out, word_button};
+pub use link_stops::{PressLink, link_stops};
 pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
-    Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
+    EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
+pub use popover::popover;
+pub use reveal::Reveal;
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
     OnAction, Resolve, RichAction, RichTextView, invite_text, is_jumbo, link_to_open, one_line,
     selected_in,
 };
-pub use row_focus::{RowFocus, RowHandle, focus_ring, pressable};
+pub use row_focus::{
+    RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, pressable_on, with_stops,
+};
 pub use server_icon::{ServerIcon, ServerPictures};
+pub use server_marks::{AwaySign, Ground, ServerFace, away_mark, dimmed, unread_mark};
 pub use text::{
     Key, Text, UserText, device_text, relative_text, retention_text, time_text, timestamp_text,
 };
-pub use theme::{Theme, ThemeTokens, parse_hex};
+pub use theme::{Theme, ThemeTokens, over_picture, over_picture_button, parse_hex};
 pub use toast::{Toast, ToastKind, dismiss as dismiss_toast};
 pub use virtual_rows::VirtualRows;
 

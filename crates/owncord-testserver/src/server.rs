@@ -107,6 +107,8 @@ struct State {
     script: Script,
     log: Vec<(Option<String>, Value)>,
     held_tokens: Vec<(u64, String)>,
+    /// `ready` frames held back, and whether they are wrong on purpose.
+    held_ready: Vec<(u64, String, bool)>,
     held_joins: Vec<(u64, Value, Option<String>)>,
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
@@ -200,6 +202,9 @@ struct State {
     emoji_reads: u32,
     /// The last accepted `call_ring` per user.
     rings_at: HashMap<i64, tokio::time::Instant>,
+    /// Calls whose connection dropped, by device token
+    /// ([`Script::cut_at_join`]).
+    parked: HashMap<String, i64>,
     /// What moderators did, by user.
     moderated: HashMap<i64, calls::Moderated>,
     /// The running voice channel sessions by channel id.
@@ -262,6 +267,7 @@ impl FakeServer {
                     script: Script::default(),
                     log: Vec::new(),
                     held_tokens: Vec::new(),
+                    held_ready: Vec::new(),
                     held_joins: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
@@ -313,6 +319,7 @@ impl FakeServer {
                     population: populate::Population::default(),
                     emoji_reads: 0,
                     rings_at: HashMap::new(),
+                    parked: HashMap::new(),
                     moderated: HashMap::new(),
                     voice_sessions: BTreeMap::new(),
                     voice_rev: 0,

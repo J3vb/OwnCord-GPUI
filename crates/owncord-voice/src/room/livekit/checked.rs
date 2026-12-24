@@ -134,6 +134,21 @@ pub(super) fn subscribe(
     signal.map(RoomSignal::Video)
 }
 
+/// Asks once more for every track that was asked for and does not arrive.
+/// The SDK shows the publications of a new session before it can send on it,
+/// so what [`subscribe`] asked meanwhile went to the old one (G-861). For a
+/// track that is on its way the media server takes the second request as
+/// nothing new.
+pub(super) fn ask_again(room: &Room) {
+    for participant in room.remote_participants().into_values() {
+        for publication in participant.track_publications().into_values() {
+            if publication.is_desired() && !publication.is_subscribed() {
+                publication.set_subscribed(true);
+            }
+        }
+    }
+}
+
 /// Ends a publication for its owner; nothing captured reaches it any more.
 pub(in crate::room) async fn withdraw(room: &Room, gate: &Gate, publication: TrackSid) {
     gate.close();

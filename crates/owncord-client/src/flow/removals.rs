@@ -10,7 +10,7 @@ use owncord_proto::UserId;
 use secrecy::SecretString;
 use tokio::time::Instant;
 
-use super::{FORGET_LOGOUT, SecretStore, SignInFlow, SignIns, same_token};
+use super::{FORGET_LOGOUT, SecretStore, SignInFlow, SignIns, same_secret};
 use crate::leftovers::Parts;
 
 /// After this long the rest of the list waits for the next time: a keychain
@@ -92,7 +92,7 @@ impl SignInFlow {
         let id = (key.to_owned(), user);
         let mut held = self.session_tokens();
         match held.get(&id) {
-            Some(now) if same_token(now, &found) => None,
+            Some(now) if same_secret(now, &found) => None,
             None if live => {
                 held.insert(id, found);
                 None

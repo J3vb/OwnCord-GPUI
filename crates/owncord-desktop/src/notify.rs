@@ -143,7 +143,8 @@ pub fn escape_xml(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use owncord_proto::{MessageId, SessionId, UserId};
+    use owncord_proto::{MessageId, SessionId};
+    use owncord_text::RunKind;
 
     use super::system::{APP_KEY, clicked_event, notice_link, tag_key};
     use super::targets::Targets;
@@ -283,8 +284,12 @@ mod tests {
     }
 
     fn body_of(text: &str) -> String {
-        let names = |id: UserId| (id.get() == 5).then(|| "Ana".to_owned());
-        plain_body(&owncord_text::parse(text), "Spoiler", &names)
+        let token = |kind: &RunKind| match kind {
+            RunKind::UserMention(Some(id)) if id.get() == 5 => Some("@Ana".to_owned()),
+            RunKind::Timestamp { .. } => Some("noon".to_owned()),
+            _ => None,
+        };
+        plain_body(&owncord_text::parse(text), "Spoiler", &token)
     }
 
     #[test]
@@ -297,6 +302,10 @@ mod tests {
         );
         assert_eq!(body_of("||a **b** c||"), "Spoiler");
         assert_eq!(body_of("hi <@5> and <@6>"), "hi @Ana and <@6>");
+        assert_eq!(
+            body_of("at <t:1700000000:t>, ||<t:5>||"),
+            "at noon, Spoiler"
+        );
         assert_eq!(body_of("# Title\n> quote\n- item"), "Title quote item");
         assert_eq!(body_of(""), "");
     }

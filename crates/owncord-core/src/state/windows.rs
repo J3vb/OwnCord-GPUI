@@ -9,6 +9,12 @@ use owncord_proto::MessageId;
 use std::sync::Arc;
 
 impl DomainState {
+    /// The server's clock minus this device's, for times read from now on.
+    pub fn set_clock_offset(&mut self, ms: i64) {
+        self.clock_offset_ms = ms;
+        self.members.set_clock_offset(ms);
+    }
+
     /// The window, if open.
     pub fn window(&self, w: WindowKey) -> Option<&Window> {
         self.windows.get(&w)
@@ -85,9 +91,13 @@ impl DomainState {
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent
-    /// cache. Returns the deltas.
+    /// cache. Returns the deltas. Old history a jump brought in goes with the
+    /// visit: the next one starts at the newest messages.
     pub fn mark_stale(&mut self, w: WindowKey, visible: &[WindowKey]) -> Vec<DeltaKind> {
         let mut out = Vec::new();
+        if (self.windows.get(&w)).is_some_and(|win| win.detached() && !win.jump_owed) {
+            out.extend(self.unload(w));
+        }
         if let Some(win) = self.windows.get_mut(&w) {
             // DMs arrive without a subscription.
             if !win.dm {
@@ -170,21 +180,27 @@ impl DomainState {
     /// Records an activity hint for an open window.
     pub fn hint_activity(&mut self, w: WindowKey, message: MessageId) {
         if let Some(win) = self.windows.get_mut(&w) {
-            win.hinted.insert(message);
-            while win.hinted.len() > MAX_HINTS {
-                win.hinted.pop_first();
-            }
+            win.hint(message);
         }
     }
 
-    /// Whether a hint named a message `w` should hold and does not, while
-    /// nothing is reading: the window needs a revalidation. Answers once per
-    /// hint.
+    /// Whether a hint named a message `w` should hold and does not, or
+    /// deletes took all its rows and left older ones, while nothing is
+    /// reading: the window needs a revalidation. Answers once per hint and
+    /// delete.
     pub fn take_behind(&mut self, w: WindowKey) -> bool {
         let Some(win) = self.windows.get_mut(&w) else {
             return false;
         };
-        if win.fetching || win.detached() {
+        if win.fetching {
+            return false;
+        }
+        // A page starts at a row: without one only a revalidation reads on.
+        let thinned = std::mem::take(&mut win.thinned);
+        if thinned && win.rows.is_empty() && (win.older != HistoryEdge::End || win.detached()) {
+            return true;
+        }
+        if win.detached() {
             return false;
         }
         let oldest = win.rows.keys().next().copied();

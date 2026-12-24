@@ -7,11 +7,13 @@
 //! about it was in flight stays deleted: a `thread_changed` read just
 //! before the delete may arrive after it.
 
+mod walk;
+
+use walk::Walk;
+
 use crate::delta::DeltaKind;
-use crate::history::ThreadQuery;
 use crate::rows::ThreadRow;
-use crate::rows::{PostRank, has_a_tag};
-use owncord_proto::payloads::{ThreadFollowUpdate, ThreadInfo, ThreadPage};
+use owncord_proto::payloads::{ThreadFollowUpdate, ThreadInfo};
 use owncord_proto::{ChannelId, MessageId};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -29,6 +31,8 @@ pub struct Threads {
     clock: u64,
     /// The live change that last set each thread.
     live_at: BTreeMap<ChannelId, u64>,
+    /// The post list that is being read.
+    walk: Option<Walk>,
 }
 
 impl Threads {
@@ -239,58 +243,19 @@ impl Threads {
         }
     }
 
-    /// The first page of `parent`'s post list, read from `since` on, holds
-    /// every post down to its last one: a known post that should be on it
-    /// and is not was deleted, archived or reopened while nothing was
-    /// listening, and is dropped. One the viewer follows stays: its own
-    /// frames keep it right.
-    pub fn drop_missing(
-        &mut self,
-        parent: ChannelId,
-        query: &ThreadQuery,
-        page: &ThreadPage,
-        since: u64,
-    ) -> Vec<DeltaKind> {
-        if query.before.is_some() {
-            return Vec::new();
-        }
-        let listed = |id: ChannelId| {
-            page.threads.iter().any(|t| t.id == id)
-                || page.threads.skipped_ids().contains(&id.get())
-        };
-        let floor = (page.threads.last().filter(|_| page.has_more))
-            .map(|t| PostRank::of(&ThreadRow::from_wire(t, None), query.sort));
-        if page.has_more && floor.is_none() {
-            return Vec::new();
-        }
-        let gone: Vec<ChannelId> = (self.by_id.values())
-            .filter(|t| t.parent == parent && t.archived == query.archived)
-            .filter(|t| t.following != Some(true) && has_a_tag(t, &query.tags))
-            .filter(|t| (floor.as_ref()).is_none_or(|f| PostRank::of(t, query.sort) > *f))
-            .filter(|t| !listed(t.id) && !self.changed_since(t.id, since))
-            .map(|t| t.id)
-            .collect();
-        let mut out = Vec::new();
-        for id in gone {
-            out = self.forget(id).1;
-        }
-        out
-    }
-
-    /// Forgets the threads of a channel that is gone. Returns their ids with
-    /// the deltas. They are not marked deleted: the channel may come back.
-    pub fn remove_parent(&mut self, parent: ChannelId) -> (Vec<ChannelId>, Vec<DeltaKind>) {
-        let gone: Vec<ChannelId> = self
-            .by_id
-            .values()
+    /// Forgets the threads of a channel that is gone. Returns them with the
+    /// deltas. They are not marked deleted: the channel may come back.
+    pub fn remove_parent(&mut self, parent: ChannelId) -> (Vec<Arc<ThreadRow>>, Vec<DeltaKind>) {
+        let gone: Vec<Arc<ThreadRow>> = (self.by_id.values())
             .filter(|t| t.parent == parent)
-            .map(|t| t.id)
+            .cloned()
             .collect();
-        for id in &gone {
-            if let Some(m) = self.by_id.remove(id).and_then(|t| t.starter) {
-                self.unlink(m, *id);
+        for t in &gone {
+            self.by_id.remove(&t.id);
+            if let Some(m) = t.starter {
+                self.unlink(m, t.id);
             }
-            self.live_at.remove(id);
+            self.live_at.remove(&t.id);
         }
         let out = if gone.is_empty() {
             Vec::new()
@@ -298,6 +263,23 @@ impl Threads {
             self.changed()
         };
         (gone, out)
+    }
+
+    /// Threads of a channel that came back, as they were; what is known by now
+    /// stays.
+    pub fn put_back(&mut self, rows: Vec<Arc<ThreadRow>>) -> Vec<DeltaKind> {
+        let mut any = false;
+        for t in rows {
+            if self.by_id.contains_key(&t.id) || self.deleted.contains(&t.id) {
+                continue;
+            }
+            if let Some(m) = t.starter {
+                self.by_starter.insert(m, t.id);
+            }
+            self.by_id.insert(t.id, t);
+            any = true;
+        }
+        if any { self.changed() } else { Vec::new() }
     }
 
     /// Whether `id` was deleted (a late frame about it is ignored).
@@ -308,7 +290,10 @@ impl Threads {
 
 #[cfg(test)]
 mod tests {
+    use owncord_proto::payloads::ThreadPage;
+
     use super::*;
+    use crate::history::ThreadQuery;
     use crate::rows::ThreadRights;
     use owncord_proto::TagId;
     use owncord_proto::UserId;
@@ -369,7 +354,7 @@ mod tests {
         let q = ThreadQuery::default();
         // Down to minute 20: 3 and 4 are gone; 1 is further down, 5 is
         // followed and 6 came after the read started.
-        t.drop_missing(cid(5), &q, &page(vec![post(2, 20, 1)], true), since);
+        t.drop_missing(cid(5), &q, &page(vec![post(2, 20, 1)], true), since, None);
         assert_eq!(known(&t), [1, 5, 6]);
         // A read of one tag says nothing about a post without it.
         let tagged = ThreadQuery {
@@ -377,10 +362,52 @@ mod tests {
             ..q
         };
         let since = t.mark();
-        t.drop_missing(cid(5), &tagged, &page(vec![], false), since);
+        t.drop_missing(cid(5), &tagged, &page(vec![], false), since, None);
         assert_eq!(known(&t), [1, 5, 6]);
-        t.drop_missing(cid(5), &ThreadQuery::default(), &page(vec![], false), since);
-        assert_eq!(known(&t), [5]);
+        // The one that is open stays, and is said to be missing.
+        let all = ThreadQuery::default();
+        let end = page(vec![], false);
+        let (_, missing) = t.drop_missing(cid(5), &all, &end, since, Some(cid(1)));
+        assert_eq!((known(&t), missing), (vec![1, 5], true));
+        let (_, missing) = t.drop_missing(cid(5), &all, &end, since, Some(cid(5)));
+        assert_eq!((known(&t), missing), (vec![5], false));
+    }
+
+    /// Every page drops what it should name, and takes a post an earlier
+    /// page named for listed: one that was reopened stands higher there than
+    /// its last message says.
+    #[test]
+    fn a_later_page_drops_what_it_does_not_name() {
+        let known = |t: &Threads| t.by_id.keys().map(|c| c.get()).collect::<Vec<_>>();
+        let page = |list: Vec<ThreadInfo>, next: &str| ThreadPage {
+            threads: list.into(),
+            has_more: !next.is_empty(),
+            next_before: next.into(),
+        };
+        let at = |before: &str| ThreadQuery {
+            before: Some(before.into()),
+            ..ThreadQuery::default()
+        };
+        let mut t = Threads::default();
+        let reopened = post(7, 11, 1);
+        t.learn([
+            &post(1, 10, 1),
+            &post(2, 20, 1),
+            &post(3, 25, 1),
+            &post(4, 50, 1),
+            &reopened,
+        ]);
+        let since = t.mark();
+        let first = page(vec![reopened.clone(), post(4, 50, 1)], "a");
+        t.drop_missing(cid(5), &ThreadQuery::default(), &first, since, None);
+        assert_eq!(known(&t), [1, 2, 3, 4, 7]);
+        // A page that does not follow the last one is left alone.
+        let second = page(vec![post(2, 20, 1), post(1, 10, 1)], "b");
+        t.drop_missing(cid(5), &at("z"), &second, since, None);
+        assert_eq!(known(&t), [1, 2, 3, 4, 7]);
+        t.drop_missing(cid(5), &ThreadQuery::default(), &first, since, None);
+        t.drop_missing(cid(5), &at("a"), &second, since, None);
+        assert_eq!(known(&t), [1, 2, 4, 7]);
     }
 
     #[test]

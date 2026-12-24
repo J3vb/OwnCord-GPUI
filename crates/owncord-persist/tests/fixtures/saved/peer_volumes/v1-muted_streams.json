@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "servers": {},
+  "muted_streams": { "chat.example:8443": [42, 7] }
+}

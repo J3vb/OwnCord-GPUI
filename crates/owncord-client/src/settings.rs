@@ -3,6 +3,7 @@
 //! registry and hands saved values to a sink (`settings.json` through
 //! `Persistence::attach_settings`).
 
+mod devices;
 pub mod registry;
 mod store;
 

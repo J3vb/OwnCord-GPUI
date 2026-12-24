@@ -158,8 +158,7 @@ impl ServerAddr {
         &self.key
     }
 
-    /// `false` only for a NET-2 plain-http loopback server, which the UI
-    /// marks unencrypted.
+    /// `false` only for a NET-2 plain-http loopback server.
     #[must_use]
     pub fn is_tls(&self) -> bool {
         self.base.scheme() == "https"

@@ -6,6 +6,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
 
@@ -59,7 +60,8 @@ pub(crate) fn bar(models: &Entity<ViewModels>, cx: &App) -> Option<AnyElement> {
                             .id("welcome-text")
                             .max_h(px(120.))
                             .overflow_y_scroll()
-                            .child(shown),
+                            .child(shown)
+                            .with_bar(Bar::List),
                     ),
             )
             .child(div().debug_selector(|| "welcome-close".into()).child(

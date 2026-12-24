@@ -42,9 +42,7 @@ impl Task {
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = actions::call_limits();
         let now = Instant::now();
-        let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
-        let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
-        let status_timer = seed.and_then(|s| s.status_timer);
+        let seed = p.warm.as_ref().and_then(|w| w.seed.clone());
         Self {
             id: p.session_id,
             token: p.token,
@@ -67,7 +65,8 @@ impl Task {
             assets: p.assets,
             lists_tx,
             lists_rx,
-            warm_seed: p.warm.as_ref().and_then(|w| w.seed.clone()),
+            presence: crate::session::PresenceOut::resumed(seed.as_ref()),
+            warm_seed: seed,
             warm_sink: p.warm.map(|w| w.sink),
             warm_saved: None,
             warm_next: None,
@@ -113,19 +112,20 @@ impl Task {
             thread_focus_sent: None,
             thread_focus_at: None,
             late_reads: Vec::new(),
+            landed: Vec::new(),
             lists_missing: false,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,
             restart_recovery: false,
             gap_streak: 0,
             last_gap: None,
+            heard_ms: None,
             outstanding_join: None,
             last_join: None,
             desk: calls::CallDesk::default(),
             video_frames: Vec::new(),
             video_cap: 0,
             watching: Arc::default(),
-            presence: crate::session::PresenceOut::new(idle_chosen, status_timer),
             game: crate::session::GameOut::default(),
             typing_out: crate::session::TypingOut::default(),
             pings: Vec::new(),

@@ -137,14 +137,15 @@ impl ThreadQuery {
         }
         if let Some(b) = self.before.as_deref().filter(|b| !b.is_empty()) {
             q.push_str("&before=");
-            q.push_str(&percent_encode(b));
+            q.push_str(&path_encode(b));
         }
         q
     }
 }
 
-/// Percent-encodes everything but the URL's unreserved characters.
-fn percent_encode(s: &str) -> String {
+/// `s` as one segment of a URL's path: everything but the unreserved
+/// characters is percent-encoded.
+pub fn path_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
@@ -161,7 +162,7 @@ fn percent_encode(s: &str) -> String {
 fn reaction_users_path(channel: ChannelId, message: MessageId, emoji: &str) -> String {
     format!(
         "/api/v1/channels/{channel}/messages/{message}/reactions/{}/users",
-        percent_encode(emoji)
+        path_encode(emoji)
     )
 }
 

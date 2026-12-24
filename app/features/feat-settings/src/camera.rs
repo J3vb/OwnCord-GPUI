@@ -118,6 +118,7 @@ impl SettingsWindow {
             ButtonKind::Secondary,
             UserText::new(self.card_label()),
         )
+        .caret()
         .with_menu(std::iter::once(auto).chain(cards).collect());
         Some(row(
             CARD.label,
@@ -157,6 +158,7 @@ impl SettingsWindow {
         div()
             .py(px(8.))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(t.space.s4)
             .child(

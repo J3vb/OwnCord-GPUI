@@ -10,6 +10,7 @@
 //! secret goes to [`KeptSecret`](crate::KeptSecret).
 
 mod add_phone;
+mod hold;
 mod view;
 
 use std::cell::Cell;
@@ -34,6 +35,7 @@ use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
 use self::add_phone::{AddPhoneApi, AddPhoneForm};
+pub use self::hold::Hold;
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
 use crate::pages::Setting;
 use crate::privacy::Load;
@@ -140,18 +142,6 @@ impl Form {
             Self::Delete => Row::Delete,
         }
     }
-}
-
-/// What stands in the way of leaving the page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hold {
-    /// Nothing.
-    Free,
-    /// A request is out whose secret is lost by leaving: stay until it
-    /// is answered.
-    Waiting,
-    /// A secret is on screen that cannot be shown again: ask first.
-    Secret,
 }
 
 /// What the page asks for when it opens.
@@ -321,20 +311,6 @@ impl AccountPage {
         cx.notify();
     }
 
-    /// Whether the page can be left.
-    #[must_use]
-    pub fn hold(&self) -> Hold {
-        match &self.form {
-            _ if self.awaits_secret => Hold::Waiting,
-            // The backup codes are on screen while the server turns
-            // two-factor on.
-            Some(Form::TotpSetup(_)) if self.busy => Hold::Waiting,
-            Some(Form::TotpSetup(setup)) if setup.unconfirmed => Hold::Secret,
-            Some(Form::Codes(_) | Form::KitSecret(_)) => Hold::Secret,
-            _ => Hold::Free,
-        }
-    }
-
     /// Whose account this is: "owl · My server".
     fn whose(&self, cx: &App) -> SharedString {
         let servers = self.models.read(cx).servers.read(cx);
@@ -343,9 +319,8 @@ impl AccountPage {
         entry
             .map(|e| {
                 let server = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
-                let server = UserText::new(server).0;
-                match &e.user_name {
-                    Some(user) => format!("{} · {server}", UserText::new(&**user).0),
+                match self.models.read(cx).own_name(e, cx) {
+                    Some(user) => format!("{} · {server}", UserText::new(&*user).0),
                     None => server.to_string(),
                 }
             })
@@ -382,14 +357,6 @@ impl AccountPage {
             .unwrap_or_default()
     }
 
-    /// The user leaves a secret behind.
-    pub fn drop_secret(&mut self, cx: &mut Context<Self>) {
-        if self.hold() == Hold::Secret {
-            self.form = None;
-            cx.notify();
-        }
-    }
-
     /// Opens the devices list, asked afresh (the sign-in notice's button).
     pub fn review_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.form, Some(Form::Devices { .. })) {
@@ -416,11 +383,6 @@ impl AccountPage {
             _ => return None,
         };
         Some(usize::from(two_factor) + usize::from(kit))
-    }
-
-    /// A request is out or a secret shows: only that form takes input.
-    pub(crate) fn locked(&self) -> bool {
-        self.busy || self.hold() != Hold::Free
     }
 
     fn open_row(&self) -> Option<Row> {
@@ -606,7 +568,7 @@ impl AccountPage {
 
     /// The button of `row`: opens its form, or closes it.
     pub fn press(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.row_waits(row) {
             return;
         }
         if self.open_row() == Some(row) {

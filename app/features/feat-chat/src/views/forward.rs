@@ -23,6 +23,7 @@ use owncord_client::types::{
 use owncord_ui::dialog::{close_later, error_line, frame, named_buttons, present};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{ComposerEditor, FieldEvent, Key, OverlayHost, Text, TextField, Theme, streamer};
 use owncord_viewmodel::ViewModels;
@@ -32,7 +33,7 @@ use owncord_viewmodel::forward::{
 };
 
 use super::autocomplete::kind_label;
-use super::plain::plain_text;
+use super::plain::{plain_text, say_time};
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -81,7 +82,7 @@ fn reason(outcome: Option<ActionOutcome>) -> Key {
             Key::ForwardOther,
         ),
         Some(ActionOutcome::Unconfirmed) => Key::ForwardUnconfirmed,
-        Some(ActionOutcome::NotSent | ActionOutcome::Done) | None => Key::ForwardOffline,
+        Some(ActionOutcome::NotSent | ActionOutcome::Done) | None => Key::ErrorNotConnected,
     }
 }
 
@@ -90,12 +91,11 @@ fn status_text(status: ForwardStatus) -> Text {
         ForwardStatus::Waiting => Text::new(Key::ForwardWaiting),
         ForwardStatus::Sending => Text::new(Key::ForwardSending),
         ForwardStatus::Sent => Text::new(Key::ForwardSent),
-        ForwardStatus::Failed { outcome, copied } => Text::new(if copied {
-            Key::ForwardNoteFailed
-        } else {
-            Key::ForwardFailed
-        })
-        .arg("reason", Text::new(reason(outcome)).resolve()),
+        ForwardStatus::Failed {
+            outcome,
+            copied: true,
+        } => Text::new(Key::ForwardNoteFailed).arg("reason", Text::new(reason(outcome)).resolve()),
+        ForwardStatus::Failed { outcome, .. } => Text::new(reason(outcome)),
     }
 }
 
@@ -107,8 +107,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session = self.open.as_ref().map(|o| o.session);
-        if let (Some(session), Some(message)) = (session, row.server_id()) {
+        if let (Some(session), Some(message)) = (self.session(cx), row.server_id()) {
             ForwardDialog::open(self, session, message, row, window, cx);
         }
     }
@@ -135,7 +134,8 @@ impl ForwardDialog {
         };
         let watched = (m.shown_tree().clone(), m.direct.clone(), m.blocks.clone());
         let preview = [false, true].map(|streaming| {
-            let line = plain_text(&row.content, &shell.names.borrow(), streaming);
+            let (names, time) = (shell.names.borrow(), say_time(m, None, cx));
+            let line = plain_text(&row.content, &names, streaming, &time);
             let line: String = line.chars().take(PREVIEW_CHARS).collect();
             line.into()
         });
@@ -150,7 +150,12 @@ impl ForwardDialog {
                     this.go(0, cx);
                 }
             });
-            let writing = note.subscribe(window, cx, |_: &mut Self, _, _, cx| cx.notify());
+            let writing = note.subscribe(window, cx, |this: &mut Self, _, _, cx| {
+                if !this.note.value(cx).trim().is_empty() {
+                    drop(this.host.update(cx, |o, _| o.keep_on_scrim()));
+                }
+                cx.notify();
+            });
             let _events = vec![
                 typing,
                 writing,
@@ -426,11 +431,8 @@ impl ForwardDialog {
                         })
                         .collect()
                 });
-                d.child(
-                    uniform_list("forward-rows", count, rows)
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                )
+                let rows = uniform_list("forward-rows", count, rows).track_scroll(&self.scroll);
+                d.child(barred_list(rows, &self.scroll, Bar::List))
             }))
             .child(
                 div()

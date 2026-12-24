@@ -35,27 +35,6 @@ impl ReadTracker {
         });
     }
 
-    /// `channel`, on screen, is being marked unread: until the hold ends
-    /// nothing in it is read, and a mark not sent yet is dropped.
-    pub fn hold(&mut self, channel: ChannelId) {
-        self.queued.remove(&channel);
-        self.repeats.remove(&channel);
-        self.sent.remove(&channel);
-        if self.panes.is_live(channel) {
-            self.held.insert(channel, !self.panes.is_reading(channel));
-        }
-    }
-
-    /// Another server is on screen: the reader left every held channel.
-    pub fn release_all(&mut self) {
-        self.held.clear();
-    }
-
-    /// The mark did not happen: what is on screen counts as read again.
-    pub fn release(&mut self, channel: ChannelId) {
-        self.held.remove(&channel);
-    }
-
     /// The conversations being read (main pane, DM popup, thread).
     pub fn reading(&self) -> impl Iterator<Item = ChannelId> + '_ {
         let on_screen = self.panes.reading.iter().flatten().copied();

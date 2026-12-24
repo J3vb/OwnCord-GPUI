@@ -156,9 +156,9 @@ fn a_bulk_delete_removes_each_loaded_row() {
         channel_id: ChannelId::new(CH).unwrap(),
         ids: vec![mid(200), mid(150), mid(7)],
     });
-    assert_eq!(d.len(), 3);
+    assert_eq!(d.len(), 4, "also for the one not loaded");
     assert_eq!(
-        d[2],
+        d[3],
         DeltaKind::PinsChanged {
             channel: ChannelId::new(CH).unwrap()
         },

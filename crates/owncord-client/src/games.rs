@@ -225,17 +225,23 @@ impl GameStore {
         });
     }
 
-    /// Others see `game` as `shown`. A name that is blank, too long or the
-    /// game's own takes the rename away.
-    pub fn rename(&self, game: &str, shown: &str) {
+    /// Others see `game` as `shown`. A blank name, or the game's own, takes
+    /// the rename away. `false`, with nothing changed, for a name that cannot
+    /// be used.
+    pub fn rename(&self, game: &str, shown: &str) -> bool {
+        let new = clean_name(shown);
+        if new.is_none() && !shown.trim().is_empty() {
+            return false;
+        }
         self.change(true, |f| {
             f.renamed.remove(&game_key(game));
-            if let Some(shown) = clean_name(shown).filter(|s| s != game.trim())
+            if let Some(new) = new.filter(|s| s != game.trim())
                 && f.renamed.len() < MAX_GAME_CHOICES
             {
-                f.renamed.insert(game_key(game), shown);
+                f.renamed.insert(game_key(game), new);
             }
         });
+        true
     }
 
     /// Whether the program at `path` is one the user added.
@@ -430,7 +436,11 @@ mod tests {
                 ("Factorio".into(), "Factorio".into(), false)
             ]
         );
-        store.rename("Hades", "  ");
+        // One that cannot be used leaves the name as it was.
+        assert!(!store.rename("Hades", &"x".repeat(MAX_GAME_NAME_CHARS + 1)));
+        assert!(!store.rename("Hades", "a\u{7}b"));
+        assert_eq!(store.shown("Hades"), "Homework");
+        assert!(store.rename("Hades", "  "));
         assert_eq!(store.shown("Hades"), "Hades");
         store.set_hidden("hades", true);
         assert_eq!(store.to_share(&found("Hades", GameSource::Steam)), None);

@@ -11,11 +11,13 @@
 //! - History paging requests as [`MessageListEvent`]s when the reader nears
 //!   either end of what the window holds; the feature turns them into
 //!   client commands (this crate never calls the client).
-//! - A wheel while older history loads and a "Couldn't load messages" note
+//! - A wheel while older history loads and a "Couldn't load messages." note
 //!   with Retry where a read failed, both over the rows, so none moves.
 //! - Its empty states (UI-07): placeholder rows while the first rows load,
 //!   and the owner's start view once the window holds the whole, empty,
 //!   history.
+
+mod bar;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,7 +32,7 @@ use gpui::{
     px,
 };
 use owncord_client::types::{HistoryEdge, JumpLanding, MessageId, MessageKey};
-use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
+use owncord_viewmodel::{Anchor, ListChange, MessageWindow, WindowRow};
 
 use crate::kit::spinner;
 use crate::text::{Key, Text};
@@ -54,6 +56,10 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
 /// How far beyond the viewport rows are laid out, so a fast fling does not
 /// show blank space.
 const OVERDRAW: Pixels = px(800.);
+/// The height of a row until it is laid out, for the scroll bar.
+const USUAL_ROW: Pixels = px(44.);
+/// Rows that come together as a page; fewer are soon laid out.
+const PAGE_ROWS: usize = 10;
 
 /// How much of the visible height Page Up and Page Down scroll.
 const PAGE_FRACTION: f32 = 0.875;
@@ -139,15 +145,6 @@ pub enum Page {
     Newer,
 }
 
-/// Where the reader is, by message rather than by index or pixel.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Anchor {
-    /// The row at the top of the viewport.
-    pub key: MessageKey,
-    /// How far into that row the viewport starts.
-    pub offset: Pixels,
-}
-
 /// One conversation's message list.
 pub struct MessageList {
     /// The reader asked for the newest messages and has not moved since:
@@ -176,6 +173,8 @@ pub struct MessageList {
     main: bool,
     /// The list's width as last laid out.
     width: Pixels,
+    /// The way the scroll bar moved the list since the last layout.
+    bar_moved: Rc<Cell<Option<Page>>>,
     /// Times drawn (tests).
     draws: u64,
     _changes: Subscription,
@@ -197,7 +196,8 @@ impl MessageList {
             Items::of(w)
         });
         let attached = window.read(cx).newer() == HistoryEdge::End;
-        let list = ListState::new(items.len(), ListAlignment::Bottom, OVERDRAW);
+        let list = ListState::new(items.len(), ListAlignment::Bottom, OVERDRAW)
+            .with_uniform_item_height(USUAL_ROW);
         list.set_follow_mode(gpui::FollowMode::Tail);
         list.scroll_to_end();
         if !attached {
@@ -251,6 +251,7 @@ impl MessageList {
             to_end: false,
             main: false,
             width: px(0.),
+            bar_moved: Rc::default(),
             draws: 0,
             _changes: changes,
             _theme: theme,
@@ -529,6 +530,7 @@ impl MessageList {
         // replaces it.
         let mut held_at = self.held_at(old.as_ref());
         let mut held_lost = false;
+        let mut pages = false;
         for change in changes {
             match change {
                 ListChange::Splice { range, count } => {
@@ -540,13 +542,17 @@ impl MessageList {
                         }
                     }
                     self.list.splice(range, count);
+                    pages |= count >= PAGE_ROWS;
                 }
                 ListChange::Changed { range } => self.list.remeasure_items(range),
                 ListChange::Reset { count } => {
-                    self.list.reset(count);
+                    self.list.reset_with_uniform_height(count, USUAL_ROW);
                     reset = true;
                 }
             }
+        }
+        if pages {
+            drop(self.list.clone().with_uniform_item_height(USUAL_ROW));
         }
         if reset {
             self.restore(before.filter(|_| !self.to_end));
@@ -603,7 +609,8 @@ impl MessageList {
         let Some((key, _)) = &self.held else {
             return;
         };
-        if self.items.position(*key).is_some() {
+        // A folded one counts: its line stands for it.
+        if self.items.containing(*key).is_some() {
             if lost {
                 self.keep_held();
             }
@@ -666,6 +673,7 @@ impl MessageList {
     /// rows below the reader all fit follows it again without a scroll),
     /// the newest message in view, and how far the end is.
     fn after_layout(&mut self, cx: &mut Context<Self>) {
+        self.follow_bar(cx);
         let following = self.list.is_following_tail();
         self.check_bottom(following, cx);
         let last = self.items.len().checked_sub(1);
@@ -865,6 +873,7 @@ impl Render for MessageList {
             .child(width)
             .child(rows)
             .child(laid_out)
+            .child(self.scroll_bar())
             .children(self.end_notes(cx))
             .into_any_element()
     }
@@ -914,14 +923,14 @@ impl MessageList {
         }
         if newer == HistoryEdge::Failed && self.viewport().near_end {
             let note = failed_banner("messages-newer-failed", MessageListEvent::NeedNewer, cx);
-            // Above the owner's "Jump to Present".
+            // Above the owner's "Jump to present".
             out.push(note.bottom(px(52.)).into_any_element());
         }
         out
     }
 }
 
-/// "Couldn't load messages" and its Retry, which asks the owner for `again`.
+/// "Couldn't load messages." and its Retry, which asks the owner for `again`.
 fn failed_note(again: &MessageListEvent, cx: &mut Context<MessageList>) -> [AnyElement; 2] {
     let t = Theme::of(cx);
     let c = t.colors;

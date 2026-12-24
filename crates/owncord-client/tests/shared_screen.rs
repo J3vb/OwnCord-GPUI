@@ -14,100 +14,19 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-use std::sync::Arc;
-use std::time::Duration;
+mod common;
 
-use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
-use owncord_core::{ConnectionState, SessionConfig};
-use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_client::{CallStatus, VoiceNotice};
+use owncord_proto::{ChannelId, UserId, WsErrorCode};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CallOwnership, CameraState, FakeVoiceEngine, ScreenShare, ScreenShareProblem, ScreenShareState,
-    ScreenSource, ShareMode, ShareQuality, SharedSound, SoundTarget, VoiceDirective, VoiceError,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    CameraState, FakeVoiceEngine, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource,
+    ShareMode, ShareQuality, SharedSound, SoundTarget, VoiceDirective, VoiceError, VoiceOutputKind,
+    VoiceOwner,
 };
-use secrecy::SecretString;
 use serde_json::{Value, json};
-use tokio::time::Instant;
 
-const A: &str = "device-a";
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(A, 7, "me");
-    s
-}
-
-fn start() -> (Client, Arc<FakeVoiceEngine>) {
-    let (tx, rx) = output_channel();
-    let engine = Arc::new(FakeVoiceEngine::new(tx));
-    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
-    (client, engine)
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        uploads: server.uploads(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(100)).await;
-}
-
-/// A call held in channel 10.
-async fn held(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
-    let sid = h.connect(params(server)).await.unwrap();
-    let state = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*state.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
-        .unwrap();
-    h.join_voice(sid, ChannelId::new(10).unwrap()).unwrap();
-    until("held", || owner(h, sid).is_some()).await;
-    (sid, owner(h, sid).unwrap())
-}
-
-fn owner(h: &ClientHandle, sid: SessionId) -> Option<VoiceOwner> {
-    match h.ownership(sid) {
-        CallOwnership::HeldHere(owner) => Some(owner),
-        _ => None,
-    }
-}
-
-async fn emit(engine: &FakeVoiceEngine, owner: VoiceOwner, kind: VoiceOutputKind) {
-    engine.emit(VoiceOutput { owner, kind }).await.unwrap();
-    settle().await;
-}
+use common::{A, emit, held, owner, server, settle, start, until};
 
 async fn screen(engine: &FakeVoiceEngine, owner: VoiceOwner, state: ScreenShareState) {
     emit(engine, owner, VoiceOutputKind::ScreenShare(state)).await;
@@ -413,5 +332,54 @@ async fn the_engine_knows_whether_somebody_watches() {
     assert_eq!(watched(), [false; 0]);
     frame("voice_watching", json!({"user_id": 3, "user_ids": [2]})).await;
     assert_eq!(watched(), [false]);
+    h.shutdown().await;
+}
+
+/// The window picked in place of another is gone: the earlier one goes on in
+/// the engine, and gets its own sound back. The user reads it once.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_does_not_work_brings_the_earlier_share_back() {
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let mut notices = h.take_voice_notices().unwrap();
+    let (_, call) = held(&server, &h).await;
+    h.share_screen(Some(SHARE), true);
+    screen(&engine, call, ScreenShareState::On).await;
+    let whole = ScreenShare {
+        source: ScreenSource::Screen { monitor: 1 },
+        ..SHARE
+    };
+    h.share_screen(Some(whole), false);
+    asked(&engine, call);
+    let error = VoiceError::ScreenShareKept {
+        picked: whole.source,
+        kept: SHARE.source,
+    };
+    let kept = || VoiceOutputKind::Error(error.clone());
+    emit(&engine, call, kept()).await;
+    assert_eq!(asked(&engine, call), [Asked::Sound(Some(SOUND))]);
+    assert_eq!(notices.try_recv().unwrap(), VoiceNotice::ScreenShareKept);
+    let status = h.call_status();
+    let went_back = |status: &CallStatus| match status {
+        CallStatus::Held { media, .. } => media.share_kept,
+        _ => None,
+    };
+    let both = Some((whole.source, SHARE.source));
+    assert_eq!(went_back(&status.borrow()), both);
+    assert_eq!(told(&server), [true]);
+
+    // Said when something else was picked already: nothing changes.
+    h.share_screen(Some(whole), false);
+    let other = ScreenShare {
+        source: ScreenSource::Screen { monitor: 2 },
+        ..SHARE
+    };
+    h.share_screen(Some(other), false);
+    asked(&engine, call);
+    emit(&engine, call, kept()).await;
+    assert_eq!(asked(&engine, call), []);
+    assert!(notices.try_recv().is_err());
+    assert_eq!(went_back(&status.borrow()), None);
     h.shutdown().await;
 }

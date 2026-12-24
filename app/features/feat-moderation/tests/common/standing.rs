@@ -2,14 +2,18 @@
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use feat_moderation::StandingActions;
-use gpui::{App, Task};
+use gpui::{App, BackgroundExecutor, Task};
 use owncord_client::account::BoxFuture;
 use owncord_client::moderation::{Answer, ModerationError, ReportReason};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, Reported, StandingApi};
 use owncord_client::types::SessionId;
 use owncord_viewmodel::fixtures;
+
+/// How long a slow answer takes.
+pub const SLOW: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct State {
@@ -17,6 +21,7 @@ struct State {
     fail_reads: Option<ModerationError>,
     refuse: Option<ModerationError>,
     calls: Vec<String>,
+    slow: Option<BackgroundExecutor>,
 }
 
 /// The history is the JSON the server would send.
@@ -36,6 +41,11 @@ impl FakeStanding {
         self.0.lock().unwrap().refuse = e;
     }
 
+    /// The next answers to a change take [`SLOW`].
+    pub fn slow(&self, cx: &gpui::TestAppContext) {
+        self.0.lock().unwrap().slow = Some(cx.background_executor.clone());
+    }
+
     /// The calls since the last look.
     pub fn calls(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap().calls)
@@ -45,7 +55,13 @@ impl FakeStanding {
         let mut s = self.0.lock().unwrap();
         s.calls.push(call);
         let answer = s.refuse.map_or(Ok(()), Err);
-        Box::pin(async move { answer })
+        let slow = s.slow.clone();
+        Box::pin(async move {
+            if let Some(executor) = slow {
+                executor.timer(SLOW).await;
+            }
+            answer
+        })
     }
 }
 

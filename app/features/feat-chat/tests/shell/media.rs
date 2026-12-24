@@ -245,6 +245,28 @@ fn another_channel_closes_the_window(cx: &mut TestAppContext) {
     assert!(!drawn(&mut vcx, "media-panel"));
 }
 
+/// The files are one stop for Tab, the arrows go to another one and Enter
+/// presses it.
+#[gpui::test]
+fn the_files_are_pressed_with_the_keyboard(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(800.)));
+    let files = page(&[("a.png", 9), ("SPOILER_b.png", 8), ("c.png", 7)], "");
+    sent.media.answer(0, Some(files));
+    click(&mut vcx, "toggle-media");
+    let found = (0..20).any(|_| {
+        super::row_keys::press(&mut vcx, "tab");
+        drawn(&mut vcx, "media-ring")
+    });
+    assert!(found, "Tab reaches the files");
+    let ring = bounds(&mut vcx, "media-ring");
+    assert_eq!(ring, bounds(&mut vcx, "media-item-a.png"));
+    super::row_keys::press(&mut vcx, "right enter");
+    assert!(jumps(&sent).is_empty(), "the spoiler is uncovered first");
+    super::row_keys::press(&mut vcx, "right enter");
+    assert_eq!(jumps(&sent), [(ch(fixtures::GENERAL), row_id(7))]);
+    assert!(!drawn(&mut vcx, "media-panel"));
+}
+
 /// A file's name reads as it is written, here as on its card.
 #[gpui::test]
 fn a_file_is_named_without_marks(cx: &mut TestAppContext) {
@@ -305,7 +327,7 @@ fn files_of_blocked_people_are_left_out(cx: &mut TestAppContext) {
     click(&mut vcx, "media-tab-files");
     assert_eq!(names(&shell, &mut vcx), Vec::<String>::new());
     assert!(!drawn(&mut vcx, "media-empty"));
-    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
+    row_keys::press(&mut vcx, "shift-tab shift-tab shift-tab shift-tab enter");
     assert_eq!(names(&shell, &mut vcx), ["e.zip"]);
     assert!(drawn(&mut vcx, "media-panel") && !drawn(&mut vcx, "left-out"));
     vcx.simulate_keystrokes("escape");

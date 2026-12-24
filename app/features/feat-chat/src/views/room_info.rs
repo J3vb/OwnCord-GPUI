@@ -72,8 +72,8 @@ impl Shield {
     fn color(self, cx: &App) -> Hsla {
         let c = Theme::of(cx).colors;
         match self {
-            Self::Blocked => c.red,
-            Self::NewKey => c.yellow,
+            Self::Blocked => c.text_danger,
+            Self::NewKey => c.text_warning,
             Self::Call(tone) => tone_color(tone, cx),
         }
     }
@@ -209,11 +209,11 @@ impl Render for RoomInfoView {
         let short = window.viewport_size().height <= SHORT;
         let (secure, shield) = security(info);
         let (secure, secure_color) = (secure.resolve(), shield.color(cx));
-        let name = SharedString::from(info.name.to_uppercase());
         let title = match short {
-            true => name,
-            false => Text::new(Key::RoomInfoTitle).arg("name", name).resolve(),
+            true => info.name.clone().into(),
+            false => (Text::new(Key::RoomInfoTitle).arg("name", info.name.clone())).resolve(),
         };
+        let title = SharedString::from(title.to_uppercase());
         let count = info.people.to_string();
         let users = match info.limit {
             0 => count.into(),

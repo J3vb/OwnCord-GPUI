@@ -4,31 +4,23 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::MessageRow;
 use owncord_services::Spot;
 use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
-use owncord_ui::{Avatar, Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{local_time, now_unix, parse_rfc3339};
+use owncord_ui::{Avatar, Button, ButtonKind, Key, Text, Theme, UserText};
 
-use super::super::messages::EMOJI_DECODE;
-use super::super::rich::{ChatResolve, physical};
+use super::super::messages::author_names;
 use super::super::shell::ServerShell;
-
-/// When `row` was written, in full.
-fn date(shell: &ServerShell, row: &MessageRow, cx: &App) -> String {
-    let m = shell.models.read(cx);
-    parse_rfc3339(&row.timestamp)
-        .and_then(|unix| local_time(unix, m.tz()))
-        .map(|local| m.times.read(cx).full_date_time(local))
-        .unwrap_or_default()
-}
+use super::PinsList;
+use super::card_text::{card_text, written_at};
 
 pub(super) fn card(
     shell: &ServerShell,
+    list: &PinsList,
     row: &Arc<MessageRow>,
     ix: usize,
     scale: f32,
@@ -36,24 +28,11 @@ pub(super) fn card(
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let (date, tz) = (date(shell, row, cx), shell.models.read(cx).tz().clone());
+    let date = written_at(row, shell.models.read(cx), cx);
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
-    let resolve = ChatResolve {
-        index: &index,
-        tz: &tz,
-        times: shell.models.read(cx).times.read(cx),
-        now: now_unix(),
-        emoji: Some((cx, physical(EMOJI_DECODE, scale))),
-        streaming: owncord_ui::streamer::on(cx),
-        soonest: std::cell::Cell::default(),
-    };
-    let text = RichTextView::new(
-        ElementId::NamedInteger("pin-text".into(), ix as u64),
-        &row.rich,
-        &row.mentions,
-        &resolve,
-    );
+    let author = author_names(row, &index).0;
+    let text = card_text(shell, list, row, ix, scale, cx);
     let jump = row.server_id().map(|message| {
         let (me, channel) = (cx.entity().downgrade(), row.channel);
         div()
@@ -106,7 +85,7 @@ pub(super) fn card(
                 .items_center()
                 .gap(t.space.s2)
                 .min_w_0()
-                .child(Avatar::new(row.author_name.to_string(), px(24.)).picture(
+                .child(Avatar::new(author.clone(), px(24.)).picture(
                     index.author_picture(row, Spot("pin", i64::try_from(ix).unwrap_or(0))),
                 ))
                 .child(
@@ -122,10 +101,11 @@ pub(super) fn card(
                                 .gap(t.space.s1)
                                 .child(
                                     div()
+                                        .debug_selector(move || format!("pin-author-{ix}"))
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c.header_primary)
-                                        .child(UserText::new(row.author_name.to_string()).0),
+                                        .child(UserText::new(author).0),
                                 )
                                 .children(AuthorTag::of(&row.byline, ("pin-author-tag", ix))),
                         )

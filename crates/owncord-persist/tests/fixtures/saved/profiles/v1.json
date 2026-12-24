@@ -9,6 +9,7 @@
       "last_connected": 1766563200000,
       "accounts": [7],
       "remembered": 7,
+      "session_only": true,
       "auto_login": true,
       "external_content": "ask",
       "own_name": "Home",

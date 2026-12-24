@@ -12,21 +12,23 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
-use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon};
+use owncord_ui::{Key, Text, Theme, focus_ring};
 use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
+use crate::narrow::tight;
 use crate::notify_lists::Lists;
 use crate::pages::{self, ON_OFF, SetSegment, Setting, row, section};
 use crate::search::marked;
+
+mod play_button;
 
 /// The silence between two sounds of one preview.
 pub const PREVIEW_GAP: Duration = Duration::from_millis(300);
@@ -220,10 +222,22 @@ impl NotificationsPage {
 
     /// The window opened: the slider shows what is saved.
     pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let saved = self.actions.store().int(registry::SOUND_VOLUME);
-        self.volume.set_value(saved, window, cx);
+        self.show_saved_volume(window, cx);
         self.sync_lists(window, cx);
         self.ask_permission(cx);
+    }
+
+    /// Puts the slider where the saved volume is.
+    pub(crate) fn show_saved_volume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.actions.store().int(registry::SOUND_VOLUME);
+        self.volume.set_value(saved, window, cx);
+        cx.notify();
+    }
+
+    /// Where the thumb of the volume slider stands.
+    #[must_use]
+    pub fn volume_shown(&self, cx: &App) -> i64 {
+        self.volume.value(cx)
     }
 
     fn ask_permission(&mut self, cx: &mut Context<Self>) {
@@ -248,7 +262,11 @@ impl NotificationsPage {
             (Key::SettingsPermissionAllowed, t.colors.text_muted, None)
         } else {
             let desc = Text::new(Key::SettingsPermissionBlockedDesc).resolve();
-            (Key::SettingsPermissionBlocked, t.colors.red, Some(desc))
+            (
+                Key::SettingsPermissionBlocked,
+                t.colors.text_danger,
+                Some(desc),
+            )
         };
         let actions = Rc::clone(&self.actions);
         let control = div()
@@ -421,8 +439,8 @@ impl NotificationsPage {
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_muted)
                     .child(
-                        Text::new(Key::SettingsPercent)
-                            .arg("percent", percent)
+                        Text::new(Key::SettingPercent)
+                            .arg("value", percent)
                             .resolve(),
                     ),
             );
@@ -437,6 +455,9 @@ impl NotificationsPage {
             me.update(cx, |this, cx| {
                 let value = SettingValue::Text(Arc::from(*value));
                 this.set(registry::SOUND_STYLE, value, cx);
+                // The styles only differ by how they sound.
+                this.stop_preview(cx);
+                this.play_from(SoundSwitch::Message, 0, cx);
             })
             .ok();
         });
@@ -466,7 +487,7 @@ impl NotificationsPage {
                 div()
                     .pb(px(10.))
                     .grid()
-                    .grid_cols(3)
+                    .grid_cols(if tight(cx) { 1 } else { 3 })
                     .gap(px(8.))
                     .children(tiles),
             )
@@ -492,60 +513,14 @@ impl NotificationsPage {
         let t = *Theme::of(cx);
         let c = t.colors;
         let on = self.is_on(switch.key());
-        let playing = self.previewing() == Some(switch);
         let (picture, label) = tile_look(switch);
         let name = short(switch.key());
         let id = SharedString::from(format!("settings-{name}"));
-        let play_id = SharedString::from(format!("settings-{name}-play"));
-        let (sel, play_sel) = (id.to_string(), play_id.to_string());
+        let sel = id.to_string();
         let flip = move |this: &mut Self, cx: &mut Context<Self>| {
             let on = this.is_on(switch.key());
             this.set(switch.key(), SettingValue::Bool(!on), cx);
         };
-        let focus = arrow.clone();
-        let play = div()
-            .id(play_id)
-            .debug_selector(move || play_sel.clone())
-            .size(px(24.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if arrow.is_focused(window) {
-                c.focus_ring
-            } else {
-                gpui::transparent_black()
-            })
-            .text_color(c.text_muted)
-            .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
-            .track_focus(arrow)
-            .tooltip(tooltip(
-                Text::new(if playing {
-                    Key::SettingsSoundStop
-                } else {
-                    Key::SettingsSoundPlay
-                })
-                .resolve(),
-            ))
-            // The tile under it must not take the press.
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.focus(&focus, cx);
-                cx.stop_propagation();
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_preview(switch, cx);
-            }))
-            .child(
-                icon(if playing {
-                    IconName::Square
-                } else {
-                    IconName::Play
-                })
-                .size(px(14.)),
-            );
         div()
             .id(id)
             .debug_selector(move || sel.clone())
@@ -563,6 +538,8 @@ impl NotificationsPage {
             } else {
                 c.border
             })
+            // An edge in the accent can be the colour of the ring.
+            .when(tile.is_focused(window), |d| d.shadow(focus_ring(cx)))
             .bg(c.bg_tertiary)
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
@@ -571,7 +548,7 @@ impl NotificationsPage {
             .child(
                 div()
                     .flex_none()
-                    .text_color(if on { c.accent } else { c.text_muted })
+                    .text_color(if on { c.accent_text } else { c.text_muted })
                     .child(icon(picture).size(px(16.))),
             )
             .child(
@@ -584,9 +561,9 @@ impl NotificationsPage {
                     .text_color(if on { c.text_normal } else { c.text_muted })
                     .child(marked(Text::new(label).resolve(), cx)),
             )
-            .child(play)
+            .child(self.play_button(switch, arrow, window, cx))
             .child(div().size(px(16.)).flex_none().when(on, |d| {
-                d.text_color(c.accent)
+                d.text_color(c.accent_text)
                     .child(icon(IconName::Check).size(px(16.)))
             }))
             .into_any_element()

@@ -8,10 +8,10 @@ use owncord_client::moderation::{
 use owncord_client::types::UserId;
 use owncord_ui::{Key, Text};
 
-use super::ModerationCenter;
 use super::list::{Drafts, Line};
 use super::queue::Said;
 use super::words::{APPEAL_FILTERS, appeal_done, appeal_refused};
+use super::{ModerationCenter, Tab};
 use crate::center::queue::Source;
 
 /// The appeals.
@@ -129,14 +129,18 @@ impl Drafts for Appeals {
         center.appeal(window, cx)
     }
 
-    fn forget(
+    fn moved(
         center: &mut ModerationCenter,
         window: &mut Window,
         cx: &mut Context<ModerationCenter>,
     ) {
         center.decision = None;
-        center.decision_note.set_value("", window, cx);
+        center.show_note(Tab::Appeals, window, cx);
         center.missing = None;
+    }
+
+    fn takes_note(write: &AppealWrite) -> bool {
+        matches!(write, AppealWrite::Decide(..))
     }
 
     fn sent(
@@ -145,8 +149,9 @@ impl Drafts for Appeals {
         window: &mut Window,
         cx: &mut Context<ModerationCenter>,
     ) {
-        if matches!(write, AppealWrite::Decide(..)) {
-            Self::forget(center, window, cx);
+        if Self::takes_note(write) {
+            center.clear_note(Tab::Appeals, window, cx);
+            Self::moved(center, window, cx);
         }
     }
 }

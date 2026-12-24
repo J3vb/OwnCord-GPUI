@@ -120,9 +120,9 @@ pub(super) struct Lane {
     /// A failure was reported to the engine and no stream has run for
     /// [`SETTLE`] since.
     pub(super) reported: bool,
-    /// The device whose stream was lost: opening another one because it is
-    /// gone tells the engine that this lane switched.
-    pub(super) lost: Option<DeviceId>,
+    /// The device the stream before was on: opening another one because it
+    /// is gone tells the engine that this lane switched.
+    pub(super) left: Option<DeviceId>,
     /// The chosen device the engine was told another one plays for.
     pub(super) passed_over: Option<DeviceId>,
     pub(super) warn: Throttle,
@@ -134,7 +134,7 @@ impl Lane {
     pub(super) fn forgive(&mut self) {
         self.retry();
         self.reported = false;
-        self.lost = None;
+        self.left = None;
         self.passed_over = None;
     }
 

@@ -1,22 +1,17 @@
 //! What one capture stream runs its frames through: libwebrtc's module,
 //! the input volume, RNNoise and the voice gate with automatic sensitivity.
 
-use std::collections::VecDeque;
-
 use livekit::webrtc::native::apm::AudioProcessingModule;
 use nnnoiseless::DenoiseState;
 use owncord_voice_api::{AudioProcessing, Sensitivity};
 
 use super::frames::{FRAME, clamp_i16};
 use super::gate::{VoiceGate, slider_db};
+use super::lookahead::Lookahead;
 use super::noise_floor::NoiseFloor;
 
 /// Frames whose loudest level makes one report to the noise-floor estimate.
 const REPORT_FRAMES: u32 = 5;
-
-/// Frames the voice runs behind the gate, so its attack does not clip the
-/// start of a word.
-pub(super) const LOOKAHEAD: usize = 5;
 
 /// Frames after RNNoise starts whose verdict is not trusted: its state
 /// settles in its first 100 ms and reads as a voice.
@@ -147,7 +142,7 @@ pub(super) struct Gated {
     /// Moves the threshold; `None` on a fixed one.
     pub(super) auto: Option<Auto>,
     /// The voice behind the gate's detector.
-    pub(super) late: VecDeque<[i16; FRAME]>,
+    pub(super) late: Lookahead,
 }
 
 impl Gated {
@@ -164,7 +159,7 @@ impl Gated {
             gate: VoiceGate::new(db),
             threshold_db: db,
             auto,
-            late: VecDeque::from([[0; FRAME]; LOOKAHEAD]),
+            late: Lookahead::new(),
         })
     }
 

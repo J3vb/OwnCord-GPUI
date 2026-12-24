@@ -16,6 +16,8 @@ use owncord_client::platform::{self as os, ErrorFile, InstanceError, Reply, Star
 use owncord_ui::text::{Key, Text};
 
 fn main() -> ExitCode {
+    // Before any other thread starts: it could have become realtime by then.
+    os::drop_realtime_priority();
     metrics::mark_start();
     panics::install();
     // First, before the log file is opened: a second launch hands over its
@@ -129,6 +131,7 @@ fn log_start() {
         system = system.version.as_str(),
         desktop = system.desktop,
         window_system = system.window_system,
+        limits = os::realtime_limits(),
         "owncord-native starting"
     );
 }

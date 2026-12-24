@@ -1,5 +1,5 @@
 //! The words for what the server sends about moderation, shared by the
-//! Moderation Center, the settings and the report window.
+//! Moderation centre, the settings and the report window.
 
 use gpui::SharedString;
 use owncord_client::moderation::{
