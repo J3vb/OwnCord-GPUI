@@ -161,10 +161,7 @@ pub fn read_web_store(
     store: &WebStore,
     prefix: &str,
 ) -> Result<BTreeMap<String, String>, PersistError> {
-    let scratch = tempfile::tempdir().map_err(|source| PersistError::Io {
-        file: "temporary folder".to_owned(),
-        source,
-    })?;
+    let scratch = scratch_folder().map_err(io("temporary folder"))?;
     let mut out = Entries::new(prefix);
     match store {
         WebStore::Chromium(dir) => {
@@ -188,6 +185,15 @@ pub fn read_web_store(
         }
     }
     Ok(out.map)
+}
+
+/// A folder for the copy that only this user can enter: the store's own
+/// folder keeps others out, and the system's temporary one does not.
+fn scratch_folder() -> std::io::Result<tempfile::TempDir> {
+    let mut folder = tempfile::Builder::new();
+    #[cfg(unix)]
+    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    folder.tempdir()
 }
 
 struct Entries<'a> {
@@ -367,6 +373,13 @@ mod tests {
             .join("tests")
             .join("fixtures")
             .join(name)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_this_user_can_enter_the_copys_folder() {
+        let folder = scratch_folder().unwrap();
+        assert!(owncord_platform::is_owner_only(folder.path()).unwrap());
     }
 
     fn utf16(s: &str) -> Vec<u8> {
