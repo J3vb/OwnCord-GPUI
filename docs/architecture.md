@@ -309,6 +309,13 @@ crate supports gpui 0.3) and is small and heavily tested.
 - `spawn_tokio(cx, fut) -> gpui::Task<Result<T, Cancelled>>`: spawns on tokio,
   awaits the `JoinHandle` on the GPUI background executor, aborts the tokio
   task when the GPUI `Task` is dropped.
+- `ask(cx, lost, call) -> gpui::Task<Result<T, E>>`: `spawn_tokio` for a call
+  that answers with a `Result`; `lost` is the answer when none came because
+  the runtime ended.
+- `follow(rx, cx, each) -> gpui::Task<()>`: calls `each` on the foreground with
+  the newest value after every change of a `watch` channel.
+  `owncord_services::follow_settings` does it for a group of the settings and
+  starts with the values now.
 - `EventPump`: one per client. The tokio side writes into a coalescing
   `DeltaAccumulator` (section 4.4) and sets a wake flag; the foreground loop
   awaits the wake, swaps the accumulator out in O(1), applies it to entities

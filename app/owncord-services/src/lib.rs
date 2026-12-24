@@ -3,7 +3,8 @@
 //! YouTube videos, uploads, GIFs to pick, the microphone for voice messages,
 //! updates of the app, the consent for content from other sites, the trusted
 //! sites, and opening someone's profile or menu from any screen. The app starts
-//! each one once (`init_*`); features read them from GPUI.
+//! each one once (`init_*`); features read them from GPUI. [`follow_settings`]
+//! keeps a place in step with the user's settings.
 //!
 //! Never: draws a screen; holds business rules (they live in `owncord-core`
 //! and `owncord-client`).
@@ -20,6 +21,7 @@ pub mod people;
 pub mod picture_upload;
 pub mod pictures;
 pub mod recording;
+mod settings;
 pub mod support;
 pub mod themes;
 pub mod trusted;
@@ -45,6 +47,7 @@ pub use pictures::{
     Pictures, follow_reconnects, forget_left_pictures, init_pictures, set_pictures_in_view,
 };
 pub use recording::{init_recording, recording_input};
+pub use settings::follow_settings;
 pub use support::{SupportDesk, init_support};
 pub use themes::{ThemeDesk, init_themes};
 pub use trusted::{init_trusted_sites, trusted_sites};
