@@ -25,22 +25,19 @@ impl Task {
 
     /// `voice_roster`: states, then keys, then watch sets (protocol.md). The
     /// server lists who is in a channel only between the token and the
-    /// configuration of a join (`due`); any other list of states is not
-    /// read. After a resume it sends the keys and the watch sets alone.
-    pub(in crate::session) fn voice_roster(
-        &mut self,
-        r: VoiceRosterFrame,
-        due: Option<(ChannelId, Instant)>,
-    ) {
-        let due = due.filter(|(channel, _)| *channel == r.channel_id);
-        let quiet = due.is_some_and(|(_, until)| Instant::now() < until);
+    /// configuration of a join; any other list of states is not read. After
+    /// a resume it sends the keys and the watch sets alone.
+    pub(in crate::session) fn voice_roster(&mut self, r: VoiceRosterFrame) {
+        let now = Instant::now();
         let mut changed = false;
         for s in r.states {
-            if due.is_none() || s.channel_id != r.channel_id {
+            let due = (self.desk.roster_due.as_ref())
+                .filter(|due| [r.channel_id, s.channel_id] == [due.channel; 2]);
+            let Some(due) = due else {
                 bump(&self.counters.voice_frames_refused);
                 continue;
-            }
-            changed |= if quiet {
+            };
+            changed |= if now < due.quiet_until && !due.left.contains(&s.user_id) {
                 self.domain.list_voice_state(&s)
             } else {
                 self.domain.apply_voice_state(&s)
@@ -90,10 +87,12 @@ impl Task {
                 if let Some(channel) = old.filter(|old| *old != now)
                     && self.domain.me().is_none_or(|me| me.id != user)
                 {
+                    self.note_left(channel, user);
                     self.pass_voice(VoiceSignal::Left { channel, user });
                 }
             }
             VoiceSignal::Left { channel, user } => {
+                self.note_left(*channel, *user);
                 if self.voice_told.get(user) == Some(channel) {
                     self.voice_told.remove(user);
                 }
@@ -102,6 +101,17 @@ impl Task {
                 self.voice_told = roster.iter().map(place).collect();
             }
             _ => {}
+        }
+    }
+
+    /// Whoever left the channel a join waits to hear about is news when it
+    /// lists them after that.
+    fn note_left(&mut self, channel: ChannelId, user: UserId) {
+        if let Some(due) = self.desk.roster_due.as_mut()
+            && due.channel == channel
+            && Instant::now() < due.quiet_until
+        {
+            due.left.insert(user);
         }
     }
 

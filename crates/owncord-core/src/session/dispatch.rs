@@ -24,6 +24,7 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -672,7 +673,11 @@ impl Task {
                     self.outstanding_join = None;
                     quiet_until += ROSTER_WAIT;
                 }
-                ctx.roster_due = Some((t.channel_id, quiet_until));
+                self.desk.roster_due = Some(calls::RosterDue {
+                    channel: t.channel_id,
+                    quiet_until,
+                    left: BTreeSet::new(),
+                });
                 self.voice(VoiceSignal::Token {
                     channel: t.channel_id,
                     request: env.id,
@@ -686,12 +691,6 @@ impl Task {
                 decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
             }
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
-                // Who is listed there after it may be back: that is news.
-                if let Some((channel, quiet_until)) = ctx.roster_due.as_mut()
-                    && *channel == l.channel_id
-                {
-                    *quiet_until = Instant::now();
-                }
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
                     self.roster_changed();
                 }
@@ -712,7 +711,7 @@ impl Task {
                 }
             }),
             ServerMsgType::VoiceRoster => {
-                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r, ctx.roster_due))
+                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r))
             }
             ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
                 self.domain.apply_voice_watching(w);
@@ -732,7 +731,9 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceConfig => decode(env).map(|c: VoiceConfig| {
-                ctx.roster_due.take_if(|(due, _)| *due == c.channel_id);
+                self.desk
+                    .roster_due
+                    .take_if(|due| due.channel == c.channel_id);
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
