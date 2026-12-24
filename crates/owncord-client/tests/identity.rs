@@ -4,8 +4,8 @@
 //!
 //! A binary of its own, on the normal clock: the identity load is one at a
 //! time per process (a static lock), and a load held for real time here
-//! would let the paused-time tests of `tests/client.rs` run past their
-//! deadlines meanwhile (G-369).
+//! would let paused-time tests in the same binary run past their deadlines
+//! meanwhile (G-369).
 
 #![allow(
     clippy::unwrap_used,
