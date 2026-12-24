@@ -17,10 +17,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render,
     RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px,
@@ -30,12 +29,10 @@ use owncord_client::images::{ImageKey, ImageSource, ImageState};
 use owncord_client::types::{Attachment, Byline, MessageKey, MessageRow, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_services::{Spot, avatar_picture, file_picture, member_picture};
-use owncord_ui::Avatar;
 use owncord_ui::AvatarPicture;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon, menu_focused};
-use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind, UserText};
+use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind};
 use owncord_viewmodel::embeds::{Embed, embeds as plan};
-use owncord_viewmodel::files::size_text;
 use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
@@ -44,10 +41,12 @@ use super::messages::author_names;
 use super::picture_menu;
 use super::pictures;
 use super::shell::ServerShell;
-use owncord_services::downloads::{Download, Downloads, failure_text};
+use owncord_services::downloads::Downloads;
 use owncord_services::youtube::VideoKey;
 use owncord_services::{ExternalContent, Pictures};
 use owncord_ui::dialog::present;
+
+mod top_bar;
 
 /// Whether the platform's clipboard takes images from GPUI: on Linux its
 /// X11 and Wayland clipboards write text only (G-455).
@@ -909,9 +908,6 @@ impl Render for ImageViewer {
             (ImageState::Failed(f), Some(ImageState::Failed(_))) => Some(pictures::never_shows(*f)),
             _ => None,
         };
-        let full_failed = shown.is_some() && matches!(large, ImageState::Failed(_));
-        let retry_helps =
-            !matches!(large, ImageState::Failed(f) if pictures::never_shows(f).is_some());
         let me = cx.entity().downgrade();
 
         // The neighbours load ahead, once per step, when the one on show is
@@ -952,205 +948,7 @@ impl Render for ImageViewer {
         let session = self.session;
         let stage_el = context_menu(stage_el, move |_| picture_menu::items(session, &on_menu));
 
-        let mut meta = vec![item.name()];
-        let attachment = item.attachment.clone();
-        if let Some(a) = &attachment {
-            meta.push(size_text(a.size));
-        }
-        if let Some((w, h)) = dims {
-            meta.push(
-                Text::new(Key::ViewerDimensions)
-                    .arg("width", w.to_string())
-                    .arg("height", h.to_string())
-                    .resolve()
-                    .to_string(),
-            );
-        }
-        let download = Downloads::state(self.session, item.id(), cx);
-        let saving = matches!(download, Some(Download::Running { .. }));
-        let save_failed = match &download {
-            Some(Download::Failed(why)) => Some(failure_text(*why)),
-            _ => None,
-        };
-        let copy = copy_action(IMAGE_CLIPBOARD, &item.target).map(|action| {
-            let label = match action {
-                CopyAction::Image => Key::ViewerCopy,
-                CopyAction::Link(_) => Key::ViewerCopyLink,
-            };
-            let enabled = action != CopyAction::Image || shown.is_some();
-            tool(
-                "image-viewer-copy",
-                IconName::Copy,
-                Text::new(label),
-                enabled,
-                &me,
-                |v, _, cx| v.copy(cx),
-            )
-        });
-        let on_save = item.clone();
-        let save = div().debug_selector(|| "image-viewer-save".into()).child(
-            Button::icon(
-                "image-viewer-save",
-                IconName::Download,
-                Text::new(Key::ViewerSave),
-            )
-            .loading(saving)
-            .on_click(move |_, cx| on_save.save(session, cx)),
-        );
-        let open = match &item.target {
-            Target::External(url) => {
-                let url = Arc::clone(url);
-                Some(
-                    div().debug_selector(|| "image-viewer-open".into()).child(
-                        Button::icon(
-                            "image-viewer-open",
-                            IconName::ExternalLink,
-                            Text::new(Key::ViewerOpen),
-                        )
-                        .on_click(move |_, cx| cx.open_url(&url)),
-                    ),
-                )
-            }
-            Target::Attachment(_) => None,
-        };
-        let author = UserText::new(self.author.to_string()).0;
-        // What a narrow window has no room for is cut off before Close.
-        let tools = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .child(Avatar::new(author.clone(), px(32.)).picture(self.picture.clone()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(t.space.s1)
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.header_primary)
-                            .child(author),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "image-viewer-meta".into())
-                            .truncate()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(UserText::new(meta.join(" \u{b7} ")).0),
-                    ),
-            )
-            .when_some(save_failed, |d, why| {
-                d.child(
-                    div()
-                        .debug_selector(|| "image-viewer-save-failed".into())
-                        .min_w_0()
-                        .truncate()
-                        .text_size(t.text.xs)
-                        .text_color(c.text_danger)
-                        .child(why.resolve()),
-                )
-            })
-            .when(full_failed, |d| {
-                let (item, large) = (item.clone(), self.large);
-                d.child(
-                    div()
-                        .debug_selector(|| "image-viewer-full-failed".into())
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(t.space.s2)
-                        .text_size(t.text.xs)
-                        .text_color(c.text_muted)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(Text::new(Key::ViewerFullFailed).resolve()),
-                        )
-                        .when(retry_helps, |d| {
-                            d.child(
-                                div().debug_selector(|| "image-viewer-retry".into()).child(
-                                    Button::new(
-                                        "image-viewer-retry",
-                                        ButtonKind::Secondary,
-                                        Text::new(Key::RetryImage),
-                                    )
-                                    .small()
-                                    .on_click(move |_, cx| item.retry(session, large, cx)),
-                                ),
-                            )
-                        }),
-                )
-            })
-            .child(tool(
-                "image-viewer-zoom-out",
-                IconName::ZoomOut,
-                Text::new(Key::ViewerZoomOut),
-                self.view.can_zoom_out(),
-                &me,
-                |v, _, cx| v.zoom(ZoomPan::zoom_out, cx),
-            ))
-            .child(
-                div()
-                    .debug_selector(|| "image-viewer-zoom".into())
-                    .min_w(px(48.))
-                    .flex()
-                    .justify_center()
-                    .text_size(t.text.sm)
-                    .child(
-                        Text::new(Key::ViewerZoom)
-                            .arg("percent", self.view.percent().to_string())
-                            .resolve(),
-                    ),
-            )
-            .child(tool(
-                "image-viewer-zoom-in",
-                IconName::ZoomIn,
-                Text::new(Key::ViewerZoomIn),
-                self.view.can_zoom_in(),
-                &me,
-                |v, _, cx| v.zoom(ZoomPan::zoom_in, cx),
-            ))
-            .child(tool(
-                "image-viewer-fit",
-                IconName::Maximize,
-                Text::new(Key::ViewerFit),
-                true,
-                &me,
-                |v, _, cx| v.zoom(ZoomPan::fit, cx),
-            ))
-            .child(div().mx(t.space.s1).w(px(1.)).h(px(24.)).bg(c.border))
-            .children(copy)
-            .child(save)
-            .children(open);
-        let top = not_beside(div())
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h(px(TOP))
-            .px(t.space.s4)
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .bg(c.bg_tertiary)
-            .child(tools)
-            .child(tool(
-                "image-viewer-close",
-                IconName::X,
-                Text::new(Key::Close),
-                true,
-                &me,
-                |v, window, cx| v.close(window, cx),
-            ));
+        let top = self.top_bar(&item, dims, shown.is_some(), &large, cx);
 
         let arrows = many.then(|| {
             let arrow = |id: &'static str, name, label, by: isize| {

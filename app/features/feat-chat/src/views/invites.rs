@@ -27,6 +27,9 @@ use owncord_viewmodel::time::now_unix;
 use super::channel_fields::label;
 use super::channel_menu::MenuSource;
 use super::refused::{close_without, invite_change};
+use words::{about, hours_label, uses_label};
+
+mod words;
 
 /// The hours a link can last; 0 is for good.
 const HOURS: [u32; 7] = [1, 6, 12, 24, 168, 720, 0];
@@ -114,60 +117,6 @@ struct Invites {
     /// The list of links.
     scroll: ScrollHandle,
     _subs: [gpui::Subscription; 2],
-}
-
-/// "3 days", "1 hour".
-fn duration(hours: i64) -> Text {
-    let (one, many, count) = if hours >= 24 {
-        (Key::InviteDay, Key::InviteDays, (hours + 12) / 24)
-    } else {
-        (Key::InviteHour, Key::InviteHours, hours)
-    };
-    match count {
-        ..=1 => Text::new(one),
-        n => Text::new(many).arg("count", n.to_string()),
-    }
-}
-
-fn hours_label(hours: u32) -> UserText {
-    let text = match hours {
-        0 => Text::new(Key::InviteNever),
-        h => duration(h.into()),
-    };
-    UserText::new(text.resolve())
-}
-
-fn uses_label(most: u32) -> UserText {
-    match most {
-        0 => UserText::new(Text::new(Key::InviteNoLimit).resolve()),
-        n => UserText::new(n.to_string()),
-    }
-}
-
-/// "Made by ann · 1 use · Expires in 7 days"; the maker only when `maker`.
-fn about(invite: &Invite, state: InviteState, maker: bool) -> String {
-    let made = (maker && !invite.made_by.is_empty())
-        .then(|| Text::new(Key::InviteMadeBy).arg("name", invite.made_by.clone()));
-    let used = match (invite.max_uses, invite.uses) {
-        (Some(most), n) => Text::new(Key::InviteUsesOfMax)
-            .arg("count", n.to_string())
-            .arg("max", most.to_string()),
-        (None, 0) => Text::new(Key::InviteNotUsed),
-        (None, 1) => Text::new(Key::InviteUse),
-        (None, n) => Text::new(Key::InviteUses).arg("count", n.to_string()),
-    };
-    let ends = match state {
-        InviteState::Lasting => Some(Text::new(Key::InviteNeverExpires)),
-        InviteState::Until(left) => {
-            let when = duration((left + 1800) / 3600).resolve();
-            Some(Text::new(Key::InviteExpiresIn).arg("when", when.to_string()))
-        }
-        // The mark says it.
-        InviteState::UsedUp | InviteState::Expired => None,
-    };
-    let parts = made.into_iter().chain([used]).chain(ends);
-    let parts: Vec<String> = parts.map(|t| t.resolve().to_string()).collect();
-    parts.join(" \u{b7} ")
 }
 
 fn copy(link: &str, cx: &mut App) {

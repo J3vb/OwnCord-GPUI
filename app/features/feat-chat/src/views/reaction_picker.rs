@@ -25,7 +25,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, MessageId, SessionId, WindowKey};
 use owncord_ui::components::emoji_or_text;
-use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::{
     ComposerEditor, FieldEvent, Key, RowFocus, Text, TextField, Theme, Toast, ToastKind, pressable,
 };
@@ -45,6 +45,8 @@ const CELL: f32 = 40.;
 const WIDTH: f32 = CELL * COLUMNS as f32 + 16.;
 /// Room between the popup and the window's edge.
 const MARGIN: f32 = 8.;
+
+mod category_bar;
 
 /// A heading of the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -504,33 +506,6 @@ impl ReactionPicker {
         true
     }
 
-    /// A category button: back to the whole set, at that heading. From the
-    /// keyboard the arrows go on from the first emoji under it.
-    fn jump(
-        &mut self,
-        section: Section,
-        with_key: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.search.value(cx).is_empty() {
-            // Clearing the field rebuilds the grid through its change event.
-            self.search.set_value("", window, cx);
-            self.rebuild(true, cx);
-        }
-        if let Some(row) = self.grid.heading_row(section) {
-            self.scroll.scroll_to_item(row, ScrollStrategy::Top);
-            if let Some(GridRow::Cells(first)) =
-                self.grid.rows.rows.get(row + 1).filter(|_| with_key)
-            {
-                self.active = Some(first.start);
-                self.hovered = None;
-                self.search.focus(window, cx);
-            }
-        }
-        cx.notify();
-    }
-
     /// Reacts with `emoji` (or takes the viewer's reaction back), or types
     /// it, and closes, unless `keep_open`.
     fn pick(
@@ -646,51 +621,7 @@ impl Render for ReactionPicker {
         }
         let names = Rc::clone(&self.names.borrow());
         let scale = window.scale_factor();
-        let has_recent = !self.recent(&names, cx).is_empty();
-        let has_server = !self.server(&names).is_empty();
-        let sections = has_recent
-            .then_some(Section::Recent)
-            .into_iter()
-            .chain(has_server.then_some(Section::Server))
-            .chain(EmojiCatalog::get().groups().map(|(g, _)| Section::Group(g)));
-        self.bar.begin();
-        let sections: Vec<_> = sections
-            .map(|s| {
-                let name = Text::new(s.key()).resolve();
-                let id = ElementId::Name(format!("emoji-cat-{}", s.id()).into());
-                (self.bar.row(id.clone(), cx))
-                    .on(div().id(id), cx)
-                    .debug_selector(move || format!("emoji-cat-{}", s.id()))
-                    .size(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(t.radius.sm)
-                    .cursor_pointer()
-                    .text_color(c.text_muted)
-                    .hover(move |d| d.bg(c.bg_hover).text_color(c.text_normal))
-                    .tooltip(tooltip(name))
-                    .child(icon(s.icon()).size(px(18.)))
-                    .on_click(cx.listener(move |this, ev, window, cx| {
-                        let with_key = matches!(ev, ClickEvent::Keyboard(_));
-                        this.jump(s, with_key, window, cx);
-                    }))
-            })
-            .collect();
-        self.bar.end(None);
-        let bar = div()
-            .flex()
-            .gap(px(2.))
-            .px(t.space.s2)
-            .py(t.space.s1)
-            .border_b_1()
-            .border_color(c.border)
-            .on_key_down(cx.listener(|this, ev, window, cx| {
-                if this.bar.on_key(ev, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .children(sections);
+        let bar = self.category_bar(&names, cx);
 
         let grid = Rc::clone(&self.grid);
         let (hovered, active) = (self.hovered.clone(), self.active);

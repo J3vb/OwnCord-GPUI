@@ -6,14 +6,13 @@
 //! A picked member or role is sent as its id token while its `@name` stays
 //! whole in the draft.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{ChannelKind, ChannelRow, MemberRow, UserId, WindowKey};
 use owncord_services::Spot;
@@ -371,20 +370,6 @@ fn command_hint(command: SlashCommand) -> Key {
         SlashCommand::Spoiler => Key::SlashSpoiler,
         SlashCommand::Me => Key::SlashMe,
     }
-}
-
-/// Notes how much of the pane is above the box: the list hangs there, and
-/// the pane cuts what sticks out.
-pub(super) fn note_room(room: &Rc<Cell<Option<Pixels>>>) -> impl IntoElement + use<> {
-    let room = Rc::clone(room);
-    canvas(
-        move |bounds, window, _| {
-            room.set(Some(bounds.top() - window.content_mask().bounds.top()));
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .size_full()
 }
 
 /// The list above the composer, `None` while closed. `rows` is the most

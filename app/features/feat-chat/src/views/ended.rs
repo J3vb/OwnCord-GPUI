@@ -7,13 +7,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Hsla,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{PendingCert, SessionId};
-use owncord_client::updater::Offer;
-use owncord_services::updates::{Answer, Updates};
+use owncord_services::updates::Updates;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertPrompt, CertificateCard, Key, OnChoice, Text, Theme, ThemeTokens,
@@ -23,6 +22,9 @@ use owncord_viewmodel::{ComeBack, ServerEntry, SessionEnd, ViewModels};
 
 use super::ended_call::CallTimer;
 use super::shell::ServerShell;
+use update::{answer_line, update_button};
+
+mod update;
 
 /// The shell's state for both.
 pub(crate) struct Halted {
@@ -305,57 +307,34 @@ impl ServerShell {
     }
 }
 
-/// The newer version there is for a server that wants one: also one that
-/// other servers do not take yet, as this server is lost without.
-fn newer(u: &Updates) -> Option<&Offer> {
-    u.offer().or(u.waits().map(|w| &w.offer))
-}
-
-/// The way to the newer app, on the page of a server that wants one.
-fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
-    let updates = Updates::global(cx).filter(|_| end == SessionEnd::AppTooOld)?;
-    let u = updates.read(cx);
-    let asking = u.answer() == Answer::Checking;
-    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match newer(u) {
-        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_anyway),
-        Some(offer) => {
-            offer.page()?;
-            (Key::UpdateDownload, |u, cx| {
-                if let Some(page) = newer(u).and_then(Offer::page) {
-                    cx.open_url(page);
-                }
-            })
-        }
-        None => (Key::UpdatesCheck, Updates::check_now),
-    };
-    let button = Button::new("ended-update", ButtonKind::Primary, Text::new(label))
-        .loading(asking || u.progress().busy())
-        .on_click({
-            let updates = updates.downgrade();
-            move |_, cx| {
-                updates.update(cx, act).ok();
-            }
-        });
-    let sel = div().debug_selector(|| "ended-update".into());
-    Some(sel.child(button).into_any_element())
-}
-
-/// What the page of a server that wants a newer app says about it while there
-/// is none to get.
-fn update_answer(end: SessionEnd, cx: &App) -> Option<Key> {
-    if end != SessionEnd::AppTooOld {
-        return None;
-    }
-    let Some(updates) = Updates::global(cx) else {
-        return Some(Key::UpdatesNone);
-    };
-    let u = updates.read(cx);
-    match u.answer() {
-        Answer::Checking => Some(Key::UpdatesChecking),
-        Answer::Failed(_) if newer(u).is_none() => Some(Key::UpdatesFailed),
-        Answer::Done if newer(u).is_none() => Some(Key::UpdatesUpToDate),
-        _ => None,
-    }
+/// How to ask for a ban to be lifted.
+fn appeal_box(t: &ThemeTokens) -> Div {
+    let c = t.colors;
+    div()
+        .debug_selector(|| "ended-appeal".into())
+        .mt(t.space.s2)
+        .w_full()
+        .px(t.space.s4)
+        .py(t.space.s3)
+        .rounded(t.radius.md)
+        .bg(c.bg_tertiary)
+        .border_1()
+        .border_color(c.border)
+        .flex()
+        .gap(t.space.s1)
+        .text_size(t.text.md)
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(Text::new(Key::EndedAppealLabel).resolve()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Text::new(Key::EndedAppealBody).resolve()),
+        )
 }
 
 /// The page of the server shown, when its session ended.
@@ -405,33 +384,7 @@ pub(crate) fn page(
             other.update(cx, |s, cx| s.close_tab(cx)).ok();
         })
     };
-    let appeal = banned.then(|| {
-        div()
-            .debug_selector(|| "ended-appeal".into())
-            .mt(t.space.s2)
-            .w_full()
-            .px(t.space.s4)
-            .py(t.space.s3)
-            .rounded(t.radius.md)
-            .bg(c.bg_tertiary)
-            .border_1()
-            .border_color(c.border)
-            .flex()
-            .gap(t.space.s1)
-            .text_size(t.text.md)
-            .child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(Text::new(Key::EndedAppealLabel).resolve()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Text::new(Key::EndedAppealBody).resolve()),
-            )
-    });
+    let appeal = banned.then(|| appeal_box(&t));
     Some(
         div()
             .debug_selector(|| "ended-page".into())
@@ -511,14 +464,7 @@ pub(crate) fn page(
                             )
                             .children(update),
                     )
-                    .children(update_answer(end, cx).map(|key| {
-                        div()
-                            .debug_selector(move || format!("ended-{key:?}"))
-                            .text_center()
-                            .text_size(t.text.sm)
-                            .text_color(c.text_muted)
-                            .child(Text::new(key).resolve())
-                    })),
+                    .children(answer_line(end, cx)),
             )
             .into_any_element(),
     )

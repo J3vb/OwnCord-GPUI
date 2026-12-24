@@ -20,8 +20,8 @@ use owncord_ui::dialog::{buttons, close_later, frame, present};
 use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
-    AwaySign, Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerFace, ServerIcon, Text,
-    TextField, Theme, UserText, away_mark, dimmed, name_tooltip, unread_mark,
+    Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme,
+    UserText, name_tooltip,
 };
 use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
@@ -35,41 +35,9 @@ use super::server_menu::tab_items;
 use super::shell::ServerShell;
 use super::tabs::TabMode;
 use crate::ChatActions;
+pub(super) use faces::folder_extra;
 
-/// The icons of a folder's tab: how many show, and how large.
-const FOLDER_ICONS: usize = 2;
-const FOLDER_ICON: f32 = 16.;
-const FOLDER_ICON_GAP: f32 = 2.;
-/// The gap after an icon with a sign on its corner.
-const FOLDER_SIGN_GAP: f32 = 6.;
-/// The arrow at the end of a folder's tab, with the gap before it.
-const FOLDER_ARROW: f32 = 14. + 8.;
-
-/// The gap between the icons of `folder`: wider where the sign on the first
-/// needs room. `shown` is the server on screen.
-fn icon_gap(folder: &FolderSlot, entries: &[ServerEntry], shown: Option<&Arc<str>>) -> f32 {
-    let first = folder.servers.first().and_then(|i| entries.get(*i));
-    if first.is_some_and(|e| server_away::sign(e, shown).is_some()) {
-        FOLDER_SIGN_GAP
-    } else {
-        FOLDER_ICON_GAP
-    }
-}
-
-/// How much wider the tab of `folder` is than its name and count, without the
-/// padding a tab has.
-pub(super) fn folder_extra(
-    folder: &FolderSlot,
-    entries: &[ServerEntry],
-    shown: Option<&Arc<str>>,
-) -> f32 {
-    let icons = if folder.servers.len() > 1 {
-        2. * FOLDER_ICON + icon_gap(folder, entries, shown)
-    } else {
-        FOLDER_ICON
-    };
-    icons + FOLDER_ARROW
-}
+mod faces;
 
 /// The tabs of the open servers in the order the user gave them.
 pub(super) fn tab_slots(models: &ViewModels, cx: &App) -> Vec<TabSlot> {
@@ -251,50 +219,13 @@ pub(super) fn folder_tab(
         .collect();
     let active = look.active.is_some_and(|a| folder.servers.contains(&a));
     let mentions: u32 = inside.iter().map(|e| e.mentions).sum();
-    let unread = mentions == 0 && inside.iter().any(|e| e.unread);
     let name = folder_name(folder);
     let full = look.mode == TabMode::Full;
-    let size = if full || inside.len() < 2 {
-        FOLDER_ICON
-    } else {
-        // Two of them in the room of one icon.
-        9.
-    };
     let id = folder.id;
-    let shown = look.active.and_then(|a| entries.get(a)).map(|e| &e.key);
     let group = SharedString::from(format!("server-folder-{id}"));
     let ground = Ground::new(if active { c.bg_primary } else { c.bg_tertiary });
     let ground = ground.hover(group.clone(), c.bg_hover);
-    let small = size < FOLDER_ICON;
-    let shows = (inside.iter().take(FOLDER_ICONS)).map(|e| (*e, server_away::sign(e, shown)));
-    // Icons this small have one sign together; the key needs the user.
-    let both = (shows.clone().filter_map(|(_, sign)| sign).filter(|_| small))
-        .max_by_key(|s| *s == AwaySign::NeedsUser);
-    let icons = shows.map(|(e, away)| {
-        let (key, name) = (e.key.to_string(), e.name.to_string());
-        if small {
-            return dimmed(ServerIcon::new(key, name, px(size)), away.is_some());
-        }
-        let face = ServerFace {
-            key: key.into(),
-            name: name.into(),
-            size,
-            unread: false,
-            away,
-        };
-        face.draw(&ground, cx)
-    });
-    let faces = div()
-        .flex_none()
-        .relative()
-        .flex()
-        .gap(px(icon_gap(folder, &entries, shown)))
-        .children(icons)
-        .when(unread, |d| d.child(unread_mark(&ground, cx)))
-        .children(both.map(|sign| {
-            away_mark(sign, FOLDER_ICON, &ground, cx)
-                .debug_selector(move || format!("server-folder-{id}-away"))
-        }));
+    let faces = faces::faces(folder, &entries, look, &ground, cx);
     let content = div()
         .w_full()
         .flex()

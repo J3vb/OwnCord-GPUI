@@ -17,15 +17,17 @@ use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
 use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
-use owncord_ui::kit::{IconName, spinner};
+use owncord_ui::kit::IconName;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, ButtonKind, Key, RichAction, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_viewmodel::{ConnectionBadge, Popout, local_time, parse_rfc3339};
 
-use super::messages::{EMOJI_DECODE, Revealed, follow};
+use super::messages::Revealed;
 use super::popout::{Frame, popout};
-use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
+
+mod card_text;
+mod retry;
 
 /// A list of pinned messages being shown.
 pub(crate) struct PinsList {
@@ -279,36 +281,10 @@ fn cards(
             .collect(),
         Some(_) => vec![note(Key::PinsEmpty, "pins-empty").into_any_element()],
         None if list.failed => {
-            let (me, slot) = (cx.entity().downgrade(), list.slot);
-            let retry = Button::new(
-                "pins-retry",
-                ButtonKind::Secondary,
-                Text::new(Key::ThreadsRetry),
-            )
-            .small()
-            .on_click(move |_, cx| {
-                drop(me.update(cx, |s, cx| s.retry_pins(slot, cx)));
-            });
-            vec![
-                note(Key::PinsLoadFailed, "pins-failed").into_any_element(),
-                div()
-                    .debug_selector(|| "pins-retry".into())
-                    .flex()
-                    .justify_center()
-                    .pb(t.space.s2)
-                    .child(retry)
-                    .into_any_element(),
-            ]
+            let failed = note(Key::PinsLoadFailed, "pins-failed").into_any_element();
+            vec![failed, retry::retry_button(list.slot, cx)]
         }
-        None => vec![
-            div()
-                .debug_selector(|| "pins-loading".into())
-                .flex()
-                .justify_center()
-                .p(t.space.s4)
-                .child(spinner())
-                .into_any_element(),
-        ],
+        None => vec![retry::loading(cx)],
     }
 }
 
@@ -387,50 +363,14 @@ fn card(
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let (tz, times) = (m.tz().clone(), m.times.read(cx));
     let date = parse_rfc3339(&row.timestamp)
-        .and_then(|unix| local_time(unix, &tz))
-        .map(|local| times.full_date_time(local))
+        .and_then(|unix| local_time(unix, m.tz()))
+        .map(|local| m.times.read(cx).full_date_time(local))
         .unwrap_or_default();
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
     let author = super::messages::author_names(row, &index).0;
-    let resolve = ChatResolve {
-        index: &index,
-        tz: &tz,
-        times: shell.models.read(cx).times.read(cx),
-        now: now_unix(),
-        emoji: Some((cx, physical(EMOJI_DECODE, scale))),
-        soonest: std::cell::Cell::default(),
-    };
-    let text = RichTextView::new(
-        ElementId::NamedInteger("pin-text".into(), ix as u64),
-        &row.rich,
-        &row.mentions,
-        &resolve,
-    );
-    let open = (list.revealed.borrow().get(&row.key).cloned()).unwrap_or_default();
-    let (key, revealed, rich) = (row.key, Rc::clone(&list.revealed), Arc::clone(&row.rich));
-    let (me, models) = (cx.entity().downgrade(), shell.models.clone());
-    let text = text
-        .revealed(open)
-        .on_action(move |action, window, cx| match action {
-            RichAction::Spoiler(id) => {
-                let mut all = revealed.borrow_mut();
-                Rc::make_mut(all.entry(key).or_default()).insert(id);
-                window.refresh();
-            }
-            action => {
-                // The lists lie over the place it leads to.
-                if matches!(action, RichAction::Message { .. } | RichAction::Channel(_)) {
-                    drop(me.update(cx, |s, cx| {
-                        s.close_popout(cx);
-                        s.close_thread_pins(cx);
-                    }));
-                }
-                follow(&me, &models, &rich, action, window, cx);
-            }
-        });
+    let text = card_text::card_text(shell, list, row, ix, scale, cx);
     let jump = row.server_id().map(|message| {
         let (me, channel) = (cx.entity().downgrade(), row.channel);
         div()
