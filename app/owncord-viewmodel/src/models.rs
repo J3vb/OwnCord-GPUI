@@ -113,18 +113,8 @@ pub struct ViewModels {
     pub layout: Entity<Layout>,
     /// The emoji the viewer picked last (picker, quick reactions).
     pub recent_emoji: Entity<RecentEmoji>,
-    /// Who is in which voice channel, per session.
-    rosters: HashMap<SessionId, VoiceRoster>,
-    /// Each session's channels: the tree holds only the one on screen.
-    channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
-    /// The running session of each voice channel in use, per session.
-    rooms: HashMap<SessionId, Arc<[VoiceRoom]>>,
-    /// Each session's server policies (link cards, upload limits).
-    policies: HashMap<SessionId, Arc<ServerPolicies>>,
-    /// Each session's custom emoji.
-    emoji: HashMap<SessionId, Arc<[Arc<EmojiRow>]>>,
-    /// Each session's stickers.
-    stickers: HashMap<SessionId, Arc<[Arc<StickerRow>]>>,
+    /// What every live session has, shown or not.
+    kept: HashMap<SessionId, Kept>,
     /// The message windows of [`ViewModels::held`] only: a server that is
     /// not shown keeps no messages (section 4.9).
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -142,6 +132,23 @@ pub struct ViewModels {
     ended: Vec<SessionId>,
     floor: u64,
     on_ended: OnSessionEnded,
+}
+
+/// What a session has, on screen or not. It goes with the session.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Who is in which voice channel; `None` until the server told.
+    roster: Option<VoiceRoster>,
+    /// The running session of each voice channel in use.
+    rooms: Arc<[VoiceRoom]>,
+    /// The channels: the tree holds only those of the session on screen.
+    channels: Arc<[Arc<ChannelRow>]>,
+    /// The server's policies (link cards, upload limits); `None` until they
+    /// are known.
+    policies: Option<Arc<ServerPolicies>>,
+    /// The custom emoji; `None` until they are read.
+    emoji: Option<Arc<[Arc<EmojiRow>]>>,
+    stickers: Arc<[Arc<StickerRow>]>,
 }
 
 /// What a session keeps while another one is shown.
@@ -188,12 +195,7 @@ impl ViewModels {
             notify_levels: cx.new(|_| NotifyLevels::default()),
             layout: cx.new(|_| Layout::default()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
-            rosters: HashMap::new(),
-            channels: HashMap::new(),
-            rooms: HashMap::new(),
-            policies: HashMap::new(),
-            emoji: HashMap::new(),
-            stickers: HashMap::new(),
+            kept: HashMap::new(),
             windows: HashMap::new(),
             held: None,
             shown: None,

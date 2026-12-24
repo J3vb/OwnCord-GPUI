@@ -4,12 +4,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::App;
-use owncord_client::types::UserId;
+use owncord_client::types::{SessionId, UserId};
 
 use super::ViewModels;
+use crate::call::roster::VoiceRoster;
 use crate::channels::voice_doing;
 
 impl ViewModels {
+    /// Who is in the voice channels of `session`; `None` until the server
+    /// told.
+    pub(super) fn roster(&self, session: SessionId) -> Option<&VoiceRoster> {
+        self.kept.get(&session)?.roster.as_ref()
+    }
+
     /// Rebuilds the tree's voice participants from its session's roster,
     /// the member names and who speaks in the held call; a session with no
     /// roster has nobody in voice. Returns whether the tree changed (the
@@ -18,7 +25,7 @@ impl ViewModels {
         let Some(session) = self.shown_tree.read(cx).session() else {
             return false;
         };
-        let people = match self.rosters.get(&session) {
+        let people = match self.roster(session) {
             Some(roster) => {
                 let members = self.shown_members.read(cx);
                 let known = members.session() == Some(session);
@@ -48,7 +55,8 @@ impl ViewModels {
             }
             None => HashMap::new(),
         };
-        let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
+        let kept = self.kept.get(&session);
+        let rooms = kept.map(|k| Arc::clone(&k.rooms)).unwrap_or_default();
         self.shown_tree
             .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }

@@ -84,14 +84,14 @@ impl ViewModels {
                 self.apply_roster(roster, *resyncs, round);
             }
             DeltaKind::VoiceRoomsChanged { rooms } => {
-                self.rooms.insert(session, Arc::clone(rooms));
+                self.kept.entry(session).or_default().rooms = Arc::clone(rooms);
                 changed.voice = true;
             }
             DeltaKind::CallsChanged { .. } => {
                 changed.calls |= self.calls.update(cx, |c, _| c.apply(delta));
             }
             DeltaKind::ChannelTreeChanged { channels } => {
-                self.channels.insert(session, Arc::clone(channels));
+                self.kept.entry(session).or_default().channels = Arc::clone(channels);
                 self.apply_channels(delta, round, cx);
             }
             DeltaKind::ChannelRemoved { channel } => {
@@ -110,7 +110,7 @@ impl ViewModels {
             }
             DeltaKind::EmojiChanged { emoji } => self.apply_emoji(emoji, round, cx),
             DeltaKind::StickersChanged { stickers } => {
-                self.stickers.insert(session, Arc::clone(stickers));
+                self.kept.entry(session).or_default().stickers = Arc::clone(stickers);
                 self.servers.update(cx, |s, cx| {
                     s.touch();
                     cx.notify();
@@ -160,7 +160,8 @@ impl ViewModels {
     }
 
     fn apply_roster(&mut self, roster: &Arc<[VoiceStateRow]>, resyncs: u64, round: &mut Round) {
-        let known = self.rosters.entry(round.session).or_default();
+        let kept = self.kept.entry(round.session).or_default();
+        let known = kept.roster.get_or_insert_default();
         known.set(round.session, Arc::clone(roster));
         known.set_resyncs(resyncs);
         round.changed.voice = true;
@@ -193,8 +194,9 @@ impl ViewModels {
         cx: &mut App,
     ) {
         let session = round.session;
-        if let Some(list) = self.channels.get_mut(&session) {
-            *list = list.iter().filter(|c| c.id != channel).cloned().collect();
+        if let Some(kept) = self.kept.get_mut(&session) {
+            let left = kept.channels.iter().filter(|c| c.id != channel);
+            kept.channels = left.cloned().collect();
         }
         self.apply_channels(delta, round, cx);
         if round.holds {
@@ -236,7 +238,7 @@ impl ViewModels {
     }
 
     fn apply_emoji(&mut self, emoji: &Arc<[Arc<EmojiRow>]>, round: &mut Round, cx: &mut App) {
-        self.emoji.insert(round.session, Arc::clone(emoji));
+        self.kept.entry(round.session).or_default().emoji = Some(Arc::clone(emoji));
         round.changed.rows = true;
         // A shortcode in a message or a reaction turns into its picture, or
         // back into text.
@@ -290,12 +292,8 @@ impl ViewModels {
             t.session_ended(session);
             cx.notify();
         });
-        self.policies.remove(&session);
-        self.emoji.remove(&session);
-        self.stickers.remove(&session);
-        self.channels.remove(&session);
-        changed.voice |= self.rosters.remove(&session).is_some();
-        changed.voice |= self.rooms.remove(&session).is_some();
+        // Somebody may have been in voice there.
+        changed.voice |= self.kept.remove(&session).is_some();
         changed.calls |= self.calls.update(cx, |c, _| c.apply(delta));
         self.voice.update(cx, |v, _| v.session_ended(session));
         if holds {

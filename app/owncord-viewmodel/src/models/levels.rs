@@ -14,8 +14,8 @@ use crate::channels::notify_levels::NotifyLevels;
 impl ViewModels {
     /// Channel `channel` of `session`, on screen or not.
     pub fn channel(&self, session: SessionId, channel: ChannelId) -> Option<&Arc<ChannelRow>> {
-        let list = self.channels.get(&session)?;
-        list.iter().find(|c| c.id == channel)
+        let kept = self.kept.get(&session)?;
+        kept.channels.iter().find(|c| c.id == channel)
     }
 
     /// The notification level in force for `channel` of `session`: the
@@ -36,8 +36,7 @@ impl ViewModels {
     fn admin_levels(&self, session: SessionId, channel: ChannelId) -> AdminLevels {
         AdminLevels {
             server: self
-                .policies
-                .get(&session)
+                .known_policies(session)
                 .map(|p| p.notification_default)
                 .unwrap_or_default(),
             channel: self

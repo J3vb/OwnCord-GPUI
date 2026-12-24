@@ -20,12 +20,17 @@ pub(super) struct Moved {
 impl ViewModels {
     /// `session`'s server policies; the defaults until its `auth_ok`.
     pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
-        self.policies.get(&session).cloned().unwrap_or_default()
+        self.known_policies(session).cloned().unwrap_or_default()
+    }
+
+    /// `session`'s server policies; `None` until its `auth_ok`.
+    pub(super) fn known_policies(&self, session: SessionId) -> Option<&Arc<ServerPolicies>> {
+        self.kept.get(&session)?.policies.as_ref()
     }
 
     /// The welcome message of `session`'s server, until the user closed it.
     pub fn welcome(&self, session: SessionId, cx: &App) -> Option<Arc<str>> {
-        let text = self.policies.get(&session)?.welcome.clone()?;
+        let text = self.known_policies(session)?.welcome.clone()?;
         let server = self.server_key(session, cx)?;
         let closed = self.layout.read(cx).welcome_closed(server, &text);
         (!closed).then_some(text)
@@ -33,20 +38,20 @@ impl ViewModels {
 
     /// Whether `session`'s server has threads (a message may start one).
     pub fn threads_enabled(&self, session: SessionId) -> bool {
-        self.policies.get(&session).is_some_and(|p| p.threads)
+        self.known_policies(session).is_some_and(|p| p.threads)
     }
 
     /// Whether `session`'s server scales big pictures. Until its policies are
     /// known it counts as one that does, so a warm start finds the previews
     /// it kept on disk.
     pub fn picture_previews(&self, session: SessionId) -> bool {
-        (self.policies.get(&session)).is_none_or(|p| p.upload.thumbnails)
+        (self.known_policies(session)).is_none_or(|p| p.upload.thumbnails)
     }
 
     /// Whether `session`'s server builds link cards (read per drawn row,
     /// so no allocation).
     pub fn link_cards(&self, session: SessionId) -> bool {
-        self.policies.get(&session).is_some_and(|p| p.link_cards)
+        self.known_policies(session).is_some_and(|p| p.link_cards)
     }
 
     /// Keeps the policies of `session` and tells the lists that follow them.
@@ -70,7 +75,7 @@ impl ViewModels {
             || held.shows_games() != policies.shows_games()
             || held.welcome != policies.welcome;
         let level = held.notification_default != policies.notification_default;
-        self.policies.insert(session, Arc::clone(policies));
+        self.kept.entry(session).or_default().policies = Some(Arc::clone(policies));
         if followed {
             self.servers.update(cx, |s, cx| {
                 s.touch();

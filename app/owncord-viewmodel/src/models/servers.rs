@@ -26,19 +26,20 @@ impl ViewModels {
 
     /// The custom emoji of `session`'s server; empty until they are read.
     pub fn emoji(&self, session: SessionId) -> &[Arc<EmojiRow>] {
-        self.emoji.get(&session).map_or(&[], |e| &**e)
+        let kept = self.kept.get(&session);
+        kept.and_then(|k| k.emoji.as_deref()).unwrap_or_default()
     }
 
     /// The stickers of `session`'s server, by name; the server list tells
     /// when they change.
     pub fn stickers(&self, session: SessionId) -> &[Arc<StickerRow>] {
-        self.stickers.get(&session).map_or(&[], |s| &**s)
+        self.kept.get(&session).map_or(&[], |k| &*k.stickers)
     }
 
     /// Whether the server's own emoji are known: before, a `:shortcode:`
     /// may be one of them.
     pub fn emoji_known(&self, session: SessionId) -> bool {
-        self.emoji.contains_key(&session)
+        self.kept.get(&session).is_some_and(|k| k.emoji.is_some())
     }
 
     /// `text` as it is sent to `session`: typed `:joy:` shortcodes become
