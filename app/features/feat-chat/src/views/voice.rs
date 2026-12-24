@@ -355,8 +355,7 @@ fn panel_button(
 ) -> gpui::Stateful<gpui::Div> {
     let t = Theme::of(cx);
     let c = t.colors;
-    div()
-        .id(id)
+    owncord_ui::pressable(div().id(id), cx)
         .debug_selector(move || id.into())
         .flex_1()
         .h(px(32.))

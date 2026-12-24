@@ -28,7 +28,7 @@ impl Rev {
 }
 
 /// One open conversation's message window (main channel, thread, DM
-/// popup). Step 1 keys windows by channel: one window per conversation.
+/// popup). Windows are keyed by channel: one per conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowKey(pub ChannelId);
 

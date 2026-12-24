@@ -1,5 +1,5 @@
 //! `ready` (server to client), the subset this client reads so far (protocol.md "Initial
-//! State (ready)"). Fields not listed here are ignored; later lanes add them.
+//! State (ready)"). Fields not listed here are ignored.
 
 use super::{
     DmSummary, Entries, NotificationLevel, ReadyActivity, ReadyListening, ServerPayload,

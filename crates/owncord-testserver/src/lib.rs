@@ -1,7 +1,7 @@
 //! `owncord-testserver` (dev).
 //!
 //! Owns: The scripted fake server used by session and integration tests, and
-//! certificate prompts.
+//! the same server over real TLS on loopback.
 //!
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).

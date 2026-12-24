@@ -1,6 +1,6 @@
 //! Dispatch of the server-wide frames reduced by [`crate::state::ServerState`]
 //! and `nsfw_ack` (section 5.5, "Sidebar", "Emoji and stickers",
-//! "Policies"), kept out of the main dispatch so lanes do not collide in it.
+//! "Policies"), kept out of the main dispatch.
 
 use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
 use crate::error::ApiError;

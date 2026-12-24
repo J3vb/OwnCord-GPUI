@@ -79,6 +79,5 @@ pub fn init(cx: &mut gpui::App) {
     toast::init(cx);
 }
 
-// Layer edges from docs/architecture.md section 2.4 not used yet; their
-// lanes replace these with real imports.
+// Imported so that the declared layer edge counts as used.
 use owncord_bridge as _;

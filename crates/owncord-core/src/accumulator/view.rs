@@ -261,7 +261,7 @@ impl DeltaView {
                 self.threads = threads.to_vec();
             }
             DeltaKind::SessionEnded => {
-                // Step 1 views hold one session; ending it clears them.
+                // The session is over: nothing pending is left to apply.
                 let ended = self.ended.clone();
                 *self = Self::default();
                 self.ended = ended;

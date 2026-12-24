@@ -120,8 +120,6 @@ pub mod threads {
     pub use crate::session::{ThreadAction, auto_archive_is_valid, thread_name_is_valid};
 }
 
-// Layer edges from docs/architecture.md section 2.4 not used yet; their
-// lanes replace these with real imports. `cargo xtask check-deps` keeps the
-// edges inside the table.
+// Imported so that the declared layer edges count as used.
 use owncord_crypto as _;
 use owncord_text as _;
