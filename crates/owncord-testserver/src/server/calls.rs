@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::{State, frame, rows};
+use super::{Account, Out, State, frame, rows};
 
 /// One ring per user in this time.
 const RING_WINDOW: Duration = Duration::from_secs(3);
@@ -30,6 +30,26 @@ pub(super) struct Moderated {
 }
 
 impl State {
+    /// The join of `channel` out of `seat` is taken, and its connection drops
+    /// ([`super::Script::cut_at_join`]).
+    pub(super) fn cut_join(
+        &mut self,
+        (conn, channel): (u64, i64),
+        seat: Option<i64>,
+        account: &Account,
+    ) {
+        if let Some(c) = self.conns.remove(&conn) {
+            let _ = c.tx.try_send(Out::Cut);
+            self.parked.extend(c.token.map(|token| (token, channel)));
+        }
+        if let Some(old) = seat {
+            let left = json!({"channel_id": old, "user_id": account.id});
+            self.broadcast("voice_leave", left, None);
+        }
+        let row = self.voice_row(channel, account.id, &account.name);
+        self.broadcast("voice_state", row, None);
+    }
+
     /// The other participants of the DM `channel`; `None` for anything
     /// that is not a DM of `user`.
     fn call_peers(&self, channel: i64, user: i64) -> Option<Vec<i64>> {

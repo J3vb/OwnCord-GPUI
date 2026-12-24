@@ -15,7 +15,7 @@ use owncord_proto::{
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::{Live, Task, decode, write};
+use super::{LeaveOutcome, Live, Task, VoiceSignal, decode, write};
 use crate::actions::{ActionOutcome, CallAction, Waits};
 use crate::alerts::LiveAlert;
 use crate::calls::{CallEvent, Calls, CallsView, RING_SPACING, Rooms};
@@ -169,6 +169,21 @@ impl Task {
             self.desk.calls.message_from_other(channel);
             self.calls_changed(Vec::new(), Vec::new());
         }
+    }
+
+    /// The socket was down when the user joined a call.
+    pub(super) fn join_not_sent(&mut self, request: RequestId) {
+        self.voice(VoiceSignal::JoinFailed {
+            request,
+            code: None,
+            sent: false,
+        });
+    }
+
+    /// The user leaves the call held here.
+    pub(super) fn leave_call(&mut self, live: Option<&Live>, reply: oneshot::Sender<LeaveOutcome>) {
+        self.call_left();
+        self.queue_leave(live, Some(reply));
     }
 
     /// The user leaves their call.

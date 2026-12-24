@@ -1404,9 +1404,8 @@ impl State {
             }
         }
         let cut_after = self.script.cut_after_frames.take();
-        let parked = self.parked.remove(&token);
         if let Some(c) = self.conns.get_mut(&conn) {
-            c.call = parked;
+            c.call = self.parked.remove(&token);
             c.account = Some(account.clone());
             c.token = Some(token);
             c.cut_after = cut_after;
@@ -1628,16 +1627,7 @@ impl State {
             return;
         }
         if std::mem::take(&mut self.script.cut_at_join) {
-            if let Some(c) = self.conns.remove(&conn) {
-                let _ = c.tx.try_send(Out::Cut);
-                self.parked.extend(c.token.map(|token| (token, channel)));
-            }
-            if let Some(old) = seat {
-                let left = json!({"channel_id": old, "user_id": account.id});
-                self.broadcast("voice_leave", left, None);
-            }
-            let row = self.voice_row(channel, account.id, &account.name);
-            self.broadcast("voice_state", row, None);
+            self.cut_join((conn, channel), seat, &account);
             return;
         }
         // One call per account: move it from any other connection.

@@ -214,9 +214,9 @@ pub enum VoiceSignal {
     },
 }
 
-impl std::fmt::Debug for VoiceSignal {
-    /// Never prints the token or URLs (LOG-1).
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl VoiceSignal {
+    /// The signals of a connection that is back; a roster is only counted.
+    fn fmt_back(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ready {
                 me,
@@ -242,6 +242,16 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("after_restart", after_restart)
                 .field("away", away)
                 .finish(),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl std::fmt::Debug for VoiceSignal {
+    /// Never prints the token or URLs (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ready { .. } | Self::Resumed { .. } => self.fmt_back(f),
             Self::Token {
                 channel,
                 request,

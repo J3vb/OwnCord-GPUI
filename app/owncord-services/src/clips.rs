@@ -229,7 +229,6 @@ impl ClipPlayer {
                 timer.timer(TICK).await;
                 let go_on = this.update(cx, |p, cx| {
                     let Some(Current {
-                        key,
                         now: Now::Active { head, stream, .. },
                         ..
                     }) = &mut p.current
@@ -237,15 +236,7 @@ impl ClipPlayer {
                         return false;
                     };
                     if stream.as_ref().is_some_and(|s| s.failed()) {
-                        // Not `stop`: that would drop this very task.
-                        head.pause();
-                        let key = key.clone();
-                        if let Some(mark) = p.marks.get_mut(&key) {
-                            mark.at = place(head);
-                        }
-                        p.current = None;
-                        p.failed.insert(key);
-                        cx.notify();
+                        p.output_failed(cx);
                         return false;
                     }
                     if head.is_playing() {
@@ -271,6 +262,25 @@ impl ClipPlayer {
                 }
             }
         }));
+    }
+
+    /// The device of the playing clip failed. Not [`Self::stop`]: that would
+    /// drop the ticker, which calls this.
+    fn output_failed(&mut self, cx: &mut Context<Self>) {
+        let Some(Current {
+            key,
+            now: Now::Active { head, .. },
+            ..
+        }) = self.current.take()
+        else {
+            return;
+        };
+        head.pause();
+        if let Some(mark) = self.marks.get_mut(&key) {
+            mark.at = place(&head);
+        }
+        self.failed.insert(key);
+        cx.notify();
     }
 
     /// Plays `head` as loud as the user set clips. A voice message plays at
