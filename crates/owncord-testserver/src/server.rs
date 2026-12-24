@@ -1194,9 +1194,11 @@ impl State {
             .filter(|(ch, _)| self.conns.values().any(|c| c.call == Some(**ch)))
             .map(|(_, s)| s.clone())
             .collect();
+        // The one opened last is first, as in `GET /dms`.
         ready["dm_channels"] = self
             .dms
             .values()
+            .rev()
             .cloned()
             .map(rows::listed_dm)
             .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))
@@ -1230,6 +1232,7 @@ impl State {
             }
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
+            "mark_read" => self.mark_read(conn, p),
             "mark_unread" => self.mark_unread(conn, p, id),
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),

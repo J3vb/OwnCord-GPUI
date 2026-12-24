@@ -2003,7 +2003,7 @@ impl crate::clips::ClipFetch for SessionMedia {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]

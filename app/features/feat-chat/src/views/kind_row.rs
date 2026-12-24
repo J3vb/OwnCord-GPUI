@@ -573,8 +573,11 @@ mod tests {
             &*line.text,
             "fox pinned a message to this channel. See all pinned messages."
         );
-        assert_eq!(&line.text[line.message_link.unwrap()], "a message");
-        assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
+        assert_eq!(line.text.get(line.message_link.unwrap()), Some("a message"));
+        assert_eq!(
+            line.text.get(line.pins_link.unwrap()),
+            Some("pinned messages")
+        );
         let mine = pin_line(&pin, &who(2)).unwrap();
         assert!(mine.text.starts_with("You pinned"));
         // A name holding the link's stand-in cannot move the link into it.
@@ -584,7 +587,10 @@ mod tests {
         };
         let line = pin_line(&pin, &odd).unwrap();
         assert!(line.text.starts_with("fox pinned"));
-        assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
+        assert_eq!(
+            line.text.get(line.pins_link.unwrap()),
+            Some("pinned messages")
+        );
         // Not a group row, and a group row is not a pin row.
         assert_eq!(say(&pin, 1), None);
         let leave = row(ChatMessageKind::GroupLeave, 2, GroupEvent::default());

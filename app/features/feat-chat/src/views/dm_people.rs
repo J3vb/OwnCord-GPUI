@@ -455,7 +455,7 @@ mod tests {
 
     fn person(n: i64, name: &str, status: UserStatus) -> Person {
         Person {
-            user: UserId::new(n).unwrap_or_else(|| unreachable!("positive test id")),
+            user: UserId::new(n).unwrap(),
             name: SharedString::from(name.to_owned()),
             username: SharedString::from(format!("user{n}")),
             avatar: None,
@@ -472,7 +472,7 @@ mod tests {
         heron.playing = true;
         let mut otter = person(5, "otter", UserStatus::Dnd);
         otter.voice = Some(Voice {
-            channel: ChannelId::new(9).unwrap_or_else(|| unreachable!("positive test id")),
+            channel: ChannelId::new(9).unwrap(),
             name: "Lounge".into(),
             with_me: false,
         });

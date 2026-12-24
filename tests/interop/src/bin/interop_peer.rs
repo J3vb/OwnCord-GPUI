@@ -114,8 +114,8 @@ fn parse_args() -> Result<Args, String> {
 /// pairs and a `sha256:` prefix; anything else is an error.
 fn parse_pin(text: &str) -> Result<String, String> {
     let body = text.trim();
-    let body = match body.get(..7) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("sha256:") => &body[7..],
+    let body = match body.split_once(':') {
+        Some((kind, pin)) if kind.eq_ignore_ascii_case("sha256") => pin,
         _ => body,
     };
     let hex: String = body.chars().filter(|c| *c != ':').collect();
@@ -535,11 +535,11 @@ mod tests {
         for bad in [
             "",
             "abc",
-            &HEX[..62],
+            HEX.split_at(62).0,
             &format!("{HEX}00"),
             &format!("sha1:{HEX}"),
-            &format!("{}zz", &HEX[..62]),
-            &format!("{} {}", &HEX[..32], &HEX[32..]),
+            &format!("{}zz", HEX.split_at(62).0),
+            &format!("{} {}", HEX.split_at(32).0, HEX.split_at(32).1),
         ] {
             assert!(parse_pin(bad).is_err(), "{bad}");
         }

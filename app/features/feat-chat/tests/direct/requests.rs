@@ -255,6 +255,23 @@ fn a_refusal_shows_its_words(cx: &mut TestAppContext) {
     assert_eq!(r.open_dm(), None, "a refused accept opens nothing");
 }
 
+/// The accept went through but its conversation could not be read: the words
+/// stand above the list, which the request leaves.
+#[gpui::test]
+fn an_accepted_request_that_is_not_open_yet_says_so(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.set_requests(vec![req(1)]);
+    r.open_requests();
+    r.click("request-accept-0");
+    r.answer_accept(Err(DmError::NotOpenYet));
+    let words = r.outcome().expect("said above the list");
+    assert!(words.contains("sender1"), "{words}");
+    assert!(r.rows()[0].error.is_none());
+    assert_eq!(r.open_dm(), None);
+    r.set_requests(vec![]);
+    assert_eq!(r.outcome(), Some(words), "it stays when the row is gone");
+}
+
 /// A second click while a decision is out sends nothing, whichever button.
 #[gpui::test]
 fn a_double_click_sends_one_decision(cx: &mut TestAppContext) {

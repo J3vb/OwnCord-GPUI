@@ -318,7 +318,7 @@ pub fn path_key(raw: &str) -> String {
     let s = lower.strip_suffix(" (deleted)").unwrap_or(&lower);
     let s = s.strip_prefix("//?/").unwrap_or(s);
     match s.as_bytes() {
-        [drive, b':', ..] if drive.is_ascii_alphabetic() => s[2..].to_string(),
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => s.split_at(2).1.to_string(),
         _ => s.to_string(),
     }
 }
@@ -381,9 +381,8 @@ const HELPER_WORDS: &[&str] = &["launcher", "setup", "helper", "reporter", "redi
 
 fn has_word(name: &str, word: &str) -> bool {
     name.match_indices(word).any(|(at, _)| {
-        name[at + word.len()..]
-            .chars()
-            .next()
+        name.get(at + word.len()..)
+            .and_then(|rest| rest.chars().next())
             .is_none_or(|c| !c.is_alphanumeric())
     })
 }

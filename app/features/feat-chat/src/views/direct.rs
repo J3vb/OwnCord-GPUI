@@ -293,6 +293,13 @@ impl DirectDock {
         })
     }
 
+    /// See [`super::conversation::Conversation::forget_seen`].
+    pub(super) fn forget_seen(&self, channel: ChannelId, cx: &mut App) {
+        if let Some(open) = self.popup.as_ref().filter(|p| p.channel == channel) {
+            open.pane.update(cx, |c, _| c.forget_seen());
+        }
+    }
+
     /// The popup's files (tests).
     pub fn tray(&self) -> &Entity<UploadTray> {
         &self.tray

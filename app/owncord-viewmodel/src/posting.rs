@@ -8,6 +8,7 @@ use owncord_client::types::{
 };
 
 use crate::ViewModels;
+use crate::message_window::WindowRow;
 
 impl ViewModels {
     /// Why the viewer cannot post in `channel` of `session` at `now_ms`
@@ -68,13 +69,23 @@ impl ViewModels {
     /// Whether the newest message of `channel` is one the server refused
     /// with "forbidden", its answer for either side of a block. A message
     /// that arrived since, or the refused one sent again or dropped, ends it.
+    /// Unsent messages may stand below newer ones, so the times decide.
     fn last_send_refused(&self, session: SessionId, channel: ChannelId, cx: &App) -> bool {
         let forbidden = RowState::Failed(FailReason::Refused(Some(WsErrorCode::Forbidden)));
-        self.open_window(WindowKey(channel))
+        let Some(w) = self
+            .open_window(WindowKey(channel))
             .map(|w| w.read(cx))
             .filter(|w| w.session() == Some(session))
-            .and_then(|w| w.rows().last())
-            .is_some_and(|r| r.row.state == forbidden)
+        else {
+            return false;
+        };
+        let Some(last) = w.rows().last().filter(|r| r.row.state == forbidden) else {
+            return false;
+        };
+        // The server's times are whole seconds.
+        let second = |r: &WindowRow| r.ms.map(|ms| ms.div_euclid(1000));
+        let delivered = (w.rows().iter().rev()).find(|r| r.row.server_id().is_some());
+        delivered.is_none_or(|d| second(d) <= second(last))
     }
 
     /// When the viewer's timeout on `session` ends (Unix ms), while one runs

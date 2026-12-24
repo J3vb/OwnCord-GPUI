@@ -507,7 +507,7 @@ mod tests {
     fn json(v: Value) -> Map<String, Value> {
         match v {
             Value::Object(m) => m,
-            _ => unreachable!(),
+            _ => panic!(),
         }
     }
 

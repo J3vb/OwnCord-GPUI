@@ -4,9 +4,16 @@
 //! pure core that the unit tests exercise and a thin driver that reads the
 //! workspace.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a command line tool"
+)]
+
 mod clippy_config;
 mod deps;
 mod egress;
+mod limits;
 mod patches;
 mod source;
 mod unsafe_check;
@@ -16,59 +23,92 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 
-/// A check returns the problems it found.
-type Check = fn(&workspace::Workspace) -> Result<Vec<String>>;
+use workspace::Workspace;
 
-const USAGE: &str = "usage: cargo xtask [all|check-deps|check-unsafe|check-egress|check-clippy-config|check-patches]";
+/// A check returns the problems it found.
+type Check = fn(&Workspace) -> Result<Vec<String>>;
+
+/// Every check, by the name that runs it alone.
+const CHECKS: &[(&str, Check)] = &[
+    ("check-deps", deps::run),
+    ("check-unsafe", unsafe_check::run),
+    ("check-egress", egress::run),
+    ("check-clippy-config", clippy_config::run),
+    ("check-patches", patches::run),
+    ("check-limits", limits::run),
+];
+
+const USAGE: &str = "\
+usage: cargo xtask [all | <check>]           run every check, or one
+       cargo xtask update-lists              write the shrink-only lists again
+       cargo xtask compare-lists <revision>  fail if a list got looser since";
 
 fn main() -> ExitCode {
-    let arg = std::env::args().nth(1).unwrap_or_else(|| "all".to_owned());
-    let checks: Vec<(&str, Check)> = vec![
-        ("check-deps", deps::run),
-        ("check-unsafe", unsafe_check::run),
-        ("check-egress", egress::run),
-        ("check-clippy-config", clippy_config::run),
-        ("check-patches", patches::run),
-    ];
-    let selected: Vec<_> = match arg.as_str() {
-        "all" => checks,
-        "-h" | "--help" | "help" => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        name => checks.into_iter().filter(|(n, _)| *n == name).collect(),
-    };
-    if selected.is_empty() {
-        eprintln!("unknown check `{arg}`\n{USAGE}");
-        return ExitCode::from(2);
-    }
-    let ws = match workspace::Workspace::load() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ws = match Workspace::load() {
         Ok(ws) => ws,
         Err(err) => {
             eprintln!("xtask: cannot read the workspace: {err:#}");
             return ExitCode::FAILURE;
         }
     };
-    let mut failed = false;
-    for (name, check) in selected {
-        match check(&ws) {
-            Ok(problems) if problems.is_empty() => println!("{name}: ok"),
-            Ok(problems) => {
-                failed = true;
-                eprintln!("{name}: {} problem(s)", problems.len());
-                for p in problems {
-                    eprintln!("  - {p}");
-                }
-            }
-            Err(err) => {
-                failed = true;
-                eprintln!("{name}: error: {err:#}");
-            }
+    let passed = match args.as_slice() {
+        [] | ["all"] => run_all(&ws),
+        ["update-lists"] => report("update-lists", limits::update(&ws)),
+        ["compare-lists", revision] => report("compare-lists", limits::compare(&ws, revision)),
+        ["-h" | "--help" | "help"] => {
+            println!("{USAGE}");
+            true
         }
-    }
-    if failed {
-        ExitCode::FAILURE
-    } else {
+        [name] if let Some((name, check)) = CHECKS.iter().find(|(n, _)| n == name) => {
+            report(name, check(&ws))
+        }
+        _ => {
+            eprintln!("unknown arguments `{}`\n{USAGE}", args.join(" "));
+            return ExitCode::from(2);
+        }
+    };
+    if passed {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Every check on a thread of its own, reported in order; whether all passed.
+fn run_all(ws: &Workspace) -> bool {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = CHECKS
+            .iter()
+            .map(|(name, check)| (name, scope.spawn(|| check(ws))))
+            .collect();
+        running.into_iter().fold(true, |ok, (name, check)| {
+            let result = check
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("the check panicked")));
+            report(name, result) && ok
+        })
+    })
+}
+
+/// Prints what a check found; whether it passed.
+fn report(name: &str, result: Result<Vec<String>>) -> bool {
+    match result {
+        Ok(problems) if problems.is_empty() => {
+            println!("{name}: ok");
+            true
+        }
+        Ok(problems) => {
+            eprintln!("{name}: {} problem(s)", problems.len());
+            for problem in problems {
+                eprintln!("  - {problem}");
+            }
+            false
+        }
+        Err(err) => {
+            eprintln!("{name}: error: {err:#}");
+            false
+        }
     }
 }
