@@ -151,8 +151,7 @@ impl Names<'_> {
 
     fn known(&self, user: UserId, cx: &App) -> Option<(SharedString, SharedString)> {
         let models = self.models.read(cx);
-        let members = models.members_of(self.session, cx)?.members();
-        let member = members.iter().find(|m| m.user == user)?;
+        let member = models.members_of(self.session, cx)?.member(user)?;
         Some((
             member.row.name.to_string().into(),
             member.row.username.to_string().into(),
