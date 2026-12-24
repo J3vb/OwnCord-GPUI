@@ -8,7 +8,7 @@
 "app/features/feat-chat/src/views/call_panel.rs" = 1150
 "app/features/feat-chat/src/views/chrome.rs" = 750
 "app/features/feat-chat/src/views/conversation.rs" = 550
-"app/features/feat-chat/src/views/create_channel.rs" = 700
+"app/features/feat-chat/src/views/create_channel.rs" = 650
 "app/features/feat-chat/src/views/create_poll.rs" = 600
 "app/features/feat-chat/src/views/direct.rs" = 800
 "app/features/feat-chat/src/views/dm_bar.rs" = 600
@@ -24,13 +24,12 @@
 "app/features/feat-chat/src/views/message_box.rs" = 900
 "app/features/feat-chat/src/views/messages.rs" = 1450
 "app/features/feat-chat/src/views/own_status.rs" = 700
-"app/features/feat-chat/src/views/panels.rs" = 650
 "app/features/feat-chat/src/views/poll_card.rs" = 600
 "app/features/feat-chat/src/views/reaction_picker.rs" = 950
 "app/features/feat-chat/src/views/search.rs" = 600
 "app/features/feat-chat/src/views/search_panel.rs" = 1250
 "app/features/feat-chat/src/views/server_folders.rs" = 650
-"app/features/feat-chat/src/views/shell.rs" = 1650
+"app/features/feat-chat/src/views/shell.rs" = 1600
 "app/features/feat-chat/src/views/thread_panel.rs" = 1150
 "app/features/feat-chat/src/views/upload_tray.rs" = 1200
 "app/features/feat-chat/src/views/viewer.rs" = 1300
@@ -43,7 +42,7 @@
 "app/features/feat-forums/src/new_post.rs" = 850
 "app/features/feat-forums/src/rows.rs" = 600
 "app/features/feat-forums/src/settings.rs" = 550
-"app/features/feat-moderation/src/center.rs" = 750
+"app/features/feat-moderation/src/center.rs" = 700
 "app/features/feat-moderation/src/notices.rs" = 550
 "app/features/feat-moderation/src/report_view.rs" = 600
 "app/features/feat-profiles/src/card.rs" = 800
@@ -57,7 +56,6 @@
 "app/features/feat-settings/src/standing.rs" = 750
 "app/features/feat-settings/src/voice_keys.rs" = 900
 "app/features/feat-settings/src/window.rs" = 1650
-"app/features/feat-settings/src/your_games.rs" = 550
 "app/features/feat-voice-ui/src/bar.rs" = 650
 "app/features/feat-voice-ui/src/call_view.rs" = 650
 "app/features/feat-voice-ui/src/popout.rs" = 700
@@ -69,7 +67,7 @@
 "app/owncord-app/src/connect_backend.rs" = 600
 "app/owncord-app/src/platform.rs" = 850
 "app/owncord-app/src/voice_keys.rs" = 750
-"app/owncord-services/src/clips.rs" = 600
+"app/owncord-services/src/clips.rs" = 550
 "app/owncord-ui/src/components.rs" = 1550
 "app/owncord-ui/src/kit.rs" = 1950
 "app/owncord-ui/src/message_list.rs" = 1000
@@ -77,20 +75,20 @@
 "app/owncord-ui/src/rich_text.rs" = 1300
 "app/owncord-ui/src/text/moderation.rs" = 550
 "app/owncord-ui/src/toast.rs" = 700
-"app/owncord-viewmodel/src/autocomplete.rs" = 700
+"app/owncord-viewmodel/src/autocomplete.rs" = 650
 "app/owncord-viewmodel/src/call_grid.rs" = 750
 "app/owncord-viewmodel/src/channel_tree.rs" = 550
 "app/owncord-viewmodel/src/fixtures.rs" = 950
 "app/owncord-viewmodel/src/message_window.rs" = 600
 "app/owncord-viewmodel/src/navigator.rs" = 900
-"app/owncord-viewmodel/src/router.rs" = 1700
+"app/owncord-viewmodel/src/router.rs" = 1600
 "app/owncord-viewmodel/src/voice.rs" = 900
 "crates/owncord-client/src/account.rs" = 550
 "crates/owncord-client/src/client.rs" = 2000
 "crates/owncord-client/src/flow.rs" = 1250
 "crates/owncord-client/src/flow/sign_ins.rs" = 1600
 "crates/owncord-client/src/images/decode.rs" = 650
-"crates/owncord-client/src/images/store.rs" = 1050
+"crates/owncord-client/src/images/store.rs" = 1000
 "crates/owncord-client/src/import.rs" = 1000
 "crates/owncord-client/src/notify.rs" = 700
 "crates/owncord-client/src/persistence.rs" = 850
@@ -121,13 +119,8 @@
 "crates/owncord-platform/src/global_keys/portal.rs" = 550
 "crates/owncord-platform/src/screen.rs" = 550
 "crates/owncord-platform/src/screen/windows/encoder.rs" = 800
-"crates/owncord-proto/src/payloads/chat.rs" = 550
 "crates/owncord-testserver/src/server.rs" = 2450
 "crates/owncord-testserver/src/server/groups.rs" = 700
-"crates/owncord-text/src/rich.rs" = 650
-"crates/owncord-transport/src/broker.rs" = 1450
-"crates/owncord-transport/src/rest.rs" = 650
-"crates/owncord-transport/src/tls.rs" = 600
 "crates/owncord-voice-api/src/types.rs" = 1250
 "crates/owncord-voice-api/src/video.rs" = 550
 "crates/owncord-voice/src/audio/mixer.rs" = 550
@@ -141,7 +134,6 @@
 [test-files]
 "app/features/feat-connect/tests/connect.rs" = 2550
 "crates/owncord-client/tests/client.rs" = 4400
-"crates/owncord-proto/tests/contract.rs" = 1700
 "crates/owncord-testserver/tests/session.rs" = 3100
 "crates/owncord-voice/src/audio/tests.rs" = 1600
 "crates/owncord-voice/src/e2ee/tests.rs" = 1900
@@ -156,7 +148,7 @@
 "app/features/feat-chat DirectDock::new" = 140
 "app/features/feat-chat DirectDock::person_row" = 110
 "app/features/feat-chat DirectDock::popup" = 120
-"app/features/feat-chat DirectDock::render" = 160
+"app/features/feat-chat DirectDock::render" = 140
 "app/features/feat-chat DirectDock::show_popup" = 110
 "app/features/feat-chat EditChannel::render" = 110
 "app/features/feat-chat ImageViewer::render" = 330
@@ -164,7 +156,7 @@
 "app/features/feat-chat ModeratorLines::render" = 120
 "app/features/feat-chat ReactionPicker::render" = 170
 "app/features/feat-chat RoomInfoView::render" = 120
-"app/features/feat-chat ServerShell::new" = 410
+"app/features/feat-chat ServerShell::new" = 400
 "app/features/feat-chat ServerShell::render" = 160
 "app/features/feat-chat ServerShell::show_window" = 120
 "app/features/feat-chat ThreadPanel::render" = 190
@@ -190,7 +182,6 @@
 "app/features/feat-chat search_panel" = 260
 "app/features/feat-chat server_tabs" = 240
 "app/features/feat-chat shown" = 120
-"app/features/feat-chat sidebar" = 240
 "app/features/feat-chat starter_view" = 140
 "app/features/feat-chat top_bar" = 110
 "app/features/feat-connect ConnectView::server_panel" = 120
@@ -238,21 +229,19 @@
 "crates/owncord-voice forward" = 180
 
 [function-branches]
-"app/features/feat-chat DirectDock::render" = 25
 "app/features/feat-chat ServerShell::close_overlays" = 30
 "app/features/feat-chat jump_results" = 25
-"app/features/feat-chat sidebar" = 35
 "app/owncord-ui inline" = 25
-"app/owncord-viewmodel ViewModels::apply_group" = 75
+"app/owncord-viewmodel ViewModels::apply_group" = 70
 "app/owncord-viewmodel mention_suggestions" = 25
 "crates/owncord-client VoiceOrchestrator::apply_signal" = 70
 "crates/owncord-core DeltaAccumulator::add" = 35
 "crates/owncord-core DeltaView::apply" = 50
-"crates/owncord-core DomainState::finish_fetch" = 45
+"crates/owncord-core DomainState::finish_fetch" = 40
 "crates/owncord-core DomainState::finish_page" = 25
 "crates/owncord-core Task::dispatch" = 100
 "crates/owncord-core Task::finish_fetch" = 30
-"crates/owncord-core Task::handle_command" = 80
+"crates/owncord-core Task::handle_command" = 75
 "crates/owncord-core Task::on_error" = 25
 "crates/owncord-core affordances" = 25
 "crates/owncord-testserver State::auth" = 25
@@ -270,7 +259,6 @@
 "app/features/feat-chat ReactionPicker::render" = 7
 "app/features/feat-chat jump_results" = 5
 "app/features/feat-chat message" = 5
-"app/features/feat-chat sidebar" = 6
 "app/features/feat-connect ConnectView::check_health_now_and_then" = 5
 "app/features/feat-forums ForumSettingsView::archive_button" = 5
 "app/features/feat-forums ForumView::tag_chips" = 5
