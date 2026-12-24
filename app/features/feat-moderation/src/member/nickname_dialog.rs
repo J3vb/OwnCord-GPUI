@@ -14,9 +14,11 @@ use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
 };
 
-use crate::member::{Member, MemberActions, refused};
+use crate::MemberActions;
+use crate::StandingActions;
+use crate::actions::ask;
+use crate::member::{Member, refused};
 use crate::parts::field_label;
-use crate::{StandingActions, ask};
 
 /// Longest nickname, in characters.
 const MAX_NICKNAME_CHARS: usize = 32;
