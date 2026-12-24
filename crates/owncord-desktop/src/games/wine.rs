@@ -76,7 +76,10 @@ pub(super) fn split_quoted(text: &str) -> Option<(&str, &str)> {
         match (escaped, c) {
             (true, _) => escaped = false,
             (false, '\\') => escaped = true,
-            (false, '"') => return Some((&inner[..at], &inner[at + 1..])),
+            (false, '"') => {
+                let (body, rest) = inner.split_at(at);
+                return Some((body, rest.strip_prefix('"')?));
+            }
             _ => {}
         }
     }
@@ -97,8 +100,8 @@ pub(super) fn parse_system_reg(text: &str) -> Vec<RegKey> {
         let line = line.trim_end_matches('\r');
         if let Some(rest) = line.strip_prefix('[') {
             open = false;
-            if let Some(end) = rest.rfind(']') {
-                let path = unescape_reg(&rest[..end]);
+            if let Some((path, _)) = rest.rsplit_once(']') {
+                let path = unescape_reg(path);
                 if is_game_registry_key(&path) {
                     keys.push(RegKey {
                         path,

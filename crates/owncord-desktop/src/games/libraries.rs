@@ -58,11 +58,9 @@ impl Libraries {
     /// explains the folder (a game installed since the libraries were read, or
     /// a tool such as Proton). `None` for a path outside every library.
     pub(super) fn unknown_dir_of(&self, path: &str) -> Option<String> {
-        let root = self.common_roots.iter().find(|r| path.starts_with(*r))?;
-        let folder = path[root.len()..]
-            .split('/')
-            .next()
-            .filter(|f| !f.is_empty())?;
+        let mut roots = self.common_roots.iter();
+        let (root, below) = roots.find_map(|r| Some((r, path.strip_prefix(r.as_str())?)))?;
+        let folder = below.split('/').next().filter(|f| !f.is_empty())?;
         Some(format!("{root}{folder}/"))
     }
 

@@ -278,10 +278,12 @@ fn the_banner_takes_any_colour(cx: &mut TestAppContext) {
     };
     slide(&mut vcx, "settings-banner-hex-slider-1", 0.);
     let grey = banner(&mut vcx).unwrap();
-    assert_eq!((&grey[1..3], &grey[3..5]), (&grey[3..5], &grey[5..7]));
+    let part = |color: &str, at: usize| color.get(at..at + 2).unwrap().to_owned();
+    assert_eq!(part(&grey, 1), part(&grey, 3));
+    assert_eq!(part(&grey, 3), part(&grey, 5));
     slide(&mut vcx, "settings-banner-hex-slider-1", 0.99);
     let blue = banner(&mut vcx).unwrap();
-    assert!(blue[5..7] > blue[1..3], "{blue}");
+    assert!(part(&blue, 5) > part(&blue, 1), "{blue}");
 
     // A swatch and the field follow each other; none empties it.
     vcx.simulate_keystrokes("escape");

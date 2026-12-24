@@ -109,7 +109,7 @@ impl DirectDock {
     }
 
     /// The Direct panel with the body of its tab.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "one call site: the dock's render"
     )]

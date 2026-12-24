@@ -73,12 +73,12 @@ pub fn command_token(text: &str, before_caret: &str) -> Option<Token> {
 
 /// The trigger character `c` closest to the end, with the text after it.
 fn last_trigger(text: &str, c: char) -> Option<(usize, &str)> {
-    let at = text.rfind(c)?;
-    Some((at, &text[at + c.len_utf8()..]))
+    let (before, after) = text.rsplit_once(c)?;
+    Some((before.len(), after))
 }
 
 fn char_before(text: &str, at: usize) -> Option<char> {
-    text[..at].chars().next_back()
+    text.get(..at)?.chars().next_back()
 }
 
 fn token(trigger: Trigger, query: &str, start: usize) -> Token {
@@ -518,12 +518,12 @@ impl PickedMention {
     }
 }
 
-/// Whether a span ends at `end` of `content`: the next character does not
+/// Whether a span ends where `after` starts: the next character does not
 /// carry the name on (a letter, digit, `_` or `@`, or dots and dashes
 /// followed by one of the first three).
-fn span_ends(content: &str, end: usize) -> bool {
+fn span_ends(after: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut rest = content[end..].chars();
+    let mut rest = after.chars();
     match rest.next() {
         None => true,
         Some(c) if word(c) || c == '@' => false,
@@ -541,11 +541,9 @@ fn span_starts(content: &str, text: &str) -> Vec<usize> {
         .match_indices(text)
         .map(|(at, _)| at)
         .filter(|&at| {
-            let glued = content[..at]
-                .chars()
-                .next_back()
+            let glued = char_before(content, at)
                 .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '@');
-            !glued && span_ends(content, at + text.len())
+            !glued && content.get(at + text.len()..).is_some_and(span_ends)
         })
         .collect()
 }
@@ -581,14 +579,14 @@ pub fn apply_picked_mentions(content: &str, picks: &[PickedMention]) -> String {
     let mut out = String::with_capacity(content.len());
     let mut last = 0;
     for (start, end, token) in hits {
-        if start < last {
+        let Some(before) = content.get(last..start) else {
             continue;
-        }
-        out.push_str(&content[last..start]);
+        };
+        out.push_str(before);
         out.push_str(token);
         last = end;
     }
-    out.push_str(&content[last..]);
+    out.push_str(content.get(last..).unwrap_or_default());
     out
 }
 
@@ -620,28 +618,27 @@ pub fn named_mentions(
     let mut out = String::with_capacity(content.len());
     let mut picks: Vec<PickedMention> = Vec::new();
     let mut rest = content;
-    while let Some(at) = rest.find("<@") {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let digits = rest[2..].strip_prefix('&').unwrap_or(&rest[2..]);
-        let len = digits.bytes().take_while(u8::is_ascii_digit).count();
-        let start = rest.len() - digits.len();
-        let token = (len > 0 && digits[len..].starts_with('>')).then(|| &rest[..=start + len]);
-        match token.and_then(|t| Some((t, name_of(t)?))) {
-            Some((token, name)) => {
+    while let Some((before, after)) = rest.split_once("<@") {
+        out.push_str(before);
+        let (id, tail) = after.split_once('>').unwrap_or_default();
+        let digits = id.strip_prefix('&').unwrap_or(id);
+        let is_id = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+        let token = is_id.then(|| format!("<@{id}>"));
+        match token.and_then(|t| Some((name_of(&t)?, t))) {
+            Some((name, token)) => {
                 let pick = PickedMention {
                     text: format!("@{name}"),
-                    token: token.to_owned(),
+                    token,
                 };
                 out.push_str(&pick.text);
                 if !picks.contains(&pick) {
                     picks.push(pick);
                 }
-                rest = &rest[token.len()..];
+                rest = tail;
             }
             None => {
                 out.push_str("<@");
-                rest = &rest[2..];
+                rest = after;
             }
         }
     }

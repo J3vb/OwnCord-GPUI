@@ -6,7 +6,7 @@ use owncord_platform::launchers::RegKey;
 use super::super::find::pick;
 use super::super::launchers::{
     battlenet_games, game_dirs, gog_games, heroic_roots, read_heroic, read_heroic_gog,
-    read_legendary,
+    read_legendary, strip_prefix_ignore_case,
 };
 use super::super::libraries::{GameDir, Libraries};
 use super::super::lutris::{
@@ -288,7 +288,8 @@ fn system_reg_parses_keys_strings_and_escapes() {
 fn system_reg_garbage_and_truncation_do_not_panic() {
     assert!(parse_system_reg("").is_empty());
     assert!(parse_system_reg("\"orphan\"=\"value\"\n[unclosed\n").is_empty());
-    let cut = &SYSTEM_REG[..SYSTEM_REG.find("\"InstallLocation\"").unwrap() + 20];
+    let cut = SYSTEM_REG.find("\"InstallLocation\"").unwrap() + 20;
+    let cut = SYSTEM_REG.split_at(cut).0;
     let keys = parse_system_reg(cut);
     assert_eq!(keys.len(), 1);
     assert!(battlenet_games(&keys, &[]).is_empty());
@@ -669,7 +670,7 @@ fn truncated_files_yield_nothing_while_the_other_readers_still_load() {
     let heroic = home.join(".config/heroic");
     write(
         &heroic.join("legendaryConfig/legendary/installed.json"),
-        &LEGENDARY[..60],
+        LEGENDARY.split_at(60).0,
     );
     write(&heroic.join("gog_store/installed.json"), HEROIC_GOG);
     // Lutris: a good config. Prefix: a good Epic manifest, a cut system.reg.
@@ -684,7 +685,9 @@ fn truncated_files_yield_nothing_while_the_other_readers_still_load() {
     );
     write(
         &prefix.join("system.reg"),
-        &BNET_REG[..BNET_REG.find("\"InstallLocation\"").unwrap() + 15],
+        BNET_REG
+            .split_at(BNET_REG.find("\"InstallLocation\"").unwrap() + 15)
+            .0,
     );
     assert!(read_legendary(&heroic.join("legendaryConfig/legendary/installed.json")).is_empty());
     let games = super::super::launchers::read_linux(home, &heroic_roots(Some(home), None));
@@ -771,4 +774,13 @@ fn extend_games_skips_games_already_known() {
     libs.extend_games([game.clone(), game.clone()]);
     libs.extend_games([game]);
     assert_eq!(libs.games().len(), 1);
+}
+
+// Edge case: a key's name is another program's text, so the length of the
+// prefix may fall inside a character.
+#[test]
+fn a_wide_character_where_the_prefix_ends_is_no_match() {
+    let rest = |text| strip_prefix_ignore_case(text, "software\\");
+    assert_eq!(rest("softwar\u{e9}\\x"), None);
+    assert_eq!(rest("SOFTWARE\\\u{e9}"), Some("\u{e9}"));
 }
