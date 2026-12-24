@@ -3,7 +3,8 @@
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
-use owncord_viewmodel::{ConnectionBadge, TimeZone};
+use gpui::AppContext as _;
+use owncord_viewmodel::{ConnectionBadge, TimeZone, start_pump};
 
 use owncord_client::types::{
     DeltaSink as _, SecretString, SessionId, SharedAccumulator, WindowKey,
@@ -14,6 +15,7 @@ use owncord_viewmodel::fixtures;
 use owncord_voice::UnavailableEngine;
 
 use super::*;
+use crate::app::follow::publish_navigation;
 
 /// The pump the app starts, kept only by `AppTasks`, applies a group
 /// pushed after the code that started it returned.
