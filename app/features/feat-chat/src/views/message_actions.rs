@@ -826,6 +826,13 @@ impl ServerShell {
             return;
         };
         let acted = Acted::of(&action);
+        if action == MessageAction::MarkUnread {
+            let main = self.open.as_ref().filter(|o| o.channel == channel);
+            if let Some(pane) = main.map(|o| o.pane.clone()) {
+                pane.update(cx, |c, _| c.forget_seen());
+            }
+            self.dock.update(cx, |d, cx| d.forget_seen(channel, cx));
+        }
         let answer = self
             .chat
             .message_action(session, channel, message, action, cx);

@@ -162,8 +162,9 @@ impl ChannelRow {
         next.can_react = next.can_react.or(self.can_react);
         next.voice.can_moderate = next.voice.can_moderate.or(self.voice.can_moderate);
         next.voice.can_move = next.voice.can_move.or(self.voice.can_move);
-        // Per viewer: only `ready` and `nsfw_ack` carry it.
-        next.nsfw_acknowledged = self.nsfw_acknowledged;
+        // Per viewer: only `ready` and `nsfw_ack` carry it. The server drops
+        // it with the label, so a label put back asks again.
+        next.nsfw_acknowledged = self.nsfw_acknowledged && next.nsfw;
         next
     }
 
@@ -1131,6 +1132,8 @@ pub struct DmRow {
     pub icon: Arc<str>,
     /// The newest message, `None` when empty.
     pub last_message: Option<MessageId>,
+    /// Who wrote it, when it arrived while connected: a summary does not say.
+    pub last_author: Option<UserId>,
     /// The newest message's text, parsed whole: a cut could open a spoiler
     /// (D-371).
     pub preview: Arc<RichText>,
@@ -1160,16 +1163,18 @@ impl DmRow {
             owner: s.owner_id,
             icon: Arc::from(s.icon.as_str()),
             last_message: s.last_message_id,
+            last_author: None,
             preview: rich_of(&s.last_message),
             last_at: Arc::from(s.last_message_at.as_str()),
         }
     }
 
-    /// The row after a newer message: its id, text and time.
+    /// The row after a newer message: its id, author, text and time.
     #[must_use]
-    pub fn with_message(&self, id: MessageId, text: &str, at: &str) -> Self {
+    pub fn with_message(&self, id: MessageId, author: UserId, text: &str, at: &str) -> Self {
         Self {
             last_message: Some(id),
+            last_author: Some(author),
             preview: rich_of(text),
             last_at: Arc::from(at),
             ..self.clone()
@@ -1181,6 +1186,7 @@ impl DmRow {
     #[must_use]
     pub fn without_preview(&self) -> Self {
         Self {
+            last_author: None,
             last_at: Arc::from(""),
             ..self.with_preview("")
         }

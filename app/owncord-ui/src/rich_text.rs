@@ -38,8 +38,9 @@ use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
 
+use crate::fonts::MONO_FONT;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{MONO_FONT, Theme};
+use crate::theme::Theme;
 
 /// What the renderer looks up. Every method answers from the live stores;
 /// `None` means "does not resolve" and the run shows its fallback.
@@ -1190,7 +1191,6 @@ fn emoji_layer(ctx: &Ctx, b: &LaidBlock, layout: TextLayout) -> Option<AnyElemen
 /// `image` as large as fits in `place`, centred, its shape kept.
 fn contain(place: Bounds<gpui::Pixels>, image: &RenderImage) -> Bounds<gpui::Pixels> {
     let natural = image.size(0);
-    #[allow(clippy::cast_precision_loss)]
     let (w, h) = (
         natural.width.0.max(1) as f32,
         natural.height.0.max(1) as f32,
@@ -1215,7 +1215,7 @@ fn with_jumbo(blocks: &[LaidBlock]) -> Vec<LaidBlock> {
             let start = text.len();
             text.push_str(match s.emoji {
                 Some(_) => JUMBO_PLACE,
-                None => &b.text[s.range.clone()],
+                None => b.text.get(s.range.clone()).unwrap_or_default(),
             });
             s.range = start..text.len();
         }
@@ -1365,7 +1365,10 @@ mod tests {
             .filter(|s| s.emoji.is_some())
             .collect();
         assert_eq!(drawn.len(), 1);
-        assert_eq!(&blocks[0].text[drawn[0].range.clone()], EMOJI_PLACE);
+        assert_eq!(
+            blocks[0].text.get(drawn[0].range.clone()),
+            Some(EMOJI_PLACE)
+        );
         assert_eq!(drawn[0].action, None);
     }
 
@@ -1376,7 +1379,7 @@ mod tests {
             (id.get() == 1).then(|| "Owl".into())
         }
         fn user_by_name(&self, name: &str, among: &[UserId]) -> Option<(UserId, SharedString)> {
-            let one = UserId::new(1).unwrap_or_else(|| unreachable!());
+            let one = UserId::new(1).unwrap();
             (name == "owl" && among.contains(&one)).then(|| (one, "@Owl".into()))
         }
         fn is_me(&self, id: UserId) -> bool {
@@ -1389,7 +1392,7 @@ mod tests {
             id.get() == 3
         }
         fn channel_by_name(&self, name: &str) -> Option<ChannelId> {
-            (name == "general").then(|| ChannelId::new(5).unwrap_or_else(|| unreachable!()))
+            (name == "general").then(|| ChannelId::new(5).unwrap())
         }
         fn channel_label(&self, id: ChannelId) -> Option<SharedString> {
             (id.get() == 5).then(|| "#general".into())
@@ -1409,16 +1412,13 @@ mod tests {
     }
 
     fn uid(n: i64) -> UserId {
-        UserId::new(n).unwrap_or_else(|| unreachable!())
+        UserId::new(n).unwrap()
     }
 
     fn pinged(users: &[i64], roles: &[i64]) -> Mentions {
         Mentions {
             users: users.iter().map(|&n| uid(n)).collect(),
-            roles: roles
-                .iter()
-                .map(|&n| RoleId::new(n).unwrap_or_else(|| unreachable!()))
-                .collect(),
+            roles: roles.iter().map(|&n| RoleId::new(n).unwrap()).collect(),
             ..Mentions::default()
         }
     }
@@ -1463,7 +1463,7 @@ mod tests {
             actions,
             vec![
                 RichAction::User(uid(1)),
-                RichAction::Channel(ChannelId::new(5).unwrap_or_else(|| unreachable!())),
+                RichAction::Channel(ChannelId::new(5).unwrap()),
                 RichAction::Spoiler(0),
                 RichAction::User(uid(1)),
             ]

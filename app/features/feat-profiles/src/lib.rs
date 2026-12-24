@@ -16,7 +16,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
-    IntoElement, ParentElement as _, Pixels, Render, Subscription, Task, WeakEntity, Window, div,
+    IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, WeakEntity,
+    Window, div,
 };
 use owncord_client::PrivacyError;
 use owncord_services::{HidePanel, People, Person, init_people};
@@ -411,7 +412,10 @@ impl Render for Profiles {
             // They only close in the window they were opened in.
             self.overlay.update(cx, |o, cx| o.clear(cx));
         }
+        // As large as the window: a dialog takes its size and place from here.
         div()
+            .absolute()
+            .inset_0()
             .children(self.open.as_ref().map(|o| o.card.clone()))
             .child(self.overlay.clone())
     }

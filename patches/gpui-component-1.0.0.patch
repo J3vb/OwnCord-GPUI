@@ -1,0 +1,56 @@
+diff -ruN a/gpui-component-1.0.0/src/menu/context_menu.rs b/gpui-component-1.0.0/src/menu/context_menu.rs
+--- a/gpui-component-1.0.0/src/menu/context_menu.rs
++++ b/gpui-component-1.0.0/src/menu/context_menu.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI (see patches/README.md): an open menu stays when its row moves.
+ use std::{
+     cell::{Cell, RefCell},
+     rc::Rc,
+@@ -85,14 +86,14 @@
+         // The ID must be stable across renders, otherwise the element state
+         // (open menu) is lost on every re-render.
+         let caller = std::panic::Location::caller();
+-        let id = self
+-            .interactivity()
+-            .element_id
+-            .clone()
++        let own_id = self.interactivity().element_id.clone();
++        let has_own_id = own_id.is_some();
++        let id = own_id
+             .map(|id| ElementId::Name(format!("context-menu-{:?}", id).into()))
+             .unwrap_or_else(|| ElementId::CodeLocation(*caller));
+         let mut menu = ContextMenu::new(id, self).menu(f);
+         menu.keyboard = keyboard;
++        menu.has_own_id = has_own_id;
+         menu
+     }
+ }
+@@ -109,6 +110,9 @@
+     anchor: Anchor,
+     occlude: bool,
+     keyboard: KeyboardTrigger,
++    /// Whether no other trigger shares this one's state. Its open menu then
++    /// stays when the trigger moves away from the place that was pressed.
++    has_own_id: bool,
+ }
+ 
+ impl<E: ParentElement + Styled> ContextMenu<E> {
+@@ -122,6 +126,7 @@
+             occlude: false,
+             _ignore_style: StyleRefinement::default(),
+             keyboard: KeyboardTrigger::default(),
++            has_own_id: false,
+         }
+     }
+ 
+@@ -441,7 +446,9 @@
+             window.set_focus_handle(trigger_focus, cx);
+         }
+         let position = request_layout.shared_state.borrow().position;
+-        request_layout.draws_menu.set(bounds.contains(&position));
++        request_layout
++            .draws_menu
++            .set(self.has_own_id || bounds.contains(&position));
+         if let Some(element) = &mut request_layout.element {
+             element.prepaint(window, cx);
+         }

@@ -7,17 +7,17 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Task, Window, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FocusHandle,
+    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, present, title};
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::streamer;
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
 use owncord_viewmodel::invites::{InviteState, invite_to_share};
@@ -36,6 +36,14 @@ const MAX_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
 const SURE: Duration = Duration::from_secs(4);
 /// The end of a code that a row shows.
 const SHORT_CODE: usize = 8;
+
+/// `code` as a row shows it: its last characters.
+fn short_code(code: &str) -> String {
+    match code.char_indices().nth_back(SHORT_CODE - 1) {
+        Some((cut, _)) if cut > 0 => format!("\u{2026}{}", code.split_at(cut).1),
+        _ => code.to_owned(),
+    }
+}
 
 impl MenuSource {
     /// "Invite People", for those who may.
@@ -59,6 +67,7 @@ impl MenuSource {
                 creating: false,
                 sure: None,
                 revoking: BTreeSet::new(),
+                copy: cx.focus_handle(),
             };
             dialog.load(cx);
             dialog
@@ -90,6 +99,8 @@ struct Invites {
     /// The link whose "Revoke" was clicked once, until the time is over.
     sure: Option<(i64, Task<()>)>,
     revoking: BTreeSet<i64>,
+    /// The button that copies the link on top.
+    copy: FocusHandle,
 }
 
 /// "3 days", "1 hour".
@@ -196,7 +207,7 @@ impl Invites {
                 let shared = invite_to_share(&all, &d.me(cx), now);
                 if shared.is_some() {
                     d.links = Links::Known { all, shared };
-                    cx.notify();
+                    d.focus_copy(cx);
                     return Err(());
                 }
                 let new = InviteCall::Create {
@@ -221,11 +232,22 @@ impl Invites {
                     }
                     Err(e) => failed(Key::InviteCreateFailed, e, cx),
                 }
-                cx.notify();
+                d.focus_copy(cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Enter copies the link as soon as there is one.
+    fn focus_copy(&self, cx: &mut Context<Self>) {
+        let (copy, window) = (self.copy.clone(), self.window);
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| window.focus(&copy, cx))
+                .ok();
+        });
+        cx.notify();
     }
 
     /// Links the user just made: the server does not say by whom.
@@ -369,6 +391,7 @@ impl Invites {
                                     Text::new(Key::InviteCopyLink),
                                 )
                                 .leading_icon(IconName::Copy)
+                                .track_focus(&self.copy)
                                 .on_click(move |_, cx| copy(&link, cx)),
                             ),
                     ),
@@ -476,10 +499,7 @@ impl Invites {
         let key = id.unsigned_abs();
         let state = InviteState::of(invite, now);
         let code = invite.code.as_str();
-        let short = match code.len().checked_sub(SHORT_CODE) {
-            Some(cut) if cut > 0 => format!("\u{2026}{}", &code[cut..]),
-            _ => code.to_owned(),
-        };
+        let short = short_code(code);
         let mark = match state {
             InviteState::UsedUp => Some(Key::InviteUsedUp),
             InviteState::Expired => Some(Key::InviteExpired),
@@ -665,5 +685,20 @@ impl Render for Invites {
                     ),
             )
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_code;
+
+    // Edge case: the code is the server's text, so its last eight bytes may
+    // start in the middle of a character.
+    #[test]
+    fn a_row_shows_the_end_of_a_code() {
+        assert_eq!(short_code("abcd1234"), "abcd1234");
+        assert_eq!(short_code("xyabcd1234"), "\u{2026}abcd1234");
+        assert_eq!(short_code("aaaa\u{e9}bcd1234"), "\u{2026}\u{e9}bcd1234");
+        assert_eq!(short_code(""), "");
     }
 }

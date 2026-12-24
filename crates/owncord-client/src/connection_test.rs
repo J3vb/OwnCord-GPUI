@@ -404,7 +404,8 @@ impl ConnectionTest {
                 if call.changed().await.is_err() {
                     return false;
                 }
-                match connected(&call.borrow_and_update()) {
+                let state = connected(&call.borrow_and_update());
+                match state {
                     Some((o, now)) if o == owner && now > heard => return true,
                     Some((o, _)) if o == owner => {}
                     _ => return false,

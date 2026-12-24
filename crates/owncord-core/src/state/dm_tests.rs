@@ -312,3 +312,45 @@ fn a_replayed_mention_the_server_already_counted_is_not_counted_twice() {
     s.apply_replayed_message(&named, Rev::default());
     assert_eq!(s.unread(c(40)).unwrap().mentions, 2);
 }
+
+fn group(channel: i64) -> DmSummary {
+    serde_json::from_value(serde_json::json!({
+        "channel_id": channel, "is_group": true, "name": "trip",
+        "recipients": [{"id": 2, "username": "bo", "status": "online"}],
+        "last_message_id": 0, "last_message": "", "last_message_at": "",
+        "unread_count": 0, "mention_count": 0
+    }))
+    .unwrap()
+}
+
+fn in_call(user: i64, channel: i64) -> VoiceStateRow {
+    serde_json::from_value(serde_json::json!({
+        "user_id": user, "channel_id": channel, "username": format!("u{user}")
+    }))
+    .unwrap()
+}
+
+/// Nobody tells somebody outside a group who leaves its call, so its roster
+/// goes with the group. The call the viewer is in stays.
+#[test]
+fn the_call_of_a_group_left_is_forgotten() {
+    let mut s = DomainState::new();
+    s.set_me(Me {
+        id: UserId::new(1).unwrap(),
+        name: Arc::from("me"),
+    });
+    ready(&mut s, Some(&[group(40)]));
+    for user in [2, 3] {
+        s.apply_voice_state(&in_call(user, 40));
+    }
+    s.apply_voice_state(&in_call(4, 41));
+    s.apply_dm_close(c(40));
+    assert!(s.forget_call(c(40)));
+    assert!(!s.forget_call(c(40)));
+    assert_eq!(s.voice_users_in(c(40)).count(), 0);
+    assert_eq!(s.voice_users_in(c(41)).count(), 1);
+
+    s.apply_voice_state(&in_call(1, 41));
+    assert!(!s.forget_call(c(41)));
+    assert_eq!(s.voice_users_in(c(41)).count(), 2);
+}

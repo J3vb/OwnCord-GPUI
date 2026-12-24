@@ -56,6 +56,8 @@ pub(crate) struct PostTagsDialog {
     picked: Vec<TagId>,
     error: Option<Text>,
     busy: bool,
+    /// The first tag, which has the keyboard at first.
+    first: gpui::FocusHandle,
     _tree: gpui::Subscription,
 }
 
@@ -88,9 +90,12 @@ impl PostTagsDialog {
             before,
             error: None,
             busy: false,
+            first: cx.focus_handle(),
             _tree: cx.observe(&tree, |_, _, cx| cx.notify()),
         });
         present(&host, &dialog, window, cx);
+        let first = dialog.read(cx).first.clone();
+        window.focus(&first, cx);
         Some(dialog)
     }
 
@@ -174,13 +179,15 @@ impl Render for PostTagsDialog {
             Text::new(Key::ForumPostTagsOptional).arg("max", MAX_POST_TAGS.to_string())
         };
         let tags = board.as_ref().map_or(&[][..], |b| &b.tags);
-        let chips: Vec<_> = (tags.iter())
-            .map(|tag| {
+        let chips: Vec<_> = (tags.iter().enumerate())
+            .map(|(n, tag)| {
                 let (id, on) = (tag.id, picks.contains(&tag.id));
                 let off = full && !on;
-                tag_chip(&t, format!("post-tags-{}", id.get()), tag, on, off).when(!off, |d| {
-                    d.on_click(cx.listener(move |d, _, _, cx| d.toggle(id, cx)))
-                })
+                tag_chip(&t, format!("post-tags-{}", id.get()), tag, on, off)
+                    .when(n == 0, |d| d.track_focus(&self.first))
+                    .when(!off, |d| {
+                        d.on_click(cx.listener(move |d, _, _, cx| d.toggle(id, cx)))
+                    })
             })
             .collect();
         let (cancel, save) = (cx.entity().downgrade(), cx.entity().downgrade());

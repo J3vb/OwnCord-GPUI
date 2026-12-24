@@ -54,7 +54,6 @@ pub(super) fn thumb(
         ExternalContent::admit(key, preview, cx);
     }
     // Twice the cell: the picture covers it, whatever its shape.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let side = |v: f32| (v * 2. * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let fit = (side(w), side(h));
     let state = Pictures::external(session, preview, fit.0, fit.1, cx);
