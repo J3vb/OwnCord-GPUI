@@ -28,7 +28,7 @@ use crate::conversation::threads::ThreadList;
 use crate::conversation::window::MessageWindow;
 use crate::direct::messages::DirectMessages;
 use crate::direct::requests::DmRequests;
-use crate::forum_view::ForumChoices;
+use crate::forums::view::ForumChoices;
 use crate::layout::Layout;
 use crate::navigator::Navigator;
 use crate::people::blocks::Blocks;

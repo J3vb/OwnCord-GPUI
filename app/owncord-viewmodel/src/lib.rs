@@ -18,9 +18,7 @@ mod conversation;
 mod direct;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
-pub mod forum_pages;
-pub mod forum_settings;
-pub mod forum_view;
+mod forums;
 pub mod invites;
 pub mod layout;
 mod media;
@@ -86,9 +84,9 @@ pub use direct::messages::{DirectMessages, DmEntry, title_of};
 pub use direct::requests::DmRequests;
 pub use direct::tabs::{DmTabs, MAX_OPEN_TABS};
 pub use direct::view::{DirectTab, DmView};
-pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
-pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
-pub use forum_view::{ForumChoices, ForumLayout};
+pub use forums::pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
+pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
+pub use forums::view::{ForumChoices, ForumLayout};
 pub use layout::{FoldedRow, Layout};
 pub use media::layout::{Mosaic, Tile, is_picture};
 pub use models::{
