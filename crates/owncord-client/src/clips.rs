@@ -14,8 +14,7 @@ pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use long::LongClip;
 pub use play::{OUT_RATE, Playhead, fill};
 pub use speed::{Speed, at_speed};
-pub(crate) use voice::loudest;
-pub use voice::{BARS, VoiceClip, voice_clip};
+pub use voice::{BARS, VoiceClip, loudest, voice_clip};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
