@@ -4,8 +4,8 @@
 //! view state).
 
 use super::*;
-use crate::delta::{Rev, RosterCounts};
 use crate::delta::{DeltaGroup, DeltaKind, HistoryEdge, JumpLanding, WindowKey};
+use crate::delta::{Rev, RosterCounts};
 use crate::rows::{Byline, MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
 use crate::rows::{MessageKey, MessageRow};
 use crate::state::{DomainState, Me};

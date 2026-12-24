@@ -886,7 +886,7 @@ impl Holder {
         Self::at(1)
     }
 
-    fn at(user: i64) -> Self {
+    pub(super) fn at(user: i64) -> Self {
         let m = E2eeMachine::new(&test_security(uid(user)), Vec::new(), SystemKeys).unwrap();
         let mut h = Self {
             m,

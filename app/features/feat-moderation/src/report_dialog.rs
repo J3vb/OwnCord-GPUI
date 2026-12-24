@@ -18,9 +18,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme, Toast, ToastKind, UserText,
 };
 
-use crate::words::file_name;
 use crate::StandingActions;
 use crate::actions::ask;
+use crate::center::words::file_name;
 
 /// One of the things a report can be about, and its name in the choice.
 pub type Subject = (Reported, SharedString);

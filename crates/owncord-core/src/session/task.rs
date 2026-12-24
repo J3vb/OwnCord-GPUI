@@ -9,7 +9,7 @@ use crate::session::{
 };
 use crate::state::DomainState;
 use owncord_proto::payloads::Auth;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::{mpsc, watch};

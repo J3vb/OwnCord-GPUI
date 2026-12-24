@@ -3,7 +3,7 @@
 
 use owncord_proto::UserId;
 use owncord_voice_api::{
-    DisconnectReason, E2eeFailure, VoiceError, VoiceInboundEvent, VoiceOutputKind,
+    DisconnectReason, E2eeFailure, EngineState, VoiceError, VoiceInboundEvent, VoiceOutputKind,
 };
 
 use super::{EngineTask, Media, now};

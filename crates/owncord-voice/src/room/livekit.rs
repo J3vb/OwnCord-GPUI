@@ -24,12 +24,11 @@ use super::{
     BoxFuture, JoinFailed, Joined, ROOM_EVENT_CAPACITY, Rights, RoomConnector, RoomRequest,
     receive_sound::SoundReceiver, receive_video::VideoReceiver,
 };
-use crate::audio::SAMPLE_RATE;
 use crate::video::Encoders;
 
 use audio_tracks::{LiveKitMic, LiveKitSound, SourceSink, mic_encoding, sound_options};
-pub(super) use checked::{Checked, Subscription, classify_subscription, withdraw};
-use checked::{Gate, check, publish, rights, subscribe, unpublish};
+pub(super) use checked::{Checked, Gate, Subscription, classify_subscription, withdraw};
+use checked::{check, publish, rights, subscribe, unpublish};
 use events::forward;
 use keys::{key_options, set_key, use_slot};
 use media_room::LiveKitRoom;
@@ -185,10 +184,6 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         rights,
     })
 }
-
-/// The sample rate as libwebrtc's stream takes it.
-#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
-const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
 
 #[cfg(test)]
 #[expect(

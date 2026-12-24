@@ -10,7 +10,7 @@ use gpui::{
 use owncord_client::moderation::{MAX_NOTE_CHARS, Outcome, QueueState, ReportDetail, ReportStep};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{outcome_key, report_title, state_key};
-use owncord_ui::{ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{ButtonKind, Key, Text, Theme};
 
 use super::acts::row;
 use crate::center::queue::Load;

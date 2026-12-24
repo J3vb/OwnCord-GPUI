@@ -11,7 +11,7 @@ use owncord_client::standing::OwnAction;
 use owncord_client::types::{JoinAlarm, SessionId};
 use owncord_ui::components::body_text;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens, UserText, time_text};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens, time_text};
 use owncord_viewmodel::server_time_label;
 
 use super::{Lock, Notices};

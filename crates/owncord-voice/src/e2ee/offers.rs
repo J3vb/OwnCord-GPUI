@@ -9,8 +9,8 @@ use owncord_crypto::{OfferVersion, Placement, WrappedOffer};
 use owncord_voice_api::{E2eeFailure, KeyRole, OutboundSignal, PeerOffer};
 
 use super::{
-    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Room, Wait, digest,
-    lowest_id, stand_down,
+    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Room, Wait,
+    digest, lowest_id, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {

@@ -20,7 +20,7 @@ use gpui::{
     anchored, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture};
-use owncord_ui::components::status_label;
+use owncord_ui::components::{body_text, status_label};
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
 use owncord_ui::theme::{ThemeTokens, parse_hex};

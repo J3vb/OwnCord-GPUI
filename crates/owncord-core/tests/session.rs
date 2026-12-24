@@ -13,9 +13,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
-mod common;
 #[path = "session/certificate.rs"]
 mod certificate;
+mod common;
 #[path = "session/connection.rs"]
 mod connection;
 #[path = "session/outbox.rs"]

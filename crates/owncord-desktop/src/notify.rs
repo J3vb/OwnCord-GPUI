@@ -145,7 +145,8 @@ pub fn escape_xml(value: &str) -> String {
 mod tests {
     use owncord_proto::{MessageId, SessionId, UserId};
 
-    use super::system::{APP_KEY, Targets, clicked_event, notice_link, tag_key};
+    use super::system::{APP_KEY, clicked_event, notice_link, tag_key};
+    use super::targets::Targets;
     use super::words::fill;
     use super::*;
     use crate::event::PlatformEvent;

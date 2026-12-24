@@ -9,9 +9,9 @@ use gpui::{
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::ThemeTokens;
-use owncord_ui::{Avatar, Button, ButtonKind, Key, Text, play_on_hover};
+use owncord_ui::{Avatar, Key, Text, play_on_hover};
 
-use super::{BY, DOT, Foot, LAST, REPLIES, Shape, cell};
+use super::{BY, DOT, LAST, REPLIES, Shape, cell};
 use crate::post::PostText;
 use crate::view::ForumView;
 

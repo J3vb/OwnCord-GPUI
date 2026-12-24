@@ -67,7 +67,7 @@ impl LiveRoom {
         }
     }
 
-    fn hold(&self, hold: bool) {
+    pub(super) fn hold(&self, hold: bool) {
         if let Some(r) = &self.0 {
             r.hold(hold);
         }

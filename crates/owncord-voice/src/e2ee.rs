@@ -24,17 +24,14 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owncord_crypto::{EphemeralKey, Epoch, IdentityKey, KeySlot, Placement, RoomKey};
+use owncord_crypto::{Epoch, IdentityKey, Placement};
 use owncord_proto::UserId;
-use owncord_voice_api::{
-    CallSecurity, E2eeFailure, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
-    PinBook,
-};
+use owncord_voice_api::{CallSecurity, E2eeFailure, KeyRole, PinBook};
 
 pub use io::{Action, FrameKey, Input, KeySource, SystemKeys};
 use join::{
-    Confirm, Join, Peer, Room, Wait, await_offer, cap_roster, digest, enqueue, lowest_id, replaced_or_new, retire,
-    stand_down,
+    Confirm, Join, Peer, Room, Wait, await_offer, cap_roster, digest, enqueue, lowest_id,
+    replaced_or_new, retire, stand_down,
 };
 use slots::Slots;
 

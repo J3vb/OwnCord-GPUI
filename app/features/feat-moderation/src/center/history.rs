@@ -3,8 +3,9 @@
 use gpui::InteractiveElement as _;
 use gpui::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, div, px};
 use owncord_client::moderation::{ActionRow, ReportDetail, ReportEvent, ReportStep};
+use owncord_ui::components::body_text;
 use owncord_ui::moderation_words::{kind_key, outcome_key, reason_key};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::parse_server_time;
 
 use crate::center::ModerationCenter;

@@ -67,14 +67,14 @@ impl Checked {
 }
 
 /// What stands before one track's source.
-pub(super) struct Gate {
+pub(in crate::room) struct Gate {
     track: String,
     checked: Checked,
     e2ee: E2eeManager,
 }
 
 impl Gate {
-    pub(super) fn new(room: &Room, checked: Checked, track: String) -> Self {
+    pub(in crate::room) fn new(room: &Room, checked: Checked, track: String) -> Self {
         let e2ee = room.e2ee_manager().clone();
         Self {
             track,
@@ -84,7 +84,7 @@ impl Gate {
     }
 
     /// Whether captured media may go to the source now.
-    pub(super) fn is_open(&self) -> bool {
+    pub(in crate::room) fn is_open(&self) -> bool {
         self.checked
             .contains(&self.track, self.e2ee.sent_encrypted(&self.track))
     }
@@ -135,7 +135,7 @@ pub(super) fn subscribe(
 }
 
 /// Ends a publication for its owner; nothing captured reaches it any more.
-pub(super) async fn withdraw(room: &Room, gate: &Gate, publication: TrackSid) {
+pub(in crate::room) async fn withdraw(room: &Room, gate: &Gate, publication: TrackSid) {
     gate.close();
     unpublish(room, &publication).await;
 }

@@ -157,6 +157,28 @@ pub fn has_a_tag(row: &ThreadRow, tags: &[TagId]) -> bool {
 mod tests {
     use super::*;
 
+    /// The preview is the start of the opening message: a spoiler that the
+    /// server's cut opens stays hidden.
+    #[test]
+    fn a_preview_hides_the_spoiler_it_cuts() {
+        let shown = |text: &str| {
+            let info: PostInfo = serde_json::from_value(serde_json::json!({
+                "tag_ids": [],
+                "first_message": {
+                    "id": 5, "author_id": 2, "preview": text,
+                    "deleted": false, "has_attachments": false
+                }
+            }))
+            .unwrap();
+            let opening = PostRow::from_wire(&info).opening.unwrap();
+            opening.preview.one_line("(-)", |_| None)
+        };
+        let long = format!("so ||{}||", "a".repeat(300));
+        let cut: String = long.chars().take(POST_PREVIEW_CHARS).collect();
+        assert_eq!(shown(&cut), "so (-)");
+        assert_eq!(shown("a || b"), "a || b");
+    }
+
     #[test]
     fn tags_come_in_the_admins_order() {
         let b: ForumBlock = serde_json::from_value(serde_json::json!({

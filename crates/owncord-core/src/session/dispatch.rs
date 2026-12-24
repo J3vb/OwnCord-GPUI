@@ -2,8 +2,8 @@
 
 use super::{
     AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, ROSTER_WAIT, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
-    new_request_id, server_frames, write,
+    MAX_THREAD_FOCUS_WAIT, Phase, ROSTER_WAIT, RestartPlan, Task, VoiceSignal, bump, calls, decode,
+    healthy, new_request_id, server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use futures_util::StreamExt;
 use livekit::prelude::{
     Participant, RemoteTrack, RemoteTrackPublication, Room, RoomEvent, TrackKind, TrackPublication,
     TrackSource,
@@ -12,9 +11,7 @@ use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_proto::UserId;
 use tokio::sync::mpsc;
 
-use super::super::{
-    RoomSignal, VideoSignal, identity_user, receive_sound, receive_video, stereo,
-};
+use super::super::{RoomSignal, VideoSignal, identity_user, receive_sound, receive_video, stereo};
 use super::{
     Checked, Receivers, Subscription, check, classify_subscription, rights, subscribe, unpublish,
 };

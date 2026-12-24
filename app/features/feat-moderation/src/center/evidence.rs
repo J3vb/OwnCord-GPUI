@@ -9,13 +9,12 @@ use gpui::{
 use owncord_client::moderation::{EvidenceRow, EvidenceWithheld, ReportDetail};
 use owncord_client::types::ChannelId;
 use owncord_services::{Spot, member_picture};
-use owncord_ui::components::body_text;
-use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme, UserText};
-use owncord_viewmodel::files;
+use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme};
 
 use super::report_view::Cx;
 use crate::center::ModerationCenter;
 use crate::center::reports::ReportWrite;
+use crate::center::words::file_line;
 use crate::parts::{button, hint, hint_key, written};
 
 impl ModerationCenter {

@@ -9,7 +9,7 @@ use gpui::{
 use owncord_client::types::{ForumTag, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS};
 use owncord_ui::dialog::error_line;
 use owncord_ui::forum_tag::tag_chip;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 use super::NewPostDialog;
 

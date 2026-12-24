@@ -8,9 +8,10 @@ use gpui::{
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::moderation::{ActionRow, AppealDetail, Decision, MAX_DECISION_CHARS};
+use owncord_ui::components::body_text;
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{kind_key, state_key};
-use owncord_ui::{ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{ButtonKind, Key, Text, Theme};
 
 use crate::center::appeals::{AppealWrite, Standing, standing};
 use crate::center::queue::Load;

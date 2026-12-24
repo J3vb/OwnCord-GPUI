@@ -15,7 +15,7 @@ fn place(row: &VoiceStateRow) -> (UserId, ChannelId) {
 
 impl Task {
     /// A `voice_state`: what the roster and the call make of it.
-    pub(super) fn voice_state(&mut self, row: VoiceStateRow) {
+    pub(in crate::session) fn voice_state(&mut self, row: VoiceStateRow) {
         if self.domain.apply_voice_state(&row) {
             self.roster_changed();
         }
@@ -27,7 +27,11 @@ impl Task {
     /// server lists who is in a channel only between the token and the
     /// configuration of a join (`due`); any other list of states is not
     /// read. After a resume it sends the keys and the watch sets alone.
-    pub(super) fn voice_roster(&mut self, r: VoiceRosterFrame, due: Option<(ChannelId, Instant)>) {
+    pub(in crate::session) fn voice_roster(
+        &mut self,
+        r: VoiceRosterFrame,
+        due: Option<(ChannelId, Instant)>,
+    ) {
         let due = due.filter(|(channel, _)| *channel == r.channel_id);
         let quiet = due.is_some_and(|(_, until)| Instant::now() < until);
         let mut changed = false;
@@ -58,7 +62,7 @@ impl Task {
     /// Runs after every frame: signals each way in which the roster differs
     /// from what the signals so far said. A call hears of everyone who comes
     /// or goes, whatever kind of frame it was that changed the roster.
-    pub(super) fn signal_roster(&mut self) {
+    pub(in crate::session) fn signal_roster(&mut self) {
         let gone: Vec<(UserId, ChannelId)> = (self.voice_told.iter())
             .filter(|(user, _)| self.domain.voice_channel_of(**user).is_none())
             .map(|(user, channel)| (*user, *channel))

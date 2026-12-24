@@ -20,6 +20,10 @@ use super::newest::{Candidate, Candidates, Turn};
 use super::{RemoteAudio, RoomSignal, identity_user};
 use crate::audio::{SAMPLE_RATE, Sound};
 
+/// The sample rate as libwebrtc's stream takes it.
+#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
+const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
+
 /// The name of a music track. Music and a screen's sound have the same
 /// LiveKit source; the name tells them apart, in every client.
 pub(super) const MUSIC_TRACK: &str = "music";

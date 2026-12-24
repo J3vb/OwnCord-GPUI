@@ -4,6 +4,7 @@ use crate::accumulator::DeltaSink;
 use crate::asset_api::AssetSource;
 use crate::dm_api::DmSource;
 use crate::history::HistorySource;
+use crate::session::failure::FailureWatch;
 use crate::session::{
     AlertSink, AttemptId, COMMAND_QUEUE, ConnectionState, Connector, KILL_GRACE, SessionCommand,
     SessionConfig, SessionCounters, SessionExit, SessionHandle, Task, VisiblePanes, VoiceSignal,

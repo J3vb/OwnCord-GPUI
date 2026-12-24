@@ -15,8 +15,8 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{ForumFoot, ForumLayout, ForumPosts};
 
+use self::shapes::{older, press};
 use crate::foot::{foot_row, left_out_row};
-use self::shapes::{foot_row, older, press};
 use crate::post::PostText;
 use crate::view::ForumView;
 
