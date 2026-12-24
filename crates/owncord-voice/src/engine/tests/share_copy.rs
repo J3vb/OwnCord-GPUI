@@ -23,7 +23,7 @@ fn screen(script: &Script) -> Vec<(bool, Copies, u64)> {
 }
 
 /// Beside the camera the limit has no room for the copy. Viewers keep the
-/// picture all the same, and only its rate changes; the user's own switch
+/// picture all the same, and only the rates change; the user's own switch
 /// still takes the copy away.
 #[tokio::test(start_paused = true)]
 async fn the_copy_of_a_share_stays_while_the_camera_goes_on_and_off() {
@@ -53,7 +53,7 @@ async fn the_copy_of_a_share_stays_while_the_camera_goes_on_and_off() {
     h.screens.picture(400, 300);
     h.settle().await;
     let on = |new, rate| (new, Copies::On, rate);
-    let mut want = vec![on(true, 2_500_000), on(false, 1_875_000)];
+    let mut want = vec![on(true, 2_500_000), (false, Copies::Kept, 1_875_000)];
     want.extend([on(false, 2_500_000); 2]);
     assert_eq!(screen(&h.script), want);
     assert_eq!(told(&mut h, a).await, [""; 0], "it stayed on");
