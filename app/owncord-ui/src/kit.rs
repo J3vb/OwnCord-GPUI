@@ -155,7 +155,9 @@ gpui_kit::assets::icon_assets!(
         SquareCheck,
         ChartBar,
         Forward,
-        Mic
+        Mic,
+        Crown,
+        UserCheck
     ]
 );
 
