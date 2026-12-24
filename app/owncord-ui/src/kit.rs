@@ -1206,6 +1206,9 @@ impl IntoElement for Button {
 /// A menu entry's handler.
 pub type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Runs a menu entry's handler in a way of its own ([`MenuItem::through`]).
+pub type MenuWrap = Rc<dyn Fn(&MenuHandler, &mut Window, &mut App)>;
+
 /// One entry of a menu.
 #[derive(Clone)]
 pub struct MenuItem {
@@ -1309,17 +1312,26 @@ impl MenuItem {
     /// Runs `first` before the entry's own action, and before those of the
     /// entries it opens.
     #[must_use]
-    pub fn after(mut self, first: &MenuHandler) -> Self {
+    pub fn after(self, first: &MenuHandler) -> Self {
+        let first = Rc::clone(first);
+        let wrap: MenuWrap = Rc::new(move |run, window, cx| {
+            first(window, cx);
+            run(window, cx);
+        });
+        self.through(&wrap)
+    }
+
+    /// Lets `by` run the entry's own action, and those of the entries it
+    /// opens.
+    #[must_use]
+    pub fn through(mut self, by: &MenuWrap) -> Self {
         self.kind = match self.kind {
             EntryKind::Action(run) => {
-                let first = Rc::clone(first);
-                EntryKind::Action(Rc::new(move |window, cx| {
-                    first(window, cx);
-                    run(window, cx);
-                }))
+                let by = Rc::clone(by);
+                EntryKind::Action(Rc::new(move |window, cx| by(&run, window, cx)))
             }
             EntryKind::Submenu(items) => {
-                EntryKind::Submenu(items.into_iter().map(|i| i.after(first)).collect())
+                EntryKind::Submenu(items.into_iter().map(|i| i.through(by)).collect())
             }
             kind => kind,
         };

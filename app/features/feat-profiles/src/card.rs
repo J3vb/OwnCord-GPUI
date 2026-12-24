@@ -31,7 +31,7 @@ use owncord_viewmodel::{Member, MemberList, ViewModels};
 use crate::note::NoteField;
 use crate::{ProfileActions, Profiles, is_me, member, talk_off};
 
-const WIDTH: Pixels = px(320.);
+pub(crate) const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
 pub const PANEL_WIDTH: Pixels = px(340.);
 const BANNER: Pixels = px(104.);
@@ -41,7 +41,7 @@ const RIM: Pixels = px(4.);
 /// Space kept to the window's edges.
 const EDGE: Pixels = px(8.);
 /// Space to what the card points at; the arrow lies in it.
-const GAP: Pixels = px(10.);
+pub(crate) const GAP: Pixels = px(10.);
 /// How near the arrow comes to the card's corners.
 const ARROW_INSET: Pixels = px(18.);
 const ARROW: Pixels = px(7.);

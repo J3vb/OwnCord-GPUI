@@ -9,6 +9,7 @@
 //! `owncord-viewmodel` and `owncord-client`).
 
 pub mod card;
+mod home;
 pub mod menu;
 pub mod note;
 
@@ -65,6 +66,9 @@ pub trait ProfileActions: 'static {
 
     /// Whether ids can be copied (Settings > Advanced).
     fn developer_mode(&self) -> bool;
+
+    /// Brings the main window to the front.
+    fn show_main_window(&self, cx: &mut App);
 }
 
 /// The profile beside a direct message.
@@ -98,10 +102,7 @@ struct Opener(WeakEntity<Profiles>);
 
 impl People for Opener {
     fn open(&self, person: Person, beside: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        drop(
-            self.0
-                .update(cx, |p, cx| p.open(person, beside, window, cx)),
-        );
+        home::open(&self.0, person, beside, window, cx);
     }
 
     fn panel(
