@@ -34,6 +34,8 @@ mod launchers;
 mod launchers_tests;
 mod libraries;
 #[cfg(test)]
+mod libraries_tests;
+#[cfg(test)]
 mod steam_sandbox_tests;
 #[cfg(test)]
 mod tests;

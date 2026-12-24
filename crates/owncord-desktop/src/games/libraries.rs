@@ -16,7 +16,15 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use super::launchers::read_capped;
 use super::{GameSource, path_key};
+
+/// The largest file of Steam or Epic that is read. A real one has a few kB.
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// How many groups may lie inside each other in a file of Steam's, whose own
+/// have four.
+const MAX_DEPTH: usize = 32;
 
 /// An installed game: its display name and its folder, normalised
 /// (`path_key`) and ending in `/` so a prefix test is a folder test.
@@ -150,7 +158,10 @@ fn tokenize(text: &str) -> Vec<Token> {
     tokens
 }
 
-fn parse_map(tokens: &mut std::iter::Peekable<std::vec::IntoIter<Token>>) -> Vec<(String, Vdf)> {
+type Tokens = std::iter::Peekable<std::vec::IntoIter<Token>>;
+
+/// The entries of one group; `deeper` more may lie inside it.
+fn parse_map(tokens: &mut Tokens, deeper: usize) -> Vec<(String, Vdf)> {
     let mut entries = Vec::new();
     while let Some(token) = tokens.next() {
         match token {
@@ -158,7 +169,10 @@ fn parse_map(tokens: &mut std::iter::Peekable<std::vec::IntoIter<Token>>) -> Vec
             Token::Open => {}
             Token::Str(key) => match tokens.next() {
                 Some(Token::Str(value)) => entries.push((key, Vdf::Str(value))),
-                Some(Token::Open) => entries.push((key, Vdf::Map(parse_map(tokens)))),
+                Some(Token::Open) => match deeper.checked_sub(1) {
+                    Some(deeper) => entries.push((key, Vdf::Map(parse_map(tokens, deeper)))),
+                    None => skip_group(tokens),
+                },
                 Some(Token::Close) | None => break,
             },
         }
@@ -166,10 +180,26 @@ fn parse_map(tokens: &mut std::iter::Peekable<std::vec::IntoIter<Token>>) -> Vec
     entries
 }
 
+/// Goes to the end of the group that was just opened.
+fn skip_group(tokens: &mut Tokens) {
+    let mut open = 1_usize;
+    for token in tokens {
+        match token {
+            Token::Open => open += 1,
+            Token::Close => open -= 1,
+            Token::Str(_) => {}
+        }
+        if open == 0 {
+            break;
+        }
+    }
+}
+
 /// Parse VDF text into its top-level entries. Lenient: an unbalanced file
-/// yields what was read before the break.
+/// yields what was read before the break, and groups that are too deep are
+/// left out.
 pub(super) fn parse_vdf(text: &str) -> Vec<(String, Vdf)> {
-    parse_map(&mut tokenize(text).into_iter().peekable())
+    parse_map(&mut tokenize(text).into_iter().peekable(), MAX_DEPTH)
 }
 
 fn get<'a>(map: &'a [(String, Vdf)], key: &str) -> Option<&'a Vdf> {
@@ -257,6 +287,12 @@ pub(super) fn is_steam_non_game(name: &str, installdir: &str) -> bool {
         .any(|m| name.contains(m) || dir.contains(m))
 }
 
+/// Whether a Windows path starts at a drive (`D:\Games`). Steam keeps its
+/// libraries on drives only; a network or device path is not looked at.
+pub(super) fn is_on_a_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
 /// Record `raw` as a Steam library: its canonical path is the identity and
 /// every spelling seen (`~/.steam/steam` and `~/.local/share/Steam` are one
 /// folder) becomes an alias a process path may use.
@@ -324,8 +360,12 @@ pub(super) fn read_steam_sandboxed(roots: &[PathBuf], sandboxes: &[SteamSandbox]
         let sandbox = sandboxes.iter().find(|s| s.host == *root);
         add_library(&mut libs, root);
         let vdf = root.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(text) = fs::read_to_string(vdf) {
-            for path in steam_library_paths(&text) {
+        if let Some(text) = read_capped(&vdf, MAX_FILE_BYTES) {
+            let mut paths = steam_library_paths(&text);
+            if cfg!(windows) {
+                paths.retain(|path| is_on_a_drive(path));
+            }
+            for path in paths {
                 let path = PathBuf::from(path);
                 let host = sandbox.map_or_else(|| path.clone(), |s| s.to_host(&path));
                 add_library(&mut libs, &host);
@@ -372,7 +412,7 @@ fn read_manifests(steamapps: &Path) -> Vec<(String, String)> {
             let name = e.file_name().to_string_lossy().to_lowercase();
             name.starts_with("appmanifest_") && name.ends_with(".acf")
         })
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|e| read_capped(&e.path(), MAX_FILE_BYTES))
         .filter_map(|text| parse_app_manifest(&text))
         .filter(|(name, dir)| !is_steam_tool(name) && !is_steam_non_game(name, dir))
         .collect();
@@ -497,7 +537,7 @@ pub(super) fn read_epic_raw(manifests: &Path) -> Vec<(String, String)> {
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("item"))
         })
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|e| read_capped(&e.path(), MAX_FILE_BYTES))
         .filter_map(|text| parse_epic_raw(&text))
         .collect();
     games.sort();
@@ -516,7 +556,7 @@ pub(super) fn read_epic(manifests: &Path) -> Vec<GameDir> {
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("item"))
         })
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|e| read_capped(&e.path(), MAX_FILE_BYTES))
         .filter_map(|text| parse_epic_item(&text))
         .collect();
     games.sort_by(|a, b| a.name.cmp(&b.name));
