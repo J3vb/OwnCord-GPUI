@@ -7,7 +7,7 @@ use super::*;
 use crate::delta::{DeltaKind, WindowKey};
 use crate::rows::{DmPeer, DmRow, UnreadRow};
 use owncord_proto::payloads::{ChatEdited, ChatMessage, DmSummary, UserUpdate};
-use owncord_proto::{ChannelId, MessageId};
+use owncord_proto::{ChannelId, MessageId, UserId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -52,13 +52,20 @@ pub struct DmState {
     /// Messages deleted since the latest whole list: a summary read before
     /// the delete must not show one again.
     deleted: BTreeMap<ChannelId, BTreeSet<MessageId>>,
+    /// The places of the DMs without a message. The server orders those by
+    /// when they were opened, which only the order of its list tells.
+    empty: BTreeMap<ChannelId, Place>,
+    empties: u64,
 }
 
-/// Most recent first: newest message id, then newest channel. A DM with no
-/// message yet sorts below every DM with one.
-fn order(a: &DmRow, b: &DmRow) -> std::cmp::Ordering {
-    let key = |r: &DmRow| r.last_message.map_or(0, MessageId::get);
-    key(b).cmp(&key(a)).then_with(|| b.id.cmp(&a.id))
+/// Where a DM stands among the others, the highest first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    /// Its newest message, or for one without a message the newest one of
+    /// the DMs it stands above.
+    message: i64,
+    /// Among the DMs without a message above that one: higher is later.
+    empty: u64,
 }
 
 impl DmState {
@@ -80,8 +87,43 @@ impl DmState {
     /// Every open DM, most recent first.
     pub fn list(&self) -> Arc<[Arc<DmRow>]> {
         let mut rows: Vec<Arc<DmRow>> = self.rows.values().cloned().collect();
-        rows.sort_by(|a, b| order(a, b));
+        rows.sort_by_key(|r| std::cmp::Reverse((self.place_of(r), r.id)));
         rows.into()
+    }
+
+    fn place_of(&self, row: &DmRow) -> Place {
+        match row.last_message {
+            Some(m) => Place {
+                message: m.get(),
+                empty: 0,
+            },
+            None => self.empty.get(&row.id).copied().unwrap_or_default(),
+        }
+    }
+
+    /// Puts a DM without a message above `message` and every DM placed there
+    /// before it.
+    fn place_empty(&mut self, channel: ChannelId, message: i64) {
+        self.empties += 1;
+        let empty = self.empties;
+        self.empty.insert(channel, Place { message, empty });
+    }
+
+    /// Takes the places of the DMs without a message from the server's whole
+    /// list. Returns whether that moved one.
+    pub fn place(&mut self, list: &[DmSummary]) -> bool {
+        let order = |s: &Self| s.list().iter().map(|r| r.id).collect::<Vec<_>>();
+        let before = order(self);
+        let mut below = 0;
+        for s in list.iter().rev() {
+            match s.last_message_id {
+                Some(m) => below = below.max(m.get()),
+                None => self.place_empty(s.channel_id, below),
+            }
+        }
+        let rows = &self.rows;
+        self.empty.retain(|c, _| rows.contains_key(c));
+        order(self) != before
     }
 
     /// Replaces the whole list (`ready`, `GET /dms`). Unchanged rows keep
@@ -92,7 +134,8 @@ impl DmState {
         self.deleted.clear();
         let mut next = BTreeMap::new();
         for s in list {
-            let row = DmRow::from_wire(s);
+            let mut row = DmRow::from_wire(s);
+            row.last_author = self.author_of(&row);
             let kept = match self.rows.get(&s.channel_id) {
                 Some(old) if **old == row => Arc::clone(old),
                 _ => Arc::new(row),
@@ -116,27 +159,38 @@ impl DmState {
                 .iter()
                 .any(|(c, row)| self.rows.get(c).is_none_or(|old| !Arc::ptr_eq(old, row)));
         self.rows = next;
+        let moved = self.place(list);
         DmDiff {
             removed,
             added,
-            changed,
+            changed: changed || moved,
         }
+    }
+
+    /// Who wrote the last line of `row`, when the row held for it knows.
+    fn author_of(&self, row: &DmRow) -> Option<UserId> {
+        let old = self.rows.get(&row.id)?;
+        old.last_author
+            .filter(|_| row.last_message == old.last_message)
     }
 
     /// `dm_channel_open`: replaces or adds one summary. Returns `(changed,
     /// added)`. A summary older than a live message already applied keeps
-    /// that message as the last line, unless it was deleted since.
+    /// that message as the last line, unless it was deleted since. A DM new
+    /// to the list that has no message yet goes on top.
     pub fn open(&mut self, s: &DmSummary) -> (bool, bool) {
         let mut row = DmRow::from_wire(s);
         if self.is_deleted(s.channel_id, row.last_message) {
             row = row.without_preview();
         }
+        row.last_author = self.author_of(&row);
         let old = self.rows.get(&s.channel_id);
         if let Some(old) = old
             && old.last_message > row.last_message
             && !self.is_deleted(s.channel_id, old.last_message)
         {
             row.last_message = old.last_message;
+            row.last_author = old.last_author;
             row.preview = Arc::clone(&old.preview);
             row.last_at = Arc::clone(&old.last_at);
         }
@@ -144,6 +198,10 @@ impl DmState {
             return (false, false);
         }
         let added = old.is_none();
+        if added && row.last_message.is_none() {
+            let top = (self.rows.values()).map(|r| self.place_of(r).message).max();
+            self.place_empty(s.channel_id, top.unwrap_or_default());
+        }
         self.rows.insert(s.channel_id, Arc::new(row));
         (true, added)
     }
@@ -152,6 +210,7 @@ impl DmState {
     pub fn close(&mut self, channel: ChannelId) -> bool {
         self.closes += 1;
         self.closed_at.insert(channel, self.closes);
+        self.empty.remove(&channel);
         self.rows.remove(&channel).is_some()
     }
 
@@ -251,7 +310,7 @@ impl DmState {
         if row.last_message >= Some(m.id) {
             return false;
         }
-        *row = Arc::new(row.with_message(m.id, &m.content, &m.timestamp.0));
+        *row = Arc::new(row.with_message(m.id, m.user.id, &m.content, &m.timestamp.0));
         true
     }
 
@@ -277,6 +336,7 @@ impl DmState {
         self.closed_at.clear();
         self.opened_at.clear();
         self.deleted.clear();
+        self.empty.clear();
     }
 }
 
@@ -352,7 +412,7 @@ impl DomainState {
         if self.dms.opened_since(s.channel_id, marks.opens) {
             return Vec::new();
         }
-        self.apply_dm_list(std::slice::from_ref(s), marks.closes)
+        self.merge_dms(std::slice::from_ref(s), marks.closes, false)
     }
 
     /// `GET /api/v1/dms`, read while frames kept arriving: merged, not
@@ -361,6 +421,10 @@ impl DomainState {
     /// `closes_before` stays closed, and nothing is removed (closes arrive
     /// as frames; `ready` replaces the list).
     pub fn apply_dm_list(&mut self, list: &[DmSummary], closes_before: u64) -> Vec<DeltaKind> {
+        self.merge_dms(list, closes_before, true)
+    }
+
+    fn merge_dms(&mut self, list: &[DmSummary], closes_before: u64, whole: bool) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut changed = false;
         for s in list {
@@ -372,6 +436,9 @@ impl DomainState {
             if added || self.read.get(s.channel_id).is_none() {
                 out.extend(self.read.seed(s.channel_id, crate::state::unread_of(s)));
             }
+        }
+        if whole {
+            changed |= self.dms.place(list);
         }
         if changed {
             out.push(DeltaKind::DmsChanged {

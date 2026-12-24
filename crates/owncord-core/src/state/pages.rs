@@ -1,5 +1,6 @@
 //! History pages: older and newer reads, and releasing the history afterwards.
 
+use super::sends::echo_rows;
 use super::*;
 use crate::delta::{DeltaKind, HistoryEdge, WindowKey};
 use crate::rows::{MessageKey, MessageRow};
@@ -29,6 +30,8 @@ pub struct PageTicket {
     pub from: MessageId,
     /// The threads' live-change count when the read started.
     pub threads_from: u64,
+    /// The newest message the unread counter had heard of at the start.
+    pub heard: Option<MessageId>,
 }
 
 /// What [`DomainState::finish_page`] asks of the session.
@@ -84,6 +87,7 @@ impl DomainState {
             dir,
             from,
             threads_from: self.threads.mark(),
+            heard: self.read.last_message(w.0),
         };
         Some((ticket, vec![win.edges(w)]))
     }
@@ -222,8 +226,19 @@ impl DomainState {
                         }
                     }
                 }
+                if !page.has_more && !revalidate {
+                    let last = win.rows.keys().next_back().copied();
+                    Self::note_gone(&mut self.read, w, win, ticket.heard, last);
+                }
                 let gone = win.evict_oldest();
                 if !rows.is_empty() {
+                    // Unsent messages stay below what the page brings.
+                    let unsent = echo_rows(&self.outbox, self.me.as_ref(), w);
+                    deltas.extend(unsent.iter().map(|r| DeltaKind::MessageRemoved {
+                        window: w,
+                        key: r.key,
+                    }));
+                    rows.extend(unsent);
                     deltas.push(DeltaKind::MessagesAppended { window: w, rows });
                 }
                 if !gone.is_empty() {

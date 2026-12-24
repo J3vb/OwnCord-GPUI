@@ -25,14 +25,24 @@ impl DomainState {
         self.read_sync()
     }
 
-    /// Marks every channel of the server as read; DMs keep their counters.
+    /// Another server is on screen: nothing of this one is being read, and
+    /// a channel marked unread is no longer held.
+    pub fn leave_reading(&mut self) {
+        self.read.release_all();
+    }
+
+    /// Marks every channel of the server and every followed thread as read;
+    /// DMs keep their counters.
     pub fn mark_channels_read(&mut self) -> Vec<DeltaKind> {
         let read = &mut self.read;
-        self.channels.keys().filter_map(|c| read.mark(*c)).collect()
+        let followed: Vec<ChannelId> = read.followed().collect();
+        (self.channels.keys().copied().chain(followed))
+            .filter_map(|c| read.mark(c))
+            .collect()
     }
 
     /// Reads each conversation being read up to the newest row its window
-    /// shows, once the window is live.
+    /// shows, once the window is live and misses nothing below that row.
     pub(super) fn read_sync(&mut self) -> Vec<DeltaKind> {
         let reading: Vec<ChannelId> = self.read.reading().collect();
         let mut out = Vec::new();
@@ -41,6 +51,7 @@ impl DomainState {
                 .windows
                 .get(&WindowKey(c))
                 .filter(|w| !w.stale && w.newer == HistoryEdge::End)
+                .filter(|w| w.coverage == Coverage::Whole)
             else {
                 continue;
             };
@@ -50,8 +61,14 @@ impl DomainState {
         out
     }
 
-    /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]).
-    pub fn seen(&mut self, channel: ChannelId, id: owncord_proto::MessageId) -> Option<DeltaKind> {
+    /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]). Past a
+    /// place where messages may be missing nothing counts as seen.
+    pub fn seen(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        let id = match self.windows.get(&WindowKey(channel)).map(|w| w.coverage) {
+            Some(Coverage::Through(whole)) => id.min(whole),
+            Some(Coverage::Never) => return None,
+            Some(Coverage::Whole) | None => id,
+        };
         self.read.seen(channel, id)
     }
 

@@ -380,6 +380,7 @@ mod tests {
             owner: None,
             icon: "".into(),
             last_message: None,
+            last_author: None,
             preview: owncord_client::types::rich_of(""),
             last_at: "".into(),
         };

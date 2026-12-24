@@ -47,6 +47,14 @@ pub(super) fn cards(files: &Arc<[Attachment]>) -> Arc<[Attachment]> {
         .collect()
 }
 
+/// When the message was sent, from its id (the server's clock), as the server
+/// writes its times.
+fn sent_at(id: ClientMessageId) -> Arc<str> {
+    let ms = i64::try_from(id.millis()).ok();
+    ms.and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(|| Arc::from(""), |t| Arc::from(t.to_string()))
+}
+
 pub(super) fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
     MessageRow {
         key: MessageKey::Local(e.id),
@@ -58,7 +66,7 @@ pub(super) fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         kind: None,
         content: Arc::clone(&e.content),
         rich: Arc::clone(&e.rich),
-        timestamp: Arc::from(""),
+        timestamp: sent_at(e.id),
         edited_at: None,
         attachments: cards(&e.files),
         link_cards: Default::default(),

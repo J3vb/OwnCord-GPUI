@@ -69,7 +69,7 @@ async fn ready_lists_open_dms_and_a_dm_message_moves_its_dm_up_and_counts() {
     let first = server.add_dm(20, 2);
     let mut h = Harness::new(&server);
     h.connected().await;
-    // No messages yet: the newer DM is first.
+    // No messages yet: the one opened last is first.
     h.until("both DMs", |h| h.dm_ids() == vec![first, second])
         .await;
     assert_eq!(h.unread(first), Some(2));

@@ -418,6 +418,38 @@ fn a_reply_carries_its_parent_in_the_frame_and_the_echo() {
     assert!(o.echo_row(b, me, &name).unwrap().reply.is_none());
 }
 
+/// The original was deleted before the reply arrived: Retry sends the
+/// text alone. Another refusal keeps the reply.
+#[test]
+fn a_reply_refused_for_its_original_is_retried_as_a_plain_message() {
+    let t = Instant::now();
+    let mut o = Outbox::new();
+    let to = ReplyTo {
+        id: MessageId::new(40).unwrap(),
+        ping: true,
+    };
+    let a = o
+        .enqueue_reply(ch(), "yes", Some(to), NOW_MS, [3; 16])
+        .unwrap();
+    o.frame_for(a, req(1), t).unwrap();
+    o.refuse(req(1), Some(WsErrorCode::SlowMode));
+    o.retry(a).unwrap();
+    assert!(o.frame_for(a, req(2), t).unwrap().reply_to.is_some());
+    o.refuse(req(2), Some(WsErrorCode::BadRequest));
+    o.retry(a).unwrap();
+    let f = o.frame_for(a, req(3), t).unwrap();
+    assert_eq!((f.reply_to, f.content.as_str()), (None, "yes"));
+}
+
+/// An unsent message shows when it was written, on the server's clock.
+#[test]
+fn an_echo_has_a_time() {
+    let mut o = Outbox::new();
+    let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
+    let echo = o.echo_row(a, UserId::new(1).unwrap(), &"me".into());
+    assert_eq!(&*echo.unwrap().timestamp, "2027-01-15T08:00:00Z");
+}
+
 #[derive(Default)]
 struct Kept(std::sync::Mutex<Vec<Vec<StoredSend>>>);
 

@@ -105,6 +105,7 @@ impl Task {
             thread_focus_sent: None,
             thread_focus_at: None,
             late_reads: Vec::new(),
+            lists_missing: false,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,
             restart_recovery: false,

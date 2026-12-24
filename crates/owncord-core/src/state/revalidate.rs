@@ -223,15 +223,14 @@ impl DomainState {
         let unchanged = before.is_some_and(|(rows, older, newer, stale)| {
             (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
         });
-        // The newest message heard of before the read is not in the newest
-        // page: it was deleted.
-        if let Some(heard) = ticket.heard
-            && live
-            && win.newer == HistoryEdge::End
-            && !pages.is_empty()
-            && newest_fetched.is_none_or(|n| heard > n)
-        {
-            self.read.gone(ticket.window.0, heard);
+        if live && !pages.is_empty() {
+            Self::note_gone(
+                &mut self.read,
+                ticket.window,
+                win,
+                ticket.heard,
+                newest_fetched,
+            );
         }
         let mut out = Vec::new();
         if !unchanged {

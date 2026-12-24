@@ -4,7 +4,9 @@
 //! The line sits above the first loaded message newer than the read pointer
 //! the conversation had when it opened, so it stays on its message while the
 //! visit reads the channel, while older pages load, and moves to the next
-//! message when its own is deleted. The counters are taken from the moment
+//! message when its own is deleted. Without a pointer (nothing read yet, or a
+//! direct message somebody just opened again) it is counted back from the
+//! end instead. The counters are taken from the moment
 //! the first rows are here: a conversation opened before the server's `ready`
 //! only then knows what is unread.
 
@@ -73,7 +75,7 @@ impl Visit {
     /// rows are here, where the conversation opens.
     pub fn follow(&mut self, w: &MessageWindow, me: Option<UserId>) -> Option<OpenAt> {
         self.attached = w.newer() == HistoryEdge::End;
-        self.find_line(w);
+        self.find_line(w, me);
         self.count_below(w, me);
         if self.placed {
             return None;
@@ -106,11 +108,18 @@ impl Visit {
         }
     }
 
-    fn find_line(&mut self, w: &MessageWindow) {
+    fn find_line(&mut self, w: &MessageWindow, me: Option<UserId>) {
         self.line = None;
         self.since = None;
         if self.unread == 0 {
             return;
+        }
+        if self.pointer.is_none() && !self.placed {
+            // The rows of an earlier visit do not end with what is unread.
+            if w.is_stale() || !self.attached {
+                return;
+            }
+            self.pointer = self.before_unread(w, me);
         }
         let first = w.rows().iter().enumerate().find_map(|(ix, r)| {
             let id = r.row.server_id()?;
@@ -126,6 +135,19 @@ impl Visit {
         }
         self.line = Some(id);
         self.since = time;
+    }
+
+    /// The message before the first of the unread ones, counted back from the
+    /// end; `None` when that many are not loaded.
+    fn before_unread(&self, w: &MessageWindow, me: Option<UserId>) -> Option<MessageId> {
+        let unread = usize::try_from(self.unread).ok()?;
+        let first = (w.rows().iter().rev())
+            .filter(|r| Some(r.row.author) != me)
+            .filter_map(|r| r.row.server_id())
+            .nth(unread.checked_sub(1)?)?;
+        (w.rows().iter().filter_map(|r| r.row.server_id()))
+            .take_while(|id| *id < first)
+            .last()
     }
 
     fn count_below(&mut self, w: &MessageWindow, me: Option<UserId>) {
@@ -294,6 +316,29 @@ mod tests {
         v.set_at_end(true);
         assert_eq!(v.follow(&w, None), None, "answered once");
         assert_eq!((v.line(), v.bar()), (Some(line), None));
+    }
+
+    /// Without a read pointer (a direct message opened again) the line goes
+    /// above the last unread messages, not above everything loaded, and it
+    /// stays there while older pages load.
+    #[test]
+    fn without_a_pointer_the_line_is_counted_from_the_end() {
+        let mut w = window(6, MORE, END, false);
+        let mut v = Visit::new();
+        v.counters(unread(1, None));
+        let line = id(&w, 5);
+        let at = OpenAt::Line(MessageKey::Server(line));
+        assert_eq!(v.follow(&w, None), Some(at));
+        put(&mut w, 9, END, END, false);
+        assert_eq!(v.follow(&w, None), None);
+        assert_eq!(v.line(), Some(line));
+
+        // More unread than loaded: above everything.
+        let w = window(4, MORE, END, false);
+        let mut v = Visit::new();
+        v.counters(unread(30, None));
+        let at = OpenAt::Line(MessageKey::Server(id(&w, 0)));
+        assert_eq!(v.follow(&w, None), Some(at));
     }
 
     /// A window painted from an earlier visit holds nothing unread yet: the

@@ -17,9 +17,9 @@
 //!
 //! A channel the reader marked unread ([`ReadTracker::hold`]) is **held**:
 //! nothing it shows counts as read, or the next frame would undo the mark.
-//! The hold ends when the reader leaves the channel, sends in it, or sees a
-//! new message arrive after having been away from it (scrolled up, or the
-//! window in the background).
+//! The hold ends when the reader leaves the channel or its server, marks it
+//! as read, sends in it, or sees a new message arrive after having been away
+//! from it (scrolled up, or the window in the background).
 //!
 //! The threads the viewer **follows** have counters too: `ready.threads`
 //! seeds them, the same frames move them, and unfollowing drops them.
@@ -50,8 +50,13 @@ pub const MARK_INTERVAL: Duration = Duration::from_millis(1100);
 /// The most `mark_read` frames sent at once.
 pub const MARK_BATCH: usize = 4;
 
-/// The most `mark_read` frames the server takes in one second.
+/// The most `mark_read` frames the server takes in one second, from all of
+/// the user's devices together. It drops the rest without a word.
 const MARK_BURST: usize = 5;
+
+/// How long a written mark waits for its `read_state` before it is written
+/// once more.
+const MARK_ANSWER: Duration = Duration::from_secs(5);
 
 /// Which panes are on screen, as far as read state cares.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -75,6 +80,15 @@ impl ReadPanes {
     }
 }
 
+/// A mark written to the server.
+#[derive(Debug, Clone, Copy)]
+struct SentMark {
+    id: MessageId,
+    at: Instant,
+    /// Written twice: it is not queued a third time.
+    repeat: bool,
+}
+
 /// The counters of one session.
 #[derive(Debug, Default)]
 pub struct ReadTracker {
@@ -85,7 +99,9 @@ pub struct ReadTracker {
     panes: ReadPanes,
     queued: BTreeMap<ChannelId, MessageId>,
     /// Marks written that no `read_state` has confirmed yet.
-    sent: BTreeMap<ChannelId, MessageId>,
+    sent: BTreeMap<ChannelId, SentMark>,
+    /// Queued marks that were written once already and got no answer.
+    repeats: BTreeSet<ChannelId>,
     /// Each channel's pointer as the server last said it.
     confirmed: BTreeMap<ChannelId, MessageId>,
     /// Channels marked unread and not read since; whether the reader has
@@ -216,6 +232,7 @@ impl ReadTracker {
         }
         self.rows.retain(|c, _| keep.contains(c));
         self.queued.retain(|c, _| keep.contains(c));
+        self.repeats.retain(|c| keep.contains(c));
         self.sent.retain(|c, _| keep.contains(c));
         self.confirmed = channels
             .iter()
@@ -287,10 +304,21 @@ impl ReadTracker {
     /// nothing in it is read, and a mark not sent yet is dropped.
     pub fn hold(&mut self, channel: ChannelId) {
         self.queued.remove(&channel);
+        self.repeats.remove(&channel);
         self.sent.remove(&channel);
         if self.panes.is_live(channel) {
             self.held.insert(channel, !self.panes.is_reading(channel));
         }
+    }
+
+    /// The followed threads.
+    pub fn followed(&self) -> impl Iterator<Item = ChannelId> + '_ {
+        self.threads.iter().copied()
+    }
+
+    /// Another server is on screen: the reader left every held channel.
+    pub fn release_all(&mut self) {
+        self.held.clear();
     }
 
     /// The mark did not happen: what is on screen counts as read again.
@@ -369,7 +397,7 @@ impl ReadTracker {
             || self
                 .sent
                 .get(&c)
-                .is_some_and(|mark| last_read >= Some(*mark))
+                .is_some_and(|mark| last_read >= Some(mark.id))
         {
             self.sent.remove(&c);
         }
@@ -403,7 +431,8 @@ impl ReadTracker {
         self.counted.remove(&channel);
         let rise = count.saturating_sub(row.mentions);
         if rise > 0 && !self.panes.is_live(channel) {
-            *self.ahead.entry(channel).or_default() += rise;
+            let ahead = self.ahead.entry(channel).or_default();
+            *ahead = ahead.saturating_add(rise);
         } else if count < row.mentions {
             self.ahead.remove(&channel);
         }
@@ -451,6 +480,7 @@ impl ReadTracker {
         self.counted.remove(&channel);
         self.ahead.remove(&channel);
         self.queued.remove(&channel);
+        self.repeats.remove(&channel);
         self.sent.remove(&channel);
         self.held.remove(&channel);
     }

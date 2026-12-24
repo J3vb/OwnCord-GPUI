@@ -2,11 +2,12 @@
 
 use crate::delta::WindowKey;
 use crate::history::{HistoryQuery, HistorySource, PAGE_LIMIT};
-use crate::session::{FETCH_RETRY_DELAYS, LATE_READ_AFTER, MAX_GAP_PAGES, Task};
+use crate::session::{BEHIND_READ_AFTER, FETCH_RETRY_DELAYS, LATE_READ_AFTER, MAX_GAP_PAGES, Task};
 use crate::state::{FetchTicket, PageDir, PageTicket};
 use owncord_proto::ChannelId;
 use owncord_proto::payloads::MessagePage;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::time::Instant;
 
 /// The pages one revalidation read.
@@ -162,22 +163,26 @@ impl Task {
     }
 
     pub(in crate::session) fn read_again_later(&mut self, w: WindowKey) {
+        self.read_again_after(w, LATE_READ_AFTER);
+    }
+
+    fn read_again_after(&mut self, w: WindowKey, wait: Duration) {
         self.late_reads.retain(|(k, _)| *k != w);
-        self.late_reads.push((w, Instant::now() + LATE_READ_AFTER));
+        self.late_reads.push((w, Instant::now() + wait));
     }
 
     /// The second reads that are due, for windows still on screen whose first
-    /// read landed. A read, page or send in flight is left to finish first:
+    /// read landed, and the next try for one that shows rows and could not be
+    /// brought up to date. A read, page or send in flight is left to finish first:
     /// history could name a send before its answer does.
     pub(in crate::session) fn read_late(&mut self) {
         let now = Instant::now();
-        let panes = self.subs.panes();
         let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.late_reads)
             .into_iter()
             .partition(|(_, at)| *at <= now);
         self.late_reads = waiting;
         for (w, _) in due {
-            if ![panes.main_channel, panes.thread].contains(&Some(w.0)) {
+            if !self.subs.is_live(w) {
                 continue;
             }
             if self.fetches.contains_key(&w)
@@ -260,6 +265,7 @@ impl Task {
         {
             self.note_consent_refusal(ticket.window.0, e);
         }
+        let retry = (result.as_ref().err()).is_none_or(crate::error::ApiError::is_retryable);
         match result {
             Ok(FetchReply::Tail(fetched)) => {
                 for page in &fetched.pages {
@@ -315,6 +321,16 @@ impl Task {
                 let d = self.domain.fail_fetch(ticket, online);
                 self.emit(d.into_iter().collect());
             }
+        }
+        // Nothing else reads a window on screen again: without this it goes
+        // on below a gap until the next visit or connection.
+        if online
+            && retry
+            && self.subs.is_live(ticket.window)
+            && self.domain.is_behind(ticket.window)
+            && !self.late_reads.iter().any(|(w, _)| *w == ticket.window)
+        {
+            self.read_again_after(ticket.window, BEHIND_READ_AFTER);
         }
         // Reap finished and aborted fetch tasks so the set stays small.
         while self.aux.try_join_next().is_some() {}

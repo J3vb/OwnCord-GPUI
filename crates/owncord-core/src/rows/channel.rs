@@ -150,8 +150,9 @@ impl ChannelRow {
         next.can_react = next.can_react.or(self.can_react);
         next.voice.can_moderate = next.voice.can_moderate.or(self.voice.can_moderate);
         next.voice.can_move = next.voice.can_move.or(self.voice.can_move);
-        // Per viewer: only `ready` and `nsfw_ack` carry it.
-        next.nsfw_acknowledged = self.nsfw_acknowledged;
+        // Per viewer: only `ready` and `nsfw_ack` carry it. The server drops
+        // it with the label, so a label put back asks again.
+        next.nsfw_acknowledged = self.nsfw_acknowledged && next.nsfw;
         next
     }
 

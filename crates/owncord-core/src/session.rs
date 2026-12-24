@@ -128,6 +128,10 @@ const MAX_THREAD_FOCUS_WAIT: Duration = Duration::from_secs(10);
 /// by neither.
 const LATE_READ_AFTER: Duration = Duration::from_secs(2);
 
+/// How long after its tries a window on screen that could not be brought up
+/// to date is read again.
+const BEHIND_READ_AFTER: Duration = Duration::from_secs(30);
+
 /// Room for the `auth` frame around its token and identity key, so it is
 /// serialised into one buffer without reallocating.
 const AUTH_FRAME_ROOM: usize = 4096;
@@ -253,6 +257,8 @@ struct Task {
     thread_focus_at: Option<Instant>,
     /// Focused windows still to be read once more, and when.
     late_reads: Vec<(WindowKey, Instant)>,
+    /// The emoji or sticker list could not be read.
+    lists_missing: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
     leaves_unwritten: Arc<AtomicUsize>,
     restart: Option<RestartPlan>,

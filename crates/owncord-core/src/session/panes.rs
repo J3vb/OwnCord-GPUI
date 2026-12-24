@@ -31,6 +31,7 @@ impl Task {
             // but nothing of it is being read, and it holds no messages
             // (section 4.9).
             self.domain.close_windows();
+            self.domain.leave_reading();
             let p = self.subs.panes();
             let read = ReadPanes {
                 reading: [None, None, None],

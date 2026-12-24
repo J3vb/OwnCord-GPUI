@@ -265,9 +265,7 @@ impl Task {
                     .clear_anchor(window)
                     .map(|d| self.emit(d))
                     .is_some();
-                if live.is_some() && (jumping || self.domain.is_detached(window)) {
-                    self.start_fetch(window);
-                }
+                self.show_present(window, jumping, live);
             }
             SessionCommand::JumpToMessage { window, message } => {
                 match self.domain.jump_to(window, message) {

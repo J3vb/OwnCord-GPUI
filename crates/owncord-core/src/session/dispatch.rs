@@ -251,6 +251,9 @@ impl Task {
             // away is not replayed: only the inbox has it (D-135).
             self.start_request_read();
             self.start_block_read();
+            if self.lists_missing {
+                self.start_list_read();
+            }
             let d = self.domain.moderation_mut().connected();
             self.emit(d);
         }
@@ -327,9 +330,10 @@ impl Task {
                 || !self.domain.is_dm(w)
                 || self.domain.needs_fetch(w)
                 || self.domain.has_anchor(w)
-                // Opened or read while the connection was away: nothing
-                // else would take the stale mark off it.
-                || (self.subs.is_live(w) && self.domain.is_stale(w))
+                // Opened or read while the connection was away, or its last
+                // read failed: nothing else would bring it up to date.
+                || (self.subs.is_live(w)
+                    && (self.domain.is_stale(w) || self.domain.is_behind(w)))
             {
                 self.start_fetch(w);
             }
@@ -620,14 +624,25 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::DmChannelOpen => decode(env).map(|o: DmChannelOpen| {
+                let rejoined = o.0.is_group && !self.domain.is_open_dm(o.0.channel_id);
                 let d = self.domain.apply_dm_open(&o.0);
                 self.emit(d);
+                // The server's fresh roster follows the open.
+                if rejoined && self.domain.forget_call(o.0.channel_id) {
+                    self.roster_changed();
+                }
                 self.send_marks(live);
             }),
             ServerMsgType::DmRequest => self.dispatch_dm_request(env),
             ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
+                // A closed 1:1 DM is still the viewer's: its call goes on
+                // being told.
+                let group = self.domain.dm(c.channel_id).is_some_and(|d| d.is_group);
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
+                if group && self.domain.forget_call(c.channel_id) {
+                    self.roster_changed();
+                }
                 self.call_dm_closed(c.channel_id);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {

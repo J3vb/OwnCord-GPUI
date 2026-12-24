@@ -4,11 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use owncord_core::{HistoryEdge, HistorySource, SessionCommand, WindowKey};
+use owncord_core::{HistoryEdge, HistorySource, SessionCommand, VisiblePanes, WindowKey};
 use owncord_proto::ChannelId;
 use owncord_testserver::MemConnector;
 use serde_json::json;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::SessionHarness;
 use crate::common::{Harness, ch, server};
@@ -291,6 +292,47 @@ async fn a_failed_fetch_is_retried() {
         .await;
     assert_eq!(h.auths().len(), 1, "no reconnect was needed");
     h.finish().await;
+}
+
+/// Every try to bring an open DM up to date failed: it is read again while
+/// it stays on screen, and at once after a reconnect that replays events,
+/// which leaves other DMs alone.
+#[tokio::test(start_paused = true)]
+async fn an_open_dm_left_behind_is_read_again() {
+    for reconnect in [false, true] {
+        let server = server();
+        let a = server.post(DM, 2, "before");
+        let conn = MemConnector::new(server.clone());
+        let history = HeldHistory::new(server.history());
+        let panes = |p: &mut VisiblePanes| p.open_dm = Some(ch(DM));
+        let source = Arc::new(conn.clone());
+        let mut h = Harness::with_opts(server, source, history.clone(), panes, 256);
+        h.conn = Some(conn);
+        h.connected().await;
+        h.window(DM, &[a]).await;
+
+        h.conn().fail_next_dials(1);
+        h.server.script(|s| s.force_full = true);
+        h.server.cut_all();
+        let b = h.server.post(DM, 2, "while away");
+        history.fail_next.store(1000, Ordering::SeqCst);
+        h.until("second auth", Duration::from_secs(60), |h| {
+            h.auths().len() >= 2
+        })
+        .await;
+        h.connected().await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert_eq!(h.ids(DM), [a], "nothing could be read");
+        history.fail_next.store(0, Ordering::SeqCst);
+        let start = Instant::now();
+        if reconnect {
+            h.server.cut_all();
+        }
+        h.window(DM, &[a, b]).await;
+        assert_eq!(start.elapsed() < Duration::from_secs(10), reconnect);
+        assert_eq!(h.auths().len(), if reconnect { 3 } else { 2 });
+        h.finish().await;
+    }
 }
 
 /// A revalidation refused with a 4xx (here a deleted channel) is not tried

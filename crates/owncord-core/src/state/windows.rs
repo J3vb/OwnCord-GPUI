@@ -1,6 +1,7 @@
 //! Which windows are held: opening, closing, going stale, the cache of hidden
 //! ones, and their snapshots.
 
+use super::sends::echo_rows;
 use super::*;
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
 use crate::rows::{MessageKey, MessageRow};
@@ -16,6 +17,24 @@ impl DomainState {
     /// Every open window key.
     pub fn window_keys(&self) -> Vec<WindowKey> {
         self.windows.keys().copied().collect()
+    }
+
+    /// Forgets who is in the call of the group `channel`, which the viewer
+    /// just left or came back to: nobody told this session who left the call
+    /// in between. The call the viewer is in stays. Returns whether anybody
+    /// was forgotten.
+    pub fn forget_call(&mut self, channel: ChannelId) -> bool {
+        let me = self.me.as_ref().map(|m| m.id);
+        if me.is_some_and(|me| self.voice_channel_of(me) == Some(channel)) {
+            return false;
+        }
+        let before = self.voice.len();
+        self.voice.retain(|_, v| v.channel_id != channel);
+        let forgot = self.voice.len() != before;
+        if forgot {
+            self.retain_voice_keys();
+        }
+        forgot
     }
 
     // ----- windows --------------------------------------------------------
@@ -207,7 +226,27 @@ impl DomainState {
         self.windows.get(&w).is_some_and(Window::is_stale)
     }
 
-    /// Whether no revalidation of `w` has completed since it opened.
+    /// Whether `w` shows rows that may miss messages, at the live tail, and
+    /// nothing is reading them.
+    pub fn is_behind(&self, w: WindowKey) -> bool {
+        self.windows.get(&w).is_some_and(|win| {
+            !win.fetching
+                && !(win.needs_fetch && win.rows.is_empty())
+                && !win.detached()
+                && win.coverage != Coverage::Whole
+        })
+    }
+
+    /// `w` shows old history and the reader wants the present, which nothing
+    /// can read now: the next connection does.
+    pub fn owe_present(&mut self, w: WindowKey) {
+        if let Some(win) = self.windows.get_mut(&w).filter(|win| win.detached()) {
+            win.needs_fetch = true;
+        }
+    }
+
+    /// Whether no revalidation of `w` has completed since it opened, or one
+    /// is owed since.
     pub fn needs_fetch(&self, w: WindowKey) -> bool {
         self.windows.get(&w).is_some_and(|win| win.needs_fetch)
     }
@@ -215,6 +254,23 @@ impl DomainState {
     /// The newest known id of `w`.
     pub fn newest(&self, w: WindowKey) -> Option<MessageId> {
         self.windows.get(&w).and_then(Window::newest)
+    }
+
+    /// The newest message heard of before a read that reached the end is not
+    /// in it: it was deleted.
+    pub(super) fn note_gone(
+        read: &mut ReadTracker,
+        w: WindowKey,
+        win: &Window,
+        heard: Option<MessageId>,
+        newest_fetched: Option<MessageId>,
+    ) {
+        if let Some(heard) = heard
+            && win.newer == HistoryEdge::End
+            && newest_fetched.is_none_or(|n| heard > n)
+        {
+            read.gone(w.0, heard);
+        }
     }
 
     /// The window as a snapshot followed by its history edges: what a view
@@ -242,14 +298,7 @@ impl DomainState {
             rows.extend(win.rows.values().cloned());
             stale = win.stale;
         }
-        if let Some(me) = &self.me {
-            rows.extend(
-                self.outbox
-                    .echoes_for(w.0, me.id, &me.name)
-                    .into_iter()
-                    .map(Arc::new),
-            );
-        }
+        rows.extend(echo_rows(&self.outbox, self.me.as_ref(), w));
         DeltaKind::WindowSnapshot {
             window: w,
             rev,

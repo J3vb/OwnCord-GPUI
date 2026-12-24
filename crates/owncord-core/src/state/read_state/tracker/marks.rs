@@ -50,10 +50,11 @@ impl ReadTracker {
 
     /// The reader saw `channel` up to `id` without reaching its end: reads
     /// it that far. The counters follow with the server's `read_state`,
-    /// except at the newest message, where nothing unread is left.
+    /// except at the newest message, where nothing unread is left. Nothing in
+    /// a held channel is.
     pub fn seen(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
         let row = self.rows.get(&channel).copied()?;
-        if row.last_read >= Some(id) {
+        if row.last_read >= Some(id) || self.held.contains_key(&channel) {
             return None;
         }
         self.queue(channel, id);
@@ -68,9 +69,10 @@ impl ReadTracker {
         self.set(channel, next)
     }
 
-    /// The viewer wants `channel` read without opening it (Mark as Read):
-    /// clears its badge and queues a mark up to its newest message.
+    /// The viewer wants `channel` read (Mark as Read), open or not: clears
+    /// its badge, queues a mark up to its newest message and ends a hold.
     pub fn mark(&mut self, channel: ChannelId) -> Option<DeltaKind> {
+        self.held.remove(&channel);
         let row = self.rows.get(&channel).copied()?;
         if row.unread == 0 && row.mentions == 0 {
             return None;
@@ -91,41 +93,60 @@ impl ReadTracker {
         }
     }
 
-    /// When queued marks may go out, if any are queued.
+    /// When queued marks may go out, or a written one has waited long enough
+    /// for its answer.
     pub fn next_mark_at(&self) -> Option<Instant> {
-        if self.queued.is_empty() {
-            return None;
-        }
-        Some(
+        let queued = (!self.queued.is_empty()).then(|| {
             self.last_mark
-                .map_or_else(Instant::now, |t| t + MARK_INTERVAL),
-        )
+                .map_or_else(Instant::now, |t| t + MARK_INTERVAL)
+        });
+        let unanswered = (self.sent.values().filter(|s| !s.repeat))
+            .map(|s| s.at + MARK_ANSWER)
+            .min();
+        queued.into_iter().chain(unanswered).min()
     }
 
     /// The marks to send at `now`: up to [`MARK_BATCH`] queued channels,
     /// or nothing before [`MARK_INTERVAL`] has passed since the last batch.
+    /// A mark nothing answered is one of them, once.
     pub fn take_marks(&mut self, now: Instant) -> Vec<(ChannelId, MessageId)> {
+        let unanswered: Vec<(ChannelId, MessageId)> = (self.sent.iter())
+            .filter(|(_, s)| !s.repeat && s.at + MARK_ANSWER <= now)
+            .map(|(c, s)| (*c, s.id))
+            .collect();
+        for (c, id) in unanswered {
+            self.requeue(c, id);
+            self.repeats.insert(c);
+        }
         if self.queued.is_empty() || self.last_mark.is_some_and(|t| now < t + MARK_INTERVAL) {
             return Vec::new();
         }
         self.last_mark = Some(now);
-        self.take(MARK_BATCH)
+        self.take(MARK_BATCH, now)
     }
 
     /// The marks to send before closing, without waiting for the interval,
     /// and no more than the server takes in one second. A batch sent just
     /// before counts against that, so some may still be dropped.
     pub fn take_last_marks(&mut self) -> Vec<(ChannelId, MessageId)> {
-        self.take(MARK_BURST)
+        self.take(MARK_BURST, Instant::now())
     }
 
-    fn take(&mut self, limit: usize) -> Vec<(ChannelId, MessageId)> {
+    fn take(&mut self, limit: usize, now: Instant) -> Vec<(ChannelId, MessageId)> {
         let mut out = Vec::new();
         while out.len() < limit {
             let Some((c, id)) = self.queued.pop_first() else {
                 break;
             };
-            self.sent.insert(c, id);
+            let repeat = self.repeats.remove(&c);
+            self.sent.insert(
+                c,
+                SentMark {
+                    id,
+                    at: now,
+                    repeat,
+                },
+            );
             out.push((c, id));
         }
         out
@@ -134,8 +155,8 @@ impl ReadTracker {
     /// A written mark may not have arrived: queue it again. The server only
     /// moves a pointer forward, so a repeat is harmless.
     pub fn connection_lost(&mut self) {
-        for (c, id) in std::mem::take(&mut self.sent) {
-            self.requeue(c, id);
+        for (c, mark) in std::mem::take(&mut self.sent) {
+            self.requeue(c, mark.id);
         }
     }
 

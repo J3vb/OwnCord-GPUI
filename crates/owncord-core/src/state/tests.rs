@@ -15,6 +15,7 @@ use tokio::time::Instant;
 
 mod common;
 mod dms;
+mod gap;
 mod link_cards;
 mod messages;
 mod paging;

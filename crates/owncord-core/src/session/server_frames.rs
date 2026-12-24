@@ -67,6 +67,7 @@ impl Task {
     /// frames carry later changes). A read from an earlier `ready`, or one
     /// a frame overtook, does not land ([`ListRead`]).
     pub(super) fn start_list_read(&mut self) {
+        self.lists_missing = false;
         let read = self.domain.server_mut().begin_list_read();
         let assets = std::sync::Arc::clone(&self.assets);
         let tx = self.lists_tx.clone();
@@ -86,7 +87,10 @@ impl Task {
         });
     }
 
+    /// A list that could not be read is asked for again when the connection
+    /// next comes back.
     pub(super) fn finish_list_read(&mut self, lists: ListsRead) {
+        self.lists_missing |= lists.emoji.is_err() || lists.stickers.is_err();
         let server = self.domain.server_mut();
         let mut d = Vec::new();
         match &lists.emoji {

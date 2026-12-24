@@ -11,6 +11,14 @@ use owncord_proto::{ChannelId, ClientMessageId, RequestId, WsErrorCode};
 use std::sync::Arc;
 use tokio::time::Instant;
 
+/// The rows of the messages of `w` not delivered yet, which stand at its end.
+pub(super) fn echo_rows(outbox: &Outbox, me: Option<&Me>, w: WindowKey) -> Vec<Arc<MessageRow>> {
+    me.map_or_else(Vec::new, |me| {
+        let rows = outbox.echoes_for(w.0, me.id, &me.name);
+        rows.into_iter().map(Arc::new).collect()
+    })
+}
+
 impl DomainState {
     /// `chat_send_ok`, matched by `client_message_id` or envelope id.
     pub fn apply_chat_send_ok(
@@ -82,8 +90,8 @@ impl DomainState {
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
             Placed::Rows { at_end: false, .. } => return vec![self.snapshot(w, rev)],
             Placed::Rows { unloaded, .. } => unloaded,
-            // The row waits with the live tail; its echo goes.
-            Placed::Held => {
+            // The row is not on screen; its echo goes.
+            Placed::Held | Placed::Unread => {
                 return vec![DeltaKind::MessageRemoved {
                     window: w,
                     key: MessageKey::Local(local),

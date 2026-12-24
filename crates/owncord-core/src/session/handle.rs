@@ -232,8 +232,8 @@ impl SessionHandle {
     }
 
     /// Decides a waiting message request; the receiver answers with the DM
-    /// an accept opened (`None` for ignore, delete and block) once the
-    /// server has taken it.
+    /// an accept opened (`None` for ignore, delete and block, and for an
+    /// accept whose DM could not be read yet) once the server has taken it.
     ///
     /// # Errors
     ///

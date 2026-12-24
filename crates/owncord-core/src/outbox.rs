@@ -400,7 +400,8 @@ impl Outbox {
         changed
     }
 
-    /// User Retry with the same id.
+    /// User Retry with the same id. A reply the server refused as a bad
+    /// request goes out as a plain message.
     ///
     /// # Errors
     ///
@@ -417,11 +418,18 @@ impl Outbox {
             EntryState::Pending => Err(OutboxError::InFlight),
             EntryState::Failed(FailReason::Expired) => Err(OutboxError::Expired),
             EntryState::Failed(_) if e.held => Err(OutboxError::NotUploaded),
-            EntryState::Failed(_) => {
+            EntryState::Failed(reason) => {
+                // What a reply is refused for is its original, deleted
+                // meanwhile: the same reply would be refused each time.
+                let plain = reason == FailReason::Refused(Some(WsErrorCode::BadRequest))
+                    && e.reply.take().is_some();
                 e.state = EntryState::Pending;
                 e.written_at = None;
                 e.request = None;
                 e.resends = 0;
+                if plain {
+                    self.keep();
+                }
                 Ok(())
             }
         }

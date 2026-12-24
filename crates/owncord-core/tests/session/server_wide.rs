@@ -99,6 +99,36 @@ async fn each_ready_reads_the_emoji_and_sticker_lists() {
     h.finish().await;
 }
 
+/// A list that could not be read is asked for again after a reconnect that
+/// replays events and brings no `ready`.
+#[tokio::test(start_paused = true)]
+async fn an_emoji_list_that_failed_is_read_after_a_resume() {
+    let s = server();
+    s.set_assets(vec![json!("not an emoji")], Vec::new());
+    let mut h = Harness::mem(s);
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    assert_eq!((h.server.emoji_reads(), h.view.emoji.len()), (1, 0));
+
+    let wave = json!({"id": 3, "shortcode": "wave", "url": "/api/v1/emoji/3/image"});
+    h.server.set_assets(vec![wave], Vec::new());
+    for emoji_reads in [2, 2] {
+        let auths = h.auths().len();
+        h.server.cut_all();
+        h.until("resumed", Duration::from_secs(60), |h| {
+            h.auths().len() > auths
+        })
+        .await;
+        h.connected().await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        h.pump();
+        assert_eq!(h.view.emoji.len(), 1);
+        assert_eq!(h.server.emoji_reads(), emoji_reads, "read once");
+    }
+    h.finish().await;
+}
+
 /// The measurement server (B3): its whole `ready` is accepted.
 #[tokio::test(start_paused = true)]
 async fn a_populated_server_reaches_the_client() {

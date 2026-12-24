@@ -19,6 +19,9 @@ pub(super) enum Placed {
     },
     /// The window is detached: held until it reattaches.
     Held,
+    /// Nowhere: it belongs to older history that is not loaded, and comes
+    /// with its page.
+    Unread,
 }
 
 impl DomainState {
@@ -40,6 +43,12 @@ impl DomainState {
                 }
             }
             return Placed::Held;
+        }
+        // Below rows whose older history is not loaded: the next page would
+        // start under it and leave out everything between.
+        if win.older != HistoryEdge::End && win.rows.keys().next().is_some_and(|first| id < *first)
+        {
+            return Placed::Unread;
         }
         let at_end = win.rows.keys().next_back().is_none_or(|last| *last < id);
         win.rows.insert(id, row);
@@ -148,8 +157,8 @@ impl DomainState {
             };
         }
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), m.id) {
-            Placed::Held => {
-                // The row waits with the live tail; its echo goes.
+            Placed::Held | Placed::Unread => {
+                // The row is not on screen; its echo goes.
                 return match ack {
                     Ack::Reconciled { local, .. } => vec![DeltaKind::MessageRemoved {
                         window: w,
