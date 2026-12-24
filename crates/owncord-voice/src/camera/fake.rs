@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use owncord_voice_api::DeviceInfo;
 
-use super::{CameraError, CameraFrame, CameraReader, CameraRequest, Cameras, Chroma, lock};
+use super::system::lock;
+use super::{CameraError, CameraFrame, CameraReader, CameraRequest, Cameras, Chroma};
 
 /// The colour of a picture: brightness, blue and red difference.
 pub type Colour = [u8; 3];

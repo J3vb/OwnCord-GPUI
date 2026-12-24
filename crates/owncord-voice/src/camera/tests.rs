@@ -7,6 +7,7 @@ use livekit::webrtc::prelude::{VideoBuffer, VideoFrame};
 use tokio::sync::mpsc;
 
 use super::fake::{COLOURS, FakeCameras};
+use super::system::infos;
 use super::*;
 
 fn size(width: u32, height: u32) -> PictureSize {
