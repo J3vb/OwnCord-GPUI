@@ -9,7 +9,7 @@ name = "gpui"
 version = "0.3.0"
 sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 licence = "Apache-2.0"
-reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. NativeView::from_web_view shows a web view on Windows"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. A part of a line without colour draws no colour glyphs, and right-to-left lines keep the style of each part. NativeView::from_web_view shows a web view on Windows"
 
 [[crate]]
 name = "gpui_platform_linux"
