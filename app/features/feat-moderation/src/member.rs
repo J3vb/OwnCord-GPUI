@@ -2,8 +2,13 @@
 //! its own window (UI-118). Who may do what is the caller's to check: the
 //! server decides again.
 
+pub(crate) mod act_dialog;
+pub(crate) mod ban_dialog;
+pub(crate) mod banned;
+pub(crate) mod menu;
+pub(crate) mod nickname_dialog;
+
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{App, Entity, SharedString, Task, Window};
 use owncord_client::member_actions::MemberApi;
@@ -11,14 +16,10 @@ use owncord_client::moderation::{Act, ActionKind, Answer, ModerationError, Voice
 use owncord_client::types::{RoleId, SessionId, UserId};
 use owncord_ui::{ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Toast, ToastKind};
 
-use crate::act_dialog::ActDialog;
-use crate::{StandingActions, ask};
-
-/// What acting on a member asks of the app.
-pub trait MemberActions: StandingActions {
-    /// The calls of `session`; `None` when it is not signed in.
-    fn members(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn MemberApi>>;
-}
+use crate::MemberActions;
+use crate::StandingActions;
+use crate::actions::ask;
+use crate::member::act_dialog::ActDialog;
 
 /// Who it is about.
 #[derive(Clone, PartialEq, Eq)]

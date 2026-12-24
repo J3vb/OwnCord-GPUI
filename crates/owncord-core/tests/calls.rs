@@ -20,7 +20,8 @@ use std::time::Duration;
 use owncord_core::actions::ActionOutcome;
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    AlertSink, CallAction, CallsView, DeltaView, RingPhase, SessionCommand, new_request_id,
+    AlertSink, CallAction, CallsView, ConnectionState, DeltaView, RingPhase, SessionCommand,
+    new_request_id,
 };
 use owncord_proto::payloads::{UserStatus, VoiceStateRow};
 use owncord_proto::{UserId, WsErrorCode};
@@ -439,7 +440,7 @@ async fn hanging_up_ends_the_ring_while_the_connection_is_down() {
         .await;
     let _ring = h.act(CallAction::Ring { channel: ch(dm) });
     h.until("ringing", |h| h.phase().is_some()).await;
-    h.conn.fail_next_dials(1_000);
+    h.conn().fail_next_dials(1_000);
     server.cut_token(TOKEN);
     h.until("offline", |h| {
         !matches!(

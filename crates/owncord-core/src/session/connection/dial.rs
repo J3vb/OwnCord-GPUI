@@ -3,7 +3,7 @@
 use crate::error::TerminalReason;
 use crate::session::{
     AttemptEnd, AttemptId, ConnectionState, MAX_BUSY_WAIT, MIN_BUSY_WAIT, SessionCommand,
-    SessionExit, Task, bump,
+    SessionExit, Task, VoiceSignal, bump,
 };
 use owncord_transport::TransportError;
 use std::sync::Arc;
