@@ -22,8 +22,10 @@ use super::{failed, noted};
 use crate::screen::rules::Refused;
 use crate::screen::{Link, ScreenProblem, Size, lock};
 
-/// How long one wait for a picture takes, and with it the end of the thread.
-const WAIT_MS: u32 = 100;
+/// How long the thread sleeps between two looks for a picture. It does not wait
+/// inside `AcquireNextFrame`: that keeps the device to itself meanwhile, and the
+/// scaling and the encoder stand still until the screen changes (G-693).
+const LOOK: Duration = Duration::from_millis(2);
 
 /// What the thread shares with the capture.
 struct Shared {
@@ -141,7 +143,7 @@ impl Duplication {
 
 impl Drop for Duplication {
     fn drop(&mut self) {
-        // The thread is not waited for: it ends within one wait.
+        // The thread is not waited for: it ends within one look.
         self.shared.stop.store(true, Ordering::Release);
     }
 }
@@ -172,7 +174,10 @@ fn watch(gpu: &Gpu, mut taken: Taken, shared: &Shared) {
             continue;
         }
         let next = match next {
-            Ok(None) => continue,
+            Ok(None) => {
+                rest();
+                continue;
+            }
             Ok(Some(grab)) => Ok(grab),
             Err(e) => Err(failed("desktop duplication")(e)),
         };
@@ -218,7 +223,15 @@ fn back(
     Ok(None)
 }
 
-/// The next picture, when one comes within the wait.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a thread of its own, without tokio; `park_timeout` rounds up to 15 ms on Windows"
+)]
+fn rest() {
+    std::thread::sleep(LOOK);
+}
+
+/// The next picture, when there is one.
 fn next(
     gpu: &Gpu,
     duplication: &IDXGIOutputDuplication,
@@ -229,7 +242,7 @@ fn next(
     let mut resource = None;
     // SAFETY: the pointers are valid for the call, which stores an owned
     // interface.
-    let got = unsafe { duplication.AcquireNextFrame(WAIT_MS, &raw mut about, &raw mut resource) };
+    let got = unsafe { duplication.AcquireNextFrame(0, &raw mut about, &raw mut resource) };
     match got {
         Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
         got => got?,
