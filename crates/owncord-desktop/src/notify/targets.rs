@@ -2,8 +2,6 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use owncord_proto::SessionId;
-
 use crate::event::NoticeTarget;
 
 /// How many notice targets a click can still reach, newest kept.
@@ -37,11 +35,10 @@ impl Targets {
         all.retain(|n| &*n.key != key);
     }
 
-    /// Forgets the notices of `session` and gives their keys.
-    pub(super) fn forget_session(&self, session: SessionId) -> Vec<Arc<str>> {
+    /// Forgets the notices of the server with key `server`.
+    pub(super) fn forget_server(&self, server: &str) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let gone = all.extract_if(.., |n| n.target.session == session);
-        gone.map(|n| n.key).collect()
+        all.retain(|n| &*n.target.server != server);
     }
 
     pub(super) fn get(&self, key: &str) -> Option<NoticeTarget> {

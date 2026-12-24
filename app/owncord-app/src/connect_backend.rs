@@ -215,6 +215,7 @@ impl ClientConnect {
     /// Clears what was kept for `server`, which left the saved list.
     fn clear_server(&self, server: SavedServer, cx: &mut App) {
         ServerPictures::remove(&server.key, cx);
+        crate::alerts::server_removed(&server.key, cx);
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
@@ -2282,6 +2283,31 @@ mod tests {
         cx.run_until_parked();
         assert!(s.backend.client.live_sign_ins() == 0);
         assert!(s.backend.saved_servers().is_empty());
+    }
+
+    #[derive(Default)]
+    struct TakenBack(std::sync::Mutex<Vec<Arc<str>>>);
+
+    impl owncord_client::platform::Notifier for TakenBack {
+        fn show(&self, _: owncord_client::platform::Notice) {}
+        fn withdraw(&self, _: &owncord_client::platform::NoticeTag) {}
+        fn withdraw_server(&self, server: &Arc<str>) {
+            self.0.lock().unwrap().push(Arc::clone(server));
+        }
+    }
+
+    /// Edge case: nobody signed in to it in this run.
+    #[gpui::test]
+    fn a_removed_server_takes_its_notices_along(cx: &mut TestAppContext) {
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let taken = Arc::new(TakenBack::default());
+        let notifier = Arc::clone(&taken);
+        cx.update(|cx| crate::alerts::install(notifier, cx));
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        cx.update(|cx| s.backend.forget_server("other.example", cx));
+        assert!(taken.0.lock().unwrap().is_empty(), "not in the list");
+        cx.update(|cx| s.backend.forget_server(&key, cx));
+        assert_eq!(*taken.0.lock().unwrap(), [Arc::from(key)]);
     }
 
     /// A certificate accepted while signed in is pinned as it was shown; a

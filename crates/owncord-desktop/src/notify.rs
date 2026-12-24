@@ -9,10 +9,11 @@ mod targets;
 
 use std::sync::Arc;
 
-use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_proto::{ChannelId, UserId};
 use owncord_text::deep_link::{DeepLink, LinkHost, NOTICE_PARAM};
 use owncord_text::{PlainTextLimits, RichText, RunKind, sanitize_plain};
 
+use owncord_platform::notify::GROUP_END;
 pub use owncord_platform::notify::NotifyOptions;
 #[cfg(any(target_os = "linux", windows))]
 use owncord_platform::notify::OsNotice;
@@ -405,8 +406,10 @@ pub trait Notifier: Send + Sync {
     fn show(&self, notice: Notice);
     /// Removes the notice with `tag`, where the OS allows it.
     fn withdraw(&self, tag: &NoticeTag);
-    /// Removes every notice of `session`, as [`Self::withdraw`] does.
-    fn withdraw_session(&self, _session: SessionId) {}
+    /// Removes every notice of the server with key `server`, as
+    /// [`Self::withdraw`] does; those an earlier run left too, where the OS
+    /// still knows them.
+    fn withdraw_server(&self, _server: &Arc<str>) {}
     /// Tells the user something about the app itself; a click brings the
     /// window forward. Returns whether it could be shown.
     fn tell(&self, _title: &str, _body: &str) -> bool {
@@ -429,15 +432,16 @@ fn notice_link(link: &DeepLink, token: &str) -> String {
     format!("{}&{NOTICE_PARAM}={token}", link.format())
 }
 
-/// The OS key of what the app says about itself. A server's notice has the
-/// separator of [`tag_key`] in its key, so it cannot be this one.
+/// The OS key of what the app says about itself. A server's notice has a
+/// [`GROUP_END`] in its key, so it cannot be this one.
 const APP_KEY: &str = "app";
 
-/// The OS key of a tag: server key, channel id and what it is about. A
-/// server key holds no control characters, so the separator cannot be forged.
+/// The OS key of a tag: server key, which is its group, channel id and what
+/// it is about. A server key holds no control characters, so the separator
+/// cannot be forged.
 fn tag_key(tag: &NoticeTag) -> Arc<str> {
     let about = if tag.call { "\u{1f}call" } else { "" };
-    format!("{}\u{1f}{}{about}", tag.server, tag.channel.get()).into()
+    format!("{}{GROUP_END}{}{about}", tag.server, tag.channel.get()).into()
 }
 
 /// What a click on the notice with `key` asks of the app, if it is known.
@@ -529,19 +533,17 @@ impl Notifier for SystemNotifier {
         let key = tag_key(tag);
         self.targets.forget(&key);
         #[cfg(any(target_os = "linux", windows))]
-        if !self.os.withdraw(vec![key]) {
+        if !self.os.withdraw(key) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
     }
 
-    fn withdraw_session(&self, session: SessionId) {
-        let keys = self.targets.forget_session(session);
+    fn withdraw_server(&self, server: &Arc<str>) {
+        self.targets.forget_server(server);
         #[cfg(any(target_os = "linux", windows))]
-        if !keys.is_empty() && !self.os.withdraw(keys) {
+        if !self.os.withdraw_group(Arc::clone(server)) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        drop(keys);
     }
 
     fn tell(&self, title: &str, body: &str) -> bool {
@@ -563,7 +565,7 @@ impl Notifier for SystemNotifier {
 
 #[cfg(test)]
 mod tests {
-    use owncord_proto::MessageId;
+    use owncord_proto::{MessageId, SessionId};
 
     use super::*;
 
@@ -793,13 +795,13 @@ mod tests {
         assert_eq!(targets.clicked("second"), Some(newer.clone()));
         assert_eq!(targets.clicked("first"), None, "a replaced notice is gone");
         let other = NoticeTarget {
-            session: SessionId::new(2).unwrap(),
+            server: "elsewhere:8443".into(),
             ..t.clone()
         };
         targets.remember("elsewhere".into(), "third".into(), other.clone());
-        assert_eq!(targets.forget_session(t.session), [Arc::clone(&key)]);
+        targets.forget_server(&t.server);
         assert_eq!(targets.clicked("second"), None);
-        assert_eq!(targets.get("elsewhere"), Some(other), "another session's");
+        assert_eq!(targets.get("elsewhere"), Some(other), "another server's");
         for n in 0..REMEMBERED_TARGETS {
             targets.remember(format!("other {n}").into(), format!("t{n}"), t.clone());
         }

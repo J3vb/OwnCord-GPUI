@@ -27,7 +27,7 @@ use owncord_client::{AlertQueue, NotifyChoices, SettingValue, SettingsStore, set
 use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Notice>>, Mutex<Vec<SessionId>>);
+struct Recorder(Mutex<Vec<Notice>>, Mutex<Vec<Arc<str>>>);
 
 impl Recorder {
     fn notices(&self) -> Vec<Notice> {
@@ -40,8 +40,8 @@ impl Notifier for Recorder {
         self.0.lock().unwrap().push(notice);
     }
     fn withdraw(&self, _tag: &NoticeTag) {}
-    fn withdraw_session(&self, session: SessionId) {
-        self.1.lock().unwrap().push(session);
+    fn withdraw_server(&self, server: &Arc<str>) {
+        self.1.lock().unwrap().push(Arc::clone(server));
     }
 }
 
@@ -165,6 +165,12 @@ impl Rig {
         self.models.update(cx, |m, cx| {
             m.apply_group(group, cx);
         });
+    }
+
+    /// The servers whose notices were taken back.
+    fn taken_back(&self) -> Vec<String> {
+        let servers = self.recorder.1.lock().unwrap();
+        servers.iter().map(ToString::to_string).collect()
     }
 
     fn end(&self, s: u64, cx: &mut TestAppContext) {
@@ -477,14 +483,29 @@ fn a_session_that_ends_takes_its_notices_back(cx: &mut TestAppContext) {
     rig.look_at(false, true, cx);
     rig.offer(1, chat(GAMES, 9, FOX), cx);
     assert_eq!(rig.recorder.notices().len(), 1);
-    let taken = |rig: &Rig| rig.recorder.1.lock().unwrap().clone();
-    assert!(taken(&rig).is_empty());
+    assert!(rig.taken_back().is_empty());
 
     rig.end(1, cx);
     for _ in 0..2 {
         cx.update(|cx| drain_at(&rig.queue, &rig.models, rig.t0, cx));
-        assert_eq!(taken(&rig), [session(1)], "once");
+        assert_eq!(rig.taken_back(), [SERVER], "once");
     }
+}
+
+/// Edge case: the notices are from before the app was started again, so
+/// nothing alerted in this run.
+#[gpui::test]
+fn a_session_without_an_alert_takes_back_what_an_earlier_run_left(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let drain = |rig: &Rig, cx: &mut TestAppContext| {
+        cx.update(|cx| drain_at(&rig.queue, &rig.models, rig.t0, cx));
+    };
+    drain(&rig, cx);
+    assert_eq!(tracked_sessions_of(cx), 0);
+    assert!(rig.taken_back().is_empty());
+    rig.end(1, cx);
+    drain(&rig, cx);
+    assert_eq!(rig.taken_back(), [SERVER]);
 }
 
 /// Edge case: the session ends while a mention rise is pending.

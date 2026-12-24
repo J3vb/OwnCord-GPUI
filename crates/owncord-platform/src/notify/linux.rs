@@ -67,7 +67,8 @@ pub enum NotifyError {
 
 enum Command {
     Show(OsNotice),
-    Withdraw(Vec<Arc<str>>),
+    Withdraw(Arc<str>),
+    WithdrawGroup(Arc<str>),
 }
 
 /// Shows notices through the desktop's notification server. Dropping it
@@ -129,10 +130,17 @@ impl BusNotifier {
         self.commands.try_send(Command::Show(notice)).is_ok()
     }
 
-    /// Queues the removal of the notices with these tags, as one command:
-    /// there may be more of them than the queue holds.
-    pub fn withdraw(&self, tags: Vec<Arc<str>>) -> bool {
-        self.commands.try_send(Command::Withdraw(tags)).is_ok()
+    /// Queues the removal of the notice with `tag`.
+    pub fn withdraw(&self, tag: Arc<str>) -> bool {
+        self.commands.try_send(Command::Withdraw(tag)).is_ok()
+    }
+
+    /// Queues the removal of the notices of `group` that this run showed:
+    /// a server gives no way to name those of an earlier one.
+    pub fn withdraw_group(&self, group: Arc<str>) -> bool {
+        self.commands
+            .try_send(Command::WithdrawGroup(group))
+            .is_ok()
     }
 }
 
@@ -211,9 +219,14 @@ impl Worker {
                 }
                 command = commands.recv() => match command {
                     Some(Command::Show(notice)) => self.show(notice).await,
-                    Some(Command::Withdraw(tags)) => {
-                        for tag in tags {
-                            self.withdraw(&tag).await;
+                    Some(Command::Withdraw(tag)) => {
+                        if let Some(id) = self.forget(&tag) {
+                            self.close(id).await;
+                        }
+                    }
+                    Some(Command::WithdrawGroup(group)) => {
+                        for id in self.forget_group(&group) {
+                            self.close(id).await;
                         }
                     }
                     None => return,
@@ -275,13 +288,9 @@ impl Worker {
         }
     }
 
-    async fn withdraw(&mut self, tag: &str) {
-        if let Some(id) = self.forget(tag)
-            && !matches!(
-                tokio::time::timeout(CALL_TIMEOUT, self.proxy.close_notification(id)).await,
-                Ok(Ok(()))
-            )
-        {
+    async fn close(&self, id: u32) {
+        let call = self.proxy.close_notification(id);
+        if !matches!(tokio::time::timeout(CALL_TIMEOUT, call).await, Ok(Ok(()))) {
             tracing::debug!("a notice was not withdrawn");
         }
     }
@@ -290,6 +299,14 @@ impl Worker {
     fn forget(&mut self, tag: &str) -> Option<u32> {
         let at = self.shown.iter().position(|(t, _)| &**t == tag)?;
         Some(self.shown.remove(at).1)
+    }
+
+    /// Removes and returns the ids last shown under the tags of `group`.
+    fn forget_group(&mut self, group: &str) -> Vec<u32> {
+        let gone = self
+            .shown
+            .extract_if(.., |(tag, _)| super::group_of(tag) == group);
+        gone.map(|(_, id)| id).collect()
     }
 }
 
@@ -546,7 +563,7 @@ mod tests {
             .await
             .unwrap();
         until(|| f.clicks.lock().unwrap().len() == 2).await;
-        assert!(f.notifier.withdraw(vec!["s/1".into()]));
+        assert!(f.notifier.withdraw("s/1".into()));
         until(|| !f.log.lock().unwrap().closed.is_empty()).await;
         let two = Arc::<str>::from("s/2");
         assert_eq!(
@@ -554,6 +571,22 @@ mod tests {
             [(Arc::clone(&two), None), (two, Some("for-two".into()))]
         );
         assert_eq!(f.log.lock().unwrap().closed, [1]);
+    }
+
+    #[tokio::test]
+    async fn a_group_goes_at_once_and_the_others_stay() {
+        let f = fixture(&["actions"]).await;
+        let tags = ["a:1\u{1f}4", "a:1\u{1f}5\u{1f}call", "a:10\u{1f}4", "app"];
+        for tag in tags {
+            assert!(f.notifier.show(notice(tag, "text")));
+        }
+        until(|| f.log.lock().unwrap().shown.len() == tags.len()).await;
+        assert!(f.notifier.withdraw_group("a:1".into()));
+        until(|| f.log.lock().unwrap().closed.len() == 2).await;
+        // The one after it shows that nothing more went.
+        assert!(f.notifier.withdraw("app".into()));
+        until(|| f.log.lock().unwrap().closed.len() == 3).await;
+        assert_eq!(f.log.lock().unwrap().closed, [1, 2, 4]);
     }
 
     /// A click followed at once by its close (GNOME, dunst) still reports
