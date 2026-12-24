@@ -17,7 +17,7 @@ use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
 use owncord_viewmodel::{ForumChoices, ForumLayout, MAX_TAG_FILTERS};
 
-use crate::keep;
+use crate::choices::keep;
 use crate::view::ForumView;
 
 /// Under this width only the first tags are chips.

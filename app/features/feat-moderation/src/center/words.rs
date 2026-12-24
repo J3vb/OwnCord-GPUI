@@ -9,8 +9,8 @@ use owncord_client::types::{SessionId, UserId};
 use owncord_ui::{Key, Text, UserText, time_text};
 use owncord_viewmodel::{ViewModels, server_time_label};
 
-use crate::appeals::AppealWrite;
-use crate::reports::ReportWrite;
+use crate::center::appeals::AppealWrite;
+use crate::center::reports::ReportWrite;
 
 /// What an overturn does to an action.
 pub fn overturn_key(kind: ActionKind) -> Option<Key> {

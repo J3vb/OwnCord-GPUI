@@ -10,12 +10,11 @@ use gpui::{
 };
 use owncord_client::moderation::{Act, ActionKind, MAX_REASON_CHARS, TIMEOUT_SECONDS};
 use owncord_ui::dialog::{buttons_of, close_later, error_line, frame, help, present};
+use owncord_ui::moderation_words::plain_line;
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField, Theme, Toast,
     ToastKind,
 };
-
-use owncord_ui::moderation_words::plain_line;
 
 use crate::parts::{chips, field_label};
 
