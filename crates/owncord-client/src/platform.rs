@@ -14,6 +14,7 @@ pub use owncord_desktop::{
     TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
 use owncord_platform::autostart::{self, LoginEntry};
+pub use owncord_platform::display_on::DisplayOn;
 pub use owncord_platform::global_keys;
 pub use owncord_platform::idle::system_idle;
 pub use owncord_platform::instance::{

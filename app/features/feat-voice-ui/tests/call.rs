@@ -8,6 +8,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "call/awake.rs"]
+mod awake;
 #[path = "call/camera_key.rs"]
 mod camera_key;
 #[path = "call/ended.rs"]
@@ -41,7 +43,7 @@ mod watching;
 #[path = "call/why_off.rs"]
 mod why_off;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,6 +97,7 @@ struct Fake {
     screens: share::Screens,
     music: music::Apps,
     voices: volumes::Voices,
+    display: awake::Display,
 }
 
 impl CallActions for Fake {
@@ -198,6 +201,9 @@ impl CallActions for Fake {
         self.asked.borrow_mut().push(Asked::KeepAbove(on));
         true
     }
+    fn keep_display_on(&self, cx: &mut App) -> Task<()> {
+        self.display.keep_on(cx)
+    }
     fn start_move(&self, _: &Window) {
         self.asked.borrow_mut().push(Asked::Move);
     }
@@ -254,6 +260,7 @@ struct Call {
     screens: share::Screens,
     music: music::Apps,
     voices: volumes::Voices,
+    display: awake::Display,
     pictures: FakePictures,
     vcx: VisualTestContext,
 }
@@ -299,6 +306,7 @@ impl Call {
         let asked = Rc::new(RefCell::new(Vec::new()));
         let (screens, music) = (share::Screens::default(), music::Apps::default());
         let voices = volumes::Voices::default();
+        let display = awake::Display::default();
         let fake = Fake {
             views,
             store: Arc::clone(&store),
@@ -306,6 +314,7 @@ impl Call {
             screens: screens.clone(),
             music: music.clone(),
             voices: voices.clone(),
+            display: display.clone(),
         };
         let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
         cx.update(|cx| {
@@ -339,6 +348,7 @@ impl Call {
             screens,
             music,
             voices,
+            display,
             pictures,
             vcx,
         };

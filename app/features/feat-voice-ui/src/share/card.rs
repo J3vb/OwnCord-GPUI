@@ -23,7 +23,7 @@ use super::{
 };
 use crate::CallActions;
 use crate::focus::Back;
-use crate::surface::{Surface, open};
+use crate::surface::{Surface, open_in_call};
 
 /// The card.
 pub struct ShareCard {
@@ -92,7 +92,7 @@ impl ShareCard {
                     .actions
                     .videos()
                     .open(session, VideoSource { user, kind });
-                let surface = open(view, window, cx);
+                let surface = open_in_call(view, window, cx);
                 let corners = Theme::of(cx).radius.md;
                 surface.update(cx, |s, _| s.set_corners(corners));
                 let changed = cx.observe(&surface, |_, _, cx| cx.notify());

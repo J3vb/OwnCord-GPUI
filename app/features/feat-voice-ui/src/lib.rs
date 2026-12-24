@@ -176,6 +176,9 @@ pub trait CallActions: 'static {
     /// Keeps a window over the others, or no longer. Whether it did.
     fn keep_above(&self, window: &Window, on: bool) -> bool;
 
+    /// Keeps the display on until the task is dropped.
+    fn keep_display_on(&self, cx: &mut App) -> Task<()>;
+
     /// Moves the window with the pointer, which presses it now.
     fn start_move(&self, window: &Window);
 }
@@ -253,6 +256,7 @@ fn paste(cx: &mut App) {
 /// learns whose screens are watched.
 pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut App) -> CallUi {
     bind_keys(cx);
+    surface::awake::init(Rc::clone(&actions), cx);
     follow_choices(&actions.store(), models, cx);
     follow_watching(models, Rc::clone(&actions), cx);
     let store = actions.store();

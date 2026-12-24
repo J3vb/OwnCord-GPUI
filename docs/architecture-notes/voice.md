@@ -369,6 +369,9 @@ the engine's, as it needs state.
   pictures in the size it is drawn at and stops when it is not drawn for a
   second, whatever covers it, so nothing is received and no camera stays on
   for a picture nobody sees.
+- The display stays on while a surface of the call shows a picture in a
+  visible window (`surface/awake.rs`, `platform::DisplayOn`): a still shared
+  screen counts too, the look at the own camera does not.
 - The camera goes on through a preview only (UI-72): `CameraPreview` opens
   above the button that was pressed, in the window of that button. The
   settings page has the same picture without the call (`CameraCheck`), which

@@ -32,7 +32,7 @@ use crate::bar::DOCK;
 use crate::call_view::{CONTROLS_IDLE, CallView};
 use crate::music::Music;
 use crate::preview::PreviewPlace;
-use crate::surface::{Shape, Surface, open, open_own};
+use crate::surface::{Shape, Surface, open_source};
 use crate::tile::shown_name;
 use crate::volume::Volume;
 use crate::watching::{chips, ended_cover, say_ended, stream, volume_strip};
@@ -329,11 +329,7 @@ impl PopOut {
         };
         let screen = source.kind == VideoKind::Screen;
         let own = grid.read(cx).own(source);
-        let surface = if own && !screen {
-            open_own(view, &models, window, cx)
-        } else {
-            open(view, window, cx)
-        };
+        let surface = open_source(view, source, &models, window, cx);
         let shapes = grid.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);

@@ -14,12 +14,13 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::images::picture_frame;
-use owncord_client::types::{Arrived, PictureSize, VideoState, VideoView};
+use owncord_client::types::{Arrived, PictureSize, VideoKind, VideoSource, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
 
 use crate::stream_info::StreamChip;
 use crate::zoom::{Zoom, Zooming};
 
+pub(crate) mod awake;
 mod in_step;
 
 /// The most pictures' pixels per point of the screen: more is not seen.
@@ -69,6 +70,8 @@ pub struct Surface {
     state: VideoState,
     /// Not on the screen, whatever is drawn.
     hidden: bool,
+    /// It asks for pictures: it was drawn, and nothing hid it since.
+    asks: Cell<bool>,
     /// Since when it has a picture that was not drawn.
     undrawn: Cell<Option<Instant>>,
     corners: Pixels,
@@ -104,6 +107,7 @@ impl Surface {
                     // The window closed; whoever still holds the surface
                     // gets no more pictures and keeps no camera on.
                     source.show(None);
+                    this.update(cx, |s, _| s.asks.set(false)).ok();
                     return;
                 }
             }
@@ -113,7 +117,7 @@ impl Surface {
                 if window.is_visible() {
                     cx.notify();
                 } else {
-                    this.view.show(None);
+                    this.ask_no_more();
                 }
             }),
             cx.on_release(|this, cx| {
@@ -128,6 +132,7 @@ impl Surface {
             image: None,
             shape: None,
             hidden: false,
+            asks: Cell::new(false),
             undrawn: Cell::new(None),
             corners: px(0.),
             zooming: None,
@@ -149,13 +154,24 @@ impl Surface {
         self.image.is_some()
     }
 
+    /// Whether it shows its source to the user now.
+    fn on_screen(&self) -> bool {
+        self.asks.get() && self.image.is_some()
+    }
+
+    /// It gets no pictures until it is drawn again.
+    fn ask_no_more(&self) {
+        self.asks.set(false);
+        self.view.show(None);
+    }
+
     /// Whether it is on the screen; one that is not gets no pictures.
     pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.hidden, hidden) == hidden {
             return;
         }
         if hidden {
-            self.view.show(None);
+            self.ask_no_more();
             if let Some(chip) = &self.chip {
                 chip.update(cx, |c, cx| c.set_open(false, cx));
             }
@@ -235,7 +251,7 @@ impl Surface {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         if self.undrawn.get().is_some_and(|at| now - at > UNSEEN) {
-            self.view.show(None);
+            self.ask_no_more();
             cx.emit(Unseen);
         }
         let state = self.view.state();
@@ -278,6 +294,7 @@ impl Surface {
             z.bounds.set(bounds);
             z.zoom().scale()
         });
+        self.asks.set(true);
         let scale = scale.min(MAX_SCALE) * zoom.unwrap_or(1.);
         self.view.show(Some(PictureSize {
             width: pixels(bounds.size.width, scale),
@@ -382,8 +399,32 @@ pub fn open_own(
     surface
 }
 
+/// Opens a surface over `view` of what somebody sends into the call.
+pub(crate) fn open_in_call(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
+    let surface = open(view, window, cx);
+    awake::watch(&surface, cx);
+    surface
+}
+
+/// Opens a surface over `view` of `source` in the call, which may be the
+/// user's own.
+pub(crate) fn open_source(
+    view: VideoView,
+    source: VideoSource,
+    models: &Entity<ViewModels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Surface> {
+    let surface = open_in_call(view, window, cx);
+    let grid = models.read(cx).call_grid.clone();
+    if source.kind == VideoKind::Camera && grid.read(cx).own(source) {
+        surface.update(cx, |s, cx| s.follow_mirror(&grid, cx));
+    }
+    surface
+}
+
 /// Opens a surface over `view`.
-pub fn open(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
+fn open(view: VideoView, window: &mut Window, cx: &mut App) -> Entity<Surface> {
     cx.new(|cx| Surface::new(view, window, cx))
 }
 
