@@ -506,7 +506,7 @@ fn a_refused_status_names_its_server(cx: &mut TestAppContext) {
     cx.update(|cx| alerts::drain(&rig.queue, &rig.models, cx));
     assert_eq!(
         said(cx),
-        ["Couldn't change your status on ••••••. Try again."]
+        ["Couldn't change your status on ••••••••. Try again."]
     );
 }
 

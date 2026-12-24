@@ -269,8 +269,8 @@ fn a_folders_list_marks_unread_servers(cx: &mut TestAppContext) {
     assert!(!marked(&mut vcx, true, 2));
 }
 
-/// A server without a name goes by its address, which streamer mode masks in
-/// the tabs and the jump list too. A server with a name keeps it.
+/// A server without a name goes by its address, which streamer mode covers in
+/// the tabs and masks in the jump list. A server with a name keeps it.
 #[gpui::test]
 fn streamer_mode_masks_a_server_without_a_name(cx: &mut TestAppContext) {
     const ADDRESS: &str = "a-long-address.home.example:8443";
@@ -291,13 +291,14 @@ fn streamer_mode_masks_a_server_without_a_name(cx: &mut TestAppContext) {
             all.iter().map(|i| i.label.to_string()).collect()
         })
     };
-    let wide = bounds(&mut vcx, "server-tab-3").size.width;
+    assert!(vcx.debug_bounds("server-name-cover").is_none());
     assert!(found(&mut vcx).iter().any(|l| l == ADDRESS));
 
     vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
     vcx.run_until_parked();
-    let masked = bounds(&mut vcx, "server-tab-3").size.width;
-    assert!(masked < wide, "{masked:?} of {wide:?}");
+    let tab = bounds(&mut vcx, "server-tab-3");
+    let cover = bounds(&mut vcx, "server-name-cover");
+    assert!(tab.contains(&cover.center()), "{cover:?} in {tab:?}");
     let labels = found(&mut vcx);
     assert!(!labels.iter().any(|l| l.contains("home.example")));
     assert!(labels.iter().any(|l| l == "Book club"));
