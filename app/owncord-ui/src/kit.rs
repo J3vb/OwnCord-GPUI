@@ -266,6 +266,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.slider_bar = c.accent;
     k.slider_thumb = c.on_fill;
     k.scrollbar_thumb = c.scrollbar_thumb;
+    k.scrollbar_thumb_hover = c.text_muted;
+    k.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
     k.title_bar = c.bg_tertiary;
     k.title_bar_border = c.bg_tertiary;
     k.radius = t.radius.sm;

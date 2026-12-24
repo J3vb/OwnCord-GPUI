@@ -8,8 +8,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, actions, div,
 };
 use gpui_kit::base::FocusTrapElement as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 
+use crate::scroll_bar::{Bar, WithBar as _};
 use crate::theme::Theme;
 
 actions!(
@@ -224,21 +224,13 @@ impl Render for OverlayHost {
             // the rest is reached by scrolling.
             .child(
                 div()
-                    .relative()
-                    .flex()
-                    .flex_col()
+                    .id("overlay-top")
                     .occlude()
                     .max_w_full()
                     .max_h_full()
-                    .child(
-                        div()
-                            .id("overlay-top")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&top.scroll)
-                            .child(top.view.clone()),
-                    )
-                    .vertical_scrollbar(&top.scroll),
+                    .overflow_y_scroll()
+                    .child(top.view.clone())
+                    .with_bar_of(&top.scroll, Bar::Page),
             )
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| this.dismiss(window, cx)))
             // Tab stays in the dialog.

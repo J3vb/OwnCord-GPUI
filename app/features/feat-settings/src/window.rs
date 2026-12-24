@@ -26,6 +26,7 @@ use owncord_ui::Avatar;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
@@ -1097,7 +1098,8 @@ impl SettingsWindow {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(items),
+                    .children(items)
+                    .with_bar(Bar::List),
             )
             .child(div().my(px(8.)).h(px(1.)).bg(c.border))
             .when(signed_in, |d| {
@@ -1609,10 +1611,10 @@ impl Render for SettingsWindow {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
-                                            .track_scroll(&self.scroll)
                                             .px(px(18.))
                                             .pb(px(24.))
-                                            .children(page),
+                                            .children(page)
+                                            .with_bar_of(&self.scroll, Bar::Page),
                                     ),
                             ),
                     ),

@@ -17,6 +17,8 @@
 //!   and the owner's start view once the window holds the whole, empty,
 //!   history.
 
+mod bar;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -48,6 +50,10 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
 /// How far beyond the viewport rows are laid out, so a fast fling does not
 /// show blank space.
 const OVERDRAW: Pixels = px(800.);
+/// The height of a row until it is laid out, for the scroll bar.
+const USUAL_ROW: Pixels = px(44.);
+/// Rows that come together as a page; fewer are soon laid out.
+const PAGE_ROWS: usize = 10;
 
 /// How much of the visible height Page Up and Page Down scroll.
 const PAGE_FRACTION: f32 = 0.875;
@@ -173,6 +179,8 @@ pub struct MessageList {
     main: bool,
     /// The list's width as last laid out.
     width: Pixels,
+    /// The scroll bar moved the list since the last layout.
+    bar_moved: Rc<Cell<bool>>,
     /// Times drawn (tests).
     draws: u64,
     _changes: Subscription,
@@ -195,7 +203,8 @@ impl MessageList {
         });
         let attached = window.read(cx).newer() == HistoryEdge::End;
         let count = keys.len();
-        let list = ListState::new(count, ListAlignment::Bottom, OVERDRAW);
+        let list = ListState::new(count, ListAlignment::Bottom, OVERDRAW)
+            .with_uniform_item_height(USUAL_ROW);
         list.set_follow_mode(gpui::FollowMode::Tail);
         list.scroll_to_end();
         if !attached {
@@ -246,6 +255,7 @@ impl MessageList {
             to_end: false,
             main: false,
             width: px(0.),
+            bar_moved: Rc::default(),
             draws: 0,
             _changes: changes,
             _theme: theme,
@@ -521,6 +531,7 @@ impl MessageList {
         // replaces it.
         let mut held_at = self.held_at(&old_keys);
         let mut held_lost = false;
+        let mut pages = false;
         for change in changes {
             match change {
                 ListChange::Splice { range, count } => {
@@ -532,13 +543,17 @@ impl MessageList {
                         }
                     }
                     self.list.splice(range, count);
+                    pages |= count >= PAGE_ROWS;
                 }
                 ListChange::Changed { range } => self.list.remeasure_items(range),
                 ListChange::Reset { count } => {
-                    self.list.reset(count);
+                    self.list.reset_with_uniform_height(count, USUAL_ROW);
                     reset = true;
                 }
             }
+        }
+        if pages {
+            drop(self.list.clone().with_uniform_item_height(USUAL_ROW));
         }
         if reset {
             self.restore(before.filter(|_| !self.to_end));
@@ -660,6 +675,10 @@ impl MessageList {
     /// rows below the reader all fit follows it again without a scroll),
     /// the newest message in view, and how far the end is.
     fn after_layout(&mut self, cx: &mut Context<Self>) {
+        if self.bar_moved.take() {
+            self.to_end = false;
+            self.check_edges(self.viewport(), cx);
+        }
         let following = self.list.is_following_tail();
         self.check_bottom(following, cx);
         let last = self.keys.len().checked_sub(1);
@@ -851,6 +870,12 @@ impl Render for MessageList {
         })
         .size_full()
         .pb(self.list_padding());
+        let scrolled = bar::Rows {
+            list: self.list.clone(),
+            padding: self.list_padding(),
+            may_end: self.attached,
+            moved: Rc::clone(&self.bar_moved),
+        };
         div()
             .relative()
             .size_full()
@@ -858,6 +883,7 @@ impl Render for MessageList {
             .child(width)
             .child(rows)
             .child(laid_out)
+            .child(bar::bar(&scrolled))
             .children(self.end_notes(cx))
             .into_any_element()
     }

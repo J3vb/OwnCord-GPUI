@@ -5,10 +5,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use gpui::{ListAlignment, ListOffset, ListState, px};
+use gpui::{ListAlignment, ListOffset, ListState, Pixels, px};
 
 /// How far past the top row to look for one that is still there.
 const ANCHOR_SEARCH: usize = 32;
+/// The height of a row until it is laid out, for the scroll bar.
+const USUAL_ROW: Pixels = px(40.);
 
 /// The rows and their list.
 pub struct VirtualRows<K> {
@@ -75,6 +77,7 @@ impl<K: Eq + Hash> VirtualRows<K> {
             }
             (old_end, new_end) = (was.unwrap_or(0), now.unwrap_or(0));
         }
+        drop(self.list.clone().with_uniform_item_height(USUAL_ROW));
         if let Some(offset) = anchor {
             self.list.scroll_to(offset);
         }

@@ -13,6 +13,7 @@ use gpui_kit::base::FocusTrapElement as _;
 
 use crate::kit::{Button, ButtonKind};
 use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
+use crate::scroll_bar::{Bar, WithBar as _};
 use crate::text::{Key, Text};
 use crate::theme::ThemeTokens;
 
@@ -70,7 +71,8 @@ pub fn modal(
                 .max_w_full()
                 .max_h_full()
                 .overflow_y_scroll()
-                .child(body),
+                .child(body)
+                .with_bar(Bar::Page),
         )
         .focus_trap(id, focus)
         .into_any_element()

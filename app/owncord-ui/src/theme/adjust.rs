@@ -180,6 +180,7 @@ impl ThemeTokens {
             k.text_muted = c(0xcccccc);
             k.bg_active = ca(0xffff_ff26);
         }
+        k.scrollbar_thumb = k.text_muted;
         if self.name == OWN_THEME {
             let strong = k.accent_as_text().unwrap_or(k.text_normal);
             k.accent_text = strong;

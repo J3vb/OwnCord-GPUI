@@ -12,6 +12,7 @@ use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
@@ -260,15 +261,17 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(keys.scroll())
                 .on_key_down(cx.listener(|this, ev, window, cx| {
                     if this.channel_rows.on_key(ev, window, cx) {
                         cx.stop_propagation();
                     }
                 }))
                 .pb(t.space.s2)
+                // Beside the bar.
+                .pr(px(3.))
                 .children(rows)
-                .children(empty),
+                .children(empty)
+                .with_bar_of(keys.scroll(), Bar::List),
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
@@ -596,7 +599,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         .flex_1()
         .min_h_0()
         .map(|d| match rows {
-            Some(rows) => d.child(rows.size_full().pb(t.space.s2)),
+            Some(rows) => d.child(rows),
             None => d.pt(t.space.s4).child(
                 div()
                     .debug_selector(|| "member-list-empty".into())

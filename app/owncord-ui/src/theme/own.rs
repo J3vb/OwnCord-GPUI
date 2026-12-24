@@ -205,7 +205,7 @@ impl Colors {
         self.interactive_hover = self.text_normal;
         self.interactive_active = self.header_primary;
         self.interactive_muted = toward(muted, chat, 0.5);
-        self.scrollbar_thumb = toward(chat, text, 0.25);
+        self.scrollbar_thumb = self.border_control;
     }
 
     /// The accent's states and the text on it; as text it is made lighter or

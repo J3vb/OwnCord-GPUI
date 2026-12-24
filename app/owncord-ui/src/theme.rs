@@ -509,7 +509,6 @@ mod tests {
         assert_eq!(d.bg_primary, c(0x313338));
         assert_eq!(d.accent, c(0x5865f2));
         assert_eq!(d.accent_text, c(0xa3aaf8));
-        assert_eq!(d.scrollbar_thumb, c(0x1a1b1e));
 
         let n = ThemeTokens::neon_glow().colors;
         assert_eq!(n.bg_primary, c(0x17181b));
@@ -564,6 +563,16 @@ mod tests {
             ] {
                 let r = contrast(k.text_normal, bg);
                 assert!(r >= 4.5, "{name}: text_normal on {what} is {r:.2}:1");
+            }
+        }
+    }
+    #[test]
+    fn a_scroll_bar_shows_on_every_surface_of_every_theme() {
+        for name in NAMES {
+            let k = ThemeTokens::by_name(name).unwrap().colors;
+            for bg in [k.bg_primary, k.bg_secondary, k.bg_tertiary] {
+                let r = contrast(k.scrollbar_thumb, bg);
+                assert!(r >= 3., "{name}: {r:.2}:1");
             }
         }
     }

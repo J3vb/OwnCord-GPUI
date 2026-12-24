@@ -58,8 +58,7 @@ pub(super) fn dark() -> Colors {
         text_positive: c(0x62c28c),
         text_warning: c(0xf2b84b),
         text_danger: c(0xff9a9c),
-        // `--scrollbar-thin-thumb`
-        scrollbar_thumb: c(0x1a1b1e),
+        scrollbar_thumb: c(0x7a7f89),
     }
 }
 
@@ -76,6 +75,7 @@ pub(super) fn neon_glow() -> Colors {
         border: ca(0x00c8_ff14),
         border_strong: ca(0x00c8_ff26),
         border_control: c(0x5f6773),
+        scrollbar_thumb: c(0x5f6773),
         text_normal: c(0xdfe2e6),
         text_muted: c(0xa3a9b2),
         header_primary: c(0xf4f5f7),
@@ -110,6 +110,7 @@ pub(super) fn midnight() -> Colors {
         header_primary: c(0xf4f5fa),
         text_link: c(0x5cc8ff),
         border_control: c(0x6a7194),
+        scrollbar_thumb: c(0x6a7194),
         ..dark()
     }
 }
@@ -160,7 +161,7 @@ pub(super) fn gunmetal() -> Colors {
         text_positive: c(0x62c28c),
         text_warning: c(0xf2b84b),
         text_danger: c(0xff9a9c),
-        scrollbar_thumb: c(0x626e7e),
+        scrollbar_thumb: c(0x6b7787),
     }
 }
 
@@ -205,7 +206,7 @@ pub(super) fn light() -> Colors {
         text_positive: c(0x17703f),
         text_warning: c(0x7a5500),
         text_danger: c(0xb3261e),
-        scrollbar_thumb: c(0xcdcfd4),
+        scrollbar_thumb: c(0x7d838d),
         ..dark()
     }
 }

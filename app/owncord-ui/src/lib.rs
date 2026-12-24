@@ -33,6 +33,7 @@ pub mod overlay;
 pub mod qr;
 pub mod rich_text;
 mod row_focus;
+pub mod scroll_bar;
 mod selectable;
 pub mod server_icon;
 mod span_tips;
