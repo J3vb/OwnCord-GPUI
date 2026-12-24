@@ -202,7 +202,8 @@ impl CallView {
                     continue;
                 }
                 let view = self.actions.videos().open(session, source);
-                let surface = open_source(view, source, &self.models, window, cx);
+                let own = (&self.actions, self.shares.downgrade());
+                let surface = open_source(view, source, &self.models, own, window, cx);
                 let corners = Theme::of(cx).radius.md;
                 let screen = source.kind == VideoKind::Screen;
                 surface.update(cx, |s, cx| {

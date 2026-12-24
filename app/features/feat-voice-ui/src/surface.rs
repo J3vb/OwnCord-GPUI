@@ -8,20 +8,23 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Corners, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
-    RenderImage, Styled as _, Subscription, Task, Window, canvas, div, point,
+    App, AppContext as _, AsyncWindowContext, Bounds, Context, Corners, Entity, EventEmitter,
+    FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    Render, RenderImage, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::images::picture_frame;
 use owncord_client::types::{Arrived, PictureSize, VideoKind, VideoSource, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
 
+use self::own_screen::OwnScreen;
 use crate::stream_info::StreamChip;
 use crate::zoom::{Zoom, Zooming};
+use crate::{CallActions, ScreenShares};
 
 pub(crate) mod awake;
 mod in_step;
+mod own_screen;
 
 /// The most pictures' pixels per point of the screen: more is not seen.
 const MAX_SCALE: f32 = 2.0;
@@ -77,6 +80,8 @@ pub struct Surface {
     corners: Pixels,
     /// How it is zoomed; `None` where that is not possible.
     pub(crate) zooming: Option<Zooming>,
+    /// It shows the user's own shared screen.
+    own_screen: Option<OwnScreen>,
     quality: Option<Quality>,
     /// Says that over the picture (UI-183).
     chip: Option<Entity<StreamChip>>,
@@ -96,12 +101,14 @@ impl Surface {
         let pictures = cx.spawn_in(window, async move |this, cx| {
             loop {
                 source.changed().await;
-                let wait = this
-                    .update(cx, |_, cx| in_step::wait(cx))
+                let rest = this
+                    .update_in(cx, |s, window, cx| {
+                        s.own_screen.as_mut().map(|own| own.wait(window, cx))
+                    })
                     .unwrap_or_default();
-                if !wait.is_zero() {
-                    cx.background_executor().timer(wait).await;
-                }
+                pause(rest.unwrap_or_default(), cx).await;
+                let wait = this.update(cx, |_, cx| in_step::wait(cx));
+                pause(wait.unwrap_or_default(), cx).await;
                 let gone = this.update_in(cx, |s, window, cx| s.refresh(window, cx));
                 if gone.is_err() {
                     // The window closed; whoever still holds the surface
@@ -136,6 +143,7 @@ impl Surface {
             undrawn: Cell::new(None),
             corners: px(0.),
             zooming: None,
+            own_screen: None,
             quality: None,
             chip: None,
             _counting: None,
@@ -258,7 +266,12 @@ impl Surface {
         let mut changed = std::mem::replace(&mut self.state, state) != state;
         if let Some(picture) = self.view.take() {
             let shape = Shape(picture.size.width, picture.size.height);
-            if let Some(frame) = picture_frame(picture) {
+            let same = self.own_screen.as_mut().is_some_and(|own| {
+                own.took(now);
+                let drawn = self.image.as_ref().and_then(|i| i.as_bytes(0));
+                self.shape == Some(shape) && drawn.is_some_and(|d| d == picture.bgra)
+            });
+            if !same && let Some(frame) = picture_frame(picture) {
                 self.put(Some(Arc::new(RenderImage::new(vec![frame]))), window);
                 self.undrawn.set(self.undrawn.get().or(Some(now)));
                 changed = true;
@@ -300,6 +313,12 @@ impl Surface {
             width: pixels(bounds.size.width, scale),
             height: pixels(bounds.size.height, scale),
         }));
+    }
+}
+
+async fn pause(time: Duration, cx: &AsyncWindowContext) {
+    if !time.is_zero() {
+        cx.background_executor().timer(time).await;
     }
 }
 
@@ -412,13 +431,19 @@ pub(crate) fn open_source(
     view: VideoView,
     source: VideoSource,
     models: &Entity<ViewModels>,
+    (actions, shares): (&Rc<dyn CallActions>, WeakEntity<ScreenShares>),
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Surface> {
     let surface = open_in_call(view, window, cx);
     let grid = models.read(cx).call_grid.clone();
-    if source.kind == VideoKind::Camera && grid.read(cx).own(source) {
-        surface.update(cx, |s, cx| s.follow_mirror(&grid, cx));
+    if grid.read(cx).own(source) {
+        surface.update(cx, |s, cx| match source.kind {
+            VideoKind::Screen => {
+                s.own_screen = Some(OwnScreen::new(Rc::clone(actions), shares));
+            }
+            _ => s.follow_mirror(&grid, cx),
+        });
     }
     surface
 }

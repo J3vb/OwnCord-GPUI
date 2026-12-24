@@ -22,6 +22,8 @@ mod keyboard;
 mod mini;
 #[path = "call/music.rs"]
 mod music;
+#[path = "call/own_screen.rs"]
+mod own_screen;
 #[path = "call/people.rs"]
 mod people;
 #[path = "call/popout.rs"]
@@ -98,6 +100,8 @@ struct Fake {
     music: music::Apps,
     voices: volumes::Voices,
     display: awake::Display,
+    /// The call's window is on the shared screen.
+    on_shared: Rc<Cell<bool>>,
 }
 
 impl CallActions for Fake {
@@ -201,6 +205,9 @@ impl CallActions for Fake {
         self.asked.borrow_mut().push(Asked::KeepAbove(on));
         true
     }
+    fn window_is_on(&self, _: &Window, _: ScreenSource, _: &mut App) -> Task<bool> {
+        Task::ready(self.on_shared.get())
+    }
     fn keep_display_on(&self, cx: &mut App) -> Task<()> {
         self.display.keep_on(cx)
     }
@@ -223,10 +230,13 @@ struct Host {
     away: bool,
     /// Something else has the whole window, as the settings do.
     covered: bool,
+    /// How often the window was drawn.
+    draws: usize,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         div()
             .relative()
             .size_full()
@@ -261,6 +271,7 @@ struct Call {
     music: music::Apps,
     voices: volumes::Voices,
     display: awake::Display,
+    on_shared: Rc<Cell<bool>>,
     pictures: FakePictures,
     vcx: VisualTestContext,
 }
@@ -307,6 +318,7 @@ impl Call {
         let (screens, music) = (share::Screens::default(), music::Apps::default());
         let voices = volumes::Voices::default();
         let display = awake::Display::default();
+        let on_shared = Rc::new(Cell::new(false));
         let fake = Fake {
             views,
             store: Arc::clone(&store),
@@ -315,6 +327,7 @@ impl Call {
             music: music.clone(),
             voices: voices.clone(),
             display: display.clone(),
+            on_shared: Rc::clone(&on_shared),
         };
         let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
         cx.update(|cx| {
@@ -337,6 +350,7 @@ impl Call {
                 volumes: None,
                 away: false,
                 covered: false,
+                draws: 0,
             })
         });
         let mut call = Self {
@@ -349,6 +363,7 @@ impl Call {
             music,
             voices,
             display,
+            on_shared,
             pictures,
             vcx,
         };

@@ -372,6 +372,8 @@ the engine's, as it needs state.
 - The display stays on while a surface of the call shows a picture in a
   visible window (`surface/awake.rs`, `platform::DisplayOn`): a still shared
   screen counts too, the look at the own camera does not.
+- The user's own shared screen draws no picture that equals the last one, and
+  at most five a second while the window is on that same screen (G-868).
 - The camera goes on through a preview only (UI-72): `CameraPreview` opens
   above the button that was pressed, in the window of that button. The
   settings page has the same picture without the call (`CameraCheck`), which

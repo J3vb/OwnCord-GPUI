@@ -202,7 +202,7 @@ impl PopOuts {
                 let shape = models.read(cx).call_grid.read(cx).shape(source);
                 let at = size(px(WIDTH), px((WIDTH / shape).round()));
                 let build = move |window: &mut Window, cx: &mut App| {
-                    cx.new(|cx| PopOut::new(models, actions, source, own.music, window, cx))
+                    cx.new(|cx| PopOut::new(models, actions, source, own, window, cx))
                 };
                 let options = options(at, MIN, &open, cx);
                 handle(owncord_ui::kit::open_window(options, cx, build), cx)
@@ -315,7 +315,7 @@ impl PopOut {
         models: Entity<ViewModels>,
         actions: Rc<dyn CallActions>,
         source: VideoSource,
-        music: Entity<Music>,
+        Own { shares, music, .. }: Own,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -329,7 +329,8 @@ impl PopOut {
         };
         let screen = source.kind == VideoKind::Screen;
         let own = grid.read(cx).own(source);
-        let surface = open_source(view, source, &models, window, cx);
+        let sent = (&actions, shares.downgrade());
+        let surface = open_source(view, source, &models, sent, window, cx);
         let shapes = grid.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);

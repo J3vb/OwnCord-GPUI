@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::taskbar::NativeWindow;
+
 #[cfg(any(windows, test))]
 mod annexb;
 #[cfg(target_os = "linux")]
@@ -306,6 +308,13 @@ pub fn desktop_picks() -> Option<SourceId> {
 /// none where the desktop picks. Blocks while the system is asked.
 pub fn sources() -> Result<Vec<Source>, ScreenProblem> {
     os::sources()
+}
+
+/// Whether any of this app's `window` is on the screen `monitor`
+/// ([`SourceId::Screen`]); no where the system does not say. Blocks while it
+/// is asked.
+pub fn window_is_on(window: NativeWindow, monitor: u64) -> bool {
+    os::window_is_on(window, monitor)
 }
 
 /// A small picture of a source, for the user to pick from.

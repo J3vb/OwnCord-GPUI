@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 
 use owncord_platform::screen::{
     Event, Method, Output, Pixels, Request, ScreenProblem, Shape, Share, Size, Source, SourceId,
-    previews, sources,
+    previews, sources, window_is_on,
 };
+use owncord_platform::taskbar::NativeWindow;
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
@@ -254,7 +255,7 @@ fn screens_and_windows_are_listed_and_shared() {
     let notes = desktop.window("Notes", OTHER, (100, 100), (400, 300));
     let above = desktop.window("Zeichnung \u{1f3a8}", OTHER, (200, 150), (300, 300));
     let own = std::process::id();
-    desktop.window("This app", own, (500, 400), (300, 180));
+    let ours = desktop.window("This app", own, (500, 400), (300, 180));
     let bar = desktop.window("Panel", OTHER, (0, 580), (800, 20));
     let dock = [desktop.atom("_NET_WM_WINDOW_TYPE_DOCK")];
     desktop.numbers(bar, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM, &dock);
@@ -274,6 +275,19 @@ fn screens_and_windows_are_listed_and_shared() {
     let (screen, window) = (all[0].id, named(&all, "Notes").id);
     // Its process is the one that made it, not the one it says.
     assert!(matches!(window, SourceId::Window { process, .. } if process == own));
+
+    // Our own window is on that screen, also with only a corner of it.
+    let SourceId::Screen { monitor } = screen else {
+        panic!("{screen:?}");
+    };
+    let on = |monitor| window_is_on(NativeWindow::X11(ours), monitor);
+    assert!(on(monitor) && !on(monitor + 1));
+    for (x, seen) in [(790, true), (800, false), (500, true)] {
+        let moved = ConfigureWindowAux::new().x(x);
+        desktop.x.configure_window(ours, &moved).unwrap();
+        desktop.x.sync().unwrap();
+        assert_eq!(on(monitor), seen, "{x}");
+    }
 
     // A picture of each to pick from; one that is gone has none.
     let gone = SourceId::Window {

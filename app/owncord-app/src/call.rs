@@ -9,7 +9,7 @@ use feat_voice_ui::{CallActions, EachPreview};
 use gpui::KeyDownEvent;
 use gpui::{App, Entity, RenderImage, Task, Window};
 use owncord_bridge::spawn_tokio;
-use owncord_client::platform::{DISPLAY_NAME, DisplayOn, native_window};
+use owncord_client::platform::{DISPLAY_NAME, DisplayOn, native_window, window_is_on};
 use owncord_client::types::{
     DeviceInfo, DeviceKind, PeerVolume, PictureSize, ScreenShare, ScreenShareProblem, ScreenSource,
     SessionId, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundSource,
@@ -188,6 +188,13 @@ impl CallActions for ClientCall {
                 false
             }
         }
+    }
+
+    fn window_is_on(&self, window: &Window, screen: ScreenSource, cx: &mut App) -> Task<bool> {
+        let Some(window) = native(window) else {
+            return Task::ready(false);
+        };
+        (cx.background_executor()).spawn(async move { window_is_on(window, screen) })
     }
 
     fn keep_display_on(&self, cx: &mut App) -> Task<()> {
