@@ -18,8 +18,12 @@ impl Task {
         let mut live = live;
         let kill = self.kill.clone();
         while self.close_reply.is_none() {
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
             // Cancel safety: `cancelled` and `mpsc::Receiver::recv` are
-            // cancel-safe.
+            // cancel-safe; `Sender::reserve` only loses its place in the
+            // queue.
             let cmd = tokio::select! {
                 biased;
                 () = kill.cancelled() => break,
@@ -31,6 +35,10 @@ impl Task {
                 }
                 Some(r) = self.act_rx.recv() => {
                     self.on_act_result(r);
+                    continue;
+                }
+                permit = voice_room.reserve(), if backlog => {
+                    self.on_voice_room(permit);
                     continue;
                 }
             };

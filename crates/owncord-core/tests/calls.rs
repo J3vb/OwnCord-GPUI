@@ -43,6 +43,8 @@ fn uid(id: i64) -> UserId {
 /// A connected session of one of the two sides of a call.
 trait CallsHarness {
     async fn connected(server: &FakeServer) -> Self;
+    /// `voice_room`: how many voice signals can wait for the orchestrator.
+    async fn with_voice_room(server: &FakeServer, voice_room: usize) -> Self;
     async fn online(&mut self);
     fn look(&mut self) -> &DeltaView;
     fn calls(&mut self) -> Arc<CallsView>;
@@ -55,10 +57,14 @@ trait CallsHarness {
 
 impl CallsHarness for Harness {
     async fn connected(server: &FakeServer) -> Self {
+        Self::with_voice_room(server, 64).await
+    }
+
+    async fn with_voice_room(server: &FakeServer, voice_room: usize) -> Self {
         server.add_account(TOKEN, ME, "me");
         let conn = MemConnector::new(server.clone());
         let alerts = Arc::new(Collect::default());
-        let mut h = Harness::spawn(server.clone(), panes(), 64, |p| {
+        let mut h = Harness::spawn(server.clone(), panes(), voice_room, |p| {
             p.connector = Arc::new(conn.clone());
             p.dms = server.dms_for(ME);
             p.alerts = Some(alerts.clone() as Arc<dyn AlertSink>);
@@ -593,4 +599,29 @@ async fn a_ring_ends_with_its_session() {
         drop(ring);
         h.finish().await;
     }
+}
+
+/// The end of a session reaches the call held on it, also when the voice
+/// signals before it still fill the queue then.
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_session_reaches_a_busy_call() {
+    let server = FakeServer::new();
+    let mut h = Harness::with_voice_room(&server, 1).await;
+    let banned = json!({"type": "error", "payload": {"code": "BANNED", "message": "banned"}});
+    server.inject_to(TOKEN, &banned.to_string());
+    h.until("over", |h| {
+        matches!(*h.handle.state().borrow(), ConnectionState::Terminal(_))
+    })
+    .await;
+    let end = async {
+        while let Some(signal) = h.voice.recv().await {
+            if matches!(signal, owncord_core::VoiceSignal::SessionOver) {
+                return true;
+            }
+        }
+        false
+    };
+    let told = tokio::time::timeout(Duration::from_secs(5), end).await;
+    assert_eq!(told, Ok(true));
+    h.finish().await;
 }
