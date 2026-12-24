@@ -18,7 +18,7 @@ use owncord_services::updates::{Progress, Updates};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, pressable};
 
 /// What the app says about an update that did not work.
 #[must_use]
@@ -142,8 +142,7 @@ impl UpdateButton {
         let t = *Theme::of(cx);
         let c = t.colors;
         let link = shown.link.then(|| {
-            div()
-                .id("update-see-new")
+            pressable(div().id("update-see-new"), cx)
                 .debug_selector(|| "update-see-new".into())
                 .text_color(c.text_link)
                 .cursor_pointer()

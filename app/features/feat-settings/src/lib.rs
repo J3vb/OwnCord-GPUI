@@ -17,6 +17,7 @@ pub mod camera;
 mod controls;
 pub mod diagnostics;
 pub mod first_start;
+mod fold;
 mod keep_focus;
 pub mod kept_secret;
 pub mod keybinds;

@@ -20,7 +20,7 @@ use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
 use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, focus_ring};
 use owncord_viewmodel::ViewModels;
 
 use crate::SettingsActions;
@@ -561,6 +561,8 @@ impl NotificationsPage {
             } else {
                 c.border
             })
+            // An edge in the accent can be the colour of the ring.
+            .when(tile.is_focused(window), |d| d.shadow(focus_ring(cx)))
             .bg(c.bg_tertiary)
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))

@@ -23,9 +23,10 @@ use owncord_client::types::SessionId;
 use owncord_services::SupportDesk;
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{CheckBox, IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, focus_ring};
 use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 
+use crate::fold::fold_line;
 use crate::pages::{Setting, row, section, section_with};
 use crate::search::marked;
 use crate::{SettingsActions, bad_ending};
@@ -456,39 +457,12 @@ impl DiagnosticsPage {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
+        let muted = Theme::of(cx).colors.text_muted;
         let focus = &self.fold_focus[fold as usize];
-        let arrow = if self.is_open(fold) {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
-        div()
-            .id(fold.name())
-            .debug_selector(move || fold.name().into())
-            .track_focus(focus)
-            .min_h(px(34.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_pointer()
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .when(focus.is_focused(window), |d| d.border_color(c.focus_ring))
-            .text_size(t.text.sm)
-            .text_color(c.text_normal)
-            .child(icon(arrow).size(px(14.)).text_color(c.text_muted))
+        fold_line(fold.name(), self.is_open(fold), focus, window, cx)
             .child(marked(Text::new(label).resolve(), cx))
-            .children(aside.map(|a| div().text_color(c.text_muted).child(a)))
+            .children(aside.map(|a| div().text_color(muted).child(a)))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, cx)))
-            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                    this.toggle(fold, cx);
-                    cx.stop_propagation();
-                }
-            }))
             .into_any_element()
     }
 
@@ -660,6 +634,8 @@ impl DiagnosticsPage {
                     .rounded(t.radius.sm)
                     .border_1()
                     .border_color(border)
+                    // An edge in the accent can be the colour of the ring.
+                    .when(focus.is_focused(window), |d| d.shadow(focus_ring(cx)))
                     .bg(c.bg_tertiary)
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))
@@ -672,12 +648,6 @@ impl DiagnosticsPage {
                     .child(icon(mark).size(px(14.)).text_color(color))
                     .child(Text::new(step_name(stage)).resolve())
                     .on_click(cx.listener(move |this, _, _, cx| pick(this, cx)))
-                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                            pick(this, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
             })
             .collect::<Vec<_>>();
         div().flex().flex_wrap().gap(px(6.)).children(tiles)

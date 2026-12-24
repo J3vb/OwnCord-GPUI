@@ -29,8 +29,8 @@ use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
-    TextField, Theme, ThemeTokens, UserText, retention_text,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, RowFocus,
+    SliderField, Text, TextField, Theme, ThemeTokens, UserText, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -74,6 +74,11 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
 /// the scrolled part, px.
 const PIN_PREVIEW_MIN: f32 = 560.;
 
+/// The name of `tab`'s row in the nav.
+fn tab_row(tab: SettingsTab) -> gpui::ElementId {
+    SharedString::from(format!("settings-tab-{}", tab.id())).into()
+}
+
 /// Where a guarded move goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leave {
@@ -97,8 +102,8 @@ pub struct SettingsWindow {
     devices_read: bool,
     /// What had the focus before the window opened; it gets it back.
     back: Option<FocusHandle>,
-    /// One focus stop per nav tab, in `SettingsTab::ALL` order.
-    tab_focus: Vec<FocusHandle>,
+    /// The keyboard in the nav: one stop, on the open page.
+    tab_rows: RowFocus,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
     /// The On and Off segments of each on/off setting.
@@ -140,8 +145,6 @@ pub struct SettingsWindow {
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
     profile: Entity<ProfilePage>,
-    /// The nav's Edit profile link.
-    edit_profile_focus: FocusHandle,
     /// The name over the tabs, as last drawn.
     own_name: Option<Arc<str>>,
     /// The microphone part of Voice & video; there only while that page
@@ -301,6 +304,7 @@ impl SettingsWindow {
             sliders.insert(*key, slider);
         }
         let zoom_shown = actions.store().int(registry::ZOOM);
+        let focus = cx.focus_handle();
         let notifications = {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
@@ -312,15 +316,12 @@ impl SettingsWindow {
             zoom_shown,
             search,
             query: String::new(),
-            focus: cx.focus_handle(),
+            tab_rows: RowFocus::within(focus.clone()),
+            focus,
             lost: None,
             overlay,
             devices: Vec::new(),
             devices_read: false,
-            tab_focus: SettingsTab::ALL
-                .iter()
-                .map(|_| cx.focus_handle().tab_stop(true))
-                .collect(),
             privacy,
             switch_focus: registry::all()
                 .iter()
@@ -354,7 +355,6 @@ impl SettingsWindow {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            edit_profile_focus: cx.focus_handle().tab_stop(true),
             own_name: None,
             back: None,
             microphone: None,
@@ -580,15 +580,36 @@ impl SettingsWindow {
         } else {
             tabs.first().copied()
         };
-        let Some(tab) = picked else {
-            return;
-        };
+        if let Some(tab) = picked {
+            self.show_in_nav(tab, window, cx);
+        }
+    }
+
+    /// Shows `tab` and puts the keyboard on it in the nav; not when it asked
+    /// about unsaved edits first.
+    fn show_in_nav(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.show(tab, window, cx);
-        // Not when it asked about unsaved edits first.
-        if self.tab(cx) == Some(tab)
-            && let Some(at) = SettingsTab::ALL.iter().position(|x| *x == tab)
-        {
-            window.focus(&self.tab_focus[at], cx);
+        if self.tab(cx) == Some(tab) {
+            self.tab_rows.focus(&tab_row(tab), window, cx);
+        }
+    }
+
+    /// Up, Down, Home and End in the nav show another page.
+    fn nav_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.tab_rows.focused(window);
+        if !self.tab_rows.on_key(ev, window, cx) {
+            return;
+        }
+        cx.stop_propagation();
+        let to = self.tab_rows.focused(window);
+        // A question about unsaved edits gives the keyboard back to where it
+        // was, on the page that is still open.
+        if let Some(from) = from {
+            self.tab_rows.focus(&from, window, cx);
+        }
+        let tab = (SettingsTab::ALL.iter()).find(|t| to == Some(tab_row(**t)));
+        if let Some(tab) = tab {
+            self.show_in_nav(*tab, window, cx);
         }
     }
 
@@ -933,12 +954,7 @@ impl SettingsWindow {
             )
     }
 
-    fn nav(
-        &self,
-        active: SettingsTab,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn nav(&self, active: SettingsTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let tabs = self.visible_tabs(cx);
@@ -972,6 +988,7 @@ impl SettingsWindow {
                 .child(Text::new(key).resolve().to_uppercase())
         };
         let mut items: Vec<AnyElement> = Vec::new();
+        self.tab_rows.begin();
         for (group, key) in [
             (SettingsGroup::User, Key::SettingsUserHeading),
             (SettingsGroup::App, Key::SettingsAppHeading),
@@ -987,28 +1004,11 @@ impl SettingsWindow {
             items.push(heading(key).into_any_element());
             for tab in in_group {
                 let on = tab == active;
-                let id = SharedString::from(format!("settings-tab-{}", tab.id()));
-                let sel = id.to_string();
-                let focus = SettingsTab::ALL
-                    .iter()
-                    .position(|x| *x == tab)
-                    .and_then(|i| self.tab_focus.get(i).cloned());
+                let id = tab_row(tab);
+                let row = self.tab_rows.row(id.clone(), cx);
                 items.push(
-                    div()
-                        .id(id)
-                        .debug_selector(move || sel.clone())
-                        .when_some(focus, |d, f| {
-                            d.track_focus(&f)
-                                .when(f.is_focused(window), |d| d.bg(c.bg_hover))
-                        })
-                        .on_key_down(cx.listener(
-                            move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                    this.show(tab, window, cx);
-                                    cx.stop_propagation();
-                                }
-                            },
-                        ))
+                    row.on(div().id(id), cx)
+                        .debug_selector(move || format!("settings-tab-{}", tab.id()))
                         .min_h(px(28.))
                         .px(px(8.))
                         .flex()
@@ -1032,6 +1032,7 @@ impl SettingsWindow {
                 );
             }
         }
+        self.tab_rows.end(Some(&tab_row(active)));
         if tabs.is_empty() {
             items.push(
                 div()
@@ -1078,10 +1079,8 @@ impl SettingsWindow {
                             )
                             .when(signed_in, |d| {
                                 d.child(
-                                    div()
-                                        .id("settings-edit-profile")
+                                    owncord_ui::pressable(div().id("settings-edit-profile"), cx)
                                         .debug_selector(|| "settings-edit-profile".into())
-                                        .track_focus(&self.edit_profile_focus)
                                         .cursor_pointer()
                                         .text_size(t.text.xs)
                                         .text_color(c.accent_text)
@@ -1089,17 +1088,6 @@ impl SettingsWindow {
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.show(SettingsTab::Account, window, cx);
                                         }))
-                                        .on_key_down(cx.listener(
-                                            |this, ev: &gpui::KeyDownEvent, window, cx| {
-                                                if matches!(
-                                                    ev.keystroke.key.as_str(),
-                                                    "enter" | "space"
-                                                ) {
-                                                    this.show(SettingsTab::Account, window, cx);
-                                                    cx.stop_propagation();
-                                                }
-                                            },
-                                        ))
                                         .child(Text::new(Key::EditProfile).resolve()),
                                 )
                             }),
@@ -1111,8 +1099,9 @@ impl SettingsWindow {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .on_key_down(cx.listener(Self::nav_key))
                     .children(items)
-                    .with_bar(Bar::List),
+                    .with_bar_of(self.tab_rows.scroll(), Bar::List),
             )
             .child(div().my(px(8.)).h(px(1.)).bg(c.border))
             .when(signed_in, |d| {
@@ -1357,7 +1346,11 @@ impl SettingsWindow {
                             .rounded(t.radius.sm)
                             .border_2()
                             .border_color(if on { c.accent } else { c.border })
-                            .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
+                            .when(focus.is_focused(window), |d| {
+                                // Its edge is the accent, which can be the
+                                // colour of the ring.
+                                d.border_color(if on { c.header_primary } else { c.focus_ring })
+                            })
                             .child(art),
                     )
                     .child(
@@ -1597,7 +1590,7 @@ impl Render for SettingsWindow {
                             .flex_1()
                             .min_h_0()
                             .flex()
-                            .child(self.nav(tab, window, cx))
+                            .child(self.nav(tab, cx))
                             .child(
                                 div()
                                     .flex_1()

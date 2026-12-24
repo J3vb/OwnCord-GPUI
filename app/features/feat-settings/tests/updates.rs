@@ -126,6 +126,19 @@ fn the_button_stays_and_opens_a_card(cx: &mut TestAppContext) {
     assert!(shows(&mut vcx, "update-button"));
 }
 
+/// The link in the card is a stop for Tab, before the card's buttons.
+#[gpui::test]
+fn the_card_link_opens_from_the_keyboard(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    click(&mut vcx, "update-button");
+    common::press(&mut vcx, "tab");
+    common::press(&mut vcx, "enter");
+    assert_eq!(vcx.opened_url().as_deref(), Some(PAGE));
+}
+
 /// Edge cases: a download that fails while the card is closed waits in it,
 /// and an install that is updated another way only opens the page.
 #[gpui::test]

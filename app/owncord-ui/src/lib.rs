@@ -74,7 +74,7 @@ pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
     OnAction, Resolve, RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
 };
-pub use row_focus::{RowFocus, RowHandle, focus_ring, pressable, with_stops};
+pub use row_focus::{RowFocus, RowHandle, focus_ring, focus_ring_in, pressable, with_stops};
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use server_marks::{AwaySign, Ground, ServerFace, away_mark, dimmed, unread_mark};
 pub use text::{

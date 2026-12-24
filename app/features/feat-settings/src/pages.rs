@@ -5,12 +5,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::theme::Colors;
+use owncord_ui::{Key, Text, Theme, focus_ring_in};
 use owncord_viewmodel::SettingsTab;
 
 use crate::search::{found_in, marked, normalized};
@@ -408,6 +409,12 @@ pub const ON_OFF: &[(&str, Key)] = &[("on", Key::SettingOn), ("off", Key::Settin
 /// What a [`segments`] control does with the option picked.
 pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// The ring that shows the keyboard on a segment. The `chosen` one is filled
+/// with the accent, which is the ring's own colour in some themes.
+fn segment_ring(chosen: bool, c: &Colors) -> Hsla {
+    if chosen { c.on_accent } else { c.focus_ring }
+}
+
 /// A squared segmented control `settings-<name>` (UI-15): one segment per
 /// `options` (id suffix and label) with `chosen` lit. `set` runs with the
 /// one picked, by click, Enter or Space; the left and right arrows step to
@@ -438,6 +445,7 @@ pub fn segments(
             let sel = id.to_string();
             let (click, keys) = (Rc::clone(&set), Rc::clone(&set));
             let stops = Rc::clone(&focuses);
+            let ring = focus_ring_in(segment_ring(on, &c));
             div()
                 .id(id)
                 .debug_selector(move || sel.clone())
@@ -461,13 +469,13 @@ pub fn segments(
                     d.track_focus(focus)
                         .cursor_pointer()
                         .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                        .when(focus.is_focused(window), |d| {
-                            d.border_1().border_color(c.focus_ring)
-                        })
+                        .when(
+                            focus.is_focused(window) && window.last_input_was_keyboard(),
+                            |d| d.shadow(ring),
+                        )
                         .on_click(move |_, window, cx| click(i, window, cx))
                         .on_key_down(move |ev, window, cx| {
                             let to = match ev.keystroke.key.as_str() {
-                                "enter" | "space" => i,
                                 "left" => (chosen + count - 1) % count,
                                 "right" => (chosen + 1) % count,
                                 _ => return,
@@ -513,6 +521,24 @@ mod tests {
         assert!(matches(SettingsTab::MyUploads, "your files"));
         assert!(matches(SettingsTab::Keybinds, "message box"), "a note");
         assert!(matches(SettingsTab::About, "licence"));
+    }
+
+    /// The keyboard is seen on the chosen segment too, which is filled with
+    /// the accent: in every theme, also with an accent of the user's.
+    #[test]
+    fn the_ring_is_never_the_colour_under_it() {
+        use owncord_ui::theme::{Adjust, ThemeTokens};
+        for (theme, _) in THEME_TILES {
+            for accent in [None, Some(0xff_ffff), Some(0x00_c8ff), Some(0x00_0000)] {
+                let look = ThemeTokens::for_setting(theme, true).adjusted(Adjust {
+                    accent,
+                    ..Adjust::default()
+                });
+                let c = look.colors;
+                assert_ne!(segment_ring(true, &c), c.accent, "{theme} {accent:?}");
+                assert_ne!(segment_ring(false, &c), c.bg_secondary, "{theme}");
+            }
+        }
     }
 
     /// What the app keeps that has no row of its own: set where it is used.

@@ -11,9 +11,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement as _, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, Stateful, Styled as _, Window,
-    canvas, point, px,
+    App, Bounds, BoxShadow, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, Stateful,
+    Styled as _, Window, canvas, point, px,
 };
 
 use crate::{Button, Theme};
@@ -23,7 +23,12 @@ const RING: f32 = 2.;
 
 /// The ring around what has the keyboard, inside its bounds.
 pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
-    let color = Theme::of(cx).colors.focus_ring;
+    focus_ring_in(Theme::of(cx).colors.focus_ring)
+}
+
+/// That ring in `color`, for what is filled with the accent: in some themes
+/// the ring's own colour is the accent.
+pub fn focus_ring_in(color: Hsla) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color,
         offset: point(px(0.), px(0.)),
@@ -302,6 +307,28 @@ impl RowFocus {
         }
     }
 
+    /// The row the keyboard is on.
+    pub fn focused(&self, window: &Window) -> Option<ElementId> {
+        let rows = self.rows.borrow();
+        (rows.iter().find(|r| r.handle.focus.is_focused(window))).map(|r| r.id.clone())
+    }
+
+    /// Puts the keyboard on the row `id`; returns whether the last draw had
+    /// it.
+    pub fn focus(&self, id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
+        let rows = self.rows.borrow();
+        let Some(next) = rows.iter().find(|r| r.id == *id) else {
+            return false;
+        };
+        for row in &*rows {
+            let _ = (row.handle.focus.clone()).tab_stop(row.id == next.id);
+        }
+        *self.stop.borrow_mut() = Some(next.id.clone());
+        window.focus(&next.handle.focus, cx);
+        self.reveal(next.handle.at.get());
+        true
+    }
+
     /// Goes to another row; returns whether `ev` asked for that.
     pub fn on_key(&self, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
         // An arrow with Alt or Ctrl is a shortcut of the app.
@@ -324,16 +351,9 @@ impl RowFocus {
             ("down", Arrows::Down) | ("right", Arrows::Across) => (here + 1).min(last),
             _ => return false,
         };
-        let Some(next) = rows.get(to) else {
-            return false;
-        };
-        for row in &*rows {
-            let _ = (row.handle.focus.clone()).tab_stop(row.id == next.id);
-        }
-        *self.stop.borrow_mut() = Some(next.id.clone());
-        window.focus(&next.handle.focus, cx);
-        self.reveal(next.handle.at.get());
-        true
+        let next = rows.get(to).map(|r| r.id.clone());
+        drop(rows);
+        next.is_some_and(|id| self.focus(&id, window, cx))
     }
 
     /// Scrolls just far enough to show what is at `row`.
