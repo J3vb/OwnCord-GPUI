@@ -21,7 +21,7 @@ use owncord_client::clips::{AudioOut, AudioStream, ClipFetch, Fill, Speed};
 use owncord_client::images::{BoxFuture, MediaReply, TransportError};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::Clips;
-use owncord_services::clips::{ClipView, IDLE_CLOSE};
+use owncord_services::clips::{ClipView, IDLE_CLOSE, REST_AFTER};
 
 /// A WAV of `frames` silent 8 kHz mono frames.
 fn wav(frames: u32) -> Vec<u8> {
@@ -192,7 +192,7 @@ fn settled(cx: &mut TestAppContext, id: &str) -> ClipView {
     for _ in 0..500 {
         cx.run_until_parked();
         match state(cx, id) {
-            ClipView::Loading => std::thread::sleep(Duration::from_millis(10)),
+            ClipView::Loading(_) => std::thread::sleep(Duration::from_millis(10)),
             done => return done,
         }
     }
@@ -258,7 +258,7 @@ fn a_late_load_of_a_clip_left_behind_is_dropped(cx: &mut TestAppContext) {
     let (files, out) = start(cx);
     files.held.lock().unwrap().insert("a".into());
     toggle(cx, "a");
-    assert!(matches!(state(cx, "a"), ClipView::Loading));
+    assert!(matches!(state(cx, "a"), ClipView::Loading(None)));
     started(&files, 1);
     toggle(cx, "b");
     assert!(matches!(state(cx, "a"), ClipView::Idle), "a was let go");
@@ -337,6 +337,65 @@ fn a_still_clip_closes_its_output_and_play_reopens_it(cx: &mut TestAppContext) {
         panic!("a plays");
     };
     assert!(head.is_playing());
+    stop(cx);
+}
+
+fn rests(cx: &mut TestAppContext) -> bool {
+    cx.executor().advance_clock(REST_AFTER);
+    cx.run_until_parked();
+    !cx.update(|cx| Clips::player(cx).unwrap().read(cx).in_memory())
+}
+
+/// A clip left paused for minutes leaves the memory. Its card stays as it
+/// was, and play loads it again and goes on from its place, also when that
+/// was moved meanwhile.
+#[gpui::test]
+fn a_clip_still_for_minutes_leaves_the_memory_and_goes_on_from_its_place(cx: &mut TestAppContext) {
+    let (files, out) = start(cx);
+    for (id, file, round) in [("a", clip("a"), 1), ("v", voice("v"), 2)] {
+        let play = |cx: &mut TestAppContext| {
+            cx.update(|cx| Clips::toggle(session(), &file, cx));
+            let ClipView::Active { head, length } = settled(cx, id) else {
+                panic!("{id} is there");
+            };
+            assert_eq!(length, Duration::from_secs(1));
+            head
+        };
+        let head = play(cx);
+        cx.update(|cx| Clips::seek(session(), id, 0.25, cx));
+        play(cx);
+        assert!(!head.is_playing());
+        assert!(rests(cx), "{id}");
+        let ClipView::Active { head, length } = state(cx, id) else {
+            panic!("{id} looks as before");
+        };
+        assert_eq!(length, Duration::from_secs(1));
+        assert!((head.fraction() - 0.25).abs() < 0.01);
+        cx.update(|cx| Clips::seek(session(), id, 0.5, cx));
+
+        // It fails to load again: the next try goes on from there too.
+        files.broken.lock().unwrap().insert(id.into());
+        cx.update(|cx| Clips::toggle(session(), &file, cx));
+        assert!(matches!(settled(cx, id), ClipView::Failed));
+        files.broken.lock().unwrap().clear();
+        files.held.lock().unwrap().insert(id.into());
+        cx.update(|cx| Clips::toggle(session(), &file, cx));
+        let ClipView::Loading(Some(rest)) = state(cx, id) else {
+            panic!("{id} loads and keeps its place");
+        };
+        assert!((rest.head.fraction() - 0.5).abs() < 0.01);
+        assert_eq!(rest.length, Duration::from_secs(1));
+        files.release(id);
+
+        let ClipView::Active { head, .. } = settled(cx, id) else {
+            panic!("{id} is there again");
+        };
+        assert!(head.is_playing());
+        assert!((head.fraction() - 0.5).abs() < 0.01);
+        assert!(!rests(cx), "it plays");
+        assert_eq!(files.started.load(Ordering::SeqCst), 3 * round);
+        assert_eq!(out.starts.load(Ordering::SeqCst), 2 * round);
+    }
     stop(cx);
 }
 
