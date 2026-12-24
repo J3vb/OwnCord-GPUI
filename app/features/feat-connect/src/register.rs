@@ -145,7 +145,8 @@ impl RegisterDialog {
                 .sensitive(window, cx),
             TextField::new(Text::new(Key::UsernameLabel), false, window, cx),
             TextField::new(Text::new(Key::PasswordLabel), true, window, cx),
-            TextField::new(Text::new(Key::InviteCodeLabel), false, window, cx),
+            TextField::new(Text::new(Key::InviteCodeLabel), false, window, cx)
+                .sensitive(window, cx),
         ];
         let mut subscriptions: Vec<Subscription> = fields
             .iter()
@@ -280,6 +281,11 @@ impl RegisterDialog {
         } else {
             self.username.clone()
         }
+    }
+
+    /// The field for the invite (tests).
+    pub fn invite_field(&self) -> TextField {
+        self.invite.clone()
     }
 
     /// The address and username typed.

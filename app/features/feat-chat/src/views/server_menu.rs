@@ -379,7 +379,8 @@ pub(crate) struct JoinDialog {
 impl JoinDialog {
     fn open(shell: &ServerShell, window: &mut Window, cx: &mut App) {
         let (models, host) = (shell.models.clone(), shell.overlay.clone());
-        let field = TextField::new(Text::new(Key::JoinPlaceholder), false, window, cx);
+        let field = TextField::new(Text::new(Key::JoinPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {

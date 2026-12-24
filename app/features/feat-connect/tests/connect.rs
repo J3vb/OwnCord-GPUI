@@ -2453,6 +2453,43 @@ fn streamer_mode_covers_the_addresses(cx: &mut TestAppContext) {
     );
 }
 
+/// The fields for a recovery secret, a sign-in or recovery code and an
+/// invite show dots while streaming, also when it starts with one open.
+#[gpui::test]
+fn streamer_mode_covers_what_lets_someone_in(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.registrations.set(takes(RegistrationMode::Invite));
+    let (view, _, mut vcx) = open(cx, fake);
+    vcx.simulate_input("chat.example");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("alice");
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_recover(w, cx)));
+    vcx.run_until_parked();
+    let secret = vcx.read_entity(&view, |v, cx| {
+        let dialog = v.recover_dialog().expect("open");
+        dialog.read(cx).first_field(cx)
+    });
+    vcx.simulate_input("kit-secret");
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| vcx.update(|_, cx| !secret.is_masked(cx));
+    assert!(shown(&mut vcx));
+    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    vcx.run_until_parked();
+    assert!(!shown(&mut vcx));
+    let typed = vcx.update(|_, cx| secret.value(cx));
+    assert_eq!(typed.as_ref(), "kit-secret");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_register(w, cx)));
+    vcx.run_until_parked();
+    let (code, invite) = vcx.read_entity(&view, |v, cx| {
+        let dialog = v.register_dialog().expect("open");
+        (v.code_field_for_test(), dialog.read(cx).invite_field())
+    });
+    assert!(vcx.update(|_, cx| code.is_masked(cx) && invite.is_masked(cx)));
+}
+
 fn click(vcx: &mut VisualTestContext, name: &'static str) {
     let at = vcx.debug_bounds(name).expect(name).center();
     vcx.simulate_click(at, gpui::Modifiers::none());

@@ -143,7 +143,9 @@ impl ConnectView {
             .sensitive(window, cx);
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
-        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
+        // A recovery code is typed here too.
+        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let on_form = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| {
             if ev == FieldEvent::Submit {
                 this.submit(window, cx);
@@ -1114,6 +1116,11 @@ impl ConnectView {
             let task = self.backend.recover(form, cx);
             self.run(task, window, cx);
         }
+    }
+
+    /// The field for the sign-in code (tests).
+    pub fn code_field_for_test(&self) -> TextField {
+        self.code.clone()
     }
 
     /// Replaces the code field's text (tests).
