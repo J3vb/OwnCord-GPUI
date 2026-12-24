@@ -22,6 +22,8 @@ use super::panels::{category_key, category_row, empty_category, glyph, silence_m
 use super::shell::ServerShell;
 use super::{channel_moves, followed_threads, voice_rooms};
 
+mod places;
+
 /// The list's rows in the shell.
 pub(crate) struct ChannelList {
     /// The keyboard on them.
@@ -29,6 +31,7 @@ pub(crate) struct ChannelList {
     rows: VirtualRows<RowId>,
     /// How many lines each had at the last draw.
     lines: RefCell<Vec<usize>>,
+    places: places::Places,
 }
 
 /// What makes a row the same one: a group's header, or a channel in it with
@@ -157,6 +160,7 @@ impl ChannelList {
             keys: RowFocus::within(home),
             rows: VirtualRows::new(),
             lines: RefCell::default(),
+            places: places::Places::default(),
         }
     }
 
@@ -174,7 +178,10 @@ impl ChannelList {
                 channel: row.channel.as_ref().map(|c| c.row.id),
             })
         });
+        let (list, servers) = (self.rows.list(), shell.models.read(cx).servers.read(cx));
+        (self.places).show(plan.session, &list, |s| servers.entry(s).is_some());
         self.rows.sync_focusable(ids.collect(), cx);
+        self.places.go(&list);
         self.name_rows(shell, &plan, cx);
         let (me, plan) = (cx.weak_entity(), Rc::new(plan));
         let list = self.rows.element(move |ix, _, cx| {
@@ -297,7 +304,7 @@ fn row(
             && group.key != GroupKey::Pinned;
         let below = empty.then(|| empty_category(group, cx));
         let header = category_row(shell, plan, ix, group, planned.folded, below, &me, cx);
-        return Some((header, true));
+        return Some((header, false));
     };
     let id = channel.row.id;
     let own = channel_row(shell, plan, ix, channel, &me, cx);

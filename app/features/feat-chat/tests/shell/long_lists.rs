@@ -1,7 +1,9 @@
 //! Long lists of the window: only the rows in view are built, and the wheel
 //! and the keyboard reach all of them.
 
-use owncord_client::types::{DeltaKind, JumpLanding, MessageId, MessageKey, MessageRow};
+use owncord_client::types::{
+    DeltaGroup, DeltaKind, JumpLanding, MessageId, MessageKey, MessageRow, Rev,
+};
 
 use super::row_keys::{press, tab_to};
 use super::*;
@@ -73,9 +75,54 @@ fn the_rows_of_the_channel_list_stand_one_pixel_apart(cx: &mut TestAppContext) {
     let gap = |vcx: &mut VisualTestContext, above, below| {
         bounds(vcx, below).top() - bounds(vcx, above).bottom()
     };
+    assert_eq!(gap(&mut vcx, "category-cat:1", "channel-1"), px(1.));
     assert_eq!(gap(&mut vcx, "participant-3", "channel-11"), px(1.));
     many_channels(&models, &mut vcx, 50);
     assert_eq!(gap(&mut vcx, "channel-100", "channel-101"), px(1.));
+}
+
+/// Each server's list is where the reader left it.
+#[gpui::test]
+fn the_channel_list_keeps_its_place_on_each_server(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    many_channels(&models, &mut vcx, 50);
+    let other = SessionId::new(2).unwrap();
+    let go = |vcx: &mut VisualTestContext, to| {
+        let navigator = vcx.read(|cx| models.read(cx).navigator.clone());
+        vcx.update(|_, cx| {
+            navigator.update(cx, |n, cx| {
+                n.open_server(to);
+                cx.notify();
+            })
+        });
+        vcx.run_until_parked();
+    };
+    let channels = |vcx: &mut VisualTestContext, of| {
+        let mut channels = fixtures::channels().to_vec();
+        channels.truncate(3);
+        let kind = DeltaKind::ChannelTreeChanged {
+            channels: channels.into(),
+        };
+        let group = DeltaGroup::new(of, Rev(60), vec![kind]);
+        vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        vcx.run_until_parked();
+    };
+    for _ in 0..20 {
+        wheel(&mut vcx, "sidebar", -150.);
+    }
+    let first = (100..400).find(|n| shown(&mut vcx, format!("channel-{n}")));
+    let place = |vcx: &mut VisualTestContext| {
+        let name = format!("channel-{}", first.unwrap() + 5);
+        vcx.debug_bounds(name.leak()).map(|b| b.top())
+    };
+    let before = place(&mut vcx);
+    assert!(before.is_some());
+
+    go(&mut vcx, other);
+    channels(&mut vcx, other);
+    assert!(shown(&mut vcx, "category-cat:1".into()), "from the start");
+    go(&mut vcx, session());
+    assert_eq!(place(&mut vcx), before);
 }
 
 /// How often the sidebar is drawn in the next three seconds.
