@@ -3,7 +3,7 @@
 
 mod keyboard;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -24,6 +24,8 @@ pub struct VirtualRows<K> {
     focus: RefCell<Rc<[FocusHandle]>>,
     /// The row the keyboard was in at the last draw.
     on: RefCell<Option<FocusHandle>>,
+    /// Rows came that count as having no height until they are drawn.
+    flat: Cell<bool>,
 }
 
 impl<K> std::fmt::Debug for VirtualRows<K> {
@@ -46,6 +48,7 @@ impl<K: Eq + Hash> VirtualRows<K> {
             keys: RefCell::new(Vec::new()),
             focus: RefCell::new(Rc::default()),
             on: RefCell::new(None),
+            flat: Cell::new(false),
         }
     }
 
@@ -58,6 +61,25 @@ impl<K: Eq + Hash> VirtualRows<K> {
     /// are spliced, so the others keep their measured heights.
     pub fn sync(&self, keys: Vec<K>) {
         self.splice(keys, None);
+        self.guess_heights();
+    }
+
+    /// Rows never drawn count as high as those in view are on average. Else
+    /// the wheel stops at the first of them, however far it was turned.
+    fn guess_heights(&self) {
+        if !self.flat.get() {
+            return;
+        }
+        let list = &self.list;
+        let from = list.logical_scroll_top().item_ix;
+        let mut drawn = (from..list.item_count()).map_while(|ix| list.bounds_for_item(ix));
+        let Some(first) = drawn.next() else {
+            return;
+        };
+        let (count, bottom) = drawn.fold((1., first.bottom()), |(n, _), b| (n + 1., b.bottom()));
+        self.list()
+            .with_uniform_item_height((bottom - first.top()) / count);
+        self.flat.set(false);
     }
 
     fn splice(&self, keys: Vec<K>, new_focus: Option<&dyn Fn() -> FocusHandle>) {
@@ -100,6 +122,7 @@ impl<K: Eq + Hash> VirtualRows<K> {
             if old_from < old_end || new_from < new_end {
                 let new = (new_from..new_end).map(|ix| focus.get(ix).cloned());
                 self.list.splice_focusable(old_from..old_end, new);
+                self.flat.set(true);
             }
             (old_end, new_end) = (was.unwrap_or(0), now.unwrap_or(0));
         }

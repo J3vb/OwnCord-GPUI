@@ -158,6 +158,23 @@ fn a_row_out_of_view_keeps_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(vcx.read_entity(&page, |p, _| p.clicked.take()), [2]);
 }
 
+/// A wheel turned far goes as far over rows that were never built.
+#[gpui::test]
+fn the_wheel_goes_far_over_rows_that_were_not_built(cx: &mut TestAppContext) {
+    let (page, mut vcx) = rows(cx, 100);
+    wheel(&mut vcx, -10.);
+    wheel(&mut vcx, -4_000.);
+    assert_eq!(top(&mut vcx, "row-101"), Some(50.));
+    // Rows that come later count as well.
+    page.update(&mut vcx, |p, cx| {
+        p.items = 300;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    wheel(&mut vcx, -90_000.);
+    assert_eq!(top(&mut vcx, "row-599"), Some(180.));
+}
+
 /// A list without room for a row does not go on looking for the one with the
 /// keyboard, and shows it once there is room.
 #[gpui::test]

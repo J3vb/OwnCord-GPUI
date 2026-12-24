@@ -216,16 +216,12 @@ fn a_long_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
     assert!(box_height.size.height < px(250.), "{box_height:?}");
 
     let at = s.vcx.debug_bounds("banned-101").unwrap().center();
-    s.vcx.simulate_event(gpui::ScrollEvent {
-        position: at,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-90_000.))),
-        ..Default::default()
-    });
-    // The rows on the way were never measured: a wheel goes on from there.
-    for _ in 0..100 {
+    // The first step draws the list again, which then knows about how high the
+    // rows are that were never built.
+    for by in [-20., -90_000.] {
         s.vcx.simulate_event(gpui::ScrollEvent {
             position: at,
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
             ..Default::default()
         });
         s.vcx.run_until_parked();

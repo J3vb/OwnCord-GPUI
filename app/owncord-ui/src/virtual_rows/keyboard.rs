@@ -31,6 +31,9 @@ impl<K: Eq + Hash> VirtualRows<K> {
         &self,
         build: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> List {
+        // Not sooner: a guess hides where the rows in view are until they are
+        // laid out again.
+        self.guess_heights();
         let focus = self.focus.borrow().clone();
         list(self.list(), move |ix, window, cx| {
             let row = build(ix, window, cx);
