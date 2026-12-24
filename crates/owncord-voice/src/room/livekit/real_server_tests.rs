@@ -100,6 +100,7 @@ impl MediaServer {
                 material: Zeroizing::new(vec![7; 32]),
             }],
             send: KeySlot::Zero,
+            rejoin: false,
         };
         let joined = timeout(WAIT, async {
             loop {

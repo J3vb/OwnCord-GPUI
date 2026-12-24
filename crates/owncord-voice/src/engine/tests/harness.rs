@@ -11,6 +11,7 @@ pub(super) enum Log {
         token: String,
         keys: Vec<(KeySlot, Vec<u8>)>,
         send: KeySlot,
+        rejoin: bool,
     },
     SetKey {
         room: u64,
@@ -118,6 +119,8 @@ pub(super) struct Script {
     /// How long the graphics driver takes to say what it decodes, and as
     /// long again what it encodes.
     pub(super) slow_driver: Mutex<Option<Duration>>,
+    /// Added to every wait before a rejoin.
+    pub(super) spread: Mutex<Duration>,
     pub(super) not_ready: AtomicBool,
     pub(super) refuse_keys: AtomicBool,
     /// The SDK panics when it gets a key.
@@ -243,6 +246,10 @@ impl RoomConnector for FakeConnector {
         !self.0.not_ready.load(Ordering::SeqCst)
     }
 
+    fn spread(&self, _: Duration) -> Duration {
+        *self.0.spread.lock().unwrap()
+    }
+
     fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>> {
         let answer = self.0.driver_answers();
         Box::pin(async move {
@@ -278,6 +285,7 @@ impl RoomConnector for FakeConnector {
                 .map(|k| (k.slot, k.material.to_vec()))
                 .collect(),
             send: request.send,
+            rejoin: request.rejoin,
         });
         let plan = script
             .plans
