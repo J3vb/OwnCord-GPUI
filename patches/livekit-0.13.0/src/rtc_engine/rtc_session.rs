@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: no data packets are taken. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -3074,6 +3075,9 @@ async fn cancel_on_close<T>(
 
 /// Emit incoming data track packets as session events.
 pub fn handle_remote_dt_packets(dc: &DataChannel, emitter: WeakUnboundedSender<SessionEvent>) {
+    if !rtc_events::TAKES_DATA {
+        return;
+    }
     let on_message: libwebrtc::data_channel::OnMessage = Box::new(move |buffer: DataBuffer| {
         if !buffer.binary {
             log::error!("Received non-binary message");
