@@ -1,4 +1,4 @@
-//! Voice signalling frames step 1 needs for call ownership (protocol.md
+//! Voice signalling frames for call ownership (protocol.md
 //! "Voice Signaling"; architecture section 9.2): `voice_join`,
 //! `voice_leave` (both directions), `voice_token`, `voice_state`,
 //! `voice_moved` and `voice_disconnected`; the user's own `voice_mute` and

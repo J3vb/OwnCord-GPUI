@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# B1, B1c, B2 and B7 (docs/spike-plan.md, docs/spike-results.md) from one run
+# B1, B1c, B2 and B7 (docs/history/spike-plan.md, docs/measurements.md) from one run
 # of the `measure` example of owncord-app, on Linux.
 #
 #   scripts/measure.sh <measure binary> <output dir>

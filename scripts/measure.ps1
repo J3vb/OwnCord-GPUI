@@ -1,4 +1,4 @@
-# B1, B1c, B2 and B7 (docs/spike-plan.md, docs/spike-results.md) from one run
+# B1, B1c, B2 and B7 (docs/history/spike-plan.md, docs/measurements.md) from one run
 # of the `measure` example of owncord-app, on Windows.
 #
 #   pwsh scripts/measure.ps1 -Binary <measure.exe> -Out <dir> [-Secs 600]
