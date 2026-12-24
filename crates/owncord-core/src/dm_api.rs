@@ -12,7 +12,7 @@ use owncord_proto::{ChannelId, DmRequestId, UserId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
 
 /// Cap for a DM list reply: up to a few hundred summaries.

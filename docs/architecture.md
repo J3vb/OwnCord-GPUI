@@ -675,7 +675,7 @@ chat (D-450), the pop-out of pins or threads, the DM tabs of each session, the
 open DM popup and the Direct popup.
 
 `Navigator` is the single writer. From it the view-model layer publishes
-`VisiblePanes` (defined in `crates/owncord-core/src/subscriptions.rs`: the
+`VisiblePanes` (defined in `crates/owncord-core/src/session/subscriptions.rs`: the
 session, the channels and popups on screen, the window's focus and which panes
 are scrolled to the bottom) to the client over a `watch`. Core derives from
 `VisiblePanes`, and nothing else does:
