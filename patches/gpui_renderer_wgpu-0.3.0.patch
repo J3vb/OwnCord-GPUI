@@ -1,0 +1,161 @@
+diff -ruN a/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs b/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs
+--- a/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs
++++ b/gpui_renderer_wgpu-0.3.0/src/wgpu_context.rs
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI: the first window tries Vulkan alone before OpenGL
++// is loaded too (D-582).
+ #[cfg(not(target_family = "wasm"))]
+ use crate::{WgpuRenderer, WgpuSurfaceConfig};
+ #[cfg(not(target_family = "wasm"))]
+@@ -490,8 +492,46 @@
+ 
+     #[cfg(not(target_family = "wasm"))]
+     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
++        Self::instance_of(wgpu::Backends::VULKAN | wgpu::Backends::GL, display)
++    }
++
++    /// An instance without OpenGL, when Vulkan has a graphics card. Loading the
++    /// OpenGL driver takes start-up time and tens of megabytes that stay.
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) fn vulkan_instance(
++        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++    ) -> Option<wgpu::Instance> {
++        // Without a graphics card Vulkan has only a software driver, and
++        // asking it would cost what this saves.
++        if !std::path::Path::new("/dev/dri").exists() && Self::device_id_filter().is_none() {
++            return None;
++        }
++        let instance = Self::instance_of(wgpu::Backends::VULKAN, display);
++        let adapters = gpui::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
++        adapters
++            .iter()
++            .any(Self::needs_no_opengl)
++            .then_some(instance)
++    }
++
++    /// Whether no OpenGL adapter could rank above this one in `sort_adapters`:
++    /// it is a graphics card, or the one the user chose.
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) fn needs_no_opengl(adapter: &wgpu::Adapter) -> bool {
++        let info = adapter.get_info();
++        matches!(
++            info.device_type,
++            wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
++        ) || (info.device != 0 && Self::device_id_filter() == Some(info.device))
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    fn instance_of(
++        backends: wgpu::Backends,
++        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++    ) -> wgpu::Instance {
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
++            backends,
+             flags: wgpu::InstanceFlags::default(),
+             backend_options: wgpu::BackendOptions::default(),
+             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+diff -ruN a/gpui_renderer_wgpu-0.3.0/src/wgpu_renderer.rs b/gpui_renderer_wgpu-0.3.0/src/wgpu_renderer.rs
+--- a/gpui_renderer_wgpu-0.3.0/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu-0.3.0/src/wgpu_renderer.rs
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI: the first window tries Vulkan alone before OpenGL
++// is loaded too (D-582).
+ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+ use anyhow::{Context as _, Result};
+ use bytemuck::{Pod, Zeroable};
+@@ -309,43 +311,22 @@
+             .window_handle()
+             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+ 
+-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+-            // Fall back to the display handle already provided via InstanceDescriptor::display.
+-            raw_display_handle: None,
+-            raw_window_handle: window_handle.as_raw(),
+-        };
+-
+-        // Use the existing context's instance if available, otherwise create a new one.
+-        // The surface must be created with the same instance that will be used for
+-        // adapter selection, otherwise wgpu will panic.
+-        let instance = gpu_context
+-            .borrow()
+-            .as_ref()
+-            .map(|ctx| ctx.instance.clone())
+-            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
+-
+-        // Safety: The caller guarantees that the window handle is valid for the
+-        // lifetime of this renderer. In practice, the RawWindow struct is created
+-        // from the native window handles and the surface is dropped before the window.
+-        let surface = unsafe {
+-            instance
+-                .create_surface_unsafe(target)
+-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
+-        };
+-
++        let raw_window_handle = window_handle.as_raw();
+         let mut ctx_ref = gpu_context.borrow_mut();
+         let surface_configured = ctx_ref.is_none();
+-        let context = match ctx_ref.as_mut() {
++        let (context, surface) = match ctx_ref.as_mut() {
+             Some(context) => {
++                // The surface must be created with the same instance that is used
++                // for adapter selection, otherwise wgpu will panic.
++                let surface = create_surface(&context.instance, raw_window_handle)?;
+                 context.check_compatible_with_surface(&surface)?;
+-                context
++                (context, surface)
++            }
++            None => {
++                let (context, surface) =
++                    first_context(window, raw_window_handle, &config, compositor_gpu)?;
++                (ctx_ref.insert(context), surface)
+             }
+-            None => ctx_ref.insert(WgpuContext::new(
+-                instance,
+-                &surface,
+-                &config,
+-                compositor_gpu,
+-            )?),
+         };
+ 
+         let atlas = Arc::new(WgpuAtlas::from_context(context));
+@@ -2820,8 +2801,38 @@
+                 raw_display_handle: None,
+                 raw_window_handle,
+             })
+-            .map_err(|e| anyhow::anyhow!("{e}"))
++            .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))
++    }
++}
++
++/// The context for the first window and that window's surface: with Vulkan
++/// alone when that has a graphics card that can show the window, else with
++/// everything there is.
++#[cfg(not(target_family = "wasm"))]
++fn first_context<W>(
++    window: &W,
++    raw_window_handle: raw_window_handle::RawWindowHandle,
++    config: &WgpuSurfaceConfig,
++    compositor_gpu: Option<CompositorGpuHint>,
++) -> anyhow::Result<(WgpuContext, wgpu::Surface<'static>)>
++where
++    W: HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
++{
++    if let Some(instance) = WgpuContext::vulkan_instance(Some(Box::new(window.clone()))) {
++        let made = create_surface(&instance, raw_window_handle).and_then(|surface| {
++            let context = WgpuContext::new(instance, &surface, config, compositor_gpu)?;
++            anyhow::Ok((context, surface))
++        });
++        match made {
++            Ok(made) if WgpuContext::needs_no_opengl(&made.0.adapter) => return Ok(made),
++            Ok(_) => log::info!("No Vulkan graphics card can show the window, trying OpenGL"),
++            Err(error) => log::info!("Vulkan cannot show the window, trying OpenGL: {error:#}"),
++        }
+     }
++    let instance = WgpuContext::instance(Some(Box::new(window.clone())));
++    let surface = create_surface(&instance, raw_window_handle)?;
++    let context = WgpuContext::new(instance, &surface, config, compositor_gpu)?;
++    Ok((context, surface))
+ }
+ 
+ struct RenderingParameters {
