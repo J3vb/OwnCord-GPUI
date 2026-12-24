@@ -288,7 +288,10 @@ fn the_about_page_asks_offers_and_says_what_waits(cx: &mut TestAppContext) {
     open_tab(&mut vcx, &models, SettingsTab::About);
     let waits = Verdict::WaitsForServers {
         offer: offer(true),
-        servers: vec!["Home".into(), "Club".into()],
+        servers: vec![
+            ("home.example".into(), "Home".into()),
+            ("club.example".into(), "Club".into()),
+        ],
     };
     found(&host, &all, Ok(waits), &mut vcx);
     assert!(shows(&mut vcx, "about-update-waits"));

@@ -25,7 +25,7 @@ use owncord_client::types::{ChannelId, ChannelKind, SessionId, UserId};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::ThemeTokens;
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{DmEntry, ViewModels};
 
 use super::autocomplete::kind_label;
@@ -185,14 +185,12 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     }
     let mut servers: Vec<(u8, JumpItem)> = Vec::new();
     for e in m.servers.read(cx).entries() {
-        let (Some(session), Some(rank)) = (e.session, rank(&e.name, &query)) else {
+        let session = (e.session).filter(|s| !query.is_empty() || open != Some(*s));
+        let (Some(session), Some(rank)) = (session, rank(&e.name, &query)) else {
             continue;
         };
-        if query.is_empty() && open == Some(session) {
-            continue;
-        }
         let item = JumpItem {
-            label: SharedString::from(e.name.to_string()),
+            label: streamer::server_name(&e.name, &e.key, cx),
             detail: None,
             unread: e.unread,
             mentions: e.mentions,
@@ -235,13 +233,15 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
 #[derive(Default)]
 pub(crate) struct JumpList(RefCell<Option<(JumpKey, Rc<Vec<JumpItem>>)>>);
 
-type JumpKey = (SharedString, Option<SessionId>);
+/// The field's text, the open server, and whether names are masked.
+type JumpKey = (SharedString, Option<SessionId>, bool);
 
 impl ServerShell {
     /// The results for the field's text.
     pub fn jump_results(&self, cx: &App) -> Rc<Vec<JumpItem>> {
         let m = self.models.read(cx);
-        let key = (self.search.value(cx), m.shown_tree().read(cx).session());
+        let open = m.shown_tree().read(cx).session();
+        let key = (self.search.value(cx), open, streamer::on(cx));
         let mut kept = self.jump_list.0.borrow_mut();
         match &*kept {
             Some((k, items)) if *k == key => Rc::clone(items),

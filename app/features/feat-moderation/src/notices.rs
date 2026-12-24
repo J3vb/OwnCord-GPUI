@@ -19,7 +19,7 @@ use gpui::{
 use owncord_client::moderation::{ActionKind, ModerationError};
 use owncord_client::standing::OwnAction;
 use owncord_client::types::SessionId;
-use owncord_ui::{Theme, UserText};
+use owncord_ui::{Theme, streamer};
 use owncord_viewmodel::{SettingsTab, ViewModels};
 
 use crate::NoticeActions;
@@ -262,11 +262,11 @@ impl Render for Notices {
         let several = servers.iter().filter(|e| e.session.is_some()).count() > 1;
         let mut alarms = Vec::new();
         let mut warnings = Vec::new();
-        for (session, server) in (servers.iter()).filter_map(|e| Some((e.session?, &e.name))) {
+        for (session, e) in (servers.iter()).filter_map(|e| Some((e.session?, e))) {
             let Some(own) = self.own.get(&session) else {
                 continue;
             };
-            let name = several.then(|| UserText::new(server.to_string()).0);
+            let name = several.then(|| streamer::server_name(&e.name, &e.key, cx));
             let changes = signals.changes(session);
             if let Some(alarm) = changes.alarm.filter(|_| changes.alarms > own.dismissed) {
                 alarms.push((session, name.clone(), (changes.alarms, alarm), own.lock));

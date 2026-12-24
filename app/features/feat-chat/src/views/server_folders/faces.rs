@@ -6,7 +6,9 @@ use gpui::{
     App, Div, InteractiveElement as _, ParentElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_ui::{AwaySign, Ground, ServerFace, ServerIcon, away_mark, dimmed, unread_mark};
+use owncord_ui::{
+    AwaySign, Ground, ServerFace, ServerIcon, away_mark, dimmed, streamer, unread_mark,
+};
 use owncord_viewmodel::{FolderSlot, ServerEntry};
 
 use super::FolderLook;
@@ -74,13 +76,14 @@ pub(super) fn faces(
     let both = (shows.clone().filter_map(|(_, sign)| sign).filter(|_| small))
         .max_by_key(|s| *s == AwaySign::NeedsUser);
     let icons = shows.map(|(e, away)| {
-        let (key, name) = (e.key.to_string(), e.name.to_string());
+        let key = e.key.to_string();
+        let name = streamer::server_name(&e.name, &e.key, cx);
         if small {
             return dimmed(ServerIcon::new(key, name, px(size)), away.is_some());
         }
         let face = ServerFace {
             key: key.into(),
-            name: name.into(),
+            name,
             size,
             unread: false,
             away,

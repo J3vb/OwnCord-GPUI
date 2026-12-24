@@ -13,7 +13,7 @@ use gpui::{
 use owncord_client::settings::{SettingValue, registry};
 use owncord_services::updates::{Answer, Progress, Updates};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use crate::SettingsActions;
 use crate::controls::{SetSwitch, on_off};
@@ -116,9 +116,13 @@ impl AboutPage {
                 1 => Key::AboutUpdateWaits,
                 _ => Key::AboutUpdateWaitsMany,
             };
+            let names = waits.servers.iter();
+            let names: Vec<_> = names
+                .map(|(key, name)| streamer::server_name(name, key, cx))
+                .collect();
             let text = Text::new(key)
                 .arg("version", waits.offer.version.to_string())
-                .arg("servers", waits.servers.join(", "));
+                .arg("servers", names.join(", "));
             note("about-update-waits", text, cx)
         }));
         rows.extend(u.overdue().then(|| {

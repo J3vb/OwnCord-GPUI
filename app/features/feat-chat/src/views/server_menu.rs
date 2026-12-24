@@ -50,9 +50,9 @@ fn add_items(
         .into_iter()
         .filter(|s| models.read(cx).session_of(&s.key, cx).is_none())
         .map(|s| {
-            let name = s.shown_name().to_owned();
+            let name = streamer::server_name(s.shown_name(), &s.key, cx);
             let (models, server) = (models.clone(), Arc::<str>::from(s.key));
-            MenuItem::user(UserText::new(name), move |_, cx| {
+            MenuItem::user(UserText(name), move |_, cx| {
                 let server = Arc::clone(&server);
                 let to = OnConnect::SignIn(ComeBack { server, user: None });
                 go_to_connect(&models, to, cx);

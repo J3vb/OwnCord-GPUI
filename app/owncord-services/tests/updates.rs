@@ -145,11 +145,11 @@ fn a_failed_check_takes_nothing_away(cx: &mut TestAppContext) {
     assert_eq!(offered(&updates, cx), None);
     let waits = Verdict::WaitsForServers {
         offer: offer("2.0.0"),
-        servers: vec!["Home".into()],
+        servers: vec![("home.example".into(), "Home".into())],
     };
     check(Ok(waits), cx);
-    let servers = updates.read_with(cx, |u, _| u.waits().map(|w| w.servers.clone()));
-    assert_eq!(servers, Some(vec!["Home".into()]));
+    let servers = updates.read_with(cx, |u, _| u.waits().map(|w| w.servers[0].1.clone()));
+    assert_eq!(servers.as_deref(), Some("Home"));
 }
 
 #[gpui::test]
