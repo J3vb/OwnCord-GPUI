@@ -50,7 +50,7 @@ impl ServerShell {
         let Self {
             chat, open, today, waved, all_threads, message_box, thread_panel, dock,
             editing, polls, picked, member_rows, rooms, in_air, contents,
-            // Asked with `call_preview` and `timed_out`.
+            // Asked beside them.
             call: _, models: _,
             // Shared with the rows; whoever changes the names measures the
             // rows again.
@@ -104,7 +104,7 @@ impl ServerShell {
             // A timer and the field of the status draw themselves.
             (timers.collect::<HashMap<_, _>>(), editing, s.rooms.call),
             s.all_threads.clone(),
-            self.call_preview().as_ref().map(AnyView::entity_id),
+            self.preview_id(),
             self.muted_for_you(cx),
         )
     }

@@ -180,7 +180,7 @@ fn state(cx: &mut TestAppContext, id: &str) -> ClipView {
 }
 
 fn toggle(cx: &mut TestAppContext, id: &str) {
-    cx.update(|cx| Clips::toggle(session(), &clip(id), cx));
+    cx.update(|cx| Clips::toggle(session(), &clip(id), None, cx));
 }
 
 /// Waits (in real time: the load ends on tokio) until `id` stops loading.
@@ -465,7 +465,7 @@ fn a_voice_message_changes_speed_while_it_loads_and_plays(cx: &mut TestAppContex
     files.held.lock().unwrap().insert("v".into());
     cx.update(|cx| {
         Clips::seek_voice(session(), "v", 0.5, cx);
-        Clips::toggle(session(), &voice("v"), cx);
+        Clips::toggle(session(), &voice("v"), None, cx);
         Clips::next_speed(session(), "v", cx);
     });
     started(&files, 1);
@@ -492,6 +492,27 @@ fn a_voice_message_changes_speed_while_it_loads_and_plays(cx: &mut TestAppContex
     stop(cx);
 }
 
+/// Quick presses on the speed button make one new sound, at the last speed;
+/// round to the speed it has, none.
+#[gpui::test]
+fn quick_changes_of_the_speed_are_one_change(cx: &mut TestAppContext) {
+    let (_files, out) = start(cx);
+    cx.update(|cx| Clips::toggle(session(), &voice("v"), None, cx));
+    assert!(matches!(settled(cx, "v"), ClipView::Active { .. }));
+    let press = |cx: &mut TestAppContext, times: usize| {
+        cx.update(|cx| (0..times).for_each(|_| Clips::next_speed(session(), "v", cx)));
+        cx.run_until_parked();
+        cx.update(|cx| Clips::voice(session(), "v", cx)).speed
+    };
+    assert_eq!(press(cx, 2), Speed::Double);
+    assert_eq!(out.starts.load(Ordering::SeqCst), 2);
+    assert_eq!(press(cx, 3), Speed::Double);
+    assert_eq!(out.starts.load(Ordering::SeqCst), 2);
+    assert_eq!(press(cx, 1), Speed::Normal);
+    assert_eq!(out.starts.load(Ordering::SeqCst), 3);
+    stop(cx);
+}
+
 /// Edge case: another clip plays. The voice message keeps its place and its
 /// speed, and a change of its speed that is still being made starts nothing.
 /// It has no volume control, so it is heard while clips are muted.
@@ -499,7 +520,7 @@ fn a_voice_message_changes_speed_while_it_loads_and_plays(cx: &mut TestAppContex
 fn a_voice_message_left_for_another_clip_keeps_its_place(cx: &mut TestAppContext) {
     let (_files, out) = start(cx);
     cx.update(Clips::toggle_mute);
-    cx.update(|cx| Clips::toggle(session(), &voice("v"), cx));
+    cx.update(|cx| Clips::toggle(session(), &voice("v"), None, cx));
     let ClipView::Active { head, .. } = settled(cx, "v") else {
         panic!("v plays");
     };
@@ -507,7 +528,7 @@ fn a_voice_message_left_for_another_clip_keeps_its_place(cx: &mut TestAppContext
     cx.update(|cx| {
         Clips::seek_voice(session(), "v", 0.4, cx);
         Clips::next_speed(session(), "v", cx);
-        Clips::toggle(session(), &clip("a"), cx);
+        Clips::toggle(session(), &clip("a"), None, cx);
     });
     assert!(matches!(settled(cx, "a"), ClipView::Active { .. }));
     let left = cx.update(|cx| Clips::voice(session(), "v", cx));

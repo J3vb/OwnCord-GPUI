@@ -710,8 +710,10 @@ fn message(
         window,
         cx,
     );
+    let place = (r.row.server_id()).map(|id| (ctx.window.read(cx).key().0, id));
     let files = super::files::cards(
         ctx.session,
+        place,
         ix,
         &stored,
         &|n, a| cover(VIDEO_SPOILER, n, a),

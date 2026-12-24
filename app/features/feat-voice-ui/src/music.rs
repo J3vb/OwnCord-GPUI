@@ -142,12 +142,7 @@ impl Music {
 
     /// Listens to the music of `user`, or to nobody's.
     fn listen(&mut self, user: Option<UserId>, cx: &mut Context<Self>) {
-        let grid = self.models.read(cx).call_grid.clone();
-        grid.update(cx, |g, cx| {
-            if g.listen(user) {
-                cx.notify();
-            }
-        });
+        self.models.update(cx, |m, cx| m.listen(user, cx));
     }
 
     /// How loud `of` plays: music, or the sound of a screen.

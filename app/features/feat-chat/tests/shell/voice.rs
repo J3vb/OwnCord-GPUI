@@ -284,6 +284,8 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
             (c.muted(), c.deafened())
         })
     };
+    let start = std::time::Instant::now();
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.set_clock(move || start)));
     click(&mut vcx, "user-mute");
     assert_eq!(controls(&mut vcx), (true, false));
     click(&mut vcx, "user-mute");

@@ -46,7 +46,9 @@ pub use pictures::{
     Pictures, follow_reconnects, forget_left_pictures, init_pictures, main_window_gone,
     set_pictures_in_view,
 };
-pub use recording::{init_recording, recording_input};
+pub use recording::{
+    init_recording, keep_recording, recording_ender, recording_input, take_recording,
+};
 pub use support::{SupportDesk, init_support};
 pub use themes::{ThemeDesk, init_themes};
 pub use trusted::{init_trusted_sites, trusted_sites};

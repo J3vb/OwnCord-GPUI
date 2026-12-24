@@ -60,7 +60,7 @@
 "app/features/feat-voice-ui/src/call_view.rs" = 650
 "app/features/feat-voice-ui/src/popout.rs" = 700
 "app/features/feat-voice-ui/src/share.rs" = 550
-"app/features/feat-voice-ui/src/share/picker.rs" = 800
+"app/features/feat-voice-ui/src/share/picker.rs" = 750
 "app/features/feat-voice-ui/src/tile.rs" = 700
 "app/owncord-app/src/app.rs" = 950
 "app/owncord-app/src/chat.rs" = 1150
@@ -93,7 +93,7 @@
 "crates/owncord-client/src/notify.rs" = 700
 "crates/owncord-client/src/persistence.rs" = 850
 "crates/owncord-client/src/profiles.rs" = 750
-"crates/owncord-client/src/settings/registry.rs" = 1150
+"crates/owncord-client/src/settings/registry.rs" = 1100
 "crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
 "crates/owncord-client/src/voice.rs" = 3150
@@ -158,7 +158,7 @@
 "app/features/feat-chat RoomInfoView::render" = 120
 "app/features/feat-chat ServerShell::new" = 400
 "app/features/feat-chat ServerShell::render" = 160
-"app/features/feat-chat ServerShell::show_window" = 120
+"app/features/feat-chat ServerShell::show_window" = 110
 "app/features/feat-chat ThreadPanel::render" = 190
 "app/features/feat-chat UploadTray::tile" = 160
 "app/features/feat-chat VoicePanelView::render" = 180
@@ -198,9 +198,8 @@
 "app/features/feat-settings UploadsPage::file_row" = 110
 "app/features/feat-settings sample" = 130
 "app/features/feat-voice-ui CallView::dock" = 160
-"app/features/feat-voice-ui CallView::tile" = 110
 "app/features/feat-voice-ui CallView::tile_menu" = 110
-"app/features/feat-voice-ui ShareCard::render" = 170
+"app/features/feat-voice-ui ShareCard::render" = 140
 "app/owncord-app run" = 270
 "app/owncord-ui MessageRowView::render" = 190
 "app/owncord-ui Toasts::card" = 130
@@ -210,8 +209,8 @@
 "app/owncord-viewmodel ViewModels::apply_group" = 290
 "crates/owncord-client VoiceOrchestrator::apply_signal" = 310
 "crates/owncord-client VoiceOrchestrator::keep" = 120
-"crates/owncord-client all" = 640
-"crates/owncord-client map_settings" = 250
+"crates/owncord-client all" = 600
+"crates/owncord-client map_settings" = 230
 "crates/owncord-core DeltaAccumulator::add" = 130
 "crates/owncord-core DeltaView::apply" = 180
 "crates/owncord-core DomainState::finish_fetch" = 120

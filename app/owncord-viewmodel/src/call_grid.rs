@@ -8,11 +8,16 @@
 //! arranged comes back when it ends; people without video sit in a strip
 //! while a video shows, and as cards when none does. Pure: no GPUI.
 
+mod ended;
+
+pub use ended::StreamEnded;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource, VoiceWatching};
 
+use self::ended::Ended;
 use crate::tile_pack::{PAD, PackRect, PackTile, TileSize, pack_tiles};
 
 /// The space between the stage and the row below it, and between the tiles
@@ -159,6 +164,11 @@ pub struct CallGrid {
     focus: Option<Focus>,
     /// Shared screens the user watches.
     watched: HashSet<UserId>,
+    /// Those of them that ended just now. They keep their place for a while,
+    /// so one that is shared again goes on.
+    ended: Vec<Ended>,
+    /// Counts these endings.
+    endings: u64,
     /// Whose music the user listens to.
     listening: Option<UserId>,
     /// Whose screens and music the others watch and hear.
@@ -182,6 +192,13 @@ fn default_size(kind: VideoKind) -> TileSize {
     match kind {
         VideoKind::Screen => TileSize::Large,
         _ => TileSize::Medium,
+    }
+}
+
+fn screen_of(user: UserId) -> VideoSource {
+    VideoSource {
+        user,
+        kind: VideoKind::Screen,
     }
 }
 
@@ -228,6 +245,7 @@ impl CallGrid {
                 // Its window goes along to another channel.
                 out: self.out && place.is_some(),
                 raised: self.raised,
+                endings: self.endings,
                 place,
                 choices: self.choices,
                 ..Self::default()
@@ -243,7 +261,7 @@ impl CallGrid {
                 return false;
             }
         }
-        self.people = people;
+        let before = std::mem::replace(&mut self.people, people);
         let videos: Vec<VideoSource> = self
             .people
             .iter()
@@ -254,26 +272,17 @@ impl CallGrid {
                 screen.into_iter().chain(camera)
             })
             .collect();
-        self.videos.retain(|v| videos.contains(v));
+        let shares = |user: UserId| videos.contains(&screen_of(user));
+        self.note_endings(before, shares);
+        let ended = &self.ended;
+        self.videos
+            .retain(|v| videos.contains(v) || ended.iter().any(|e| screen_of(e.who.user) == *v));
         for v in videos {
             if !self.videos.contains(&v) {
                 self.videos.push(v);
             }
         }
-        let here = |v: &VideoSource| self.videos.contains(v);
-        self.pinned.retain(here);
-        self.sizes.retain(|v, _| here(v));
-        self.shapes.retain(|v, _| here(v));
-        self.focus.take_if(|f| !here(&f.on));
-        self.popped.retain(here);
-        // A share is watched until it ends; the user's word on a camera
-        // counts until its owner leaves.
-        self.watched.retain(|u| {
-            here(&VideoSource {
-                user: *u,
-                kind: VideoKind::Screen,
-            })
-        });
+        self.forget_gone();
         let in_call = |u: &UserId| self.people.iter().any(|p| p.user == *u);
         self.stopped.retain(in_call);
         self.started.retain(in_call);
@@ -322,6 +331,12 @@ impl CallGrid {
     /// Whose music the user hears now.
     pub fn hears(&self) -> Option<&CallPerson> {
         self.person(self.listening?).filter(|p| p.music)
+    }
+
+    /// [`Self::listening`], when the call is on `session`.
+    pub(crate) fn hears_in(&self, session: SessionId) -> Option<UserId> {
+        self.listening
+            .filter(|_| self.place.is_some_and(|p| p.0 == session))
     }
 
     /// Listens to the music of `user`, or to nobody's. Whether that changed
@@ -399,6 +414,7 @@ impl CallGrid {
         if !on {
             self.focus.take_if(|f| f.on == source);
             self.popped.remove(&source);
+            self.let_go_of(source);
         }
         true
     }
@@ -802,12 +818,14 @@ mod tests {
         assert!(g.play(screen(2), true));
         assert!(!g.play(screen(2), true), "twice is once");
         assert_eq!(g.watched(), [uid(2)]);
-        // A share that ends is forgotten; a camera's Stop is not.
+        // A share that ends is forgotten after a while; a camera's Stop is
+        // not.
         g.play(camera(3), false);
         let mut off = people();
         off[1].live = false;
         off[2].camera = false;
         g.set_people(place(10), off);
+        assert!(g.let_go(g.endings()).is_some());
         assert!(g.watched().is_empty());
         g.set_people(place(10), people());
         assert!(!g.plays(screen(2)) && !g.plays(camera(3)));
@@ -1071,6 +1089,43 @@ mod tests {
         g.pop_out(camera(3), true);
         g.set_people(place(10), vec![person(ME, false, false)]);
         assert_eq!(g.pop_outs().count(), 0, "they left");
+    }
+
+    /// Somebody shares again within a moment, with another source or with the
+    /// sound: who watched goes on watching, where they did.
+    #[test]
+    fn a_watched_screen_that_is_shared_again_goes_on() {
+        let mut g = grid();
+        let mut off = people();
+        off[1].live = false;
+        g.pop_out(screen(2), true);
+        assert!(g.set_people(place(10), off.clone()));
+        let first = g.endings();
+        assert_eq!(g.ended(screen(2)).map(|p| p.user), Some(uid(2)));
+        assert!(g.popped(screen(2)) && g.plays(screen(2)));
+        assert_eq!(g.watched(), [uid(2)]);
+        g.set_people(place(10), people());
+        assert!(g.ended(screen(2)).is_none());
+        assert!(g.let_go(first).is_none(), "it came back in time");
+        assert!(g.popped(screen(2)) && g.plays(screen(2)));
+
+        // Its owner leaves and does not come back.
+        g.set_people(place(10), vec![person(ME, false, false)]);
+        let over = g.let_go(g.endings()).unwrap();
+        assert_eq!((over.source, over.popped), (screen(2), true));
+        assert_eq!(&*over.who.name, "p2");
+        assert_eq!((g.videos().count(), g.watched()), (0, vec![]));
+
+        // One that nobody watched goes at once, and so does one the user
+        // stops watching meanwhile.
+        g.set_people(place(10), people());
+        g.set_people(place(10), off.clone());
+        assert!(!g.videos().any(|v| v == screen(2)));
+        g.set_people(place(10), people());
+        g.play(screen(2), true);
+        g.set_people(place(10), off);
+        assert!(g.play(screen(2), false));
+        assert!(!g.videos().any(|v| v == screen(2)));
     }
 
     #[test]

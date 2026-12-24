@@ -20,7 +20,7 @@ use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, Right, VoiceParticipa
 
 use super::panels::{category_key, category_row, empty_category, glyph, silence_mark};
 use super::shell::ServerShell;
-use super::{channel_moves, followed_threads, voice_rooms};
+use super::{channel_moves, followed_threads, voice_person, voice_rooms};
 
 mod places;
 
@@ -29,9 +29,10 @@ pub(crate) struct ChannelList {
     /// The keyboard on them.
     pub(super) keys: RowFocus,
     rows: VirtualRows<RowId>,
-    /// How many each had at the last draw: rows for the keyboard, and lines
-    /// of a voice channel's status.
-    lines: RefCell<Vec<(usize, usize)>>,
+    /// How many each had at the last draw: rows for the keyboard, lines of a
+    /// voice channel's status, and people in it who play or listen to
+    /// something.
+    lines: RefCell<Vec<(usize, usize, usize)>>,
     places: places::Places,
 }
 
@@ -205,6 +206,7 @@ impl ChannelList {
     fn name_rows(&self, shell: &ServerShell, plan: &Plan, cx: &App) {
         self.keys.begin_in(self.rows.list());
         let mut lines = Vec::with_capacity(plan.rows.len());
+        let tree = shell.models.read(cx).shown_tree().read(cx);
         for (ix, row) in plan.rows.iter().enumerate() {
             let names = match (&row.channel, plan.groups.get(row.group)) {
                 (Some(channel), _) => channel_keys(shell, plan, channel, row.folded, cx),
@@ -218,7 +220,9 @@ impl ChannelList {
             let status = plan.session.zip(room).map_or(0, |(session, c)| {
                 voice_rooms::status_key::lines(shell, session, &c.row, cx)
             });
-            lines.push((names.len(), status));
+            let people = (row.channel.iter()).flat_map(|c| tree.voice_participants(c.row.id));
+            let doing = people.filter(|p| p.doing.is_some()).count();
+            lines.push((names.len(), status, doing));
             for name in names {
                 self.keys.row_in(ix, name, cx);
             }
@@ -289,7 +293,13 @@ fn channel_keys(
     ));
     let tree = shell.models.read(cx).shown_tree().read(cx);
     let people = tree.voice_participants(id).iter();
-    keys.extend(people.map(|p| ElementId::from(person_key(p.user))));
+    keys.extend(people.flat_map(|p| {
+        let own = plan.viewer == Some(p.user);
+        let listen = voice_person::offers_listen(p, own).then(|| voice_person::listen_key(p.user));
+        [Some(person_key(p.user).into()), listen]
+            .into_iter()
+            .flatten()
+    }));
     keys
 }
 
@@ -443,17 +453,12 @@ fn person_row(
             user: p.user,
         }));
     }
-    if p.music {
-        row = row.mark(ParticipantMark {
-            icon: IconName::Music,
-            danger: false,
-            tooltip: Some(Key::MusicMark),
-        });
-    }
+    let own = plan.viewer == Some(p.user);
+    row = voice_person::doing_and_music(row, (shell, ix), p, own, &name, cx);
     if let Some(silence) = p.silence {
         row = row.mark(silence_mark(silence));
     }
-    if let Some(session) = session.filter(|_| plan.viewer != Some(p.user)) {
+    if let Some(session) = session.filter(|_| !own) {
         if shell.chat.peer_sound(session, p.user, cx).heard().percent() == 0 {
             row = row.mark(ParticipantMark {
                 icon: IconName::VolumeX,

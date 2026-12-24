@@ -28,6 +28,7 @@ use owncord_viewmodel::{
 
 use super::shell::ServerShell;
 use super::status_menu::custom_status_text;
+use super::voice_person;
 
 pub(super) mod each_second;
 pub(super) mod status_key;
@@ -306,6 +307,9 @@ pub(super) fn row_marks(
     }
     if let Some(timer) = shell.rooms.timers.get(&row.id) {
         view = view.trailing(timer.clone().into_any_element());
+    }
+    if row.voice.locked {
+        view = view.after_name(voice_person::lock(row.id, cx));
     }
     if row.voice.join_to_create || row.voice.temporary {
         view = room_mark(row.voice.join_to_create, view, cx);

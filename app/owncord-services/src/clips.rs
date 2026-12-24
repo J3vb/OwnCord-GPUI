@@ -7,23 +7,27 @@
 //! leaves the memory (play loads it again and goes on from its place), and a
 //! session that ends stops its clip and forgets it.
 //!
-//! A voice message (UI-102) also plays at 1.5x and 2x, and keeps its speed
-//! and its place while another clip plays ([`VoiceView`]).
+//! A clip ends with the last list that shows its conversation, and with its
+//! message: nothing would be left to stop it with ([`Clips::follow_rows`]).
+
+mod still;
+mod voice;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use owncord_bridge::Tokio;
 use owncord_client::clips::{
-    self, AudioOut, AudioStream, ClipFetch, LoadJob, Playhead, Sound, Speed, at_speed,
+    self, AudioOut, AudioStream, ClipFetch, LoadJob, Playhead, Sound, Speed,
 };
-use owncord_client::types::{Attachment, SessionId};
-
-mod still;
+use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId};
+use owncord_ui::MessageList;
 
 pub use still::Rest;
+pub use voice::VoiceView;
+use voice::{Mark, tune};
 
 /// How long a paused or ended clip keeps its output open.
 pub const IDLE_CLOSE: Duration = Duration::from_secs(5);
@@ -32,6 +36,10 @@ pub const IDLE_CLOSE: Duration = Duration::from_secs(5);
 pub const REST_AFTER: Duration = Duration::from_secs(5 * 60);
 
 type ClipKey = (SessionId, Arc<str>);
+
+/// The message a clip is played in, and the conversation of the list that
+/// shows it.
+pub type ClipPlace = (ChannelId, MessageId);
 
 /// A clip as its card shows it.
 #[derive(Clone)]
@@ -62,6 +70,9 @@ enum Now {
         clip: Sound,
         /// The clip at its speed: what the output plays.
         sound: Sound,
+        speed: Speed,
+        /// The clip is being made for another speed.
+        tuning: bool,
         head: Arc<Playhead>,
         /// The open output; `None` once closed after [`IDLE_CLOSE`].
         stream: Option<Box<dyn AudioStream>>,
@@ -70,26 +81,10 @@ enum Now {
     Resting(Rest),
 }
 
-/// A voice message as its card shows it.
-#[derive(Clone)]
-pub struct VoiceView {
-    /// Loaded or not.
-    pub state: ClipView,
-    /// How far along it is, 0 to 1.
-    pub at: f32,
-    /// How fast it plays.
-    pub speed: Speed,
-}
-
-/// What is kept of a voice message the user touched.
-#[derive(Clone, Copy, Default)]
-struct Mark {
-    at: f32,
-    speed: Speed,
-}
-
 struct Current {
     key: ClipKey,
+    /// `None` when it plays outside a list of messages.
+    place: Option<ClipPlace>,
     generation: u64,
     now: Now,
 }
@@ -101,6 +96,8 @@ pub struct ClipPlayer {
     /// The clips that failed; one that rested before keeps its place.
     failed: HashMap<ClipKey, Option<Rest>>,
     marks: HashMap<ClipKey, Mark>,
+    /// The conversations on screen, and how many lists show each.
+    shown: HashMap<(SessionId, ChannelId), usize>,
     generation: u64,
     muted: bool,
     /// How loud they play while they are not muted, above 0 to 1.
@@ -163,9 +160,29 @@ impl ClipPlayer {
         (self.current.as_ref()).is_some_and(|c| c.generation == generation)
     }
 
-    /// The current clip is now `clip`, played as `sound`: from its mark when
-    /// it just loaded, else from where it was.
-    fn put(&mut self, clip: Sound, sound: Sound, out: &dyn AudioOut, cx: &mut Context<Self>) {
+    /// A list that showed `channel` is gone: the last one stops its clip.
+    fn leave(&mut self, at: (SessionId, ChannelId), cx: &mut Context<Self>) {
+        let left = self.shown.get(&at).map_or(0, |n| n.saturating_sub(1));
+        if left > 0 {
+            self.shown.insert(at, left);
+            return;
+        }
+        self.shown.remove(&at);
+        if self.current.as_ref().and_then(Current::shown_at) == Some(at) {
+            self.stop();
+            cx.notify();
+        }
+    }
+
+    /// The current clip is now `clip`, played as `sound` at `speed`: from its
+    /// mark when it just loaded, else from where it was.
+    fn put(
+        &mut self,
+        clip: Sound,
+        (sound, speed): (Sound, Speed),
+        out: &dyn AudioOut,
+        cx: &mut Context<Self>,
+    ) {
         let head = Arc::new(sound.playhead());
         if let Some(current) = &self.current {
             self.sound(&current.key, &head);
@@ -188,6 +205,8 @@ impl ClipPlayer {
         current.now = Now::Active {
             clip,
             sound,
+            speed,
+            tuning: false,
             head,
             stream: None,
         };
@@ -252,6 +271,12 @@ impl ClipPlayer {
     }
 }
 
+impl Current {
+    fn shown_at(&self) -> Option<(SessionId, ChannelId)> {
+        self.place.map(|(channel, _)| (self.key.0, channel))
+    }
+}
+
 /// How far along `head` is; at the end the next play starts over.
 fn place(head: &Playhead) -> f32 {
     let at = head.fraction();
@@ -259,40 +284,6 @@ fn place(head: &Playhead) -> f32 {
         0.
     } else {
         at
-    }
-}
-
-/// Makes the sound of `clip` at the speed its mark asks for, again when that
-/// changes meanwhile, and puts it in place. Nothing once a newer click owns
-/// the player.
-async fn tune(
-    player: gpui::WeakEntity<ClipPlayer>,
-    clip: Sound,
-    generation: u64,
-    out: Arc<dyn AudioOut>,
-    cx: &mut AsyncApp,
-) {
-    let mut sound = clip.clone();
-    let mut made = Speed::Normal;
-    loop {
-        let wanted = player.update(cx, |p, cx| {
-            let key = p.is_current(generation).then_some(&p.current)?.as_ref()?;
-            let speed = p.marks.get(&key.key).map_or(Speed::Normal, |m| m.speed);
-            if speed == made {
-                p.put(clip.clone(), sound.clone(), out.as_ref(), cx);
-                return None;
-            }
-            Some(speed)
-        });
-        let Ok(Some(speed)) = wanted else {
-            return;
-        };
-        let from = clip.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { at_speed(&from, speed) });
-        sound = work.await.unwrap_or_else(|| clip.clone());
-        made = speed;
     }
 }
 
@@ -329,71 +320,6 @@ impl Clips {
         })
     }
 
-    /// Voice message `id` of `session` as its card shows it.
-    pub fn voice(session: SessionId, id: &str, cx: &App) -> VoiceView {
-        let key: ClipKey = (session, Arc::from(id));
-        let Some(clips) = cx.try_global::<Self>() else {
-            return VoiceView {
-                state: ClipView::Idle,
-                at: 0.,
-                speed: Speed::Normal,
-            };
-        };
-        let player = clips.player.read(cx);
-        let mark = player.marks.get(&key).copied().unwrap_or_default();
-        let state = player.view(&key);
-        VoiceView {
-            at: match &state {
-                ClipView::Active { head, .. } => place(head),
-                _ => mark.at,
-            },
-            state,
-            speed: mark.speed,
-        }
-    }
-
-    /// Moves voice message `id` of `session` to `fraction` (0 to 1), loaded
-    /// or not: it plays on from there.
-    pub fn seek_voice(session: SessionId, id: &str, fraction: f32, cx: &mut App) {
-        let Some(player) = Self::player(cx) else {
-            return;
-        };
-        let at = fraction.clamp(0., 1.);
-        player.update(cx, |p, cx| {
-            p.marks.entry((session, Arc::from(id))).or_default().at = at;
-            cx.notify();
-        });
-        Self::seek(session, id, at, cx);
-    }
-
-    /// The next speed for voice message `id` of `session`, also while it
-    /// plays.
-    pub fn next_speed(session: SessionId, id: &str, cx: &mut App) {
-        let Some(c) = cx.try_global::<Self>().cloned() else {
-            return;
-        };
-        let key: ClipKey = (session, Arc::from(id));
-        let playing = c.player.update(cx, |p, cx| {
-            cx.notify();
-            let mark = p.marks.entry(key.clone()).or_default();
-            mark.speed = mark.speed.next();
-            match &p.current {
-                Some(Current {
-                    key: k,
-                    generation,
-                    now: Now::Active { clip, .. },
-                }) if *k == key => Some((clip.clone(), *generation)),
-                // A load looks at the mark when it is done.
-                _ => None,
-            }
-        });
-        if let Some((clip, generation)) = playing {
-            let player = c.player.downgrade();
-            cx.spawn(async move |cx| tune(player, clip, generation, c.out, cx).await)
-                .detach();
-        }
-    }
-
     /// Whether new and playing clips are muted.
     pub fn muted(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -420,10 +346,56 @@ impl Clips {
         }
     }
 
-    /// Play or pause: loads and plays `attachment` (stopping any other
-    /// clip), pauses it while it plays, plays it on while paused. Nothing
-    /// while it loads.
-    pub fn toggle(session: SessionId, attachment: &Attachment, cx: &mut App) {
+    /// Redraws `list`, which shows `channel` of `session`, as its clips play.
+    /// A clip of the conversation stops when the last list that shows it
+    /// lets go of these, or when its message is deleted.
+    pub fn follow_rows<T: 'static>(
+        list: &Entity<MessageList>,
+        (session, channel): (SessionId, ChannelId),
+        cx: &mut Context<T>,
+    ) -> Vec<Subscription> {
+        let Some(player) = Self::player(cx) else {
+            return Vec::new();
+        };
+        let at = (session, channel);
+        player.update(cx, |p, _| *p.shown.entry(at).or_default() += 1);
+        let window = list.read(cx).window().clone();
+        let redraw = list.downgrade();
+        let (rows, app, weak) = (player.clone(), cx.to_async(), player.downgrade());
+        vec![
+            cx.observe(&player, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }),
+            cx.observe(&window, move |_, window, cx| {
+                let current = rows.read(cx).current.as_ref();
+                let gone = current.is_some_and(|c| {
+                    c.shown_at() == Some(at)
+                        && c.place.is_some_and(|(_, m)| window.read(cx).was_deleted(m))
+                });
+                if gone {
+                    rows.update(cx, |p, cx| {
+                        p.stop();
+                        cx.notify();
+                    });
+                }
+            }),
+            // Later: a list for the same conversation may take its place now.
+            Subscription::new(move || {
+                app.spawn(async move |cx| weak.update(cx, |p, cx| p.leave(at, cx)))
+                    .detach();
+            }),
+        ]
+    }
+
+    /// Play or pause: loads and plays `attachment` of the message at `place`
+    /// (stopping any other clip), pauses it while it plays, plays it on while
+    /// paused. Nothing while it loads.
+    pub fn toggle(
+        session: SessionId,
+        attachment: &Attachment,
+        place: Option<ClipPlace>,
+        cx: &mut App,
+    ) {
         let Some(c) = cx.try_global::<Self>().cloned() else {
             return;
         };
@@ -441,12 +413,18 @@ impl Clips {
                 });
             }
             ClipView::Active { .. } | ClipView::Idle | ClipView::Failed => {
-                Self::load(&c, key, attachment, cx);
+                Self::load(&c, key, attachment, place, cx);
             }
         }
     }
 
-    fn load(c: &Self, key: ClipKey, attachment: &Attachment, cx: &mut App) {
+    fn load(
+        c: &Self,
+        key: ClipKey,
+        attachment: &Attachment,
+        place: Option<ClipPlace>,
+        cx: &mut App,
+    ) {
         let Some(runtime) = cx.try_global::<Tokio>().and_then(|t| t.0.handle()) else {
             return;
         };
@@ -468,6 +446,7 @@ impl Clips {
             p.generation = p.generation.wrapping_add(1);
             p.current = Some(Current {
                 key: key.clone(),
+                place,
                 generation: p.generation,
                 now: Now::Loading { _job: job, rest },
             });

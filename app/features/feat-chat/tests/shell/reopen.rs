@@ -77,7 +77,7 @@ fn an_open_dialog_is_let_go_with_its_window(cx: &mut TestAppContext) {
 }
 
 /// A new window on the same models, as after a trip to the tray.
-fn reopen(
+pub(super) fn reopen(
     cx: &mut TestAppContext,
     models: &Entity<ViewModels>,
     size: Size<Pixels>,

@@ -1425,6 +1425,8 @@ mod viewer;
 mod voice;
 #[path = "shell/voice_messages.rs"]
 mod voice_messages;
+#[path = "shell/voice_people.rs"]
+mod voice_people;
 #[path = "shell/welcome.rs"]
 mod welcome;
 #[path = "shell/youtube.rs"]

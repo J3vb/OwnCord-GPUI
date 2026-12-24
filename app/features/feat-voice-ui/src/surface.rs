@@ -309,7 +309,13 @@ impl Render for Surface {
         let map = self.zoom_map(window, cx);
         let painted = me.clone();
         let picture = canvas(
-            move |bounds, window, cx| me.read(cx).drawn(bounds, window.scale_factor()),
+            move |bounds, window, cx| {
+                // Windows draws one on another virtual desktop too. It is
+                // drawn again as soon as it can be seen.
+                if window.is_visible() {
+                    me.read(cx).drawn(bounds, window.scale_factor());
+                }
+            },
             move |bounds, (), window, cx| {
                 painted.update(cx, |s, cx| s.follow_drag(window, cx));
                 let Some((image, shape)) = image else {

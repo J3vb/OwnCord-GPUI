@@ -2,7 +2,7 @@
 //! buttons while the pointer is on it.
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     WeakEntity, Window, black, div, prelude::FluentBuilder as _, px,
 };
@@ -17,6 +17,8 @@ use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
 
 use crate::call_view::CallView;
 use crate::set_choice;
+use crate::surface::Surface;
+use crate::watching::ended_cover;
 
 /// The width of a card in the strip, and its height.
 const CARD: (f32, f32) = (132., 80.);
@@ -45,7 +47,11 @@ pub(crate) fn shown_name(person: Option<&CallPerson>) -> SharedString {
 
 /// The name in a tile's corner, with LIVE on a shared screen and the
 /// crossed-out microphone on a person.
-fn name_plate(person: Option<&CallPerson>, screen: bool, cx: &App) -> impl IntoElement + use<> {
+fn name_plate(
+    person: Option<&CallPerson>,
+    (screen, live): (bool, bool),
+    cx: &App,
+) -> impl IntoElement + use<> {
     let (muted, deafened) = person.map_or((false, false), |p| (p.muted, p.deafened));
     let glyph = match (screen, deafened, muted) {
         (true, ..) | (_, false, false) => None,
@@ -55,7 +61,7 @@ fn name_plate(person: Option<&CallPerson>, screen: bool, cx: &App) -> impl IntoE
     plate(shown_name(person), cx)
         .left(px(6.))
         .bottom(px(6.))
-        .when(screen, |d| d.child(live_badge(cx)))
+        .when(live, |d| d.child(live_badge(cx)))
         .when_some(glyph, |d, glyph| {
             d.child(div().flex_none().child(icon(glyph).size(px(13.))))
         })
@@ -80,13 +86,13 @@ fn plate(name: SharedString, cx: &App) -> gpui::Div {
         .child(div().min_w_0().truncate().child(name))
 }
 
-/// The same for who shares a screen.
-pub(crate) fn screen_plate(name: SharedString, cx: &App) -> gpui::Div {
-    plate(name, cx).child(live_badge(cx))
+/// The same for who shares a screen, while it is `live`.
+pub(crate) fn screen_plate(name: SharedString, live: bool, cx: &App) -> gpui::Div {
+    plate(name, cx).when(live, |d| d.child(live_badge(cx)))
 }
 
 /// The words over a tile without a picture.
-fn tile_line(text: SharedString, cx: &App) -> gpui::Div {
+pub(crate) fn tile_line(text: SharedString, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
         .absolute()
@@ -114,44 +120,21 @@ impl CallView {
             }
         };
         let grid = self.grid(cx);
-        let person = grid.person(source.user).cloned();
+        let ended = grid.ended(source);
+        let person = grid.person(source.user).or(ended).cloned();
         let screen = source.kind == VideoKind::Screen;
+        let ended = ended.is_some();
+        let live = screen && !ended;
         let speaking = !screen && person.as_ref().is_some_and(|p| p.speaking);
         let full = self.full_screen() == Some(source);
         let id = tile_id(key);
         let selector = id.clone();
         let content: AnyElement = match self.surface(source) {
-            Some(surface) => {
-                let s = surface.read(cx);
-                let line = match s.state() {
-                    VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
-                    _ if s.has_picture() => None,
-                    _ if grid.own(source) => {
-                        let key = if screen {
-                            Key::ShareStarting
-                        } else {
-                            Key::CallCameraStarting
-                        };
-                        Some(Text::new(key).resolve())
-                    }
-                    _ => Some(SharedString::default()),
-                };
-                div()
-                    .size_full()
-                    .child(surface.clone())
-                    .children(line.map(|l| {
-                        if l.is_empty() {
-                            self.face(person.as_ref(), 48., cx).into_any_element()
-                        } else {
-                            tile_line(l, cx).into_any_element()
-                        }
-                    }))
-                    .into_any_element()
-            }
+            Some(surface) => self.picture(surface, source, person.as_ref(), cx),
             None if grid.popped(source) => self.popped(source, low, cx),
             None => self.poster(source, person.as_ref(), low, cx),
         };
-        let shown = self.controls_shown(key);
+        let shown = self.controls_shown(key) && !ended;
         let controls = shown.then(|| {
             div()
                 .absolute()
@@ -208,11 +191,48 @@ impl CallView {
             .child(content)
             // Over the whole screen the name goes with the buttons.
             .when(!full || self.controls_shown(key), |d| {
-                d.child(name_plate(person.as_ref(), screen, cx))
+                d.child(name_plate(person.as_ref(), (screen, live), cx))
             })
             .children(controls)
             .children(volume.flatten());
         context_menu(tile, move |cx| menu_of(&me, source, cx)).into_any_element()
+    }
+
+    /// The video that plays, or why there is no picture.
+    fn picture(
+        &self,
+        surface: &Entity<Surface>,
+        source: VideoSource,
+        person: Option<&CallPerson>,
+        cx: &App,
+    ) -> AnyElement {
+        let grid = self.grid(cx);
+        let s = surface.read(cx);
+        let line = match s.state() {
+            VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
+            _ if s.has_picture() => None,
+            _ if grid.own(source) => {
+                let key = if source.kind == VideoKind::Screen {
+                    Key::ShareStarting
+                } else {
+                    Key::CallCameraStarting
+                };
+                Some(Text::new(key).resolve())
+            }
+            _ => Some(SharedString::default()),
+        };
+        div()
+            .size_full()
+            .child(surface.clone())
+            .children(line.map(|l| {
+                if l.is_empty() {
+                    self.face(person, 48., cx).into_any_element()
+                } else {
+                    tile_line(l, cx).into_any_element()
+                }
+            }))
+            .children(ended_cover(grid, source, cx))
+            .into_any_element()
     }
 
     fn avatar(&self, person: Option<&CallPerson>, size: f32, cx: &App) -> Avatar {
@@ -465,7 +485,7 @@ impl CallView {
             .border_color(if speaking { c.green } else { c.border })
             .focus_visible(move |s| s.border_color(c.focus_ring))
             .child(self.face(person.as_ref(), size, cx))
-            .child(name_plate(person.as_ref(), false, cx));
+            .child(name_plate(person.as_ref(), (false, false), cx));
         let Some((session, _)) = self.grid(cx).place() else {
             return card.into_any_element();
         };
@@ -488,15 +508,23 @@ impl CallView {
             .overflow_y_scroll()
             .track_scroll(self.people.scroll())
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .content_center()
-            .gap(t.space.s2)
-            .children(
-                (users.into_iter())
-                    .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
+            .flex_col()
+            // Centred while they fit, scrolled from the start when not.
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(t.space.s2)
+                    .children(
+                        (users.into_iter())
+                            .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
+                    ),
             )
+            .child(div().flex_1())
             .into_any_element()
     }
 

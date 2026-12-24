@@ -2,6 +2,12 @@
 //! and notifies only the entities that changed (section 4.7: chatty data
 //! never wakes the message list).
 
+mod ended;
+mod music;
+mod participants;
+
+pub use ended::ENDED_COVER;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1084,44 +1090,6 @@ impl ViewModels {
         });
     }
 
-    /// Rebuilds the tree's voice participants from its session's roster,
-    /// the member names and who speaks in the held call; a session with no
-    /// roster has nobody in voice. Returns whether the tree changed (the
-    /// caller notifies).
-    fn refresh_voice(&mut self, cx: &mut App) -> bool {
-        let Some(session) = self.shown_tree.read(cx).session() else {
-            return false;
-        };
-        let people = match self.rosters.get(&session) {
-            Some(roster) => {
-                let members = self.shown_members.read(cx);
-                let known = members.session() == Some(session);
-                let name = |u: UserId| {
-                    known
-                        .then(|| members.member(u))
-                        .flatten()
-                        .map(|m| Arc::clone(&m.name))
-                };
-                let speaking = self.voice.read(cx).speaking(session);
-                let mut people = roster.participants(name, &speaking);
-                let identity = self.voice.read(cx).identity(session);
-                let me = self.me(session, cx);
-                if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
-                    let playing = self.playing(session, cx);
-                    for p in here {
-                        p.music = playing.contains(&p.user);
-                        p.shield = identity.shield(p.user, me);
-                    }
-                }
-                people
-            }
-            None => HashMap::new(),
-        };
-        let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
-        self.shown_tree
-            .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
-    }
-
     /// Keeps `session`'s voice channel names and AFK channels for the panel.
     fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
         let Some(tree) = self.tree_of(session, cx) else {
@@ -1152,18 +1120,19 @@ impl ViewModels {
     /// the call, from the call's session roster.
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
-        let (others, resyncs) = self
-            .voice
-            .read(cx)
-            .view()
-            .place
+        let place = self.voice.read(cx).view().place;
+        let (me, (others, resyncs), sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
-                Some(self.rosters.get(&session)?.others(channel, me))
+                let roster = self.rosters.get(&session)?;
+                Some((me, roster.others(channel, me), roster.sharing(channel)))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
+            if v.set_moderation(moderation)
+                | v.set_others(others, resyncs)
+                | v.set_sharing(sharing, me)
+            {
                 cx.notify();
             }
         });
@@ -1281,11 +1250,16 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
-        self.call_grid.update(cx, |g, cx| {
+        let ended = self.call_grid.update(cx, |g, cx| {
+            let before = g.endings();
             if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
+            before + 1..=g.endings()
         });
+        for number in ended {
+            ended::let_go(self.call_grid.downgrade(), number, cx);
+        }
         if was != place {
             self.follow_call(was, place, cx);
         }
