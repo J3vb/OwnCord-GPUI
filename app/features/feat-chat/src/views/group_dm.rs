@@ -36,6 +36,7 @@ mod panel_buttons;
 use super::dm_person_menu::member_menu;
 use super::group_dialogs::{AddPeopleDialog, RenameDialog};
 use super::panels::member_line;
+use super::questions;
 use super::shell::ServerShell;
 use crate::DmAction;
 
@@ -371,13 +372,7 @@ impl ServerShell {
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "group-remove",
-            Text::new(Key::GroupRemoveTitle).arg("name", name.clone()),
-            vec![
-                Text::new(Key::GroupRemoveBody)
-                    .arg("name", name)
-                    .arg("group", view.title.clone()),
-            ],
-            Text::new(Key::GroupRemoveConfirm),
+            questions::remove_from_group(name, view.title.clone()),
             ButtonKind::Danger,
             move |_, cx| {
                 drop(shell.update(cx, |s, cx| {
@@ -421,9 +416,7 @@ impl ServerShell {
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "group-owner",
-            Text::new(Key::GroupOwnerTitle).arg("name", name.clone()),
-            vec![Text::new(Key::GroupOwnerBody).arg("name", name)],
-            Text::new(Key::GroupOwnerConfirm),
+            questions::make_owner(name),
             ButtonKind::Primary,
             move |_, cx| {
                 drop(shell.update(cx, |s, cx| {
@@ -511,18 +504,11 @@ impl ServerShell {
             }
             return;
         };
-        let body = if view.has_owner {
-            Key::DmLeaveBodyRejoin
-        } else {
-            Key::DmLeaveBody
-        };
         let shell = cx.entity().downgrade();
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "dm-leave",
-            Text::new(Key::DmLeaveTitle),
-            vec![Text::new(body).arg("name", view.title.clone())],
-            Text::new(Key::DmLeaveGroup),
+            questions::leave_group(view.title.clone(), view.has_owner),
             ButtonKind::Danger,
             move |_, cx| {
                 drop(shell.update(cx, |s, cx| {

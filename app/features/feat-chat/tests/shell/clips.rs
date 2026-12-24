@@ -12,10 +12,11 @@ struct Silent;
 impl ClipFetch for Silent {
     fn fetch_clip(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: String,
         _: u64,
     ) -> BoxFuture<'static, Result<MediaReply, TransportError>> {
+        assert_eq!(session, super::session());
         Box::pin(async { Err(TransportError::Closed) })
     }
 }

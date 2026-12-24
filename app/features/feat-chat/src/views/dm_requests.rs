@@ -32,6 +32,7 @@ use owncord_viewmodel::{ConnectionBadge, DirectTab, now_unix};
 
 use super::direct::DirectDock;
 use super::dm_data::ago_text;
+use super::questions;
 use crate::Dismissal;
 
 mod list;
@@ -162,8 +163,7 @@ impl DirectDock {
     /// The request rows of `session`, newest first, with their UI state.
     pub(super) fn request_lines(&self, session: SessionId, now: i64, cx: &App) -> Vec<RequestLine> {
         let rows = self.models.read(cx).requests.read(cx).rows(session);
-        let lines = rows.iter().map(|r| self.request_line(session, r, now, cx));
-        lines.collect()
+        (rows.iter().map(|r| self.request_line(session, r, now, cx))).collect()
     }
 
     /// `r`, one of `session`'s, with its UI state.
@@ -313,25 +313,10 @@ impl DirectDock {
         let name = sender_name(&row);
         let dock = cx.entity().downgrade();
         let handle = window.window_handle();
-        let (title, body, confirm) = if how == Decision::Block {
-            (
-                Key::RequestBlockTitle,
-                Key::RequestBlockBody,
-                Key::RequestBlockConfirm,
-            )
-        } else {
-            (
-                Key::RequestDeleteTitle,
-                Key::RequestDeleteBody,
-                Key::RequestDeleteConfirm,
-            )
-        };
         let dialog = ConfirmDialog::ask(
             &overlay,
             "request-dialog",
-            Text::new(title).arg("name", name.clone()),
-            vec![Text::new(body).arg("name", name)],
-            Text::new(confirm),
+            questions::refuse_request(name, how == Decision::Block),
             ButtonKind::Danger,
             move |_, cx| {
                 drop(dock.update(cx, |d, cx| {

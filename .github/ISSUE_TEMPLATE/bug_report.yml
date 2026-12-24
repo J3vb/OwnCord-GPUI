@@ -7,27 +7,6 @@ body:
       value: >-
         This repository is public. A security problem does not belong here:
         use the private advisory form (see SECURITY.md).
-  - type: input
-    id: version
-    attributes:
-      label: Client version or commit
-    validations:
-      required: true
-  - type: input
-    id: os
-    attributes:
-      label: Operating system
-      description: For Linux, also the desktop and whether it runs Wayland or X11.
-    validations:
-      required: true
-  - type: input
-    id: graphics
-    attributes:
-      label: Graphics card
-  - type: input
-    id: server
-    attributes:
-      label: OwnCord server version
   - type: textarea
     id: steps
     attributes:
@@ -36,9 +15,18 @@ body:
     validations:
       required: true
   - type: textarea
-    id: log
+    id: report
     attributes:
-      label: Log
+      label: Report
       description: >-
-        The diagnostics settings can save a report. Read it before you attach
-        it, and remove anything you do not want to be public.
+        Settings > Diagnostics & logs > Save report makes a zip with the
+        app's version, your system, the graphics card and the log. Read it,
+        take out what you do not want to be public, and drag it in here. If
+        the app does not open, write its version, your system (on Linux also
+        the desktop, and Wayland or X11) and your graphics card.
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: OwnCord server version

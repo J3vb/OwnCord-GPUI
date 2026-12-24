@@ -30,6 +30,7 @@ use crate::StandingActions;
 use crate::actions::ask;
 use crate::member::{Member, refused};
 use crate::parts::{OnPick, chips, field_label};
+use crate::questions;
 
 /// The lengths to pick from, in hours.
 const LENGTHS: [(Key, Option<u32>); 5] = [
@@ -358,16 +359,11 @@ impl Render for BanDialog {
         });
         let lengths = chips("mod-ban-length", &labels, self.length, &pick, cx);
         let deleting = self.delete.map(|at| self.deleting(at, cx));
-        let confirm = if self.pending.is_some() {
-            Key::ModBanRetry
-        } else {
-            Key::ModBan
-        };
+        let asked = questions::ban(self.member.name.clone(), self.pending.is_some());
         let locked = self.locked();
-        let title = Text::new(Key::ModBanTitle).arg("name", self.member.name.clone());
-        (self.act.guard(frame(&t, title)))
+        (self.act.guard(frame(&t, asked.title)))
             .debug_selector(|| "mod-ban".into())
-            .child(help(&t, Text::new(Key::ModBanMemberBody)))
+            .children(asked.lines.into_iter().map(|line| help(&t, line)))
             .child(
                 div()
                     .mb(t.space.s3)
@@ -391,7 +387,7 @@ impl Render for BanDialog {
             .child(buttons_of_act(
                 &t,
                 "mod-ban",
-                (ButtonKind::Danger, Text::new(confirm)),
+                (ButtonKind::Danger, asked.confirm),
                 (self.busy, true),
                 &self.act,
                 move |_, cx| {

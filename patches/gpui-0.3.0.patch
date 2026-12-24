@@ -1,12 +1,13 @@
 diff -ruN a/gpui-0.3.0/src/app/entity_map.rs b/gpui-0.3.0/src/app/entity_map.rs
 --- a/gpui-0.3.0/src/app/entity_map.rs
 +++ b/gpui-0.3.0/src/app/entity_map.rs
-@@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI (see patches/README.md): `alive`.
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `alive`, and the caller's
++// line in the panic of an entity that is being updated.
  use crate::{App, AppContext, GpuiBorrow, VisualContext, Window, seal::Sealed};
  use anyhow::{Context as _, Result};
  use derive_more::{Deref, DerefMut};
-@@ -129,6 +130,12 @@
+@@ -129,6 +131,12 @@
          self.ref_counts.read().leak_detector.snapshot()
      }
  
@@ -19,7 +20,65 @@ diff -ruN a/gpui-0.3.0/src/app/entity_map.rs b/gpui-0.3.0/src/app/entity_map.rs
      /// Asserts that no entities created after `snapshot` still have alive handles.
      ///
      /// See [`LeakDetector::assert_no_new_leaks`] for details.
-@@ -1148,6 +1155,15 @@
+@@ -177,21 +185,27 @@
+     }
+ 
+     #[inline(always)]
++    #[track_caller]
+     pub fn read<T: 'static>(&self, entity: &Entity<T>) -> &T {
+         self.assert_valid_context(entity);
+-        self.read_inner(entity.entity_id)
++        match self
++            .read_inner(entity.entity_id)
+             .and_then(|entity| entity.downcast_ref())
+-            .unwrap_or_else(|| double_lease_panic("read", type_name::<T>()))
++        {
++            Some(entity) => entity,
++            None => double_lease_panic("read", type_name::<T>()),
++        }
+     }
+ 
+     #[track_caller]
+     pub(super) fn lease_erased(&mut self, pointer: &AnyEntity, entity_type: &str) -> LeaseInner {
+         self.assert_valid_context(pointer);
+-        let entity = Some(
+-            self.lease_inner(pointer.entity_id)
+-                .unwrap_or_else(|| double_lease_panic("update", entity_type)),
+-        );
+-        LeaseInner { entity }
++        let Some(entity) = self.lease_inner(pointer.entity_id) else {
++            double_lease_panic("update", entity_type)
++        };
++        LeaseInner {
++            entity: Some(entity),
++        }
+     }
+ 
+     pub(super) fn end_lease_erased(&mut self, entity_id: EntityId, mut lease: LeaseInner) {
+@@ -562,12 +576,14 @@
+ 
+     /// Grab a reference to this entity from the context.
+     #[inline]
++    #[track_caller]
+     pub fn read<'a>(&self, cx: &'a App) -> &'a T {
+         cx.entities.read(self)
+     }
+ 
+     /// Read the entity referenced by this handle with the given function.
+     #[inline]
++    #[track_caller]
+     pub fn read_with<R, C: AppContext>(&self, cx: &C, f: impl FnOnce(&T, &App) -> R) -> R {
+         cx.read_entity(self, f)
+     }
+@@ -918,6 +934,7 @@
+     /// the referenced entity still exists. Returns an error if the entity has
+     /// been released.
+     #[inline(always)]
++    #[track_caller]
+     pub fn read_with<C, R>(&self, cx: &C, read: impl FnOnce(&T, &App) -> R) -> Result<R>
+     where
+         C: AppContext,
+@@ -1148,6 +1165,15 @@
          }
      }
  
@@ -38,12 +97,13 @@ diff -ruN a/gpui-0.3.0/src/app/entity_map.rs b/gpui-0.3.0/src/app/entity_map.rs
 diff -ruN a/gpui-0.3.0/src/app.rs b/gpui-0.3.0/src/app.rs
 --- a/gpui-0.3.0/src/app.rs
 +++ b/gpui-0.3.0/src/app.rs
-@@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`.
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`,
++// and the caller's line in the panic of `update_entity_erased`.
  use gpui_scheduler::Instant;
  use std::{
      any::{TypeId, type_name},
-@@ -1368,6 +1369,16 @@
+@@ -1368,6 +1370,16 @@
      #[cfg(all(feature = "test-support", not(any(test, gpui_leak_detection))))]
      pub fn assert_no_new_leaks(&self, _snapshot: &LeakDetectorSnapshot) {}
  
@@ -60,7 +120,7 @@ diff -ruN a/gpui-0.3.0/src/app.rs b/gpui-0.3.0/src/app.rs
      /// Quit the application gracefully.
      ///
      /// Native applications give handlers registered with [`Context::on_app_quit`]
-@@ -2359,6 +2370,11 @@
+@@ -2359,6 +2371,11 @@
          self.quit_mode = mode;
      }
  
@@ -72,6 +132,31 @@ diff -ruN a/gpui-0.3.0/src/app.rs b/gpui-0.3.0/src/app.rs
      /// Sets whether the application participates in the system's foreground UI.
      ///
      /// Only has an effect on macOS, where [`Self::request_windowing`] normally sets it. Use this
+@@ -3602,17 +3619,19 @@
+     }
+ 
+     #[inline(never)]
++    #[track_caller]
+     fn update_entity_erased(
+         &mut self,
+         handle: &AnyEntity,
+         entity_type: &str,
+         update: &mut dyn FnMut(&mut dyn Any, &mut App),
+     ) {
+-        self.update(|cx| {
+-            let mut lease = cx.entities.lease_erased(handle, entity_type);
+-            update(lease.entity.as_deref_mut().unwrap(), cx);
+-            cx.entities.end_lease_erased(handle.entity_id, lease);
+-        });
++        // Not through `update`: a panic in a closure names the closure's line.
++        self.start_update();
++        let mut lease = self.entities.lease_erased(handle, entity_type);
++        update(lease.entity.as_deref_mut().unwrap(), self);
++        self.entities.end_lease_erased(handle.entity_id, lease);
++        self.finish_update();
+     }
+ 
+     #[inline(never)]
 diff -ruN a/gpui-0.3.0/src/elements/div.rs b/gpui-0.3.0/src/elements/div.rs
 --- a/gpui-0.3.0/src/elements/div.rs
 +++ b/gpui-0.3.0/src/elements/div.rs
@@ -139,6 +224,22 @@ diff -ruN a/gpui-0.3.0/src/elements/list.rs b/gpui-0.3.0/src/elements/list.rs
                      focus_handle: item.focus_handle(),
                  }),
                  (),
+diff -ruN a/gpui-0.3.0/src/gpui.rs b/gpui-0.3.0/src/gpui.rs
+--- a/gpui-0.3.0/src/gpui.rs
++++ b/gpui-0.3.0/src/gpui.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `read_entity` tracks its caller.
+ #![doc = include_str!("../README.md")]
+ #![warn(missing_docs)]
+ #![allow(clippy::type_complexity)] // Not useful, GPUI makes heavy use of callbacks
+@@ -205,6 +206,7 @@
+         T: 'static;
+ 
+     /// Read a entity from the app context.
++    #[track_caller]
+     fn read_entity<T, R>(&self, handle: &Entity<T>, read: impl FnOnce(&T, &App) -> R) -> R
+     where
+         T: 'static;
 diff -ruN a/gpui-0.3.0/src/interactive.rs b/gpui-0.3.0/src/interactive.rs
 --- a/gpui-0.3.0/src/interactive.rs
 +++ b/gpui-0.3.0/src/interactive.rs

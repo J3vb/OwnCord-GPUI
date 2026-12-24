@@ -10,6 +10,7 @@ use owncord_viewmodel::Right;
 
 use super::categories::ask_server;
 use super::channel_menu::MenuSource;
+use super::questions;
 
 impl MenuSource {
     /// The entry for `channel`; none without the right to manage channels.
@@ -31,10 +32,6 @@ impl MenuSource {
         let Some(row) = self.models.read(cx).channel(self.session, channel) else {
             return;
         };
-        let name = match row.kind {
-            ChannelKind::Voice => row.name.to_string(),
-            _ => format!("#{}", row.name),
-        };
         let Some(overlay) = self.overlay.upgrade() else {
             return;
         };
@@ -42,9 +39,7 @@ impl MenuSource {
         ConfirmDialog::ask(
             &overlay,
             "delete-channel",
-            Text::new(Key::ChannelDelete),
-            vec![Text::new(Key::ChannelDeleteWarning).arg("channel", name)],
-            Text::new(Key::ChannelDelete),
+            questions::delete_channel(&row.name, row.kind == ChannelKind::Voice),
             ButtonKind::Danger,
             move |_, cx| {
                 ask_server(&chat, session, ChannelOp::DeleteChannel { channel }, cx);

@@ -10,12 +10,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
@@ -46,13 +44,7 @@ fn failed(step: &'static str) -> impl Fn(Error) -> SoundProblem {
 }
 
 pub(super) fn available() -> bool {
-    let mut version = OSVERSIONINFOW {
-        dwOSVersionInfoSize: size::<OSVERSIONINFOW>(),
-        ..OSVERSIONINFOW::default()
-    };
-    // SAFETY: the structure says its size.
-    let known = unsafe { RtlGetVersion(&raw mut version) };
-    known.is_ok() && version.dwBuildNumber >= FIRST_BUILD
+    crate::system::windows_version().is_some_and(|[_, _, build]| build >= FIRST_BUILD)
 }
 
 /// The process that started each process there is.

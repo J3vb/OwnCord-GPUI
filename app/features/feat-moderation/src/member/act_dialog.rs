@@ -19,6 +19,7 @@ use owncord_ui::{
 };
 
 use crate::parts::{OnPick, chips, field_label};
+use crate::questions;
 
 /// The lengths to pick from, in seconds; the last choice is another length.
 const LENGTHS: [(Key, u32); 6] = [
@@ -55,13 +56,6 @@ pub fn other_length(amount: &str, unit: u32) -> Option<u32> {
     TIMEOUT_SECONDS.contains(&seconds).then_some(seconds)
 }
 
-struct Words {
-    title: Key,
-    body: Key,
-    send: Key,
-    danger: bool,
-}
-
 /// The window.
 pub struct ActDialog {
     host: WeakEntity<OverlayHost>,
@@ -93,7 +87,7 @@ impl ActDialog {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<Self>> {
-        words(kind)?;
+        questions::act(kind, name.clone())?;
         let reason = if kind == ActionKind::Warning {
             // It needs its reason, as the label over the field says.
             TextField::bare(window, cx)
@@ -279,37 +273,10 @@ impl ActDialog {
 
 type Cx<'a> = Context<'a, ActDialog>;
 
-fn words(kind: ActionKind) -> Option<Words> {
-    let (title, body, send, danger) = match kind {
-        ActionKind::Warning => (Key::ModWarnTitle, Key::ModWarnBody, Key::ModWarnSend, false),
-        ActionKind::Timeout => (
-            Key::ModTimeOutTitle,
-            Key::ModTimeOutBody,
-            Key::ModTimeOut,
-            false,
-        ),
-        ActionKind::Removal => (
-            Key::ModRemoveTitle,
-            Key::ModRemoveBody,
-            Key::ModRemoveSend,
-            true,
-        ),
-        ActionKind::Kick => (Key::ModKickTitle, Key::ModKickBody, Key::ModKickSend, true),
-        ActionKind::Ban => (Key::ModBanTitle, Key::ModBanBody, Key::ModBan, true),
-        ActionKind::Unknown => return None,
-    };
-    Some(Words {
-        title,
-        body,
-        send,
-        danger,
-    })
-}
-
 impl Render for ActDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let Some(w) = words(self.kind) else {
+        let Some((asked, look)) = questions::act(self.kind, self.name.clone()) else {
             return div();
         };
         let (cancel, send) = (cx.weak_entity(), cx.weak_entity());
@@ -318,16 +285,10 @@ impl Render for ActDialog {
         } else {
             Key::ModReason
         };
-        let style = if w.danger {
-            ButtonKind::Danger
-        } else {
-            ButtonKind::Primary
-        };
         let lengths = (self.kind == ActionKind::Timeout).then(|| self.lengths(cx));
-        let title = Text::new(w.title).arg("name", self.name.clone());
-        (self.act.guard(frame(&t, title)))
+        (self.act.guard(frame(&t, asked.title)))
             .debug_selector(|| "mod-act".into())
-            .child(help(&t, Text::new(w.body)))
+            .children(asked.lines.into_iter().map(|line| help(&t, line)))
             .children(lengths)
             .child(field_label(reason, cx))
             .child(
@@ -343,7 +304,7 @@ impl Render for ActDialog {
             .child(buttons_of_act(
                 &t,
                 "mod-act",
-                (style, Text::new(w.send)),
+                (look, asked.confirm),
                 (self.busy, false),
                 &self.act,
                 move |_, cx| {

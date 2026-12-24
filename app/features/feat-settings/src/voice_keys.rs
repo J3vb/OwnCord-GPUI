@@ -630,8 +630,7 @@ impl VoiceKeys {
         div()
             .debug_selector(move || format!("voice-key-{}", slot.name()))
             .flex_1()
-            // Room for "Ctrl + Shift + M" on its cap at any text size: with
-            // less the tiles go on a second line.
+            // Room for "Ctrl + Shift + M" on its cap at any text size.
             .min_w(t.text.lg * 13.2)
             .flex()
             .flex_col()

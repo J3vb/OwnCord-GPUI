@@ -29,7 +29,7 @@ use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, RowFocus,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question, RowFocus,
     SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
@@ -54,6 +54,7 @@ use crate::privacy::PrivacyState;
 use crate::privacy_page::PrivacyPage;
 use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
+use crate::questions;
 use crate::search::{self, marked};
 use crate::standing::Standing;
 use crate::trusted_servers::TrustedServersList;
@@ -486,10 +487,10 @@ impl SettingsWindow {
         let me = cx.entity().downgrade();
         // A secret shown once costs most, so it is asked about first.
         let hold = self.account.read(cx).hold();
-        let (title, body) = if hold == Hold::Setup {
-            (Key::AccountSetupTitle, Key::AccountSetupBody)
+        let question = if hold == Hold::Setup {
+            questions::drop_setup()
         } else {
-            (Key::AccountSecretTitle, Key::AccountSecretBody)
+            questions::drop_secret()
         };
         let dialog = match hold {
             Hold::Waiting => {
@@ -499,9 +500,7 @@ impl SettingsWindow {
             Hold::Secret | Hold::Setup => ConfirmDialog::ask(
                 &self.overlay,
                 "settings-secret",
-                Text::new(title),
-                vec![Text::new(body)],
-                Text::new(Key::AccountSecretClose),
+                question,
                 ButtonKind::Danger,
                 move |window, cx| {
                     me.update(cx, |s, cx| {
@@ -532,9 +531,7 @@ impl SettingsWindow {
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "settings-unsaved",
-            Text::new(Key::UnsavedTitle),
-            vec![Text::new(what)],
-            Text::new(Key::Discard),
+            questions::discard_edits(what),
             ButtonKind::Danger,
             move |window, cx| {
                 me.update(cx, |s, cx| {
@@ -818,12 +815,7 @@ impl SettingsWindow {
         ConfirmDialog::ask(
             &self.overlay,
             "settings-log-out",
-            Text::new(Key::LogOut),
-            vec![
-                Text::new(Key::LogOutBody).arg("server", server),
-                Text::new(Key::LogOutForgets),
-            ],
-            Text::new(Key::LogOut),
+            Question::log_out(server),
             ButtonKind::Danger,
             move |_, cx| {
                 me.update(cx, |s, cx| {

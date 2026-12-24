@@ -58,11 +58,17 @@ fn status_line(s: Option<&String>) -> Option<Arc<str>> {
     s.map(|v| clean_name(v)).filter(|v| !is_blank(v))
 }
 
+/// A top role's name in lower case. `ready` sends it so, `member_update` as
+/// it was typed.
+fn role_name(s: &str) -> Arc<str> {
+    clean_name(&s.to_lowercase())
+}
+
 fn row_from_wire(m: &WireMember) -> MemberRow {
     let mut row = MemberRow::new(m.id, &m.username).with_display_name(m.display_name.as_deref());
     row.avatar = arc_opt(m.avatar.as_ref());
     row.role_ids = distinct(&m.role_ids, MAX_ROLES);
-    row.top_role = clean_name(m.role.as_deref().unwrap_or(""));
+    row.top_role = role_name(m.role.as_deref().unwrap_or(""));
     row.about = arc_opt(m.about.as_ref());
     row.banner = arc_opt(m.banner.as_ref());
     row.banner_color = arc_opt(m.banner_color.as_ref());
@@ -298,7 +304,7 @@ impl Members {
             };
             let mut row = (**old).clone();
             row.role_ids = distinct(&u.role_ids, MAX_ROLES);
-            row.top_role = clean_name(&u.role);
+            row.top_role = role_name(&u.role);
             if row == **old {
                 continue;
             }

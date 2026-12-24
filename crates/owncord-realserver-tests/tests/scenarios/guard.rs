@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 /// cannot drive without a second machine.
 const NOT_A_SERVER_ACTION: &[&str] = &[
     "certificate_forgotten",
+    // Why the connection was lost, as the session kept it.
+    "last_drop",
     "keep_draft",
     "drafts",
     "retry_message",

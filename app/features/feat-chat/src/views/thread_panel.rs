@@ -616,9 +616,7 @@ impl ThreadPanel {
         let dialog = ConfirmDialog::ask(
             &host,
             "delete-thread",
-            Text::new(Key::ThreadDeleteTitle),
-            vec![Text::new(Key::ThreadDeleteBody).arg("name", streamer::line(&row.name, cx).0)],
-            Text::new(Key::ThreadDeleteConfirm),
+            super::questions::delete_thread(streamer::line(&row.name, cx).0.to_string()),
             ButtonKind::Danger,
             move |_, cx| {
                 let answer = chat.thread_action(session, ThreadAction::Delete { thread }, cx);

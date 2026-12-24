@@ -210,6 +210,9 @@ pub struct DomainState {
     blocks: BlockState,
     outbox: Outbox,
     dm_list_stale: bool,
+    /// DMs that opened and whose counters wait for the list, each with the
+    /// newest message heard of in it when the list was asked for.
+    dms_uncounted: BTreeMap<ChannelId, Option<MessageId>>,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
     page_seq: u64,

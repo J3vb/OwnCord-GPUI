@@ -5,8 +5,8 @@
 //! global keys, idle time, cameras, screen and app sound capture, the
 //! graphics card list, network changes, notifications, the taskbar, window requests, the
 //! region format, the mark on downloaded files, YouTube's player in a web
-//! view, facts about this process and its limits, and where the app is
-//! installed.
+//! view, facts about this process, its limits and the system, and where the
+//! app is installed.
 //! The only crate allowed `unsafe` and OS API crates; every `unsafe` block
 //! carries a `// SAFETY:` comment.
 //!
@@ -30,7 +30,8 @@ mod windows;
 pub use capture::{app_sound, camera, screen};
 pub use install::{autostart, instance, scheme};
 pub use machine::{
-    crash, graphics, idle, launchers, network, process, programs, realtime, region, system_record,
+    crash, graphics, idle, launchers, network, process, programs, realtime, region, stack, system,
+    system_record,
 };
 pub use secrets::{keychain, perms, web_mark};
 pub use shell::{global_keys, notify, player, taskbar, tray, window};

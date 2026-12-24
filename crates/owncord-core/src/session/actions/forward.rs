@@ -99,6 +99,8 @@ impl Task {
         ok: &ChatForwardOk,
         request: Option<RequestId>,
     ) {
+        let d = self.domain.wrote(ok.channel_id, ok.message_id);
+        self.emit(d.into_iter().collect());
         if !ok.deduplicated {
             let d = self.domain.start_slow_mode(ok.channel_id, Instant::now());
             self.emit(d);

@@ -12,7 +12,7 @@ use super::{Arrived, Key, Picture, PictureSize, Shared, VideoSource, VideoState,
 use super::VideoStage;
 
 /// Opens views on the pictures of the call.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct VideoViews(pub(super) Arc<Shared>);
 
 impl VideoViews {

@@ -53,7 +53,8 @@ impl State {
         ok["pinned"] = json!(pinned);
         self.push(conn, frame("sidebar_pin_ok", ok, None, None, id));
         if held != pinned {
-            self.push(conn, frame("sidebar_pins_update", list, None, None, None));
+            let update = frame("sidebar_pins_update", list, None, None, None);
+            self.send_to(&[user], &update);
         }
     }
 

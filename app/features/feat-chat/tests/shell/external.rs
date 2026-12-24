@@ -198,24 +198,26 @@ impl Sites {
 impl owncord_client::images::MediaFetch for Sites {
     fn fetch(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: String,
         _: u64,
     ) -> owncord_client::images::BoxFuture<
         '_,
         Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
     > {
+        assert_eq!(session, super::session());
         Box::pin(async { Err(owncord_client::images::TransportError::Closed) })
     }
 
     fn preview(
         &self,
-        _: SessionId,
+        session: SessionId,
         url: Arc<str>,
     ) -> owncord_client::images::BoxFuture<
         '_,
         Result<owncord_client::images::SitePreview, owncord_client::images::ExternalFailure>,
     > {
+        assert_eq!(session, super::session());
         use owncord_client::images::{ExternalFailure, SitePreview};
         self.previews.lock().unwrap().push(url.to_string());
         let down = self.down.load(std::sync::atomic::Ordering::SeqCst);

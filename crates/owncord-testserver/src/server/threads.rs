@@ -135,10 +135,8 @@ impl State {
         if follow {
             update["thread"] = info;
         }
-        self.push(
-            conn,
-            frame("thread_follow_update", update, None, None, None),
-        );
+        let update = frame("thread_follow_update", update, None, None, None);
+        self.send_to(&[user], &update);
     }
 
     /// The open threads `user` follows, for `ready`.
@@ -146,9 +144,9 @@ impl State {
         self.follows
             .iter()
             .filter(|(u, _)| *u == user)
-            .filter_map(|(_, t)| self.threads.get(t))
-            .filter(|t| t["archived"] != true)
-            .map(rows::followed)
+            .filter_map(|(_, t)| Some((*t, self.threads.get(t)?)))
+            .filter(|(_, thread)| thread["archived"] != true)
+            .map(|(t, thread)| self.counted(Some(user), t, rows::followed(thread)))
             .collect()
     }
 }

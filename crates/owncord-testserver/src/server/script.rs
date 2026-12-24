@@ -18,9 +18,6 @@ pub struct Script {
     pub cut_after_frames: Option<usize>,
     /// Answer the next resume with a full `ready` instead of a replay.
     pub force_full: bool,
-    /// Skip one `cseq` value on the next sequenced frame, as the server does
-    /// after losing a frame; the next resume then gets the full `ready`.
-    pub skip_cseq: bool,
     /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
     pub drop_send_ok: bool,
     /// Store the next `chat_send` and cut its connection before anything

@@ -25,6 +25,7 @@ use owncord_client::moderation::{
 };
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{ChannelId, SessionId, UserId};
+use owncord_viewmodel::fixtures;
 
 /// `key` goes down: again and again while it is held.
 pub fn key_down(vcx: &mut VisualTestContext, key: &'static str) {
@@ -302,7 +303,8 @@ impl ModerationApi for FakeModeration {
 pub struct Fake(pub Arc<FakeModeration>, pub std::cell::Cell<ActRights>);
 
 impl StandingActions for Fake {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         None
     }
 
@@ -312,11 +314,13 @@ impl StandingActions for Fake {
 }
 
 impl ModerationActions for Fake {
-    fn api(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn ModerationApi>> {
+    fn api(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn ModerationApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0) as Arc<dyn ModerationApi>)
     }
 
-    fn rights(&self, _: SessionId, _: &App) -> ActRights {
+    fn rights(&self, session: SessionId, _: &App) -> ActRights {
+        fixtures::here(session);
         self.1.get()
     }
 }

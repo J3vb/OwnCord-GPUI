@@ -278,6 +278,9 @@ impl DomainState {
         let mut out = Vec::new();
         self.read.gone(d.channel_id, d.message_id);
         out.extend(self.read.mention_deleted(d.channel_id, d.message_id));
+        if self.dms.contains(d.channel_id) {
+            out.extend(self.read.dm_message_deleted(d.channel_id, d.message_id));
+        }
         if self.dms.deleted(d.channel_id, d.message_id) {
             self.dm_list_stale = true;
             out.push(DeltaKind::DmsChanged {

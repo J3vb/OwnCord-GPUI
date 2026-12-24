@@ -11,7 +11,8 @@ use gpui::{
 use owncord_client::PrivacyError;
 use owncord_services::{HidePanel, People, Person};
 use owncord_ui::{
-    ButtonKind, ConfirmDialog, Key, MenuItem, OverlayHost, Text, Toast, ToastKind, UserText,
+    ButtonKind, ConfirmDialog, Key, MenuItem, OverlayHost, Question, Text, Toast, ToastKind,
+    UserText,
 };
 use owncord_viewmodel::{ConnectionBadge, Member, SettingsTab, ViewModels};
 
@@ -306,20 +307,26 @@ impl Profiles {
             set_blocked(&*actions, person, false, name, cx);
             return;
         }
-        let words = |key: Key| Text::new(key).arg("name", name.clone());
-        let (title, body) = (words(Key::PersonBlockTitle), words(Key::PersonBlockBody));
         ConfirmDialog::ask(
             &self.overlay,
             "block-person",
-            title,
-            vec![body],
-            Text::new(Key::PersonBlock),
+            block_question(&name),
             ButtonKind::Danger,
             move |_, cx| set_blocked(&*actions, person, true, name.clone(), cx),
             window,
             cx,
         );
     }
+}
+
+/// Whether to block `name`.
+fn block_question(name: &gpui::SharedString) -> Question {
+    let words = |key| Text::new(key).arg("name", name.clone());
+    Question::new(
+        words(Key::PersonBlockTitle),
+        words(Key::PersonBlockBody),
+        Key::PersonBlock,
+    )
 }
 
 /// Blocks or unblocks and tells how it went.
@@ -374,5 +381,18 @@ impl Render for Profiles {
             .inset_0()
             .children(self.open.as_ref().map(|o| o.card.clone()))
             .child(self.overlay.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_names_who() {
+        let of = |key| Text::new(key).arg("name", "Kai");
+        let (title, body) = (of(Key::PersonBlockTitle), of(Key::PersonBlockBody));
+        let question = Question::new(title, body, Key::PersonBlock);
+        assert_eq!(block_question(&"Kai".into()), question);
     }
 }

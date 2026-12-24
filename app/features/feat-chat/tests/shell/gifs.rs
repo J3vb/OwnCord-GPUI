@@ -71,7 +71,8 @@ impl GifsApi for Provider {
 struct Source(Arc<Provider>);
 
 impl GifSource for Source {
-    fn gifs(&self, _: SessionId) -> Option<Arc<dyn GifsApi>> {
+    fn gifs(&self, session: SessionId) -> Option<Arc<dyn GifsApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0) as Arc<dyn GifsApi>)
     }
 }

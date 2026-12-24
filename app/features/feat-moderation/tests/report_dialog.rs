@@ -22,6 +22,7 @@ use owncord_client::moderation::ModerationError;
 use owncord_client::standing::{MAX_REPORT_CHARS, StandingApi};
 use owncord_client::types::{MessageId, SessionId, UserId};
 use owncord_ui::OverlayHost;
+use owncord_viewmodel::fixtures;
 
 /// [`One`], with a second before each answer.
 struct Slow(One);
@@ -47,8 +48,13 @@ struct Screen {
     vcx: VisualTestContext,
 }
 
+fn session() -> SessionId {
+    SessionId::new(1).unwrap()
+}
+
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
+    fixtures::shows(session());
     let api = Arc::new(FakeStanding::default());
     let actions = Rc::new(One(RefCell::new(Some(Arc::clone(&api)))));
     let (overlay, _, vcx) =
@@ -73,7 +79,7 @@ impl Screen {
             Rc::clone(&self.actions),
             files.collect(),
         );
-        let (session, message) = (SessionId::new(1).unwrap(), MessageId::new(40).unwrap());
+        let (session, message) = (session(), MessageId::new(40).unwrap());
         self.vcx.update(|w, cx| {
             ReportDialog::message(&host, actions, session, message, files, w, cx);
         });
@@ -153,8 +159,7 @@ fn without_a_session_the_report_stays(cx: &mut TestAppContext) {
     let user = UserId::new(9).unwrap();
     let (host, actions) = (s.overlay.clone(), Rc::new(One(RefCell::new(None))));
     s.vcx.update(|w, cx| {
-        let session = SessionId::new(1).unwrap();
-        ReportDialog::person(&host, actions, session, (user, "alex"), w, cx);
+        ReportDialog::person(&host, actions, session(), (user, "alex"), w, cx);
     });
     s.click("report-reason-0");
     s.click("report-confirm");

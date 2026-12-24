@@ -17,8 +17,8 @@ use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::IconName;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, Toast, ToastKind, UserText, ask_remove_server, streamer,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question, Text,
+    TextField, Theme, Toast, ToastKind, UserText, ask_remove_server, streamer,
 };
 use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
@@ -278,17 +278,11 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let body = vec![
-            Text::new(Key::LogOutBody).arg("server", self.server_name(session, cx)),
-            Text::new(Key::LogOutForgets),
-        ];
         let shell = cx.entity().downgrade();
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "log-out",
-            Text::new(Key::LogOut),
-            body,
-            Text::new(Key::LogOut),
+            Question::log_out(self.server_name(session, cx)),
             ButtonKind::Danger,
             move |_, cx| {
                 shell

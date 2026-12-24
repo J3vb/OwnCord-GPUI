@@ -71,11 +71,12 @@ struct Chat(Rc<Sent>);
 impl ChatActions for Chat {
     fn search(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::SearchRequest,
         _: &mut App,
     ) -> gpui::Task<Result<owncord_client::types::SearchPage, owncord_client::types::SearchFailure>>
     {
+        fixtures::here(session);
         gpui::Task::ready(Err(owncord_client::types::SearchFailure::Other))
     }
     fn send_message(
@@ -88,33 +89,69 @@ impl ChatActions for Chat {
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(SendAnswer::ready(Ok(())))
     }
-    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
-    fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut App) {}
-    fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut App) {}
-    fn set_presence(&self, _: SessionId, _: PresenceChange, _: &mut App) {}
-    fn retry_now(&self, _: SessionId, _: &mut App) {}
-    fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn jump_to_message(&self, session: SessionId, _: WindowKey, _: MessageId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn load_older(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn load_newer(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn release_history(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn jump_to_present(&self, session: SessionId, _: WindowKey, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn mark_seen(&self, session: SessionId, _: ChannelId, _: MessageId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn set_presence(&self, session: SessionId, _: PresenceChange, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn retry_now(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn join_voice(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.12.borrow_mut().push(channel);
     }
-    fn answer_call(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn answer_call(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.18.borrow_mut().push(channel);
     }
-    fn call_person(&self, _: SessionId, user: UserId, _: &mut App) {
+    fn call_person(&self, session: SessionId, user: UserId, _: &mut App) {
+        fixtures::here(session);
         self.0.19.borrow_mut().push(user);
     }
-    fn leave_voice(&self, _: SessionId, _: &mut App) {}
+    fn leave_voice(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
-    fn log_out(&self, _: SessionId, _: &mut App) {}
-    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn log_out(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn close_server(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
     fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
         Vec::new()
     }
-    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
-    fn remove_server(&self, _: SessionId, _: &mut App) {}
-    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
+    fn mark_server_read(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn remove_server(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
+    }
+    fn trust_certificate(
+        &self,
+        session: SessionId,
+        _: owncord_client::types::PendingCert,
+        _: &mut App,
+    ) {
+        fixtures::here(session);
+    }
     fn send_reply(
         &self,
         session: SessionId,
@@ -129,129 +166,146 @@ impl ChatActions for Chat {
     }
     fn poll_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::PollAction,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn forward(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ForwardAction,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn new_message_id(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ClientMessageId>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn thread_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ThreadAction,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn set_sidebar_pin(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         pinned: bool,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.10.borrow_mut().push((channel, pinned));
         gpui::Task::ready(self.0.11.get())
     }
     fn load_reaction_users(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: owncord_client::types::MessageId,
         _: &str,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn load_thread(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: &mut gpui::App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        fixtures::here(session);
         gpui::Task::ready(owncord_client::types::JumpLanding::Failed)
     }
     fn load_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: MessageId,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn load_threads(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: owncord_client::types::ThreadQuery,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn load_pins(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        fixtures::here(session);
         gpui::Task::ready(None)
     }
     fn retry_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ClientMessageId,
         _: &mut gpui::App,
     ) {
+        fixtures::here(session);
     }
     fn discard_message(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: owncord_client::types::ClientMessageId,
         _: &mut gpui::App,
     ) {
+        fixtures::here(session);
     }
     fn keep_draft(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         draft: owncord_client::types::SavedDraft,
         _: &mut App,
     ) {
+        fixtures::here(session);
         self.0.15.borrow_mut().push((channel, draft.text));
     }
-    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        fixtures::here(session);
         self.0.16.borrow_mut().push(channels);
     }
-    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+    fn typing(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        fixtures::here(session);
         self.0.13.borrow_mut().push(channel);
     }
-    fn read_requests(&self, _: SessionId, _: &mut App) {
+    fn read_requests(&self, session: SessionId, _: &mut App) {
+        fixtures::here(session);
         self.0.14.set(self.0.14.get() + 1);
     }
     fn message_action(
         &self,
-        _: SessionId,
+        session: SessionId,
         channel: ChannelId,
         message: MessageId,
         action: MessageAction,
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        fixtures::here(session);
         self.0.1.borrow_mut().push((channel, message, action));
         gpui::Task::ready(Some(owncord_client::types::ActionOutcome::Done))
     }

@@ -39,6 +39,8 @@ struct Run {
     memory_mib: Option<u64>,
     frozen: bool,
     panic: Option<String>,
+    /// The calls it came through.
+    stack: Option<String>,
 }
 
 fn now_ms() -> i64 {
@@ -117,14 +119,16 @@ impl RunWatch {
         }
     }
 
-    /// The app's main thread panicked: `why` without a value of the user's.
-    /// It may hold the lock itself, so this does not wait for it.
-    pub fn panicked(&self, why: &str) {
+    /// The app's main thread panicked: `why` without a value of the user's,
+    /// and the calls it came through. It may hold the lock itself, so this
+    /// does not wait for it.
+    pub fn panicked(&self, why: &str, stack: &str) {
         if let Ok(mut run) = self.0.run.try_lock()
             && let Some(run) = run.as_mut()
         {
             run.seen_ms = now_ms();
             run.panic = Some(why.chars().take(500).collect());
+            run.stack = Some(stack.chars().take(4_000).collect());
             self.write(run);
         }
     }
@@ -202,8 +206,12 @@ impl LeftRun {
             })
         };
         let panic = run.panic.map(|why| format!("panic: {why}"));
+        let stack = run.stack.map(|calls| format!("stack: {calls}"));
         let crash = crash.map(|line| format!("native crash: {line}"));
-        let found: Vec<String> = panic.into_iter().chain(crash).chain(more).collect();
+        let found: Vec<String> = (panic.into_iter().chain(stack))
+            .chain(crash)
+            .chain(more)
+            .collect();
         tracing::warn!(
             ?ending,
             version = %run.version,
@@ -248,7 +256,7 @@ mod tests {
         watch.ended();
         assert!(!file.exists());
         watch.sign_of_life(false);
-        watch.panicked("late");
+        watch.panicked("late", "");
         assert!(!file.exists(), "a run that ended stays ended");
         drop(watch);
 
@@ -258,9 +266,10 @@ mod tests {
         let before = before.unwrap();
         assert_eq!((&*before.run.version, before.run.frozen), ("1.0.0", true));
         assert_eq!(before.crash.as_deref(), Some("code=SIGSEGV thread=7 at=9"));
-        watch.panicked("index out of bounds");
+        watch.panicked("index out of bounds", "app+0x1f lib.so+0x2");
         let run: Run = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(run.panic.as_deref(), Some("index out of bounds"));
+        assert_eq!(run.stack.as_deref(), Some("app+0x1f lib.so+0x2"));
         assert_eq!(run.version, "1.0.1");
         drop(watch);
 
@@ -296,12 +305,11 @@ mod tests {
         assert_eq!(last.found.len(), 2);
         let fell = Run {
             panic: Some("no".into()),
+            stack: Some("app+0x1f lib.so+0x2".into()),
             ..run
         };
         let last = judge(&fell, None, &none);
-        assert_eq!(
-            (last.ending, last.found),
-            (Ending::Crashed, vec!["panic: no".into()])
-        );
+        assert_eq!(last.ending, Ending::Crashed);
+        assert_eq!(last.found, ["panic: no", "stack: app+0x1f lib.so+0x2"]);
     }
 }

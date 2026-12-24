@@ -29,11 +29,13 @@ use owncord_client::standing::StandingApi;
 use owncord_client::types::{RoleId, SessionId, UserId};
 use owncord_ui::OverlayHost;
 use owncord_ui::toast::Toasts;
+use owncord_viewmodel::fixtures;
 
 struct Around(RefCell<Option<Arc<FakeMembers>>>);
 
 impl StandingActions for Around {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         None
     }
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
@@ -42,7 +44,8 @@ impl StandingActions for Around {
 }
 
 impl MemberActions for Around {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+    fn members(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
+        fixtures::here(session);
         Some(self.0.borrow().clone()? as Arc<dyn MemberApi>)
     }
 }
@@ -65,6 +68,7 @@ struct Screen {
 
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
+    fixtures::shows(alex().session);
     let api = Arc::new(FakeMembers::default());
     let actions = Rc::new(Around(RefCell::new(Some(Arc::clone(&api)))));
     let (host, _, vcx) = owncord_ui::testing::open_window(cx, size(px(900.), px(800.)), |_, cx| {

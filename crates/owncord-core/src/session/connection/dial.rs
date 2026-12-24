@@ -113,7 +113,7 @@ impl Task {
                             Wait::Unreadable(self.backoff.fail(&mut self.rng))
                         }
                         AttemptEnd::GapResume => Wait::Now,
-                        AttemptEnd::Dropped { healthy } => self.after_drop(healthy),
+                        AttemptEnd::Dropped { healthy, .. } => self.after_drop(healthy),
                         AttemptEnd::Stopped => Wait::Now,
                     };
                 }

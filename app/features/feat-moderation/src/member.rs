@@ -20,6 +20,7 @@ use crate::MemberActions;
 use crate::StandingActions;
 use crate::actions::ask;
 use crate::member::act_dialog::ActDialog;
+use crate::questions;
 
 /// Who it is about.
 #[derive(Clone, PartialEq, Eq)]
@@ -175,9 +176,7 @@ pub fn ask_sign_out(
     ConfirmDialog::ask(
         host,
         "mod-sign-out",
-        Text::new(Key::ModKickTitle).arg("name", name),
-        vec![Text::new(Key::ModKickBody)],
-        Text::new(Key::ModKickSend),
+        questions::sign_out(name),
         ButtonKind::Danger,
         move |_, cx| {
             let answer = call(&actions, session, move |api| api.sign_out(user), cx);

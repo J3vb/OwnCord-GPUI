@@ -45,11 +45,12 @@ struct Shared(Arc<Saver>);
 impl FileSaver for Shared {
     fn save(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: String,
         _: PathBuf,
         progress: Arc<AtomicU64>,
     ) -> BoxFuture<'static, Result<u64, SaveError>> {
+        assert_eq!(session, self::session());
         let s = Arc::clone(&self.0);
         s.saves.fetch_add(1, Ordering::SeqCst);
         progress.store(50, Ordering::SeqCst);
@@ -170,7 +171,8 @@ impl FileSaver for Opening {
         Shared(Arc::clone(&self.0)).save(session, id, dest, progress)
     }
 
-    fn open_dir(&self, _: SessionId) -> Option<PathBuf> {
+    fn open_dir(&self, session: SessionId) -> Option<PathBuf> {
+        assert_eq!(session, self::session());
         Some(self.1.clone())
     }
 }

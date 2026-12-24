@@ -32,6 +32,7 @@ use super::message_box::MessageBox;
 use super::message_menu::Quick;
 use super::messages::author_names;
 use super::plain::{plain_text, say_time};
+use super::questions;
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
 
@@ -863,24 +864,17 @@ impl ServerShell {
         let shell = cx.entity().downgrade();
         // A server row's text is the server's fallback sentence, never
         // shown: its dialog has no preview line.
-        let preview = (!row.is_server_row()).then(|| {
+        let shown = (!row.is_server_row()).then(|| {
             let names = self.names.borrow();
             let time = say_time(self.models.read(cx), None, cx);
             let text = plain_text(&row.content, &names, streamer::on(cx), &time);
-            Text::new(Key::DeletePreview)
-                .arg("author", author_names(row, &names).0)
-                .arg("text", super::delete_preview::says(row, text))
+            let text = super::delete_preview::says(row, text);
+            (author_names(row, &names).0.to_string(), text)
         });
-        let body = std::iter::once(Text::new(Key::DeleteBody))
-            .chain(preview)
-            .chain(std::iter::once(Text::new(Key::DeleteShiftTip)))
-            .collect();
         let dialog = ConfirmDialog::ask(
             &self.overlay,
             "delete-message",
-            Text::new(Key::DeleteTitle),
-            body,
-            Text::new(Key::ActionDelete),
+            questions::delete_message(shown),
             ButtonKind::Danger,
             move |_, cx| {
                 drop(shell.update(cx, |s, cx| {

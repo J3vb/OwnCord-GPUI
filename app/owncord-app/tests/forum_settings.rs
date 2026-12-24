@@ -54,20 +54,25 @@ impl ForumActions for Forums {
     }
     fn load_posts(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: ChannelId,
         _: ThreadQuery,
         _: &mut App,
     ) -> Task<Option<ThreadPage>> {
+        fixtures::here(session);
         Task::ready(None)
     }
-    fn create_post(&self, _: SessionId, _: NewPost) -> Option<mpsc::Receiver<PostOutcome>> {
+    fn create_post(&self, session: SessionId, _: NewPost) -> Option<mpsc::Receiver<PostOutcome>> {
+        fixtures::here(session);
         None
     }
-    fn post_files(&self, _: SessionId, _: ChannelId, _: bool) -> PostFiles {
+    fn post_files(&self, session: SessionId, _: ChannelId, _: bool) -> PostFiles {
+        fixtures::here(session);
         PostFiles::Ready(Vec::new())
     }
-    fn end_post(&self, _: SessionId, _: ChannelId, _: bool, _: &[String]) {}
+    fn end_post(&self, session: SessionId, _: ChannelId, _: bool, _: &[String]) {
+        fixtures::here(session);
+    }
     fn save_settings(
         &self,
         session: SessionId,
