@@ -9,10 +9,10 @@
 //! `owncord-viewmodel`'s `CallGrid` and `owncord-client`).
 
 pub mod actions;
+mod call_ui;
 mod follow;
 mod key_bindings;
 pub mod music;
-mod parts;
 mod people;
 pub mod popout;
 pub mod preview;
@@ -28,11 +28,11 @@ use owncord_ui::kit::Paste;
 use owncord_viewmodel::ViewModels;
 
 pub use actions::{CallActions, EachPreview};
+pub use call_ui::{Build, BuildVolumes, CallUi, KeepWidth, OnPress, Piece};
+pub(crate) use call_ui::{Own, Pickers, above_buttons};
 use follow::{follow_choices, follow_watching};
 pub use key_bindings::{CALL_CONTEXT, ToggleCamera, ToggleFullScreen, bind_keys};
 pub use music::Music;
-pub use parts::{Build, BuildVolumes, CallUi, KeepWidth, OnPress, Piece};
-pub(crate) use parts::{Own, Pickers, above_buttons};
 use people::shared_volumes::PersonVolumes;
 pub use preview::{CameraCheck, CameraPreview, PreviewPlace};
 pub use share::ScreenShares;
