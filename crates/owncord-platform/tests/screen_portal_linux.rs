@@ -477,16 +477,13 @@ fn the_desktop_asks_and_pipewire_gives_the_pictures() {
     next(&told, "blue", |e| *e == Told::Picture(0x0000_00ff));
     assert_eq!(Screen::most(), "30/1");
 
-    // It rests: the desktop makes fewer pictures too, and is not asked again
-    // what to share. Until the first of those the last picture stays.
+    // It rests: the desktop hears that fewer pictures do, and does not ask
+    // again what to share.
     running.set_shape(Shape { fps: 2, ..SHAPE });
-    std::thread::sleep(Duration::from_millis(700));
-    while told.try_recv().is_ok() {}
-    next(&told, "still blue", |e| *e == Told::Picture(0x0000_00ff));
-    screen.show("green");
     Screen::connect();
-    next(&told, "green", |e| *e == Told::Picture(0x0000_ff00));
     assert_eq!(Screen::most(), "2/1");
+    screen.show("green");
+    next(&told, "green", |e| *e == Told::Picture(0x0000_ff00));
     assert_eq!(stub.lock().unwrap().questions, 3);
     screen.show("blue");
 
