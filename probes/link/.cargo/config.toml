@@ -1,4 +1,0 @@
-# The prebuilt libwebrtc is built with the static CRT (G-023): the probe checks
-# that GPUI, aws-lc and libwebrtc link together with it.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]

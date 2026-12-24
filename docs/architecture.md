@@ -273,9 +273,7 @@ Enforcement:
    `multiple_unsafe_ops_per_block`, and a `// SAFETY:` comment per block. All
    other crates inherit `unsafe_code = "forbid"`.
 4. `deny.toml` bans globally: `openssl`, `openssl-sys`, `native-tls`, `git2`,
-   `gtk` and `gtk-sys`; the rustls `ring` feature (feature ban; whether `ring`
-   as a crate can be banned is decided by the link probe, because LiveKit's
-   own dependencies may pull it); LiveKit's `rustls-tls-*` and `native-tls*`
+   `gtk` and `gtk-sys`; `ring`, as the rustls feature and as a crate; LiveKit's `rustls-tls-*` and `native-tls*`
    features; wildcard versions; unknown registries; git sources other than the
    pinned OwnCord repository.
 5. `clippy.toml` `disallowed-methods`: `tokio::sync::mpsc::unbounded_channel`,
