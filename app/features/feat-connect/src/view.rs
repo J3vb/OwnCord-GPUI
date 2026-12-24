@@ -42,6 +42,10 @@ use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
 use crate::recover::RecoverDialog;
 use crate::register::RegisterDialog;
 use crate::servers::{RemoveServerDialog, ServerDialog};
+use certificate_question::CertificateQuestion;
+
+mod certificate_question;
+mod code_step;
 
 actions!(
     connect,
@@ -94,10 +98,7 @@ pub struct ConnectView {
     notices: Vec<SavedFileNotice>,
     /// The wait before the next try at a busy server.
     step: Option<Task<()>>,
-    /// The question about the certificate of the form's server, and the
-    /// address it was last about.
-    asking: Option<Task<()>>,
-    asked: SharedString,
+    question: CertificateQuestion,
     /// The server the launch opened while the user signed in there: shown
     /// once its tab is there.
     opening: Option<SharedString>,
@@ -144,16 +145,17 @@ impl ConnectView {
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
         let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
-        let on_form = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| {
-            if ev == FieldEvent::Submit {
-                this.submit(window, cx);
-            }
+        let on_form = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| match ev {
+            FieldEvent::Submit => this.submit(window, cx),
+            FieldEvent::Changed => this.question.typing = true,
         };
         let mut subs = vec![
             host.subscribe(window, cx, on_form),
             username.subscribe(window, cx, on_form),
             password.subscribe(window, cx, on_form),
             host.on_blur(window, cx, Self::address_left),
+            username.on_blur(window, cx, Self::field_left),
+            password.on_blur(window, cx, Self::field_left),
             code.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit_code(window, cx),
                 FieldEvent::Changed => this.code_changed(window, cx),
@@ -208,8 +210,7 @@ impl ConnectView {
             auto_login: false,
             notices,
             step: None,
-            asking: None,
-            asked: SharedString::default(),
+            question: CertificateQuestion::default(),
             opening: None,
             job: 0,
             health: std::collections::HashMap::new(),
@@ -474,6 +475,9 @@ impl ConnectView {
         let Some(server) = self.servers.iter().find(|s| s.key == key).cloned() else {
             return;
         };
+        // A code asked for by the server before is not for this one.
+        self.leave_code_step(window, cx);
+        self.question.typing = false;
         self.host.set_value(server.address.clone(), window, cx);
         self.username.set_value(server.username.clone(), window, cx);
         self.password.clear_password(window, cx);
@@ -490,17 +494,21 @@ impl ConnectView {
     }
 
     /// Does what this screen was opened for, once it shows and no step of a
-    /// sign-in is open: signs in to a server (UI-46, UI-47), adds one or
-    /// takes an invite.
+    /// sign-in runs: signs in to a server (UI-46, UI-47), adds one or takes
+    /// an invite. A code that is asked for meanwhile is let go.
     fn follow_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let navigator = self.models.read(cx).navigator.clone();
-        if navigator.read(cx).main() != Route::Connect || self.flow.stage() != &Stage::Form {
+        let free = matches!(self.flow.stage(), Stage::Form | Stage::Totp);
+        if navigator.read(cx).main() != Route::Connect || !free {
             return;
         }
         // Nobody observes the wish itself, so taking it notifies nobody.
         let Some(wish) = navigator.update(cx, |n, _| n.take_on_connect()) else {
             return;
         };
+        if !self.goes_before_code(&wish, window, cx) {
+            return;
+        }
         if self.dialog.is_some() {
             self.dialog_gone(window, cx);
         }
@@ -613,15 +621,18 @@ impl ConnectView {
 
     /// A click on a saved server: one that is signed in to is shown, one
     /// with a remembered login is signed in to, another one is picked for
-    /// the form.
+    /// the form. A sign-in to another server ends.
     fn click_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.in_use(cx);
+        if self.show_open_server(Some(key), cx) || !self.go_on_with(key, window, cx) {
+            return;
+        }
         let remembered = self.servers.iter().find(|s| s.key == key);
         let user = remembered.and_then(|s| s.remembered);
-        if user.is_some() && !self.flow.is_busy() {
+        if user.is_some() {
             let server = key.into();
             self.sign_in_to(&ComeBack { server, user }, window, cx);
-        } else if !self.show_open_server(Some(key), cx) {
+        } else {
             self.pick_server(key, window, cx);
             self.ask_certificate(window, cx);
         }
@@ -652,41 +663,11 @@ impl ConnectView {
             self.selected = Some(server.key);
             cx.notify();
         }
-        if host.trim() != self.asked.as_ref() {
+        if host.trim() != self.question.address.as_ref() {
             self.ask_certificate(window, cx);
+        } else {
+            self.field_left(window, cx);
         }
-    }
-
-    /// Asks the user about the certificate of the form's server when it is
-    /// not trusted yet. Whoever is faster and signs in gets the question
-    /// from the sign-in.
-    fn ask_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let address: SharedString = self.host.value(cx).trim().to_owned().into();
-        let Some(key) = server_key_of(&address) else {
-            return;
-        };
-        let open = self.models.read(cx).session_of(key.as_str(), cx);
-        if open.is_some() || self.sign_in_blocked() || self.flow.stage() != &Stage::Form {
-            return;
-        }
-        self.asked = address.clone();
-        let answer = self.backend.certificate(&address, cx);
-        self.asking = Some(cx.spawn_in(window, async move |this, cx| {
-            let Some(prompt) = answer.await else {
-                return;
-            };
-            this.update_in(cx, |v, window, cx| {
-                // Over a password being typed the prompt would take the keys;
-                // the sign-in asks then.
-                let there =
-                    v.shown && v.overlay.read(cx).depth() == 0 && v.password.value(cx).is_empty();
-                if there && v.host.value(cx).trim() == address.as_ref() && v.flow.ask(prompt) {
-                    v.show_stage(window, cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
     }
 
     /// The server the user came from: the active one of those signed in to.
@@ -855,12 +836,14 @@ impl ConnectView {
         self.servers = self.backend.saved_servers();
         if now != key {
             self.health.remove(key);
+            self.server_gone(key, window, cx);
         }
         if let Some(server) = self.servers.iter().find(|s| s.key == now) {
             let address = server.address.clone();
             self.check_one(now.clone(), address, cx);
         }
-        if self.selected.as_deref() == Some(key) {
+        // A new name leaves the code that is asked for as it is.
+        if self.selected.as_deref() == Some(key) && self.flow.stage() == &Stage::Form {
             self.pick_server(&now, window, cx);
             self.ask_certificate(window, cx);
         }
@@ -891,6 +874,7 @@ impl ConnectView {
     /// The remove confirmation: the server leaves the list; the form keeps
     /// what it holds.
     pub fn remove_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.server_gone(key, window, cx);
         self.backend.forget_server(key, cx);
         self.servers = self.backend.saved_servers();
         if self.selected.as_deref() == Some(key) {
@@ -906,7 +890,7 @@ impl ConnectView {
         Box::new(move |window: &mut Window, cx: &mut App| {
             let me = me.clone();
             window.defer(cx, move |window, cx| {
-                me.update(cx, |v, cx| v.host.focus(window, cx)).ok();
+                me.update(cx, |v, cx| v.focus_step(window, cx)).ok();
             });
         })
     }
@@ -919,7 +903,7 @@ impl ConnectView {
     /// Closes the top dialog and gives the focus back to the form.
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.close_top(cx));
-        self.host.focus(window, cx);
+        self.focus_step(window, cx);
         cx.notify();
     }
 
@@ -1161,6 +1145,7 @@ impl ConnectView {
         // The saved password counts as filled in for the form's check.
         let checked: &str = if use_saved { "saved" } else { &password };
         if !self.flow.submit(&host, &username, checked) {
+            self.focus_wrong_field(window, cx);
             cx.notify();
             return;
         }
@@ -1174,6 +1159,17 @@ impl ConnectView {
         };
         let task = self.backend.sign_in(request, cx);
         self.run(task, window, cx);
+    }
+
+    /// The field the form's error is about takes the keyboard.
+    fn focus_wrong_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = match self.flow.error() {
+            Some(Key::HostRequired | Key::HostInvalid) => &self.host,
+            Some(Key::UsernameRequired) => &self.username,
+            Some(Key::PasswordRequired) => &self.password,
+            _ => return,
+        };
+        field.focus(window, cx);
     }
 
     fn submit_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1193,7 +1189,8 @@ impl ConnectView {
     fn code_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.code.value(cx);
         self.code_wait = None;
-        if self.flow.stage() != &Stage::Totp || !is_six_digits(&typed) {
+        let six_digits = normalized_code(&typed).is_some_and(|c| c.len() == 6);
+        if self.flow.stage() != &Stage::Totp || !six_digits {
             return;
         }
         // A recovery code without its dash can start with six digits: wait a
@@ -1210,12 +1207,9 @@ impl ConnectView {
     }
 
     fn cancel_totp(&mut self, _: &CancelTotp, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.stage() == &Stage::Totp && self.flow.back_to_form() {
-            self.backend.abandon(cx);
-            self.code.set_value("", window, cx);
+        if self.leave_code_step(window, cx) {
             self.password.focus(window, cx);
             self.follow_route(window, cx);
-            cx.notify();
         } else {
             self.cancel_sign_in(window, cx);
         }
@@ -1223,22 +1217,30 @@ impl ConnectView {
 
     /// Gives up on the sign-in under way: back to the form.
     pub fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Too late once the session starts: it opens in a moment.
-        if self.flow.can_cancel() && self.backend.cancel(cx) {
-            self.flow.cancel();
-            self.step = None;
-            // An answer still on its way finds another job and is dropped.
-            self.job += 1;
-            self.code.set_value("", window, cx);
-            self.hold_dialog(cx);
+        if self.stop_sign_in(window, cx) {
             if self.dialog.is_some() {
                 self.refocus(window, cx);
             } else {
                 self.password.focus(window, cx);
             }
             self.follow_route(window, cx);
-            cx.notify();
         }
+    }
+
+    /// Ends the step that runs. Returns whether it could be ended.
+    fn stop_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Too late once the session starts: it opens in a moment.
+        if !self.flow.can_cancel() || !self.backend.cancel(cx) {
+            return false;
+        }
+        self.flow.cancel();
+        self.step = None;
+        // An answer still on its way finds another job and is dropped.
+        self.job += 1;
+        self.code.set_value("", window, cx);
+        self.follow_step(cx);
+        cx.notify();
+        true
     }
 
     /// The user trusts the prompted certificate.
@@ -1279,18 +1281,23 @@ impl ConnectView {
         }
     }
 
-    /// A dialog stays open while its step runs: closing it would hide how a
-    /// step that cannot be taken back ended.
-    fn hold_dialog(&self, cx: &mut Context<Self>) {
-        let held = self.dialog.is_some() && self.flow.is_busy();
+    /// While a step runs its dialog stays open, as closing it would hide how
+    /// a step that cannot be taken back ended, and the form keeps what was
+    /// sent, as the answer is about that.
+    fn follow_step(&self, cx: &mut Context<Self>) {
+        let busy = self.flow.is_busy();
+        let held = self.dialog.is_some() && busy;
         self.overlay.update(cx, |o, _| o.hold(held));
+        for field in [&self.host, &self.username, &self.password, &self.code] {
+            field.set_locked(busy, cx);
+        }
     }
 
     fn run(&mut self, task: StepTask, window: &mut Window, cx: &mut Context<Self>) {
-        self.hold_dialog(cx);
+        self.follow_step(cx);
         cx.notify();
         self.step = None;
-        self.asking = None;
+        self.question.drop_it();
         self.opening = None;
         self.job += 1;
         let job = self.job;
@@ -1375,11 +1382,14 @@ impl ConnectView {
                     // A failed sign-in may have forgotten a saved password.
                     self.servers = self.backend.saved_servers();
                     self.check_untrusted(cx);
+                    if self.shown && self.dialog.is_none() {
+                        self.focus_wrong_field(window, cx);
+                    }
                 }
                 self.show_stage(window, cx);
             }
         }
-        self.hold_dialog(cx);
+        self.follow_step(cx);
         self.follow_route(window, cx);
         cx.notify();
     }
@@ -1481,6 +1491,14 @@ impl ConnectView {
                 div()
                     .font_family(MONO_FONT)
                     .child(self.code.render("totp".into())),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "totp-hint".into())
+                    .mt(px(6.))
+                    .text_size(t.text.xs)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(Key::TotpHint).resolve()),
             )
     }
 
@@ -2176,9 +2194,14 @@ impl ConnectView {
                 div()
                     .mx_auto()
                     .mb(px(20.))
-                    .size(px(64.))
-                    .rounded_full()
-                    .bg(t.colors.accent),
+                    .size(px(48.))
+                    .rounded(t.radius.lg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(t.colors.accent.opacity(0.14))
+                    .text_color(t.colors.accent)
+                    .child(icon(IconName::ShieldCheck).size(px(24.))),
             )
             .child(
                 div()
@@ -2196,7 +2219,11 @@ impl ConnectView {
                     .text_size(t.text.md)
                     .text_color(t.colors.text_muted)
                     .text_center()
-                    .child(Text::new(Key::TotpDescription).resolve()),
+                    .child(
+                        Text::new(Key::TotpDescription)
+                            .arg("server", self.code_server(cx))
+                            .resolve(),
+                    ),
             )
             .children(self.error_banner(cx))
             .child(self.code_field(cx))
@@ -2346,10 +2373,6 @@ fn last_line(server: &SavedServer, tz: &TimeZone) -> SharedString {
         .arg("user", UserText::new(server.username.clone()).0)
         .arg("when", when)
         .resolve()
-}
-
-fn is_six_digits(code: &str) -> bool {
-    code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl Render for ConnectView {

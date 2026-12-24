@@ -346,6 +346,9 @@ pub enum FieldEvent {
 #[derive(Debug, Clone)]
 pub struct TextField {
     state: Entity<InputState>,
+    /// Read-only ([`Self::set_locked`]). Drawing the field sets its state
+    /// each time, so the state alone does not keep it.
+    locked: Rc<std::cell::Cell<bool>>,
 }
 
 impl TextField {
@@ -356,7 +359,10 @@ impl TextField {
                 .placeholder(placeholder.resolve())
                 .masked(masked)
         });
-        Self { state }
+        Self {
+            state,
+            locked: Rc::default(),
+        }
     }
 
     /// The field shows dots while streamer mode is on.
@@ -498,12 +504,17 @@ impl TextField {
     /// Makes the field read-only, or lets the user type again. Its text
     /// stays and can be selected and copied.
     pub fn set_locked(&self, locked: bool, cx: &mut App) {
+        self.locked.set(locked);
         self.state.update(cx, |s, cx| s.set_readonly(locked, cx));
+    }
+
+    fn input(&self, id: ElementId) -> Input {
+        Input::new(&self.state).id(id).readonly(self.locked.get())
     }
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
-        Input::new(&self.state).id(id).large()
+        self.input(id).large()
     }
 
     /// The field with how many of its `max` characters are used at the end,
@@ -521,7 +532,7 @@ impl TextField {
         } else {
             t.colors.text_muted
         };
-        Input::new(&self.state).id(id).large().suffix(
+        self.input(id).large().suffix(
             gpui::div()
                 .text_size(t.text.xs)
                 .text_color(color)
@@ -532,20 +543,19 @@ impl TextField {
     /// The field of a list's search: a magnifier before the text.
     pub fn render_search(&self, id: ElementId, cx: &App) -> impl IntoElement + use<> {
         let muted = Theme::of(cx).colors.text_muted;
-        Input::new(&self.state)
-            .id(id)
+        self.input(id)
             .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
     }
 
     /// A masked field with an eye button that shows the text.
     pub fn render_password(&self, id: ElementId) -> impl IntoElement + use<> {
-        Input::new(&self.state).id(id).large().mask_toggle()
+        self.input(id).large().mask_toggle()
     }
 
     /// The field without its own border and fill, for a box drawn around
     /// it (the top bar's search).
     pub fn render_plain(&self, id: ElementId) -> impl IntoElement + use<> {
-        Input::new(&self.state).id(id).appearance(false).small()
+        self.input(id).appearance(false).small()
     }
 
     /// Plays what a platform input method sends: marked `text` with the

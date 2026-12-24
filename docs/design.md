@@ -57,7 +57,10 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   or an 11-character recovery code (`000000 or XXXXX-XXXXX`).
 - A 6-digit code submits by itself 0.4 s after the last digit, as a recovery
   code typed without its dash can start with six digits; a recovery code
-  submits with Enter or Verify. Back to sign in returns to the form.
+  submits with Enter or Verify. Spaces in a code do not count. Back to sign in
+  returns to the form.
+- The text names the server that asks. The server list stays in use: another
+  server, or adding one, ends the step.
 - A wrong code keeps the step. When the server dropped the sign-in the code
   belongs to (too late, or too many wrong codes), the form comes back and says
   so.

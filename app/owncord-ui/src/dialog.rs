@@ -3,6 +3,8 @@
 //! and buttons they share. The host traps Tab, takes Escape and a click on
 //! the scrim, and gives the focus back.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, AnyWindowHandle, App, Entity, EntityId, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -16,6 +18,10 @@ use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
 use crate::scroll_bar::{Bar, WithBar as _};
 use crate::text::{Key, Text};
 use crate::theme::ThemeTokens;
+
+/// The button that goes ahead does nothing this soon after a dialog opened: a
+/// key or a click meant for what was there before may land on it.
+pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// Shows `view` on `host` as a dialog that Escape and a click on the scrim
 /// close.

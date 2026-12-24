@@ -112,14 +112,12 @@ impl Default for ConnectFlow {
 }
 
 /// The code as sent: six digits, or a recovery code with its dash, which may
-/// be left out. `None` when it is neither.
+/// be left out. Spaces do not count: many apps show "123 456". `None` when it
+/// is neither.
 pub fn normalized_code(code: &str) -> Option<String> {
-    let code = code.trim();
+    let code: String = code.split_whitespace().collect();
     if code.len() == 6 {
-        return code
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| code.to_owned());
+        return code.bytes().all(|b| b.is_ascii_digit()).then_some(code);
     }
     let (a, b) = match code.split_once('-') {
         Some(halves) => halves,
@@ -766,6 +764,7 @@ mod tests {
     #[test]
     fn a_code_is_six_digits_or_two_halves() {
         assert_eq!(normalized_code(" 123456 ").as_deref(), Some("123456"));
+        assert_eq!(normalized_code("123 456").as_deref(), Some("123456"));
         assert_eq!(
             normalized_code("abcde12345").as_deref(),
             Some("abcde-12345")

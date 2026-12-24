@@ -193,6 +193,8 @@ fn a_changed_certificate_waits_for_an_answer(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(card(&mut vcx).is_some(), "no key answers it");
     assert!(sent.server_calls.borrow().is_empty());
+    // Once no key can be meant for what was there before.
+    vcx.executor().advance_clock(owncord_ui::dialog::SETTLE);
     vcx.update(|w, cx| {
         shown.update(cx, |c, cx| {
             c.accept(w, cx);

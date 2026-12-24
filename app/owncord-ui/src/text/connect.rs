@@ -19,9 +19,11 @@ keys! {
     SigningOut = "Signing out…";
     /// "Two-Factor Authentication".
     TotpTitle = "Two-Factor Authentication";
-    /// The TOTP explanation.
+    /// The TOTP explanation; `{server}` asks for the code.
     TotpDescription =
-        "Enter the 6-digit code from your authenticator app, or an emergency recovery code.";
+        "Enter the 6-digit code for {server} from your authenticator app, or an emergency recovery code.";
+    /// Under the code field.
+    TotpHint = "Signs in by itself after the sixth digit.";
     /// "Authentication or recovery code".
     TotpLabel = "Authentication or recovery code";
     /// "000000 or XXXXX-XXXXX".

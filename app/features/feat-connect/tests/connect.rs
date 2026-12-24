@@ -663,6 +663,8 @@ fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
     let card = vcx
         .read_entity(&view, |v, _| v.certificate_card())
         .expect("prompt shown again");
+    // Once no key can be meant for the form.
+    vcx.executor().advance_clock(owncord_ui::dialog::SETTLE);
     vcx.update(|w, cx| card.update(cx, |c, cx| c.accept(w, cx)));
     vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
     vcx.run_until_parked();
@@ -2325,31 +2327,6 @@ fn untrusted(address: &str) -> Rc<Fake> {
     Rc::new(fake)
 }
 
-/// The certificate of a typed address is asked about on the way to the
-/// password, once; trusting it goes on in the form (D-484).
-#[gpui::test]
-fn a_certificate_is_asked_about_before_the_password(cx: &mut TestAppContext) {
-    let fake = untrusted("h");
-    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
-    vcx.update(|window, _| window.activate_window());
-    vcx.simulate_input("h");
-    vcx.simulate_keystrokes("tab");
-    vcx.run_until_parked();
-    assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
-    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
-    vcx.run_until_parked();
-    assert_eq!(stage(&view, &mut vcx), Stage::Form);
-    assert_eq!(*fake.calls.borrow(), ["trust offered AA:BB"]);
-    vcx.simulate_input("u");
-    let values = vcx.read_entity(&view, |v, cx| v.form_values(cx));
-    assert_eq!(values, ("h".into(), "u".into()), "the next field has it");
-
-    // The address did not change: no second question.
-    vcx.simulate_keystrokes("shift-tab tab");
-    vcx.run_until_parked();
-    assert_eq!(*fake.certificates_asked.borrow(), ["h"]);
-}
-
 /// A sign-in that starts before the answer goes first: its own step asks.
 #[gpui::test]
 fn a_sign_in_is_not_interrupted_by_the_certificate_question(cx: &mut TestAppContext) {
@@ -2507,3 +2484,10 @@ fn a_keychain_that_opens_later_ends_the_question(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("no-store").is_none());
     assert!(vcx.debug_bounds("store-in-file").is_none());
 }
+
+#[path = "connect/certificate.rs"]
+mod certificate;
+#[path = "connect/code_step.rs"]
+mod code_step;
+#[path = "connect/form.rs"]
+mod form;

@@ -113,16 +113,18 @@ impl RecoverDialog {
         let username = self.username.value(cx).trim().to_owned();
         let secret = self.secret.value(cx).trim().to_owned();
         let password = self.password.value(cx);
-        self.error = if username.is_empty() {
-            Some(Key::UsernameRequired)
+        let wrong = if username.is_empty() {
+            Some((Key::UsernameRequired, &self.username))
         } else if secret.is_empty() {
-            Some(Key::RecoverSecretRequired)
+            Some((Key::RecoverSecretRequired, &self.secret))
         } else if password.chars().count() < MIN_PASSWORD_CHARS {
-            Some(Key::PasswordTooShort)
+            Some((Key::PasswordTooShort, &self.password))
         } else {
             None
         };
-        if self.error.is_some() {
+        self.error = wrong.map(|(error, _)| error);
+        if let Some((_, field)) = wrong {
+            field.focus(window, cx);
             self.refused = self.values(cx);
             cx.notify();
             return;

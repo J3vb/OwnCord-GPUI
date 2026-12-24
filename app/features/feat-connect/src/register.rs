@@ -282,6 +282,17 @@ impl RegisterDialog {
         }
     }
 
+    /// The field that `e` is about.
+    fn field_of(&self, e: FormError) -> &TextField {
+        match e {
+            FormError::Username(_) | FormError::Field(Key::UsernameRequired) => &self.username,
+            FormError::PasswordTooShort | FormError::Field(Key::PasswordRequired) => &self.password,
+            FormError::Field(Key::InviteRequired) => &self.invite,
+            // The address: empty, or of a server that takes nobody.
+            FormError::Field(_) => &self.host,
+        }
+    }
+
     /// The address and username typed.
     pub fn who(&self, cx: &App) -> (SharedString, SharedString) {
         let trimmed = |f: &TextField| SharedString::from(f.value(cx).trim().to_owned());
@@ -346,6 +357,7 @@ impl RegisterDialog {
             Err(e) => {
                 self.error = Some(e);
                 self.refused = self.values(cx);
+                self.field_of(e).focus(window, cx);
                 cx.notify();
                 return;
             }

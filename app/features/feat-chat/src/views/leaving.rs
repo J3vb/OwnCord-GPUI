@@ -3,7 +3,7 @@
 //! together, and can trust the site from now on. After J3vb/OwnCord
 //! (AGPL-3.0) `Client/src/features/content-consent/MaskedLinkGuard.ts`.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -12,7 +12,7 @@ use gpui::{
     div, px,
 };
 use owncord_client::link::LinkDoubt;
-use owncord_ui::dialog::{frame, present};
+use owncord_ui::dialog::{SETTLE, frame, present};
 use owncord_ui::kit::{CheckBox, IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
@@ -21,10 +21,6 @@ use owncord_ui::{
 };
 
 use super::shell::ServerShell;
-
-/// Go to site does nothing this soon: the second press of a double click on
-/// the link may land on it.
-const SETTLE: Duration = Duration::from_millis(500);
 
 /// Opens link `ix` of `rich`, or asks first.
 pub(super) fn follow_link(
@@ -72,6 +68,7 @@ impl LeavingDialog {
     }
 
     fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The second press of a double click on the link may land here.
         let now = cx.background_executor().now();
         if now.saturating_duration_since(self.opened) < SETTLE {
             return;
