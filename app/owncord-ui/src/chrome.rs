@@ -18,6 +18,9 @@ pub const SHELL_CONTEXT: &str = "ServerShell";
 pub fn window_options() -> WindowOptions {
     WindowOptions {
         window_decorations: Some(WindowDecorations::Client),
+        // A video beside the app the user works in keeps its rate. Nothing
+        // is drawn while nothing changes, so an idle window costs nothing.
+        inactive_frame_interval: None,
         ..TitleBar::window_options()
     }
 }
@@ -147,6 +150,11 @@ mod tests {
                 .child(TopBar::new().h(px(40.)).child(bar))
                 .child(div().debug_selector(|| "screen".into()).flex_1())
         }
+    }
+
+    #[test]
+    fn a_window_without_the_focus_draws_at_every_rate() {
+        assert_eq!(window_options().inactive_frame_interval, None);
     }
 
     #[gpui::test]
