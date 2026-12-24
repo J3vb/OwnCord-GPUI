@@ -21,10 +21,10 @@ use owncord_viewmodel::ViewModels;
 
 use crate::alerts::start_notifier;
 use crate::app::start::{Base, Keep};
-use crate::desktop::links::JumpTo;
+use crate::desktop::links::set_jump;
 use crate::desktop::tray::start_tray;
 use crate::process::logging::Logs;
-use crate::window::main::{MainWindow, keep_reopening, open_main_window};
+use crate::window::main::{keep_reopening, open_main_window};
 
 /// Called once the main window is open.
 pub type OnStarted = Box<dyn FnOnce(Started, &mut App)>;
@@ -159,12 +159,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         keep_reopening(config.window_size, &models, &registry, &notices, cx);
         let jumper = base.client.clone();
-        cx.set_global(JumpTo(Rc::new(move |session, channel, message, _| {
+        let jump = move |session, channel, message, _: &mut App| {
             if let Err(e) = jumper.jump_to_message(session, WindowKey(channel), message) {
                 tracing::debug!(error = %e, "jump not asked for");
             }
-        })));
-        cx.set_global(MainWindow::default());
+        };
+        set_jump(Rc::new(jump), cx);
         if hidden {
             crate::window::main::start_hidden(cx);
         } else {

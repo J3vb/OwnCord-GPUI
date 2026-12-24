@@ -8,7 +8,7 @@
 
 use gpui::{AppContext as _, Entity, TestAppContext, px};
 use owncord_app::voice::notices::show;
-use owncord_app::window::main::MainWindow;
+use owncord_app::window::main::opened;
 use owncord_client::types::{
     CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
     SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
@@ -296,7 +296,7 @@ fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
     let main = cx.add_window(|_, _| gpui::Empty);
     main.update(cx, |_, window, cx| {
         window.activate_window();
-        MainWindow::opened(Some(window.window_handle()), cx);
+        opened(Some(window.window_handle()), cx);
     })
     .unwrap();
     cx.run_until_parked();

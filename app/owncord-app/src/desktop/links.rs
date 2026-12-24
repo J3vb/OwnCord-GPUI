@@ -10,13 +10,17 @@ use owncord_client::platform::{DeepLink, server_key_for};
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_viewmodel::ViewModels;
 
-/// What [`JumpTo`] calls.
+/// Scrolls a conversation to a message.
 pub type Jump = Rc<dyn Fn(SessionId, ChannelId, MessageId, &mut App)>;
 
-/// Scrolls a conversation to a message (a notice click or a message link).
-pub struct JumpTo(pub Jump);
+struct JumpTo(Jump);
 
 impl gpui::Global for JumpTo {}
+
+/// A notice click or a message link goes to its message with `jump`.
+pub fn set_jump(jump: Jump, cx: &mut App) {
+    cx.set_global(JumpTo(jump));
+}
 
 /// How long a link that arrived before its server's channels loaded (a
 /// link that started the app) waits for them.

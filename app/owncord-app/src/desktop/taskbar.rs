@@ -1,16 +1,21 @@
 //! The unread count on the taskbar button.
 
 use gpui::App;
-use owncord_client::platform::{BadgeUpdate, NativeWindow, TaskbarBadge};
+use owncord_client::platform::{APP_ID, BadgeUpdate, NativeWindow, TaskbarBadge};
 
 use crate::desktop::running;
-use crate::desktop::tray::TrayUnread;
+use crate::desktop::tray;
 use crate::window::main::{main_window, native};
 
 /// The taskbar badge, beside the tray's count.
-pub(super) struct Taskbar(pub(super) TaskbarBadge);
+struct Taskbar(TaskbarBadge);
 
 impl gpui::Global for Taskbar {}
+
+/// Gives the taskbar button a badge from now on.
+pub(super) fn start(cx: &mut App) {
+    cx.set_global(Taskbar(TaskbarBadge::new(APP_ID)));
+}
 
 /// Shows the current unread count on the taskbar. Runs when the count
 /// changes and when the main window opens. The OS call never blocks the
@@ -32,10 +37,7 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
     if !running(cx) {
         return;
     }
-    let Some((count, description)) = cx
-        .try_global::<TrayUnread>()
-        .map(|t| (t.model.unread(), t.model.menu(&t.text).tooltip))
-    else {
+    let Some((count, description)) = tray::unread(cx) else {
         return;
     };
     let Some(update) = cx

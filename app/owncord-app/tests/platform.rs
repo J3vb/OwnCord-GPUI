@@ -19,12 +19,12 @@ use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts;
 use owncord_app::desktop::apply;
-use owncord_app::desktop::links::{JumpTo, watch_pending_links};
+use owncord_app::desktop::links::{set_jump, watch_pending_links};
 use owncord_app::desktop::tray::{
     set_tray_present, tray_live, tray_tooltip, unread_badge, watch_unread,
 };
 use owncord_app::window::main::{
-    MainWindow, ReopenMain, TRAY_WAIT, note_focus_lost, read_settings_from, start_hidden,
+    TRAY_WAIT, note_focus_lost, opened, opening, read_settings_from, reopen_with, start_hidden,
     starts_hidden, window_closed,
 };
 use owncord_client::platform::{
@@ -182,8 +182,7 @@ fn count_reopens(cx: &mut TestAppContext) -> Rc<std::cell::Cell<u32>> {
     let reopened = Rc::new(std::cell::Cell::new(0));
     let r = Rc::clone(&reopened);
     cx.update(|cx| {
-        cx.set_global(MainWindow::default());
-        cx.set_global(ReopenMain(Rc::new(move |_| r.set(r.get() + 1))));
+        reopen_with(Rc::new(move |_| r.set(r.get() + 1)), cx);
     });
     reopened
 }
@@ -201,12 +200,12 @@ fn a_closed_window_comes_back_on_activate_and_when_the_tray_goes(cx: &mut TestAp
     });
     assert_eq!(reopened.get(), 1);
     cx.update(|cx| {
-        MainWindow::opening(cx);
+        opening(cx);
         apply(PlatformEvent::Activate, &models, cx);
     });
     assert_eq!(reopened.get(), 1, "no second window while one opens");
     cx.update(|cx| {
-        MainWindow::opened(None, cx);
+        opened(None, cx);
         apply(PlatformEvent::TrayShown(true), &models, cx);
     });
     assert_eq!(reopened.get(), 1, "the tray coming back opens nothing");
@@ -226,7 +225,6 @@ fn a_start_in_the_tray_opens_the_window_only_without_a_tray(cx: &mut TestAppCont
         cx.run_until_parked();
     };
     cx.update(|cx| {
-        cx.set_global(MainWindow::default());
         start_hidden(cx);
         apply(PlatformEvent::TrayShown(false), &models, cx);
     });
@@ -238,7 +236,6 @@ fn a_start_in_the_tray_opens_the_window_only_without_a_tray(cx: &mut TestAppCont
     assert_eq!(reopened.get(), 1);
 
     cx.update(|cx| {
-        cx.set_global(MainWindow::default());
         start_hidden(cx);
         apply(PlatformEvent::TrayShown(false), &models, cx);
     });
@@ -269,7 +266,7 @@ fn closing_the_window_to_a_live_tray_keeps_the_app(cx: &mut TestAppContext) {
     let window = cx.add_window(|_, _| gpui::Empty);
     let id = window.window_id();
     cx.update(|cx| {
-        MainWindow::opened(Some(window.into()), cx);
+        opened(Some(window.into()), cx);
         set_tray_present(cx);
     });
     window
@@ -290,7 +287,6 @@ fn closing_the_window_quits_when_close_to_tray_is_off(cx: &mut TestAppContext) {
     let store = std::sync::Arc::new(owncord_client::SettingsStore::new());
     cx.update(|cx| {
         read_settings_from(std::sync::Arc::clone(&store), cx);
-        cx.set_global(MainWindow::default());
         set_tray_present(cx);
     });
     let window = cx.add_window(|_, _| gpui::Empty);
@@ -331,7 +327,7 @@ fn hiding_from_the_tray_keeps_the_app_when_close_to_tray_is_off(cx: &mut TestApp
             .update(cx, |_, window, _| window.activate_window())
             .unwrap();
         cx.run_until_parked();
-        cx.update(|cx| MainWindow::opened(Some(window.into()), cx));
+        cx.update(|cx| opened(Some(window.into()), cx));
         window
     };
     let window = open(cx);
@@ -370,14 +366,14 @@ fn a_window_closed_while_opening_is_not_kept(cx: &mut TestAppContext) {
     let window = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| {
         set_tray_present(cx);
-        MainWindow::opening(cx);
+        opening(cx);
     });
     window
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
-        MainWindow::opened(Some(window.into()), cx);
+        opened(Some(window.into()), cx);
         apply(PlatformEvent::Activate, &models, cx);
     });
     assert_eq!(reopened.get(), 1);
@@ -548,9 +544,8 @@ fn record_jumps(cx: &mut TestAppContext) -> Jumps {
     let jumps = Jumps::default();
     let out = Rc::clone(&jumps);
     cx.update(|cx| {
-        cx.set_global(JumpTo(Rc::new(move |s, c, m, _| {
-            out.borrow_mut().push((s, c, m));
-        })));
+        let jump = move |s, c, m, _: &mut gpui::App| out.borrow_mut().push((s, c, m));
+        set_jump(Rc::new(jump), cx);
     });
     jumps
 }
@@ -606,7 +601,7 @@ fn a_notification_click_for_the_open_channel_uncovers_it(cx: &mut TestAppContext
     });
     let window = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| {
-        MainWindow::opened(Some(window.into()), cx);
+        opened(Some(window.into()), cx);
         apply(click(session, fixtures::GENERAL, Some(4)), &models, cx);
     });
     assert!(navigator.update(cx, |n, _| n.take_close_request()));
@@ -642,7 +637,7 @@ fn a_click_for_another_server_waits_for_settings_to_close(cx: &mut TestAppContex
     });
     let window = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| {
-        MainWindow::opened(Some(window.into()), cx);
+        opened(Some(window.into()), cx);
         apply(click(other, 60, None), &models, cx);
     });
     cx.run_until_parked();
@@ -699,7 +694,7 @@ fn closing_the_window_shows_a_kept_secret_first(cx: &mut TestAppContext) {
     let id = window.window_id();
     cx.update(|cx| {
         let _shelf = KeptSecret::install(cx);
-        MainWindow::opened(Some(window.into()), cx);
+        opened(Some(window.into()), cx);
         keep(SecretKind::Kit, "nora".into(), "kit".into(), cx);
     });
     window
@@ -721,7 +716,7 @@ fn show_hide_from_the_tray_counts_a_window_just_left(cx: &mut TestAppContext) {
     cx.update(|cx| {
         read_settings_from(store, cx);
         set_tray_present(cx);
-        MainWindow::opened(Some(window.into()), cx);
+        opened(Some(window.into()), cx);
         note_focus_lost(cx);
     });
     cx.executor()

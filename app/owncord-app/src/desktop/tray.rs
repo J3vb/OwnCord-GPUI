@@ -2,25 +2,33 @@
 
 use gpui::{App, Entity, Subscription, WeakEntity};
 use owncord_bridge::spawn_tokio;
-use owncord_client::platform::{
-    self as os, APP_ID, SystemTray, TaskbarBadge, TrayMenu, TrayModel, TrayText, TrayUpdate,
-};
+use owncord_client::platform::{self as os, SystemTray, TrayMenu, TrayModel, TrayText, TrayUpdate};
 use owncord_viewmodel::{ServerList, ViewModels};
 
 use crate::desktop::running;
-use crate::desktop::taskbar::{Taskbar, push_badge};
+use crate::desktop::taskbar::{self, push_badge};
 
 /// The tray icon, once a tray host shows it, and whether the host is still
 /// there. Only a live tray keeps the app running without a window.
 #[derive(Default)]
-pub struct Tray {
-    pub(super) icon: Option<SystemTray>,
-    pub(super) present: bool,
+struct Tray {
+    icon: Option<SystemTray>,
+    present: bool,
     /// The newest tray-host report, which may come before the icon is kept.
-    pub(super) shown: Option<bool>,
+    shown: Option<bool>,
 }
 
 impl gpui::Global for Tray {}
+
+/// The tray host shows the icon now, or no longer does.
+pub(super) fn note_shown(shown: bool, cx: &mut App) {
+    cx.default_global::<Tray>().shown = Some(shown);
+}
+
+/// Takes the icon away for good.
+pub(super) fn remove(cx: &mut App) {
+    cx.set_global(Tray::default());
+}
 
 /// Keeps `tray` for the app's lifetime.
 pub fn set_tray(tray: SystemTray, cx: &mut App) {
@@ -39,13 +47,19 @@ pub fn set_tray(tray: SystemTray, cx: &mut App) {
 
 /// What the tray shows: the unread count over all signed-in servers,
 /// whether there is one, and the words for it.
-pub(super) struct TrayUnread {
-    pub(super) model: TrayModel,
-    pub(super) text: TrayText,
+struct TrayUnread {
+    model: TrayModel,
+    text: TrayText,
     servers: WeakEntity<ServerList>,
 }
 
 impl gpui::Global for TrayUnread {}
+
+/// The unread count the tray shows, and its tooltip, which says it.
+pub(super) fn unread(cx: &App) -> Option<(u32, String)> {
+    cx.try_global::<TrayUnread>()
+        .map(|t| (t.model.unread(), t.model.menu(&t.text).tooltip))
+}
 
 /// The badge count (the current client's `unreadBadge.ts`): each signed-in
 /// server's mentions plus what its open DMs add, as the user's mutes and
@@ -70,7 +84,7 @@ pub fn watch_unread(models: &Entity<ViewModels>, text: TrayText, cx: &mut App) -
         text,
         servers: servers.downgrade(),
     });
-    cx.set_global(Taskbar(TaskbarBadge::new(APP_ID)));
+    taskbar::start(cx);
     cx.observe(&servers, |_, cx| recount(cx))
 }
 

@@ -16,7 +16,7 @@ use owncord_app::alerts;
 use owncord_app::desktop::apply;
 use owncord_app::desktop::tray::{set_tray_present, tray_live, tray_menu, watch_unread};
 use owncord_app::desktop::tray_words;
-use owncord_app::window::main::{MainWindow, read_settings_from, window_closed};
+use owncord_app::window::main::{opened, read_settings_from, window_closed};
 use owncord_client::SettingsStore;
 use owncord_client::platform::{
     Notice, NoticeTag, Notifier, PlatformEvent, TrayCommand, TrayEntryKind,
@@ -117,7 +117,7 @@ fn close(models: &Entity<ViewModels>, from_tray: bool, cx: &mut TestAppContext) 
         .update(cx, |_, window, _| window.activate_window())
         .unwrap();
     cx.run_until_parked();
-    cx.update(|cx| MainWindow::opened(Some(window.into()), cx));
+    cx.update(|cx| opened(Some(window.into()), cx));
     if from_tray {
         cx.update(|cx| apply(PlatformEvent::Tray(TrayCommand::Open), models, cx));
     } else {
