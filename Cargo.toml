@@ -137,6 +137,9 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false, features = 
 # version gpui already resolves, so `image::Frame` is the type RenderImage
 # takes.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# The sizes of a GIF's frames, read before `image` decodes them (IMG-3), only
+# in owncord-client: the version `image` decodes with.
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # Byte-weighted image caches with pinning (D-28), only in owncord-client.
 quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).

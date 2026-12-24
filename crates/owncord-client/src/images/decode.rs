@@ -237,9 +237,9 @@ fn decode_inner(
             false,
         ),
         ImageFormat::Gif => {
-            let first = still(GifDecoder::new(cursor).map_err(fail)?, true)?;
+            let first = still(gif_decoder(cursor)?, true)?;
             // Only reading a second frame tells an animation from a still.
-            let mut again = GifDecoder::new(Cursor::new(bytes)).map_err(fail)?;
+            let mut again = gif_decoder(Cursor::new(bytes))?;
             limit(&mut again, true)?;
             let animated = matches!(again.into_frames().nth(1), Some(Ok(_)));
             (first, animated)
@@ -313,7 +313,7 @@ pub(super) fn animate_with(
                 d.apng().map_err(fail)?.into_frames()
             }
             ImageFormat::Gif => {
-                let mut d = GifDecoder::new(cursor).map_err(fail)?;
+                let mut d = gif_decoder(cursor)?;
                 limit(&mut d, true)?;
                 d.into_frames()
             }
@@ -352,15 +352,15 @@ fn shown_for(delay: Duration) -> Duration {
     }
 }
 
-/// The pixels of one frame of the animation `bytes`, from its header;
-/// `None` when it is none that [`animate`] takes.
+/// The pixels of the largest frame of the animation `bytes`, from its
+/// headers; `None` when it is none that [`animate`] takes.
 pub(super) fn frame_pixels(bytes: &[u8]) -> Option<u64> {
     let format = sniff(bytes)?;
     catch_unwind(AssertUnwindSafe(|| {
         let cursor = Cursor::new(bytes);
         let (w, h) = match format {
             ImageFormat::Png => animated_png_decoder(cursor).ok()?.dimensions(),
-            ImageFormat::Gif => GifDecoder::new(cursor).ok()?.dimensions(),
+            ImageFormat::Gif => return largest_gif_frame(bytes).ok(),
             ImageFormat::Webp => webp_decoder(cursor).ok()?.dimensions(),
             ImageFormat::Jpeg => return None,
         };
@@ -390,6 +390,42 @@ fn animated_png_decoder(cursor: Cursor<&[u8]>) -> Result<PngDecoder<Cursor<&[u8]
         return Err(DecodeFailure::TooLarge);
     }
     Ok(decoder)
+}
+
+/// The only way to a GIF decoder, see [`largest_gif_frame`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the sizes are checked just before (IMG-3)"
+)]
+fn gif_decoder(cursor: Cursor<&[u8]>) -> Result<GifDecoder<Cursor<&[u8]>>, DecodeFailure> {
+    largest_gif_frame(cursor.get_ref())?;
+    GifDecoder::new(cursor).map_err(fail)
+}
+
+/// The pixels of the largest frame of a GIF, or of its canvas if that is
+/// larger. A frame states a size of its own, which may be larger than the
+/// canvas: what sticks out is not shown, but it is decoded, so every frame
+/// that is played has to be within the limits.
+fn largest_gif_frame(bytes: &[u8]) -> Result<u64, DecodeFailure> {
+    let mut options = gif::DecodeOptions::new();
+    options.skip_frame_decoding(true);
+    let mut headers = options
+        .read_info(bytes)
+        .map_err(|_| DecodeFailure::Corrupt)?;
+    let mut largest = u64::from(headers.width()) * u64::from(headers.height());
+    for _ in 0..MAX_FRAMES {
+        // The animation ends where the file is damaged.
+        let Ok(Some(frame)) = headers.next_frame_info() else {
+            break;
+        };
+        let (w, h) = (u32::from(frame.width), u32::from(frame.height));
+        let pixels = u64::from(w) * u64::from(h);
+        if w > MAX_SIDE || h > MAX_SIDE || pixels > MAX_FRAME_PIXELS {
+            return Err(DecodeFailure::TooLarge);
+        }
+        largest = largest.max(pixels);
+    }
+    Ok(largest)
 }
 
 /// The only way to a WebP decoder, see [`webp_frames_agree`].
@@ -788,6 +824,60 @@ mod tests {
         assert!(decode(&gif_header(2, 2), None).is_ok());
         let big = vec![0u8; MAX_INPUT_BYTES + 1];
         assert_eq!(decode(&big, None), Err(DecodeFailure::TooLarge));
+    }
+
+    /// A 4 x 2 GIF of one-colour `frames`: left, top, width and height. The
+    /// pixels of large ones are left out.
+    fn gif_of(frames: &[(u16, u16, u16, u16)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut e = gif::Encoder::new(&mut out, 4, 2, &[0, 0, 0, 255, 0, 0]).unwrap();
+        for &(left, top, width, height) in frames {
+            let (w, h) = (width.min(8), height.min(8));
+            let pixels = vec![1; usize::from(w * h)];
+            let mut frame = gif::Frame::from_indexed_pixels(w, h, pixels, None);
+            frame.make_lzw_pre_encoded();
+            (frame.left, frame.top, frame.delay) = (left, top, 5);
+            (frame.width, frame.height) = (width, height);
+            e.write_lzw_pre_encoded_frame(&frame).unwrap();
+        }
+        drop(e);
+        out
+    }
+
+    #[test]
+    fn a_gif_frame_over_the_limits_is_refused_whatever_the_canvas_is() {
+        let fit = Fit {
+            width: 4,
+            height: 4,
+        };
+        for large in [(0, 0, 4_001, 4_000), (0, 0, 16_385, 1)] {
+            for frames in [vec![large], vec![(0, 0, 4, 2), (0, 0, 4, 2), large]] {
+                let bytes = gif_of(&frames);
+                assert_eq!(frame_pixels(&bytes), None);
+                assert_eq!(decode(&bytes, None), Err(DecodeFailure::TooLarge));
+                assert_eq!(
+                    animate(&bytes, fit, |_, _| true),
+                    Err(DecodeFailure::TooLarge)
+                );
+            }
+        }
+    }
+
+    /// Such files exist, and browsers show them.
+    #[test]
+    fn a_gif_frame_may_stick_out_and_counts_with_its_own_size() {
+        let fit = Fit {
+            width: 4,
+            height: 4,
+        };
+        let bytes = gif_of(&[(0, 0, 4, 2), (1, 0, 5, 3), (9, 9, 2, 2)]);
+        assert_eq!(frame_pixels(&bytes), Some(15));
+        let still = decode(&bytes, None).unwrap();
+        assert_eq!((still.width(), still.height()), (4, 2));
+        assert!(still.animated);
+        let frames = animate(&bytes, fit, |f, _| (f.width(), f.height()) == (4, 2));
+        assert_eq!(frames, Ok(3));
+        assert_eq!(frame_pixels(&gif_of(&[(0, 0, 1, 1)])), Some(8));
     }
 
     fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
