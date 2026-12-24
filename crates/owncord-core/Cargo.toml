@@ -14,6 +14,7 @@ owncord-persist.workspace = true
 fastrand.workspace = true
 jiff.workspace = true
 secrecy.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
@@ -28,6 +29,7 @@ uuid = { workspace = true, features = ["v4"] }
 owncord-testserver.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "test-util"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

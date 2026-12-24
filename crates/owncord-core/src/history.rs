@@ -11,6 +11,7 @@ use secrecy::SecretString;
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 use crate::rows::ForumSort;
 
 /// Largest page the server serves.
@@ -211,9 +212,7 @@ impl HistorySource for RestHistory {
             let body = transport
                 .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<MessagePage>("message page", text)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("message page", &body)
         })
     }
 
@@ -253,8 +252,7 @@ impl HistorySource for RestHistory {
             let body = transport
                 .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<MessagePage>("pins", text).map_err(|_| ApiError::BadReply)
+            reply::read("pins", &body)
         })
     }
 
@@ -271,9 +269,7 @@ impl HistorySource for RestHistory {
             let body = transport
                 .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<AroundPage>("around page", text)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("around page", &body)
         })
     }
 
@@ -290,9 +286,7 @@ impl HistorySource for RestHistory {
             let body = transport
                 .get(&path, Some(&token), Some(PIN_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<ReactionUsers>("reaction_users", text)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("reaction_users", &body)
         })
     }
 
@@ -308,9 +302,7 @@ impl HistorySource for RestHistory {
             let body = transport
                 .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<ThreadPage>("threads", text)
-                .map_err(|_| ApiError::BadReply)
+            reply::read("threads", &body)
         })
     }
 
@@ -322,8 +314,7 @@ impl HistorySource for RestHistory {
             let body = transport
                 .get(&path, Some(&token), Some(PIN_BODY_CAP))
                 .await?;
-            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
-            owncord_proto::decode_json::<ThreadInfo>("thread", text).map_err(|_| ApiError::BadReply)
+            reply::read("thread", &body)
         })
     }
 }

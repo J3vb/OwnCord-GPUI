@@ -67,8 +67,8 @@ pub(super) fn thread(id: i64, parent: i64, starter: i64, owner: i64, name: &str)
     })
 }
 
-/// A followed thread in `ready`: the thread, without a forum post's data,
-/// and the viewer's counters.
+/// A followed thread in `ready`: the thread, without a forum post's data.
+/// The viewer's counters are to be filled in, as in the rows below.
 pub(super) fn followed(thread: &Value) -> Value {
     let mut thread = thread.clone();
     if let Some(t) = thread.as_object_mut() {
@@ -157,11 +157,4 @@ pub(super) fn ready() -> Value {
         "sidebar_pins": {"channel_ids": [], "rev": 0}, "threads": [],
         "voice_channel_sessions": [], "voice_states": []
     })
-}
-
-/// A DM summary as `ready` and `GET /dms` list it: only there with the
-/// viewer's read pointer.
-pub(super) fn listed_dm(mut summary: Value) -> Value {
-    summary["last_read_message_id"] = json!(0);
-    summary
 }

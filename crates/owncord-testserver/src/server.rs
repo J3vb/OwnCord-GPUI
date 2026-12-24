@@ -28,6 +28,7 @@ mod chat;
 mod conn;
 mod device;
 mod dms;
+mod faults;
 mod forums;
 mod groups;
 mod history;
@@ -35,8 +36,10 @@ mod inject;
 mod lists;
 mod pins;
 mod populate;
+mod posts;
 mod privacy;
 mod profile;
+mod reads;
 mod requests;
 mod rows;
 mod script;
@@ -54,7 +57,7 @@ pub use search::FakeSearch;
 pub use uploads::UploadFault;
 
 use conn::serve;
-use dms::{FakeDms, dm_summary};
+use dms::FakeDms;
 use wire::frame;
 
 /// Events kept for replay (the server's in-memory ring).
@@ -86,6 +89,8 @@ struct Conn {
     cseq: u64,
     call: Option<i64>,
     cut_after: Option<usize>,
+    /// The next sequenced frame leaves out one `cseq` value.
+    gap: bool,
 }
 
 #[derive(Debug)]
@@ -114,11 +119,16 @@ struct State {
     sends_at: HashMap<i64, VecDeque<tokio::time::Instant>>,
     /// Each user's last new message per slow-mode channel.
     slow_at: HashMap<(i64, i64), tokio::time::Instant>,
-    /// Open DM summaries by channel id (one viewer's seat; every account
-    /// sees the same list).
     /// The shapes of the REST replies given, by route.
     replies: Shapes,
+    /// Open DMs by channel id, as `dm_channel_open` names them (one viewer's
+    /// seat; every account sees the same list).
     dms: BTreeMap<i64, Value>,
+    opened: dms::Opened,
+    reads: reads::Reads,
+    /// The lowest `last_seq` that may be answered with a replay: something
+    /// a replay does not have was sent before.
+    replays_from: u64,
     /// The next DM channel id.
     next_dm: i64,
     /// DM list reads still to answer with a 503.
@@ -259,6 +269,9 @@ impl FakeServer {
                     slow_at: HashMap::new(),
                     replies: Shapes::default(),
                     dms: BTreeMap::new(),
+                    opened: dms::Opened::default(),
+                    reads: reads::Reads::default(),
+                    replays_from: 0,
                     next_dm: 1_000,
                     dm_list_failures: 0,
                     groups: BTreeMap::new(),
@@ -335,7 +348,13 @@ impl FakeServer {
     }
 
     fn touched(&self) {
+        self.send_hints_in_time();
         self.inner.changed.notify_waiters();
+    }
+
+    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        let mut tasks = (self.inner.tasks.lock()).unwrap_or_else(PoisonError::into_inner);
+        tasks.spawn(task);
     }
 
     /// Adds an account reachable with `token` (one token per device session).
@@ -372,70 +391,12 @@ impl FakeServer {
                     cseq: 0,
                     call: None,
                     cut_after: None,
+                    gap: false,
                 },
             );
             id
         };
-        let server = self.clone();
-        self.inner
-            .tasks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .spawn(serve(server, id, conn, rx));
-        self.touched();
-    }
-
-    /// The server process restarts: every connection drops, the replay ring
-    /// and voice state are gone, and the seq counter starts at `seq`.
-    pub fn restart_process(&self, seq: u64) {
-        let mut st = self.lock();
-        st.ring.clear();
-        st.seq = seq;
-        for c in st.conns.values_mut() {
-            let _ = c.tx.try_send(Out::Cut);
-        }
-        st.conns.clear();
-        drop(st);
-        self.touched();
-    }
-
-    /// Drops every connection without a close frame (a network cut).
-    pub fn cut_all(&self) {
-        let mut st = self.lock();
-        for c in st.conns.values() {
-            let _ = c.tx.try_send(Out::Cut);
-        }
-        st.conns.clear();
-        drop(st);
-        self.touched();
-    }
-
-    /// Drops the connections of one device token without a close frame.
-    pub fn cut_token(&self, token: &str) {
-        let mut st = self.lock();
-        let ids: Vec<u64> = st
-            .conns
-            .iter()
-            .filter(|(_, c)| c.token.as_deref() == Some(token))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in ids {
-            if let Some(c) = st.conns.remove(&id) {
-                let _ = c.tx.try_send(Out::Cut);
-            }
-        }
-        drop(st);
-        self.touched();
-    }
-
-    /// Every connection stops reading and writing but stays open
-    /// (half-open, as after a NAT drop or a suspend).
-    pub fn freeze_all(&self) {
-        let st = self.lock();
-        for c in st.conns.values() {
-            let _ = c.tx.try_send(Out::Freeze);
-        }
-        drop(st);
+        self.spawn(serve(self.clone(), id, conn, rx));
         self.touched();
     }
 }
@@ -455,11 +416,7 @@ impl State {
         }
         match kind {
             "ping" => self.push(conn, frame("pong", Value::Null, None, None, None)),
-            "channel_focus" => {
-                if let Some(c) = self.conns.get_mut(&conn) {
-                    c.focus = p["channel_id"].as_i64();
-                }
-            }
+            "channel_focus" => self.channel_focus(conn, p),
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
             "mark_read" => self.mark_read(conn, p),

@@ -342,3 +342,16 @@ fn status_lines_and_role_names_are_cleaned() {
     assert_eq!(&*m.get(uid(1)).unwrap().top_role, "moderator");
     assert_eq!(m.presence(uid(2)).unwrap().custom_status, None);
 }
+
+#[test]
+fn a_top_role_is_written_the_same_after_an_update() {
+    let mut m = Members::new();
+    m.apply_ready(ready(&[wire_member(1, "a", "online")], &[]));
+    let update = MemberUpdate {
+        user_id: uid(1),
+        role: "Moderator".into(),
+        role_ids: vec![],
+    };
+    m.apply_role_updates(&[update]);
+    assert_eq!(&*m.get(uid(1)).unwrap().top_role, "moderator");
+}

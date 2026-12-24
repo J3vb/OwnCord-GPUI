@@ -13,7 +13,7 @@
 "app/features/feat-chat/src/views/create_poll.rs" = 600
 "app/features/feat-chat/src/views/direct.rs" = 800
 "app/features/feat-chat/src/views/dm_bar.rs" = 600
-"app/features/feat-chat/src/views/dm_requests.rs" = 750
+"app/features/feat-chat/src/views/dm_requests.rs" = 700
 "app/features/feat-chat/src/views/edit_channel.rs" = 900
 "app/features/feat-chat/src/views/forward.rs" = 600
 "app/features/feat-chat/src/views/gif_picker.rs" = 650
@@ -176,7 +176,7 @@
 "crates/owncord-core DeltaView::apply" = 180
 "crates/owncord-core DomainState::finish_fetch" = 120
 "crates/owncord-core DomainState::finish_page" = 150
-"crates/owncord-core Task::dispatch" = 470
+"crates/owncord-core Task::dispatch" = 460
 "crates/owncord-core Task::handle_command" = 370
 "crates/owncord-core Task::new" = 120
 "crates/owncord-core Task::run_attempt" = 230
@@ -199,7 +199,7 @@
 "crates/owncord-core DeltaView::apply" = 50
 "crates/owncord-core DomainState::finish_fetch" = 40
 "crates/owncord-core DomainState::finish_page" = 25
-"crates/owncord-core Task::dispatch" = 100
+"crates/owncord-core Task::dispatch" = 95
 "crates/owncord-core Task::drain" = 25
 "crates/owncord-core Task::finish_fetch" = 30
 "crates/owncord-core Task::handle_command" = 75

@@ -1,6 +1,8 @@
 //! Direct messages: the open DMs the server holds, and the DM routes over
 //! them and over the groups.
 
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use owncord_core::connection::BoxFuture;
@@ -12,57 +14,121 @@ use serde_json::{Value, json};
 use super::groups::{Refusal, refusal};
 use super::{FakeServer, State, frame, rows};
 
-impl FakeServer {
-    /// Adds an open 1:1 DM with `user` (in the next `ready` and `GET /dms`);
-    /// returns its channel id. Not announced: see [`FakeServer::announce_dm`].
-    pub fn add_dm(&self, user: i64, unread: u32) -> i64 {
-        let mut st = self.lock();
-        let id = st.next_dm;
-        st.next_dm += 1;
-        st.dms.insert(id, dm_summary(id, user, unread));
-        id
+/// When each DM was opened, as the newest message there was then and a
+/// number that rises with every one opened.
+#[derive(Debug, Default)]
+pub(super) struct Opened {
+    at: BTreeMap<i64, (i64, u64)>,
+    count: u64,
+}
+
+/// A DM nobody wrote in, as `dm_channel_open` names it.
+pub(super) fn dm_summary(channel: i64, user: i64) -> Value {
+    let peer = rows::dm_user(user);
+    json!({
+        "channel_id": channel, "name": "", "is_group": false, "icon": "",
+        "recipient": peer.clone(), "recipients": [peer],
+        "last_message_id": null, "last_message": "", "last_message_at": "",
+        "unread_count": 0, "mention_count": 0
+    })
+}
+
+impl State {
+    /// Opens a DM with `user` and returns its channel.
+    pub(super) fn open_dm(&mut self, user: i64) -> i64 {
+        let channel = self.next_dm;
+        self.next_dm += 1;
+        self.dms.insert(channel, dm_summary(channel, user));
+        self.note_opened(channel);
+        channel
     }
 
-    /// Answers the next `times` DM list reads with a 503.
-    pub fn fail_dm_list(&self, times: u32) {
-        self.lock().dm_list_failures = times;
+    pub(super) fn note_opened(&mut self, channel: i64) {
+        self.opened.count += 1;
+        let place = (self.next_msg - 1, self.opened.count);
+        self.opened.at.insert(channel, place);
+    }
+
+    pub(super) fn is_dm(&self, channel: i64) -> bool {
+        self.dms.contains_key(&channel) || self.groups.contains_key(&channel)
+    }
+
+    /// The open DMs of `viewer`, as `ready` and `GET /dms` list them: by
+    /// their last message, or by when they were opened without one. Without
+    /// a viewer the 1:1 DMs as somebody sees them who read nothing.
+    pub(super) fn dm_list(&self, viewer: Option<i64>) -> Vec<Value> {
+        let groups = (self.groups.keys())
+            .filter(|c| {
+                let members = self.group_member_ids(**c).unwrap_or_default();
+                viewer.is_some_and(|v| members.contains(&v))
+            })
+            .filter_map(|c| Some((*c, self.group_summary(*c, viewer?)?)));
+        let dms = self.dms.iter().map(|(c, dm)| (*c, dm.clone()));
+        let mut list: Vec<((i64, u64), Value)> = dms
+            .chain(groups)
+            .map(|(channel, summary)| {
+                let mut row = self.counted(viewer, channel, summary);
+                let Some((id, last)) = self.last_message(channel) else {
+                    let opened = self.opened.at.get(&channel);
+                    return (opened.copied().unwrap_or_default(), row);
+                };
+                row["last_message"] = last["content"].clone();
+                row["last_message_at"] = last["timestamp"].clone();
+                ((id, 0), row)
+            })
+            .collect();
+        list.sort_by_key(|(place, _)| Reverse(*place));
+        list.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// Whoever is away now misses what no replay brings, and gets the full
+    /// `ready` when they return.
+    fn missed_for_good(&mut self) {
+        self.replays_from = self.seq + 1;
+    }
+
+    /// Sends `dm_channel_open` or `dm_channel_close` to `users`: neither is
+    /// sequenced.
+    pub(super) fn tell_dm(&mut self, users: &[i64], kind: &str, payload: Value) {
+        self.missed_for_good();
+        self.send_to(users, &frame(kind, payload, None, None, None));
+    }
+}
+
+impl FakeServer {
+    /// Adds an open 1:1 DM with `user` (in the next `ready` and `GET /dms`)
+    /// with `unread` messages in it that nobody posted; returns its channel
+    /// id. Not announced: see [`FakeServer::announce_dm`].
+    pub fn add_dm(&self, user: i64, unread: u32) -> i64 {
+        let mut st = self.lock();
+        let id = st.open_dm(user);
+        st.reads.starts_with(id, unread);
+        id
     }
 
     /// Forgets a held DM without telling anyone (closed on another device
     /// while this one was away).
     pub fn drop_dm(&self, channel: i64) {
-        self.lock().dms.remove(&channel);
+        let mut st = self.lock();
+        st.dms.remove(&channel);
+        st.missed_for_good();
     }
 
     /// Sends `dm_channel_open` for a held DM to every authenticated
     /// connection (unsequenced, as the server does).
     pub fn announce_dm(&self, channel: i64) {
-        let summary = self.lock().dms.get(&channel).cloned();
-        if let Some(s) = summary {
-            self.inject(&frame("dm_channel_open", s, None, None, None));
-        }
-    }
-
-    /// Another user posts in a DM: every authenticated connection gets it,
-    /// whatever it focuses (DM events reach participants). Returns the id.
-    pub fn post_dm(&self, channel: i64, author: i64, text: &str) -> i64 {
         let mut st = self.lock();
-        let id = st.next_msg;
-        st.next_msg += 1;
-        let msg = rows::message(id, channel, author, &format!("user{author}"), text);
-        st.messages
-            .entry(channel)
-            .or_default()
-            .insert(id, msg.clone());
-        if let Some(dm) = st.dms.get_mut(&channel) {
-            dm["last_message_id"] = json!(id);
-            dm["last_message"] = json!(text);
-            dm["last_message_at"] = json!(rows::WRITTEN);
+        if let Some(summary) = st.dms.get(&channel).cloned() {
+            let everyone = st.users();
+            st.tell_dm(&everyone, "dm_channel_open", summary);
         }
-        st.broadcast("chat_message", msg, None);
         drop(st);
         self.touched();
-        id
+    }
+
+    /// Answers the next `times` DM list reads with a 503.
+    pub fn fail_dm_list(&self, times: u32) {
+        self.lock().dm_list_failures = times;
     }
 
     /// The DM routes, served from the held summaries.
@@ -74,16 +140,6 @@ impl FakeServer {
     }
 }
 
-pub(super) fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
-    let peer = rows::dm_user(user);
-    json!({
-        "channel_id": channel, "name": "", "is_group": false, "icon": "",
-        "recipient": peer.clone(), "recipients": [peer],
-        "last_message_id": null, "last_message": "", "last_message_at": "",
-        "unread_count": unread, "mention_count": 0
-    })
-}
-
 /// The DM routes; `viewer` is the user who calls them (`None`: the shared
 /// one-viewer seat of [`FakeServer::dms`], with no group routes).
 #[derive(Clone)]
@@ -92,7 +148,7 @@ pub(super) struct FakeDms {
     pub(super) viewer: Option<i64>,
 }
 
-impl super::FakeDms {
+impl FakeDms {
     fn viewer(&self) -> Result<i64, ApiError> {
         self.viewer.ok_or(ApiError::Unavailable)
     }
@@ -105,7 +161,7 @@ impl super::FakeDms {
     }
 }
 
-impl DmSource for super::FakeDms {
+impl DmSource for FakeDms {
     fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
         let server = self.server.clone();
         let viewer = self.viewer;
@@ -121,17 +177,7 @@ impl DmSource for super::FakeDms {
                         },
                     ));
                 }
-                let mut all: Vec<Value> = st
-                    .dms
-                    .values()
-                    .rev()
-                    .cloned()
-                    .map(rows::listed_dm)
-                    .collect();
-                if let Some(v) = viewer {
-                    all.extend(st.group_summaries(v));
-                }
-                all
+                st.dm_list(viewer)
             };
             server.reply("GET dms", json!({ "dm_channels": list }))
         })
@@ -150,12 +196,7 @@ impl DmSource for super::FakeDms {
                 .map(|(c, _)| *c);
             let (channel, created) = match held {
                 Some(c) => (c, false),
-                None => {
-                    let c = st.next_dm;
-                    st.next_dm += 1;
-                    st.dms.insert(c, super::dm_summary(c, user.get(), 0));
-                    (c, true)
-                }
+                None => (st.open_dm(user.get()), true),
             };
             drop(st);
             let recipient = rows::dm_user(user.get());
@@ -177,17 +218,15 @@ impl DmSource for super::FakeDms {
             if in_group {
                 return this.run(|st, v| st.leave_group(v, channel.get()));
             }
-            let had = this.server.lock().dms.remove(&channel.get()).is_some();
-            if !had {
+            let mut st = this.server.lock();
+            if st.dms.remove(&channel.get()).is_none() {
                 return Err(ApiError::BadReply);
             }
-            this.server.inject(&frame(
-                "dm_channel_close",
-                json!({ "channel_id": channel.get() }),
-                None,
-                None,
-                None,
-            ));
+            let closed = json!({ "channel_id": channel.get() });
+            let everyone = st.users();
+            st.tell_dm(&everyone, "dm_channel_close", closed);
+            drop(st);
+            this.server.touched();
             Ok(())
         })
     }

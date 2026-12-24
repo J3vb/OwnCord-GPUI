@@ -42,6 +42,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 mod marks;
+mod panes;
+
+pub use panes::ReadPanes;
 
 /// The least time between two batches of `mark_read` frames: more than the
 /// second the server counts over, so that no two batches share one.
@@ -57,28 +60,6 @@ const MARK_BURST: usize = 5;
 /// How long a written mark waits for its `read_state` before it is written
 /// once more.
 const MARK_ANSWER: Duration = Duration::from_secs(5);
-
-/// Which panes are on screen, as far as read state cares.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ReadPanes {
-    /// The conversations being read, while the window is focused: the main
-    /// pane's channel, the DM popup's and the open thread, each when it is
-    /// at the bottom.
-    pub reading: [Option<ChannelId>; 3],
-    /// Channels with a live subscription (main, thread, DM popup): their own
-    /// `chat_message`s count, so `channel_activity` for them is ignored.
-    pub live: [Option<ChannelId>; 3],
-}
-
-impl ReadPanes {
-    fn is_reading(&self, c: ChannelId) -> bool {
-        self.reading.contains(&Some(c))
-    }
-
-    fn is_live(&self, c: ChannelId) -> bool {
-        self.live.contains(&Some(c))
-    }
-}
 
 /// A mark written to the server.
 #[derive(Debug, Clone, Copy)]
@@ -169,6 +150,21 @@ impl ReadTracker {
         if self.last_message(channel) == Some(id) {
             self.gone.insert(channel, id);
         }
+    }
+
+    /// `id` was deleted in a DM, where every message counts by itself: it is
+    /// not unread any more. The newest message still is, whatever the count
+    /// says (a `ready` may have left the deleted one out already).
+    pub fn dm_message_deleted(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        let row = self.rows.get(&channel).copied()?;
+        if row.last_read >= Some(id) || row.unread == 0 || row.unread >= UNREAD_CAP {
+            return None;
+        }
+        let newest = row
+            .last_message
+            .filter(|m| self.gone.get(&channel) != Some(m));
+        let unread = (row.unread - 1).max(u32::from(newest > row.last_read));
+        self.set(channel, UnreadRow { unread, ..row })
     }
 
     /// Takes back the mention of `id`, if it was counted here and is still
@@ -290,56 +286,15 @@ impl ReadTracker {
         (old != Some(UnreadRow::default())).then(|| delta(thread, UnreadRow::default()))
     }
 
-    /// Seeds or replaces one conversation's counters (a DM that opened, or
-    /// a fresh DM list).
-    pub fn seed(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
-        self.set(channel, capped(row))
-    }
-
-    /// New panes; [`Self::sync`] then reads the channel being read.
-    pub fn set_panes(&mut self, panes: ReadPanes) {
-        self.panes = panes;
-        self.held.retain(|c, away| {
-            *away |= !panes.is_reading(*c);
-            panes.is_live(*c)
-        });
-    }
-
-    /// `channel`, on screen, is being marked unread: until the hold ends
-    /// nothing in it is read, and a mark not sent yet is dropped.
-    pub fn hold(&mut self, channel: ChannelId) {
-        self.queued.remove(&channel);
-        self.repeats.remove(&channel);
-        self.sent.remove(&channel);
-        if self.panes.is_live(channel) {
-            self.held.insert(channel, !self.panes.is_reading(channel));
-        }
-    }
-
     /// The followed threads.
     pub fn followed(&self) -> impl Iterator<Item = ChannelId> + '_ {
         self.threads.iter().copied()
     }
 
-    /// Another server is on screen: the reader left every held channel.
-    pub fn release_all(&mut self) {
-        self.held.clear();
-    }
-
-    /// The mark did not happen: what is on screen counts as read again.
-    pub fn release(&mut self, channel: ChannelId) {
-        self.held.remove(&channel);
-    }
-
-    /// The conversations being read (main pane, DM popup, thread).
-    pub fn reading(&self) -> impl Iterator<Item = ChannelId> + '_ {
-        let on_screen = self.panes.reading.iter().flatten().copied();
-        on_screen.filter(|c| !self.held.contains_key(c))
-    }
-
-    /// Whether `channel` is being read.
-    pub fn is_reading(&self, channel: ChannelId) -> bool {
-        self.panes.is_reading(channel) && !self.held.contains_key(&channel)
+    /// Seeds or replaces one conversation's counters (a DM that opened, or
+    /// a fresh DM list).
+    pub fn seed(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
+        self.set(channel, capped(row))
     }
 
     /// A live `chat_message` (the window may or may not be on screen). A
@@ -357,22 +312,17 @@ impl ReadTracker {
         if row.last_message >= Some(m.id) {
             return None;
         }
-        let mine = me == Some(m.user.id);
-        let back = self.held.get(&c) == Some(&true) && self.panes.is_reading(c);
-        if mine || back {
+        if me == Some(m.user.id) {
+            return self.wrote(c, m.id);
+        }
+        if self.held.get(&c) == Some(&true) && self.panes.is_reading(c) {
             self.held.remove(&c);
         }
         let mut next = UnreadRow {
             last_message: Some(m.id),
             ..row
         };
-        if mine {
-            // Sending reads the channel up to the message.
-            next.last_read = Some(m.id);
-            next.unread = 0;
-            next.mentions = 0;
-            self.ahead.remove(&c);
-        } else if !self.is_reading(c) {
+        if !self.is_reading(c) {
             next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
             if mention {
                 match self.ahead.get_mut(&c) {
@@ -383,6 +333,24 @@ impl ReadTracker {
             }
         }
         self.set(c, next)
+    }
+
+    /// The viewer wrote `id` in `channel`, and the server reads a channel for
+    /// who writes in it. Told by the message, or by the answer to it when
+    /// the channel is not live.
+    pub fn wrote(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        let row = self.rows.get(&channel).copied()?;
+        if row.last_message >= Some(id) {
+            return None;
+        }
+        self.held.remove(&channel);
+        self.ahead.remove(&channel);
+        let last_message = Some(id);
+        let row = UnreadRow {
+            last_message,
+            ..row
+        };
+        self.set(channel, read_up_to(row, id))
     }
 
     /// `read_state`: replaces pointer and counters; the channel being read

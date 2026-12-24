@@ -7,6 +7,7 @@ use crate::directive::VoiceDirective;
 use crate::engine::{EngineBusy, OutputClosed, VoiceEngine, VoiceOutputSender};
 use crate::output::VoiceOutput;
 use crate::security::{CallSecurity, IdentitySecret, PinBook, PinRead, PinWrite};
+use crate::video::VideoViews;
 use owncord_proto::UserId;
 use secrecy::SecretSlice;
 use std::collections::{HashMap, VecDeque};
@@ -27,6 +28,7 @@ struct Inner {
     talk: Mutex<TalkGate>,
     busy: AtomicBool,
     closes: AtomicUsize,
+    videos: VideoViews,
 }
 
 /// A voice engine that does nothing but record and replay.
@@ -132,6 +134,10 @@ impl VoiceEngine for FakeVoiceEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn video(&self) -> VideoViews {
+        self.inner.videos.clone()
     }
 
     fn mic_level(&self) -> Option<MicLevel> {

@@ -267,13 +267,7 @@ impl UploadsPage {
         ConfirmDialog::ask(
             &self.overlay,
             "uploads-remove",
-            Text::new(Key::UploadsRemoveTitle),
-            vec![
-                Text::new(Key::UploadsRemoveBody)
-                    .arg("name", name)
-                    .arg("size", size),
-            ],
-            Text::new(Key::UploadsRemove),
+            crate::questions::remove_upload(name, size),
             ButtonKind::Danger,
             move |_, cx| {
                 me.update(cx, |this, cx| {

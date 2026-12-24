@@ -9,6 +9,7 @@ use owncord_client::account::BoxFuture;
 use owncord_client::moderation::{Answer, ModerationError, ReportReason};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, Reported, StandingApi};
 use owncord_client::types::SessionId;
+use owncord_viewmodel::fixtures;
 
 #[derive(Default)]
 struct State {
@@ -88,7 +89,8 @@ impl StandingApi for FakeStanding {
 pub struct One(pub RefCell<Option<Arc<FakeStanding>>>);
 
 impl StandingActions for One {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         Some(self.0.borrow().clone()? as Arc<dyn StandingApi>)
     }
 

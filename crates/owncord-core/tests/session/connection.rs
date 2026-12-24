@@ -118,7 +118,7 @@ async fn a_cseq_gap_resumes_from_the_applied_watermark() {
     let a = h.server.post(1, 2, "a");
     h.window(1, &[a]).await;
     let watermark = h.server.seq();
-    h.server.script(|s| s.skip_cseq = true);
+    h.server.lose_frame(TOKEN);
     let b = h.server.post(1, 2, "b");
     h.until("gap resume", Duration::from_secs(60), |h| {
         h.auths().len() >= 2

@@ -27,6 +27,19 @@ impl DomainState {
         request: Option<RequestId>,
         rev: Rev,
     ) -> Vec<DeltaKind> {
+        let ack = self
+            .outbox
+            .acknowledge(ok.client_message_id, request, ok.message_id);
+        let mut out = Vec::new();
+        if let Ack::Reconciled { channel, .. } = &ack {
+            out.extend(self.wrote(*channel, ok.message_id));
+        }
+        out.extend(self.echo_acknowledged(ok, ack, rev));
+        out
+    }
+
+    /// The echo of an accepted message becomes the message.
+    fn echo_acknowledged(&mut self, ok: &ChatSendOk, ack: Ack, rev: Rev) -> Vec<DeltaKind> {
         let Ack::Reconciled {
             local,
             channel,
@@ -35,9 +48,7 @@ impl DomainState {
             reply,
             files,
             sticker,
-        } = self
-            .outbox
-            .acknowledge(ok.client_message_id, request, ok.message_id)
+        } = ack
         else {
             return Vec::new();
         };

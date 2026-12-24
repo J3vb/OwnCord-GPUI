@@ -1,57 +1,11 @@
-//! Messages: the `chat_send` a client makes, and what another user posts
-//! or deletes.
+//! The `chat_send` a client makes. What others post is in `posts.rs`, what
+//! they delete in `actions.rs`.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{FakeServer, Out, State, frame, rows};
-
-impl FakeServer {
-    /// Another user posts in `channel`; returns the message id.
-    pub fn post(&self, channel: i64, author: i64, text: &str) -> i64 {
-        let mut st = self.lock();
-        let id = st.next_msg;
-        st.next_msg += 1;
-        let msg = rows::message(id, channel, author, &format!("user{author}"), text);
-        st.messages
-            .entry(channel)
-            .or_default()
-            .insert(id, msg.clone());
-        st.broadcast("chat_message", msg, Some(channel));
-        drop(st);
-        self.touched();
-        id
-    }
-
-    /// Another user's message that no connection hears of: only a read of
-    /// the channel returns it.
-    pub fn post_unheard(&self, channel: i64, author: i64, text: &str) -> i64 {
-        let mut st = self.lock();
-        let id = st.next_msg;
-        st.next_msg += 1;
-        let msg = rows::message(id, channel, author, &format!("user{author}"), text);
-        st.messages.entry(channel).or_default().insert(id, msg);
-        drop(st);
-        self.touched();
-        id
-    }
-
-    /// Deletes a message.
-    pub fn delete(&self, channel: i64, id: i64) {
-        let mut st = self.lock();
-        if let Some(m) = st.messages.get_mut(&channel) {
-            m.remove(&id);
-        }
-        st.broadcast(
-            "chat_deleted",
-            json!({"message_id": id, "channel_id": channel}),
-            Some(channel),
-        );
-        drop(st);
-        self.touched();
-    }
-}
+use super::{Out, State, frame, rows};
 
 impl State {
     pub(super) fn chat_send(&mut self, conn: u64, p: &Value, id: Option<&str>) {
@@ -151,10 +105,7 @@ impl State {
                 });
             }
         }
-        self.messages
-            .entry(channel)
-            .or_default()
-            .insert(mid, msg.clone());
+        self.store_message(msg.clone());
         // Only history says how large a picture and how long a voice message is.
         for file in msg["attachments"].as_array_mut().into_iter().flatten() {
             if let Some(file) = file.as_object_mut() {
@@ -183,6 +134,6 @@ impl State {
             }
             self.push(conn, frame("chat_send_ok", ok, None, None, id));
         }
-        self.broadcast("chat_message", msg, Some(channel));
+        self.send_message(msg);
     }
 }

@@ -27,7 +27,8 @@ use owncord_proto::DmRequestId;
 use owncord_proto::payloads::DmRequestList;
 use serde_json::{Value, json};
 
-use super::{FakeServer, State, dm_summary, frame, rows};
+use super::dms::dm_summary;
+use super::{FakeServer, State, frame, rows};
 
 /// One message request.
 #[derive(Debug, Clone)]
@@ -142,17 +143,15 @@ impl State {
             self.blocked.push(req.sender);
         }
         if decision == RequestDecision::Accept {
-            let opened = dm_summary(req.channel, req.sender, 0);
-            let mut dm = opened.clone();
-            dm["last_message_id"] = json!(req.message);
-            dm["last_message"] = json!(req.text);
-            dm["last_message_at"] = json!(rows::LATER);
-            self.dms.insert(req.channel, dm);
+            let opened = dm_summary(req.channel, req.sender);
+            let name = format!("user{}", req.sender);
+            let mut held = rows::message(req.message, req.channel, req.sender, &name, &req.text);
+            held["timestamp"] = json!(rows::LATER);
+            self.store_message(held);
+            self.dms.insert(req.channel, opened.clone());
+            self.note_opened(req.channel);
             if announce {
-                self.send_to(
-                    &[recipient],
-                    &frame("dm_channel_open", opened, None, None, None),
-                );
+                self.tell_dm(&[recipient], "dm_channel_open", opened);
             }
         }
         if announce {

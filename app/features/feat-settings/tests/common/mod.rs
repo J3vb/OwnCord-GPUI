@@ -171,17 +171,19 @@ impl SettingsActions for Actions {
     }
     fn update_profile(
         &self,
-        _: SessionId,
+        session: SessionId,
         changes: ProfileChanges,
         cx: &mut App,
     ) -> Task<Result<(), ProfileEditError>> {
+        fixtures::here(session);
         self.0.profile_saves.borrow_mut().push(changes);
         if self.0.profile_hold.get() {
             return cx.background_executor().spawn(std::future::pending());
         }
         Task::ready(self.0.profile_fails.borrow_mut().take().map_or(Ok(()), Err))
     }
-    fn dm_privacy(&self, _: SessionId, _: &mut App) -> Task<Result<DmPrivacy, PrivacyError>> {
+    fn dm_privacy(&self, session: SessionId, _: &mut App) -> Task<Result<DmPrivacy, PrivacyError>> {
+        fixtures::here(session);
         if self.0.dm_unavailable.get() {
             return Task::ready(Err(PrivacyError::Unavailable));
         }
@@ -189,20 +191,32 @@ impl SettingsActions for Actions {
     }
     fn set_dm_privacy(
         &self,
-        _: SessionId,
+        session: SessionId,
         value: DmPrivacy,
         _: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
+        fixtures::here(session);
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
         self.0.dm.set(value);
         Task::ready(Ok(value))
     }
-    fn blocked_users(&self, _: SessionId, _: &mut App) -> Task<Result<Vec<UserId>, PrivacyError>> {
+    fn blocked_users(
+        &self,
+        session: SessionId,
+        _: &mut App,
+    ) -> Task<Result<Vec<UserId>, PrivacyError>> {
+        fixtures::here(session);
         Task::ready(Ok(self.0.blocked.borrow().clone()))
     }
-    fn unblock(&self, _: SessionId, user: UserId, _: &mut App) -> Task<Result<(), PrivacyError>> {
+    fn unblock(
+        &self,
+        session: SessionId,
+        user: UserId,
+        _: &mut App,
+    ) -> Task<Result<(), PrivacyError>> {
+        fixtures::here(session);
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
@@ -272,24 +286,28 @@ impl SettingsActions for Actions {
         self.0.all_clears.set(self.0.all_clears.get() + 1);
         Task::ready(!self.0.clear_fails.get())
     }
-    fn account(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+    fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0.account) as Arc<dyn AccountApi>)
     }
-    fn my_uploads(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+    fn my_uploads(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0.uploads) as Arc<dyn UploadsApi>)
     }
 
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+    fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
+        fixtures::here(session);
         Some(Arc::clone(&self.0.standing) as Arc<dyn StandingApi>)
     }
     fn picture(
         &self,
-        _: SessionId,
+        session: SessionId,
         id: &str,
         preview: bool,
         _: (u32, u32),
         _: &App,
     ) -> Option<Arc<RenderImage>> {
+        fixtures::here(session);
         (self.0.pictures.borrow_mut()).insert(id.to_owned(), preview);
         None
     }

@@ -17,12 +17,15 @@ pub use seq::{CseqTracker, SeqState, SeqVerdict};
 
 mod attempt;
 mod dial;
+mod ended;
 mod socket;
 mod teardown;
 mod unread;
 
-pub(super) use attempt::{AttemptEnd, Phase, healthy};
+pub(super) use attempt::Phase;
 pub(super) use dial::RestartPlan;
+pub(super) use ended::AttemptEnd;
+pub use ended::DropCause;
 pub(super) use socket::{Inbound, Outbound, decode, write};
 
 /// Timings of one session. [`SessionConfig::default`] is the production

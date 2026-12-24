@@ -173,6 +173,7 @@ impl Task {
                     None => Ok(done.channel),
                 };
                 self.emit(d);
+                self.reread_dms();
                 let _ = done.reply.send(answer);
             }
             Err(e) => {

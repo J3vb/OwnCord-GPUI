@@ -5,6 +5,7 @@
 mod device;
 mod livekit;
 pub mod raw;
+mod settled;
 
 pub use device::Device;
 pub use livekit::LiveKit;

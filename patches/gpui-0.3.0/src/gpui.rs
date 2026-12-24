@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `read_entity` tracks its caller.
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 #![allow(clippy::type_complexity)] // Not useful, GPUI makes heavy use of callbacks
@@ -205,6 +206,7 @@ pub trait AppContext {
         T: 'static;
 
     /// Read a entity from the app context.
+    #[track_caller]
     fn read_entity<T, R>(&self, handle: &Entity<T>, read: impl FnOnce(&T, &App) -> R) -> R
     where
         T: 'static;
