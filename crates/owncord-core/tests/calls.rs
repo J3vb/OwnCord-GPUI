@@ -558,3 +558,39 @@ async fn a_voice_channel_keeps_its_start_and_status_until_it_empties() {
     h.until("gone", |h| h.look().voice_rooms.is_empty()).await;
     h.finish().await;
 }
+
+/// A session that ended for good hears nothing more of its calls: neither the
+/// one that rings here nor the user's own ring goes on.
+#[tokio::test(start_paused = true)]
+async fn a_ring_ends_with_its_session() {
+    for own in [false, true] {
+        let server = FakeServer::new();
+        let alice = device(&server, "alice", ALICE, "alice");
+        let dm = server.add_dm(ALICE, 0);
+        let mut h = Harness::connected(&server).await;
+        member(&server, ALICE, "online");
+        let mut ring = None;
+        if own {
+            h.sit(dm).await;
+            ring = Some(h.act(CallAction::Ring { channel: ch(dm) }));
+            h.until("calling", |h| h.phase().is_some()).await;
+        } else {
+            alice.send("voice_join", json!({"channel_id": dm}));
+            alice.send("call_ring", json!({"channel_id": dm}));
+            h.until("ringing", |h| h.calls().incoming.is_some()).await;
+        }
+        let banned = json!({"type": "error", "payload": {"code": "BANNED", "message": "banned"}});
+        server.inject_to(TOKEN, &banned.to_string());
+        h.until("over", |h| {
+            matches!(*h.handle.state().borrow(), ConnectionState::Terminal(_))
+        })
+        .await;
+        h.until("quiet", |h| *h.calls() == CallsView::default())
+            .await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let rang: &[_] = if own { &[] } else { &[(true, dm)] };
+        assert_eq!(h.alerts.calls(), rang, "not missed");
+        drop(ring);
+        h.finish().await;
+    }
+}
