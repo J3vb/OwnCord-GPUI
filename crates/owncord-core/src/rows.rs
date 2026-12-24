@@ -65,7 +65,7 @@ pub(crate) fn clean_name(s: &str) -> Arc<str> {
 
 /// The first `most` of a list from the server.
 pub(crate) fn capped<T: Clone>(list: &[T], most: usize) -> Arc<[T]> {
-    list[..list.len().min(most)].into()
+    list.get(..most).unwrap_or(list).into()
 }
 
 #[cfg(test)]

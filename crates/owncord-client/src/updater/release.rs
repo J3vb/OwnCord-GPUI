@@ -84,7 +84,9 @@ pub fn announce(folder: &Path, what: &Announcement) -> Result<(), Problem> {
         platforms,
     };
     let mut json = serde_json::to_value(&manifest)?;
-    json["schema"] = manifest::SCHEMA.into();
+    if let serde_json::Value::Object(fields) = &mut json {
+        fields.insert("schema".to_owned(), manifest::SCHEMA.into());
+    }
     std::fs::write(folder.join(MANIFEST), serde_json::to_vec_pretty(&json)?)?;
     Ok(())
 }

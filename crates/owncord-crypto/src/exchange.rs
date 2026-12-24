@@ -395,7 +395,6 @@ impl EphemeralKey {
             blob.push(placement.slot.index());
             blob.push(if placement.stage { FLAG_STAGE } else { 0 });
         }
-        let header_len = blob.len();
         let key = self.wrapping_key(&peer.key, (version == OfferVersion::V3).then_some(binding))?;
         let mut iv = [0u8; NONCE_LEN];
         SystemRandom::new()
@@ -404,7 +403,7 @@ impl EphemeralKey {
         let mut sealed = Zeroizing::new(room_key.0.to_vec());
         key.seal_in_place_append_tag(
             Nonce::assume_unique_for_key(iv),
-            Aad::from(&blob[..header_len]),
+            Aad::from(blob.as_slice()),
             &mut *sealed,
         )
         .map_err(|_| CryptoError::Internal)?;
@@ -448,16 +447,18 @@ impl EphemeralKey {
             return Err(CryptoError::BadFormat);
         }
         let (header, body) = blob.split_at(header_len);
-        let mut epoch_bytes = [0u8; 8];
-        epoch_bytes.copy_from_slice(&header[1..9]);
-        let epoch = Epoch::new(u64::from_be_bytes(epoch_bytes)).ok_or(CryptoError::EpochRange)?;
-        let placement = if header_len == HEADER_V2 {
-            if header[10] & !FLAG_STAGE != 0 {
+        let (epoch, place) = header
+            .get(1..)
+            .and_then(|fields| fields.split_first_chunk())
+            .ok_or(CryptoError::BadFormat)?;
+        let epoch = Epoch::new(u64::from_be_bytes(*epoch)).ok_or(CryptoError::EpochRange)?;
+        let placement = if let [slot, flags] = *place {
+            if flags & !FLAG_STAGE != 0 {
                 return Err(CryptoError::BadPlacement);
             }
             Placement {
-                slot: KeySlot::try_from(header[9])?,
-                stage: header[10] & FLAG_STAGE != 0,
+                slot: KeySlot::try_from(slot)?,
+                stage: flags & FLAG_STAGE != 0,
             }
         } else {
             Placement::LEGACY
@@ -690,7 +691,6 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
         #[test]
         fn round_trips(
             v in version(),

@@ -4,8 +4,9 @@
 //! never committed or edited by hand.
 //!
 //! Generated: `PROTOCOL_EPOCH`, `OWNCORD_COMMIT`, `ClientMsgType`,
-//! `ServerMsgType`, one enum per closed `enums` entry, `RestErrorCode` and
-//! `WsErrorCode`. The build fails (no panic: `main` returns an error) when an
+//! `ServerMsgType`, one enum per closed `enums` entry, `RestErrorCode`,
+//! `WsErrorCode`, and `permissions` from `schema/permissions.json`, which
+//! `scripts/update-protocol.sh` reads from the server. The build fails (no panic: `main` returns an error) when an
 //! entry lacks a field, a wire value repeats within its list, two wire values
 //! map to the same Rust name, or the pinned commit is not a full SHA-1.
 
@@ -20,6 +21,7 @@ type BuildResult<T> = Result<T, Box<dyn Error>>;
 fn main() -> BuildResult<()> {
     println!("cargo::rerun-if-changed=schema/schema.json");
     println!("cargo::rerun-if-changed=schema/OWNCORD_COMMIT");
+    println!("cargo::rerun-if-changed=schema/permissions.json");
 
     let raw = std::fs::read_to_string("schema/schema.json")?;
     let schema: Value = serde_json::from_str(&raw)?;
@@ -70,6 +72,9 @@ fn main() -> BuildResult<()> {
         "WsErrorCode",
         "Codes in the `code` field of a WebSocket `error` or `auth_error` frame.",
     )?;
+
+    let bits = std::fs::read_to_string("schema/permissions.json")?;
+    permissions(&mut out, &serde_json::from_str(&bits)?)?;
 
     let dest = PathBuf::from(std::env::var("OUT_DIR")?).join("generated.rs");
     std::fs::write(dest, out)?;
@@ -318,6 +323,37 @@ fn closed_enum(out: &mut String, e: &Map<String, Value>) -> BuildResult<()> {
     let doc = format!("The closed set `{wire_name}` of the protocol schema.");
     enum_head(out, name, &doc, &vs)?;
     enum_tail(out, name)
+}
+
+/// `"KickMembers": "0x40000"` -> `KICK_MEMBERS`.
+fn permissions(out: &mut String, bits: &Map<String, Value>) -> BuildResult<()> {
+    writeln!(
+        out,
+        "/// The bits of a role's `permissions`, as the server names them.\npub mod permissions {{"
+    )?;
+    let mut seen = 0_u64;
+    for (name, bit) in bits {
+        let bit = bit.as_str().and_then(|b| b.strip_prefix("0x"));
+        let bit = bit.ok_or_else(|| format!("permissions.json: {name} is no 0x number"))?;
+        let bit = u64::from_str_radix(bit, 16)?;
+        if !bit.is_power_of_two() || seen & bit != 0 {
+            return Err(format!("permissions.json: {name} is not a bit of its own").into());
+        }
+        seen |= bit;
+        let mut constant = String::new();
+        for c in name.chars() {
+            if c.is_ascii_uppercase() && !constant.is_empty() {
+                constant.push('_');
+            }
+            constant.push(c.to_ascii_uppercase());
+        }
+        writeln!(
+            out,
+            "    /// `{name}`.\n    pub const {constant}: u64 = {bit:#x};"
+        )?;
+    }
+    writeln!(out, "}}\n")?;
+    Ok(())
 }
 
 fn code_enum(out: &mut String, list: &[Value], name: &str, doc: &str) -> BuildResult<()> {

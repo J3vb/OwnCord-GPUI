@@ -12,7 +12,7 @@
 //! changed in place is a [`ListChange::Changed`], never a one-row splice:
 //! a splice over the list's scroll anchor would move the reader (G-220).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -565,14 +565,6 @@ impl MessageWindow {
             _ => false,
         }
     }
-}
-
-/// Index of rows by key, for tests and callers that look rows up.
-pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
-    rows.iter()
-        .enumerate()
-        .map(|(i, r)| (r.row.key, i))
-        .collect()
 }
 
 #[cfg(test)]

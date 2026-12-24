@@ -48,7 +48,7 @@ impl Global for Alerts {}
 /// The templates stay raw: their `{author}`-style placeholders are filled by
 /// the notice builder, in one pass.
 pub fn notice_words() -> NoticeWords {
-    let raw = |key| Text::new(key).resolve().to_string();
+    let raw = |key| Text::new(key).template().to_owned();
     NoticeWords {
         in_place: raw(Key::NoticeInPlace),
         mentioned: raw(Key::NoticeMentioned),

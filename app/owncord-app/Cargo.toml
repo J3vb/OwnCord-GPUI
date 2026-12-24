@@ -78,6 +78,7 @@ gpui = { workspace = true, features = ["test-support"] }
 owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 owncord-testserver.workspace = true
+owncord-testutil.workspace = true
 owncord-bench.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }

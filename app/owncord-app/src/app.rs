@@ -700,7 +700,9 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
+        // detached: ends by itself; without it the next start repairs the entry.
         tokio::task::spawn_blocking(os::repair_login_entry);
+        // detached: ends by itself; without it the next start registers the handler.
         tokio::spawn(async move {
             match os::register_link_handler(&exe).await {
                 Ok(r) => tracing::debug!(?r, "link handler registration"),
@@ -714,8 +716,11 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
 #[expect(clippy::exit, reason = "the orderly way out hangs")]
 fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
-    // The log has its own writer thread.
-    std::thread::park_timeout(crate::logging::FLUSH);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the last thing this process does; the log has its own writer thread"
+    )]
+    std::thread::sleep(crate::logging::FLUSH);
     std::process::exit(1);
 }
 

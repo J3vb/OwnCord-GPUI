@@ -1,8 +1,7 @@
-//! Every action the app can ask of the server, through the client's own
-//! REST and socket code. `every_action_has_a_scenario` fails when a new one
-//! is added without appearing here.
+//! What the app can ask of the server, through the client's own REST and
+//! socket code. `every_action_has_a_scenario` (`guard.rs`) fails when an action
+//! is added that no scenario asks for.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -83,14 +82,14 @@ pub(super) async fn seen(device: &mut Device, what: &str, mut f: impl FnMut(&Dev
 }
 
 /// Sends `text` and answers its server id once delivered.
-async fn say(device: &mut Device, channel: ChannelId, text: &str) -> MessageId {
+pub(super) async fn say(device: &mut Device, channel: ChannelId, text: &str) -> MessageId {
     device.send(channel, text).await;
     device.wait_delivered(channel, text).await;
     device.with_content(channel, text)[0].server_id().unwrap()
 }
 
 /// The waiting request `from` sent, as `device` sees it.
-async fn request_from(device: &mut Device, from: UserId) -> owncord_proto::DmRequestId {
+pub(super) async fn request_from(device: &mut Device, from: UserId) -> owncord_proto::DmRequestId {
     let mut found = None;
     seen(device, "a message request", |d| {
         found = d
@@ -697,112 +696,4 @@ async fn calls_and_voice_moderation() {
         device.assert_protocol_clean();
         device.shutdown().await;
     }
-}
-
-/// Client actions that never reach the server, or that another scenario
-/// cannot drive without a second machine.
-const NOT_A_SERVER_ACTION: &[&str] = &[
-    "keep_draft",
-    "drafts",
-    "retry_message",
-    "discard_message",
-    "set_voice_security",
-    "peer_volumes_imported",
-    "video",
-    "set_peer_volume",
-    "set_peer_muted",
-    "peer_sound",
-    "trusted_keys",
-    "confirm_peer_key",
-    "forget_peer_key",
-    "take_voice_notices",
-    // A join with a password takes the path of a join without one.
-    "join_voice_with_password",
-    // Shared sounds go through the media server; the interop tests hear them
-    // there.
-    "share_sound",
-    "sound_apps",
-    "set_shared_sound",
-    "shared_sound",
-    // The server hears of a shared screen once its pictures go out; the interop
-    // tests share one through a real server.
-    "desktop_picks_screen",
-    "screen_previews",
-    "screen_previews_show",
-    "share_screen",
-    "shareable_screens",
-];
-
-#[test]
-fn every_action_has_a_scenario() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    // A Windows checkout ends its lines with CRLF (G-788).
-    let read = |path: &str| {
-        let source = std::fs::read_to_string(root.join(path)).unwrap();
-        source.replace("\r\n", "\n")
-    };
-    let scenarios = concat!(
-        include_str!("actions.rs"),
-        include_str!("channels.rs"),
-        include_str!("forums.rs"),
-        include_str!("forward.rs"),
-        include_str!("polls.rs"),
-        include_str!("sign_in.rs"),
-        include_str!("connection.rs"),
-        include_str!("account.rs"),
-        include_str!("media.rs"),
-        include_str!("shapes.rs"),
-        include_str!("../harness/mod.rs"),
-        include_str!("../harness/device.rs"),
-        include_str!("../harness/livekit.rs"),
-    );
-
-    let mut missing = BTreeSet::new();
-    for file in [
-        "channels", "dms", "forums", "profile", "messages", "voice", "polls", "forward",
-    ] {
-        let source = read(&format!("owncord-client/src/client/{file}.rs"));
-        for line in source.lines() {
-            let Some(rest) = line
-                .strip_prefix("    pub fn ")
-                .or_else(|| line.strip_prefix("    pub async fn "))
-            else {
-                continue;
-            };
-            let name = rest.split(['(', '<']).next().unwrap_or(rest);
-            if !scenarios.contains(&format!(".{name}(")) && !NOT_A_SERVER_ACTION.contains(&name) {
-                missing.insert(name.to_owned());
-            }
-        }
-    }
-    for (file, name) in [
-        ("session/actions/pending", "MessageAction"),
-        ("session/actions/pending", "CallAction"),
-        ("session/actions/forward", "ForwardAction"),
-        ("session/actions/polls", "PollAction"),
-        ("session/actions/threads", "ThreadAction"),
-    ] {
-        let source = read(&format!("owncord-core/src/{file}.rs"));
-        let body = source
-            .split_once(&format!("pub enum {name} {{\n"))
-            .and_then(|(_, rest)| rest.split_once("\n}\n"))
-            .map(|(body, _)| body)
-            .unwrap_or_else(|| panic!("no enum {name}"));
-        for line in body.lines() {
-            let Some(variant) = line.strip_prefix("    ") else {
-                continue;
-            };
-            if !variant.starts_with(|c: char| c.is_ascii_uppercase()) {
-                continue;
-            }
-            let variant = variant
-                .split([' ', ',', '(', '{'])
-                .next()
-                .unwrap_or(variant);
-            if !scenarios.contains(&format!("{name}::{variant}")) {
-                missing.insert(format!("{name}::{variant}"));
-            }
-        }
-    }
-    assert!(missing.is_empty(), "no scenario for {missing:?}");
 }

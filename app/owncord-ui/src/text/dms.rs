@@ -128,8 +128,6 @@ keys! {
     GroupIconRemoved = "{author} removed the group icon";
     /// Above a group's messages, "{n} members: {names}".
     DmHeadingMembers = "{n} members: {names}";
-    /// The member panel's accessible name: "Group members".
-    GroupPanelLabel = "Group members";
     /// The member panel's heading, "Members: {count}".
     GroupMembersHeading = "Members: {count}";
     /// The member panel's "Add People" button.

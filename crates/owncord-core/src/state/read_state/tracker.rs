@@ -190,6 +190,11 @@ impl ReadTracker {
         self.rows.get(&channel).and_then(|r| r.last_message)
     }
 
+    /// Every counter, as a change.
+    pub fn everything(&self) -> impl Iterator<Item = DeltaKind> {
+        self.rows.iter().map(|(channel, row)| delta(*channel, *row))
+    }
+
     /// `ready`: the server's counters for every channel that has them. A
     /// channel without them (forum, older server) has no row.
     pub fn ready(&mut self, channels: &[ReadyChannel]) -> Vec<DeltaKind> {

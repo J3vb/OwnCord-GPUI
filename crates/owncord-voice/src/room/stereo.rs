@@ -134,6 +134,7 @@ async fn stereo_reading(participant: &LocalParticipant, sid: &TrackSid) -> Stere
 /// [`STEREO_CHECKS`] readings, and at once when the publication is unpublished
 /// or replaced.
 pub(super) fn watch(participant: LocalParticipant, sid: TrackSid) {
+    // detached: ends after its last reading; a panic leaves the sound as it was negotiated.
     tokio::spawn(async move {
         let (p, s) = (&participant, &sid);
         let StereoOutcome {

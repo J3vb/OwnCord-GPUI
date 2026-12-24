@@ -53,6 +53,9 @@ mod fetch;
 mod handles;
 mod page;
 
+#[cfg(fuzzing)]
+pub use page::fuzz_page;
+
 use cache::{ByteBudget, ByteCache, Cached};
 use clients::Clients;
 use destination::Policy;

@@ -21,6 +21,8 @@
 //! identity keys are `Zeroizing`) and prints as `[redacted]` in `Debug`
 //! (E2E-4).
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 mod digest;
 mod encoding;
 mod error;

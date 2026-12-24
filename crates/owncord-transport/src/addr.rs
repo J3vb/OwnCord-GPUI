@@ -49,7 +49,7 @@ impl fmt::Display for ServerKey {
 /// Address parsing options.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AddrPolicy {
-    /// Developer setting (NET-2): allow `http://` to a loopback IP literal.
+    /// For tests (NET-2): allow `http://` to a loopback IP literal.
     pub allow_plain_loopback: bool,
 }
 
@@ -72,8 +72,8 @@ pub enum AddrError {
     /// A path other than `/`, a query or a fragment.
     #[error("the address must not contain a path")]
     Path,
-    /// `http://` without the developer setting, or not to a loopback IP.
-    #[error("plain http is only allowed to a loopback address in developer mode")]
+    /// `http://` where the policy does not allow it, or not to a loopback IP.
+    #[error("plain http is not supported")]
     PlainHttp,
     /// Not parseable as a host with an optional port.
     #[error("not a valid server address")]

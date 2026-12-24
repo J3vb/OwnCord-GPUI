@@ -172,8 +172,6 @@ pub enum E2eeFailure {
     UnpinnedKey,
     /// An offer's epoch went backwards.
     EpochRollback,
-    /// A v3 offer's sender/recipient binding did not match.
-    Binding,
     /// No room key: nothing is published (fail closed, E2E-5).
     NoRoomKey,
 }

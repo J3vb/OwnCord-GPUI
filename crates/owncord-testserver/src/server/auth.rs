@@ -94,6 +94,11 @@ impl State {
         custom: Option<&Value>,
     ) {
         self.statuses.insert(user, status.to_owned());
+        match custom.and_then(Value::as_str) {
+            Some("") => drop(self.status_lines.remove(&user)),
+            Some(line) => drop(self.status_lines.insert(user, line.to_owned())),
+            None => {}
+        }
         let mut hidden = false;
         for (id, c) in &mut self.conns {
             if c.account.as_ref().is_some_and(|a| a.id == user) {
@@ -107,11 +112,9 @@ impl State {
         if hidden {
             return;
         }
-        let mut frame =
-            json!({"user_id": user, "status": status, "activity": null, "listening": null});
-        if let Some(text) = custom {
-            frame["custom_status"] = text.clone();
-        }
+        let line = self.status_lines.get(&user);
+        let frame = json!({"user_id": user, "status": status, "custom_status": line,
+            "activity": null, "listening": null});
         // Sent to everyone as is; the real server tells others "offline"
         // for an invisible user.
         self.broadcast("presence", frame, None);

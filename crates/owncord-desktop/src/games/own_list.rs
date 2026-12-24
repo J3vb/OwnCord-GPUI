@@ -51,8 +51,10 @@ pub(super) fn own_list() -> &'static [ListEntry] {
 pub(super) fn path_tails(path: &str) -> HashSet<String> {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     let mut tails = HashSet::new();
-    for start in (0..segments.len()).rev() {
-        let tail = segments[start..].join("/");
+    let mut rest = segments.as_slice();
+    while let [_, shorter @ ..] = rest {
+        let tail = rest.join("/");
+        rest = shorter;
         for strip in ["x64", "_64", "64"] {
             if tail.contains(strip) {
                 tails.insert(tail.replace(strip, ""));

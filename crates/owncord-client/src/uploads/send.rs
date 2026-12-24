@@ -420,6 +420,8 @@ impl Uploads {
         let ended = live.cancel.clone();
         let inner = Arc::clone(&self.inner);
         let session = live.session.id();
+        // detached: ends with the message or the session; a panic drops `answer`, which
+        // fails the message.
         self.inner.runtime.spawn(async move {
             // Cancel safety: the session is over, nothing of it is kept.
             tokio::select! {

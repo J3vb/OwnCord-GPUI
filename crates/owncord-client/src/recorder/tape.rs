@@ -73,7 +73,8 @@ impl Tape {
             self.rest.push(*s);
             if self.rest.len() == PACKET {
                 let n = self.encode()?;
-                self.file.write_packet(&self.packet[..n])?;
+                let packet = self.packet.get(..n).unwrap_or_default();
+                self.file.write_packet(packet)?;
             }
         }
         Ok(())
@@ -101,8 +102,8 @@ impl Tape {
             self.rest.resize(PACKET, 0);
             let n = self.encode()?;
             let left = u32::try_from(left).unwrap_or(0);
-            self.file
-                .write_packet_with_duration(&self.packet[..n], left)?;
+            let packet = self.packet.get(..n).unwrap_or_default();
+            self.file.write_packet_with_duration(packet, left)?;
         }
     }
 }

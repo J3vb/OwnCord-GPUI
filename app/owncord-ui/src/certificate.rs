@@ -124,12 +124,6 @@ impl CertificateCard {
         }
     }
 
-    /// Moves focus to the safe button (Cancel or Disconnect).
-    pub fn focus_safe_button(&self, window: &mut Window, cx: &mut App) {
-        let handle = self.safe_button.clone();
-        window.focus(&handle, cx);
-    }
-
     /// The safe button's focus handle.
     pub fn safe_button(&self) -> FocusHandle {
         self.safe_button.clone()

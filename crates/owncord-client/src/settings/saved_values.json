@@ -27,7 +27,6 @@
   "logs.events": [true, false],
   "logs.min_level": ["debug", "info", "warn", "error"],
   "logs.show": ["all", "info", "warn", "error"],
-  "network.allow_plain_loopback": [true, false],
   "notifications.desktop": [true, false],
   "notifications.flash_taskbar": [true, false],
   "notifications.level": ["all", "mentions", "nothing"],

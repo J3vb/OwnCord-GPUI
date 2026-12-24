@@ -102,9 +102,9 @@ impl Task {
                             Wait::Now
                         }
                         AttemptEnd::Busy(d) => Wait::Busy(d),
-                        AttemptEnd::Unreadable => {
-                            // Never a healthy connection: the wait grows.
+                        AttemptEnd::Unreadable { healthy } => {
                             self.unreadable = true;
+                            self.held(healthy);
                             Wait::Unreadable(self.backoff.fail(&mut self.rng))
                         }
                         AttemptEnd::GapResume => Wait::Now,
@@ -132,10 +132,16 @@ impl Task {
             };
             return Wait::Restart(at);
         }
+        self.held(healthy);
+        Wait::For(self.backoff.fail(&mut self.rng))
+    }
+
+    /// The connection was signed in for `healthy`: after a good while the
+    /// waits start small again.
+    fn held(&mut self, healthy: Option<Duration>) {
         if healthy.is_some_and(|h| h >= self.cfg.healthy_reset) {
             self.backoff.reset();
         }
-        Wait::For(self.backoff.fail(&mut self.rng))
     }
 
     /// Waits before a dial. Returns `false` when the session stops.

@@ -662,6 +662,30 @@ fn a_preview_closes_when_the_call_becomes_another_one(cx: &mut TestAppContext) {
     assert_eq!(c.asked(), []);
 }
 
+/// A call that ended keeps nothing of its videos, picker and preview (D-555).
+#[gpui::test]
+fn a_call_that_ended_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    c.pictures.add_preview(HD, 10);
+    let mut attempt = 1;
+    owncord_ui::testing::leaves_nothing_behind(cx, |_| {
+        attempt += 1;
+        c.hold(fixtures::GENERAL, attempt);
+        c.click("call-camera");
+        c.frames(3);
+        assert!(c.shown("camera-preview"));
+        c.with_stage(Some(screen(3)));
+        c.frames(3);
+        c.vcx.update(|_, cx| {
+            c.models.update(cx, |m, cx| {
+                m.set_call_status(CallStatus::Idle, std::time::Instant::now(), cx);
+            });
+        });
+        c.frames(1);
+        assert!(!c.shown("camera-preview"));
+    });
+}
+
 /// Each join starts with nobody watched on the server, also one that goes on
 /// with a call that was lost.
 #[gpui::test]
