@@ -20,6 +20,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, MenuSide, Text, Theme, UserText};
 use owncord_viewmodel::{CallExtra, ViewModels};
 
+use crate::focus::Back;
 use crate::surface::{Surface, Unseen, open_own};
 use crate::{CallActions, camera_on};
 
@@ -40,6 +41,8 @@ struct Open {
     /// The call it was opened for: the camera goes to no other one.
     call: Option<(SessionId, ChannelId)>,
     surface: Entity<Surface>,
+    /// What had the focus before.
+    back: Back,
     _subscriptions: [Subscription; 2],
 }
 
@@ -181,6 +184,10 @@ impl CameraPreview {
         let surface = open_own(view, &self.models, window, cx);
         let corners = Theme::of(cx).radius.md;
         surface.update(cx, |s, _| s.set_corners(corners));
+        let back = match self.open.take() {
+            Some(open) => open.back.hand_on(&self.focus, window, cx),
+            None => Back::take(&self.focus, window, cx),
+        };
         self.open = Some(Open {
             place,
             call: self.models.read(cx).voice.read(cx).place(),
@@ -190,15 +197,16 @@ impl CameraPreview {
                 cx.subscribe(&surface, |this, _, _: &Unseen, cx| this.close(cx)),
             ],
             surface,
+            back,
         });
         self.reload_cameras(cx);
-        window.focus(&self.focus, cx);
         cx.notify();
     }
 
     /// Closes the preview; the camera goes off with it.
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open.take().is_some() {
+        if let Some(open) = self.open.take() {
+            open.back.give(&self.focus, cx);
             cx.notify();
         }
     }

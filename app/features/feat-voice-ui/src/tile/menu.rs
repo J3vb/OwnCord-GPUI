@@ -107,10 +107,14 @@ impl CallView {
             })
         };
         let full: Run = |v, s, window, cx| v.toggle_full_screen(s, window, cx);
+        let (label, glyph) = match self.full_screen() {
+            Some(_) => (Key::CallMenuExitFullScreen, IconName::Minimize),
+            None => (Key::CallMenuFullScreen, IconName::Maximize),
+        };
         let out: Run = |v, s, _, cx| v.pop_out(s, true, cx);
         vec![
             stage,
-            e.item(Key::CallMenuFullScreen, IconName::Maximize, full),
+            e.item(label, glyph, full),
             e.item(Key::CallPopOut, IconName::PictureInPicture2, out),
         ]
     }
@@ -118,7 +122,8 @@ impl CallView {
     /// Its size in the grid, and the pin.
     fn arrange_group(&self, e: &Entries<'_>, cx: &App) -> Vec<MenuItem> {
         let grid = self.grid(cx);
-        if grid.popped(e.source) {
+        // Over the whole screen it has no place among the others.
+        if grid.popped(e.source) || self.full_screen().is_some() {
             return Vec::new();
         }
         let now = grid.size(e.source);

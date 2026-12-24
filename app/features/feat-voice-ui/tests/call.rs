@@ -12,6 +12,8 @@
 mod camera_key;
 #[path = "call/ended.rs"]
 mod ended;
+#[path = "call/full.rs"]
+mod full;
 #[path = "call/keyboard.rs"]
 mod keyboard;
 #[path = "call/mini.rs"]

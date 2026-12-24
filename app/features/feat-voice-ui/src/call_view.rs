@@ -11,10 +11,9 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, WeakEntity, Window,
-    anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, VideoKind, VideoSource};
-use owncord_ui::kit::FocusTrapElement as _;
 use owncord_ui::{Key, RowFocus, Text, Theme};
 use owncord_viewmodel::{CallGrid, PeoplePlace, StreamEnded, TileKey, ViewModels};
 
@@ -27,6 +26,8 @@ use crate::tile::tile_id;
 use crate::volume::Volume;
 use crate::watching::say_ended;
 use crate::{CALL_CONTEXT, CallActions, Own, ToggleFullScreen};
+
+mod full;
 
 /// A tile lower than this has room for one button and no words.
 const LOW_TILE: f32 = 112.;
@@ -500,7 +501,7 @@ impl CallView {
                     .top(px(rect.y))
                     .w(px(rect.width))
                     .h(px(rect.height))
-                    .child(self.tile(key, rect.height < LOW_TILE, cx))
+                    .child(self.tile(key, rect.height < LOW_TILE, None, cx))
                     .into_any_element(),
             );
         }
@@ -558,29 +559,6 @@ impl CallView {
                         .child(Text::new(Key::CallAlone).resolve()),
                 )
             })
-    }
-
-    /// The tile over the whole screen, on top of the app. The call card and
-    /// the toasts are deferred too and come after it.
-    fn full_layer(
-        &self,
-        on: VideoSource,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let size = window.viewport_size();
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .debug_selector(|| "call-full-screen".into())
-                    .occlude()
-                    .w(size.width)
-                    .h(size.height)
-                    .bg(gpui::black())
-                    .child(self.tile(TileKey::Video(on), false, cx))
-                    .focus_trap("call-full-screen", &self.layer),
-            ),
-        )
     }
 }
 
