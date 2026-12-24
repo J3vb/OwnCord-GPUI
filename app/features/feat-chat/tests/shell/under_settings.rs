@@ -39,7 +39,7 @@ pub(super) fn beside_a_control(cx: &mut TestAppContext) -> View {
         m
     });
     let m = models.clone();
-    let (view, _, mut vcx) =
+    let (view, _, vcx) =
         owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
             let chat = Chat(Rc::new(Sent::default()));
             let shell = cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx));

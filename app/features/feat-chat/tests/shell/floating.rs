@@ -12,6 +12,8 @@ fn keys(vcx: &mut VisualTestContext, keys: &str) {
     vcx.run_until_parked();
 }
 
+type Opener = fn(&mut VisualTestContext);
+
 /// The settings open with a key or from the tray: the status menu, a row's
 /// menu and the emoji picker do not stay on top of them, and the settings
 /// keep the keyboard.
@@ -20,7 +22,7 @@ fn nothing_floats_over_the_settings(cx: &mut TestAppContext) {
     let mut open = beside_a_control(cx);
     open.2.update(|window, _| window.activate_window());
     open.2.run_until_parked();
-    let openers: [(&str, fn(&mut VisualTestContext)); 3] = [
+    let openers: [(&str, Opener); 3] = [
         ("status-menu", |vcx| click(vcx, "user-identity")),
         ("menu-key-R", |vcx| right_click(vcx, "message-row-9")),
         ("emoji-0", |vcx| keys(vcx, "ctrl-e")),

@@ -32,7 +32,7 @@ fn open_at(
     fake: &Rc<Fake>,
     window: Size<Pixels>,
 ) -> (Entity<ConnectView>, VisualTestContext) {
-    let (view, _, mut vcx) = open(cx, Rc::clone(fake));
+    let (view, _, vcx) = open(cx, Rc::clone(fake));
     vcx.simulate_resize(window);
     vcx.run_until_parked();
     (view, vcx)

@@ -276,16 +276,6 @@ impl RowFocus {
             .any(|r| r.id == *id && r.handle.focus.is_focused(window))
     }
 
-    /// Puts the keyboard on the row `id`; returns whether there is one.
-    pub fn go_to(&self, id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
-        let rows = self.rows.borrow();
-        let Some(row) = rows.iter().find(|r| r.id == *id) else {
-            return false;
-        };
-        window.focus(&row.handle.focus, cx);
-        true
-    }
-
     /// The nearest row on the side of `here` that `key` points to.
     fn beside(rows: &[Row], here: usize, key: &str) -> Option<usize> {
         let from = rows.get(here)?.handle.at.get().center();

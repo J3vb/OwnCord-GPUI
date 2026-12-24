@@ -329,7 +329,7 @@ impl CallView {
         cx: &mut App,
     ) -> bool {
         let tile = tile_id(TileKey::Video(source)).into();
-        self.tiles.holder(window, cx).as_ref() == Some(&tile) && self.tiles.go_to(&tile, window, cx)
+        self.tiles.holder(window, cx).as_ref() == Some(&tile) && self.tiles.focus(&tile, window, cx)
     }
 
     /// `back` takes the keys when the map of `source` goes.

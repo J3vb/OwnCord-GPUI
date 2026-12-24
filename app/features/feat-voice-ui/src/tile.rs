@@ -487,7 +487,6 @@ impl CallView {
             .debug_selector(|| "call-cards".into())
             .size_full()
             .overflow_y_scroll()
-            .track_scroll(self.people.scroll())
             .flex()
             .flex_wrap()
             .items_center()
@@ -498,7 +497,7 @@ impl CallView {
                 (users.into_iter())
                     .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
             )
-            .with_bar(Bar::List)
+            .with_bar_of(self.people.scroll(), Bar::List)
             .into_any_element()
     }
 
@@ -523,7 +522,6 @@ impl CallView {
             .top(px(area.y))
             .w(px(area.width))
             .h(px(area.height))
-            .track_scroll(self.people.scroll())
             .p(t.space.s2)
             .flex()
             .gap(t.space.s2)

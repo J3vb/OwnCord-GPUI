@@ -41,6 +41,7 @@ fn who_left_is_named_from_the_direct_messages(cx: &mut TestAppContext) {
         icon: Arc::from(""),
         last_message: None,
         preview: rich_of(""),
+        last_author: None,
         last_at: Arc::from(""),
     });
     vcx.update(|_, cx| {
