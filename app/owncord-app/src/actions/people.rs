@@ -12,7 +12,7 @@ use crate::actions::settings::privacy_task;
 
 impl ProfileActions for ClientChat {
     fn note(&self, person: Person, cx: &mut App) -> Task<Result<String, PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(
             cx,
             async move { client.note(person.session, person.user).await },
@@ -25,7 +25,7 @@ impl ProfileActions for ClientChat {
         text: String,
         cx: &mut App,
     ) -> Task<Result<String, PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(cx, async move {
             client.set_note(person.session, person.user, text).await
         })
@@ -37,7 +37,7 @@ impl ProfileActions for ClientChat {
         blocked: bool,
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>> {
-        let client = self.0.clone();
+        let client = self.client.clone();
         privacy_task(cx, async move {
             if blocked {
                 client.block(person.session, person.user).await
@@ -56,11 +56,11 @@ impl ProfileActions for ClientChat {
     }
 
     fn moderate(&self, person: Person, overlay: &Entity<OverlayHost>, cx: &App) -> Vec<MenuItem> {
-        crate::actions::moderation::member_items(&self.0, &self.2, overlay, person, cx)
+        crate::actions::moderation::member_items(&self.client, &self.models, overlay, person, cx)
     }
 
     fn roles(&self, person: Person, cx: &App) -> Vec<MenuItem> {
-        crate::actions::moderation::role_items(&self.0, &self.2, person, cx)
+        crate::actions::moderation::role_items(&self.client, &self.models, person, cx)
     }
 
     fn developer_mode(&self) -> bool {

@@ -46,7 +46,11 @@ pub(super) fn destinations(
     connect.show_kept_icons(cx);
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
-    let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
+    let chat = ClientChat {
+        client: client.clone(),
+        connect: connect.clone(),
+        models: models.downgrade(),
+    };
     let content = crate::actions::forums::content(models, client, chat.clone(), cx)
         .with(
             MainContent::Moderation,

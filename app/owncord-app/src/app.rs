@@ -256,11 +256,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             models.downgrade(),
             logs.clone(),
         ));
-        let chat = Rc::new(ClientChat(
-            handle.clone(),
-            connect.clone(),
-            models.downgrade(),
-        ));
+        let chat = Rc::new(ClientChat {
+            client: handle.clone(),
+            connect: connect.clone(),
+            models: models.downgrade(),
+        });
         let profiles = feat_profiles::start(models.clone(), Rc::clone(&chat) as _, cx);
         let call_card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
         watchers.push(crate::voice::ring_keys::start(
