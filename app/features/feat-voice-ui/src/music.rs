@@ -367,8 +367,7 @@ impl Render for ListeningBar {
                     ),
             )
             .child(
-                div()
-                    .id("listening-stop")
+                owncord_ui::pressable(div().id("listening-stop"), cx)
                     .debug_selector(|| "listening-stop".into())
                     .flex_none()
                     .size(px(26.))

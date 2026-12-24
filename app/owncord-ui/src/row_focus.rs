@@ -42,6 +42,18 @@ pub fn pressable(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
+/// Which arrows go to another row.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Arrows {
+    /// Up and Down.
+    #[default]
+    Down,
+    /// Left and Right.
+    Across,
+    /// All four, each to the nearest one on its side.
+    Around,
+}
+
 /// The focus of one row of a [`RowFocus`].
 #[derive(Clone)]
 pub struct RowHandle {
@@ -61,10 +73,16 @@ impl RowHandle {
 
     /// Gives the focus to `el`, the element whose click the row is.
     pub fn on(self, el: Stateful<Div>, cx: &App) -> Stateful<Div> {
-        let (ring, home, at) = (focus_ring(cx), self.home, self.at);
+        let ring = focus_ring(cx);
+        self.framed(el).focus_visible(move |s| s.shadow(ring))
+    }
+
+    /// The same for what fills `el`, which would cover the ring: the caller
+    /// colours its border.
+    pub fn framed(self, el: Stateful<Div>) -> Stateful<Div> {
+        let (home, at) = (self.home, self.at);
         el.relative()
             .track_focus(&self.focus)
-            .focus_visible(move |s| s.shadow(ring))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if let Some(home) = &home {
                     window.focus(home, cx);
@@ -85,7 +103,7 @@ struct Row {
 }
 
 /// The rows of a list as one stop for Tab, on the row the keyboard was on
-/// last. Up, Down, Home and End go to another row.
+/// last. The arrows, Home and End go to another row.
 ///
 /// Each draw starts with [`Self::begin`], asks for every row from the top
 /// with [`Self::row`] and ends with [`Self::end`]; the list's scroll area
@@ -93,7 +111,7 @@ struct Row {
 #[derive(Default)]
 pub struct RowFocus {
     home: Option<FocusHandle>,
-    across: bool,
+    arrows: Arrows,
     scroll: ScrollHandle,
     rows: RefCell<Vec<Row>>,
     /// The rows of the draw before.
@@ -116,7 +134,16 @@ impl RowFocus {
     /// Rows beside each other: Left and Right instead of Up and Down.
     pub fn across() -> Self {
         Self {
-            across: true,
+            arrows: Arrows::Across,
+            ..Self::default()
+        }
+    }
+
+    /// Tiles beside and above each other: an arrow goes to the nearest one on
+    /// its side.
+    pub fn around() -> Self {
+        Self {
+            arrows: Arrows::Around,
             ..Self::default()
         }
     }
@@ -172,6 +199,52 @@ impl RowFocus {
         rows.iter().any(|r| r.handle.focus.is_focused(window))
     }
 
+    /// The row that has the keyboard, or has it on something in it.
+    pub fn holder(&self, window: &Window, cx: &App) -> Option<ElementId> {
+        let rows = self.rows.borrow();
+        rows.iter()
+            .find(|r| r.handle.focus.contains_focused(window, cx))
+            .map(|r| r.id.clone())
+    }
+
+    /// Whether the keyboard is on the row `id` itself.
+    pub fn is_on(&self, id: &ElementId, window: &Window) -> bool {
+        let rows = self.rows.borrow();
+        rows.iter()
+            .any(|r| r.id == *id && r.handle.focus.is_focused(window))
+    }
+
+    /// Puts the keyboard on the row `id`; returns whether there is one.
+    pub fn go_to(&self, id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
+        let rows = self.rows.borrow();
+        let Some(row) = rows.iter().find(|r| r.id == *id) else {
+            return false;
+        };
+        window.focus(&row.handle.focus, cx);
+        true
+    }
+
+    /// The nearest row on the side of `here` that `key` points to.
+    fn beside(rows: &[Row], here: usize, key: &str) -> Option<usize> {
+        let from = rows.get(here)?.handle.at.get().center();
+        let far = |row: &Row| {
+            let by = row.handle.at.get().center() - from;
+            let (x, y) = (f32::from(by.x), f32::from(by.y));
+            let (along, aside) = match key {
+                "left" => (-x, y),
+                "right" => (x, y),
+                "up" => (-y, x),
+                _ => (y, x),
+            };
+            // One straight ahead goes before a nearer one that is aside.
+            (along >= 1.).then_some(along + 2. * aside.abs())
+        };
+        (rows.iter().enumerate())
+            .filter_map(|(at, row)| Some((at, far(row)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(at, _)| at)
+    }
+
     /// Goes to another row; returns whether `ev` asked for that.
     pub fn on_key(&self, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
         // An arrow with Alt or Ctrl is a shortcut of the app.
@@ -184,16 +257,14 @@ impl RowFocus {
             return false;
         };
         let last = rows.len().saturating_sub(1);
-        let (back, on) = if self.across {
-            ("left", "right")
-        } else {
-            ("up", "down")
-        };
-        let to = match ev.keystroke.key.as_str() {
-            key if key == back => here.saturating_sub(1),
-            key if key == on => (here + 1).min(last),
-            "home" => 0,
-            "end" => last,
+        let to = match (ev.keystroke.key.as_str(), self.arrows) {
+            ("home", _) => 0,
+            ("end", _) => last,
+            (key @ ("left" | "right" | "up" | "down"), Arrows::Around) => {
+                Self::beside(&rows, here, key).unwrap_or(here)
+            }
+            ("up", Arrows::Down) | ("left", Arrows::Across) => here.saturating_sub(1),
+            ("down", Arrows::Down) | ("right", Arrows::Across) => (here + 1).min(last),
             _ => return false,
         };
         let Some(next) = rows.get(to) else {
@@ -215,6 +286,13 @@ impl RowFocus {
             offset.y += view.top() - row.top();
         } else if row.bottom() > view.bottom() {
             offset.y -= row.bottom() - view.bottom();
+        }
+        if self.arrows == Arrows::Around {
+            if row.left() < view.left() {
+                offset.x += view.left() - row.left();
+            } else if row.right() > view.right() {
+                offset.x -= row.right() - view.right();
+            }
         }
         self.scroll.set_offset(offset);
     }

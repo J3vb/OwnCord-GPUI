@@ -411,8 +411,7 @@ impl Surface {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_map))
             .on_key_down(cx.listener(Self::map_key))
             .child(map.size_full());
-        let reset = div()
-            .id("zoom-reset")
+        let reset = owncord_ui::pressable(div().id("zoom-reset"), cx)
             .debug_selector(|| "zoom-reset".into())
             .px(px(4.))
             .rounded(t.radius.sm)

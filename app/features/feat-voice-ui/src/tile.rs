@@ -12,7 +12,7 @@ use owncord_services::{Person, Spot, avatar_picture, open_profile, opens_profile
 use owncord_ui::Avatar;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, Key, MenuItem, MenuSide, Text, Theme, UserText, opens_person};
+use owncord_ui::{Button, Key, MenuItem, MenuSide, RowFocus, Text, Theme, UserText, opens_person};
 use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
 
 use crate::call_view::CallView;
@@ -24,7 +24,7 @@ const CARD: (f32, f32) = (132., 80.);
 const BIG_CARD: (f32, f32) = (224., 150.);
 
 /// A tile's id for elements and tests: "camera-3", "screen-3", "person-3".
-fn tile_id(key: TileKey) -> SharedString {
+pub(crate) fn tile_id(key: TileKey) -> SharedString {
     let (what, user) = match key {
         TileKey::Video(v) if v.kind == VideoKind::Screen => ("screen", v.user),
         TileKey::Video(v) => ("camera", v.user),
@@ -110,7 +110,7 @@ impl CallView {
             TileKey::Video(source) => source,
             TileKey::Music(user) => return self.music_tile(user, low, cx),
             TileKey::Person(user) => {
-                return self.person_card(user, 36., None, cx);
+                return self.person_card(user, 36., None, &self.tiles, cx);
             }
         };
         let grid = self.grid(cx);
@@ -172,30 +172,37 @@ impl CallView {
         });
         let volume = (shown && !low).then(|| self.stream_volume(source, cx));
         let me = cx.entity().downgrade();
-        let tile = div()
-            .id(id)
+        let focus = self.tiles.row(id.clone(), cx);
+        let tile = focus
+            .framed(div().id(id))
             .debug_selector(move || format!("tile-{selector}"))
-            .relative()
             .size_full()
             .rounded(if full { px(0.) } else { t.radius.md })
             .overflow_hidden()
             .bg(if full { black() } else { c.bg_tertiary })
             .when(!full, |d| {
-                d.border_2().border_color(if speaking {
-                    c.green
-                } else {
-                    gpui::transparent_black()
-                })
+                d.border_2()
+                    .border_color(if speaking {
+                        c.green
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .focus_visible(move |s| s.border_color(c.focus_ring))
             })
             .on_mouse_move(cx.listener(move |this, _, _, cx| this.pointer_moved(key, cx)))
-            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                if !*on {
+            .on_hover(cx.listener(move |this, on: &bool, window, cx| {
+                // A key ends a hover too, and Tab over the whole screen has
+                // just brought the buttons.
+                if !*on && !(full && window.last_input_was_keyboard()) {
                     this.pointer_left(key, cx);
                 }
             }))
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 if this.surface(source).is_some_and(|s| s.read(cx).dragged()) {
                     return;
+                }
+                if !ev.is_keyboard() {
+                    window.focus(&this.keys(), cx);
                 }
                 this.click_tile(source, ev.click_count(), window, cx);
             }))
@@ -263,9 +270,13 @@ impl CallView {
                     )
                     .leading_icon(glyph)
                     .small()
-                    .on_click(move |_, cx| {
+                    .on_click(move |window, cx| {
                         cx.stop_propagation();
-                        me.update(cx, |v, cx| v.play(source, true, cx)).ok();
+                        me.update(cx, |v, cx| {
+                            v.keys_to_tile(source, window, cx);
+                            v.play(source, true, cx);
+                        })
+                        .ok();
                     }),
                 ),
             )
@@ -296,9 +307,13 @@ impl CallView {
                         Text::new(Key::CallBringBack),
                     )
                     .small()
-                    .on_click(move |_, cx| {
+                    .on_click(move |window, cx| {
                         cx.stop_propagation();
-                        me.update(cx, |v, cx| v.pop_out(source, false, cx)).ok();
+                        me.update(cx, |v, cx| {
+                            v.keys_to_tile(source, window, cx);
+                            v.pop_out(source, false, cx);
+                        })
+                        .ok();
                     }),
                 ),
             )
@@ -318,11 +333,16 @@ impl CallView {
                 VideoKind::Screen => Key::CallStopWatching,
                 _ => Key::CallStopCamera,
             };
-            buttons.push(
-                self.tile_button("stop", IconName::EyeOff, label, cx, move |v, _, cx| {
+            buttons.push(self.tile_button(
+                "stop",
+                IconName::EyeOff,
+                label,
+                cx,
+                move |v, window, cx| {
+                    v.keys_to_tile(source, window, cx);
                     v.play(source, false, cx);
-                }),
-            );
+                },
+            ));
         }
         if !full {
             let (glyph, label) = if pinned {
@@ -340,7 +360,10 @@ impl CallView {
                 IconName::PictureInPicture2,
                 Key::CallPopOut,
                 cx,
-                move |v, _, cx| v.pop_out(source, true, cx),
+                move |v, window, cx| {
+                    v.keys_to_tile(source, window, cx);
+                    v.pop_out(source, true, cx);
+                },
             ));
         }
         if plays && !popped {
@@ -416,6 +439,7 @@ impl CallView {
         user: UserId,
         size: f32,
         area: Option<(f32, f32)>,
+        rows: &RowFocus,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -424,10 +448,10 @@ impl CallView {
         let speaking = person.as_ref().is_some_and(|p| p.speaking);
         let id = tile_id(TileKey::Person(user));
         let selector = id.clone();
-        let card = div()
-            .id(id)
+        let focus = rows.row(id.clone(), cx);
+        let card = focus
+            .framed(div().id(id))
             .debug_selector(move || format!("tile-{selector}"))
-            .relative()
             .flex_none()
             .map(|d| match area {
                 Some((w, h)) => d.w(px(w)).h(px(h)),
@@ -438,6 +462,7 @@ impl CallView {
             .bg(c.bg_secondary)
             .border_2()
             .border_color(if speaking { c.green } else { c.border })
+            .focus_visible(move |s| s.border_color(c.focus_ring))
             .child(self.face(person.as_ref(), size, cx))
             .child(name_plate(person.as_ref(), false, cx));
         let Some((session, _)) = self.grid(cx).place() else {
@@ -460,13 +485,17 @@ impl CallView {
             .debug_selector(|| "call-cards".into())
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(self.people.scroll())
             .flex()
             .flex_wrap()
             .items_center()
             .justify_center()
             .content_center()
             .gap(t.space.s2)
-            .children((users.into_iter()).map(|u| self.person_card(u, 56., Some(BIG_CARD), cx)))
+            .children(
+                (users.into_iter())
+                    .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
+            )
             .into_any_element()
     }
 
@@ -481,7 +510,7 @@ impl CallView {
         let users: Vec<UserId> = self.grid(cx).without_video().map(|p| p.user).collect();
         let cards: Vec<_> = users
             .into_iter()
-            .map(|u| self.person_card(u, 36., Some(CARD), cx))
+            .map(|u| self.person_card(u, 36., Some(CARD), &self.people, cx))
             .collect();
         div()
             .id("call-strip")
@@ -491,6 +520,7 @@ impl CallView {
             .top(px(area.y))
             .w(px(area.width))
             .h(px(area.height))
+            .track_scroll(self.people.scroll())
             .p(t.space.s2)
             .flex()
             .gap(t.space.s2)
