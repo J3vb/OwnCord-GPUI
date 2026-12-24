@@ -11,7 +11,7 @@ use owncord_client::types::{
 };
 
 use crate::blocks::Blocks;
-use crate::channel_tree::ChannelGroup;
+use crate::channels::tree::ChannelGroup;
 use crate::direct::DmEntry;
 
 /// The most targets of one run. The server takes one target per request.
@@ -273,7 +273,7 @@ impl ForwardRun {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::channel_tree::GroupKey;
+    use crate::channels::tree::GroupKey;
     use crate::fixtures;
     use owncord_client::types::{ChannelRow, WsErrorCode};
 

@@ -9,9 +9,9 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::types::{ChannelId, ChannelRow, SessionId};
 
 use super::ViewModels;
-use crate::activity::{Quiet, UnreadCounts};
+use crate::channels::activity::{Quiet, UnreadCounts};
+use crate::channels::notify_levels::NotifyLevels;
 use crate::member_list::Member;
-use crate::notify_levels::NotifyLevels;
 use crate::rights::Rights;
 
 impl ViewModels {

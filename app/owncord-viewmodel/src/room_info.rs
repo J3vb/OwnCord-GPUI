@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelKind, UserId, VoiceQuality};
 
-use crate::channel_tree::ChannelTree;
+use crate::channels::tree::ChannelTree;
 use crate::identity::ShieldKind;
 use crate::voice::{CallQuality, PanelPhase, VoiceCall, VoiceRoster};
 

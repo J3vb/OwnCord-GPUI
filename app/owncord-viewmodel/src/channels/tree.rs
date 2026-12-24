@@ -17,7 +17,7 @@ use owncord_client::types::{
     UserId, VoiceRoom,
 };
 
-use crate::sidebar_pins::SidebarPins;
+use crate::channels::sidebar_pins::SidebarPins;
 
 mod drafts;
 

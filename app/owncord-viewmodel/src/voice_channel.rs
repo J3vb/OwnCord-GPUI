@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, UserId, VoiceRoom, VoiceStateRow};
 
-use crate::channel_tree::ChannelTree;
+use crate::channels::tree::ChannelTree;
 
 /// How long somebody has been in a channel, `m:ss`, or `h:mm:ss` from an
 /// hour on.

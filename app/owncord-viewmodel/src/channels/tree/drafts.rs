@@ -9,7 +9,7 @@ use std::sync::Arc;
 use owncord_client::types::{CategoryId, ChannelKind, ChannelRow};
 
 use super::{ChannelGroup, ChannelTree, GroupKey};
-use crate::sidebar_pins::SidebarPins;
+use crate::channels::sidebar_pins::SidebarPins;
 
 /// What the new channel is so far.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,11 +13,13 @@ use owncord_client::types::{
     ChannelRow, EmojiRow, ServerPolicies, SessionId, StickerRow, VoiceRoom, WindowKey,
 };
 
-use crate::activity::Activity;
 use crate::blocks::Blocks;
 use crate::call_grid::CallGrid;
 use crate::calls::DmCalls;
-use crate::channel_tree::ChannelTree;
+use crate::channels::activity::Activity;
+use crate::channels::notify_levels::NotifyLevels;
+use crate::channels::sidebar_pins::SidebarPins;
+use crate::channels::tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
 use crate::emoji_catalog::RecentEmoji;
@@ -27,11 +29,9 @@ use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::moderation::ModerationSignals;
 use crate::navigator::Navigator;
-use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::server_list::ServerList;
-use crate::sidebar_pins::SidebarPins;
 use crate::threads::ThreadList;
 use crate::time_formats::TimeFormats;
 use crate::voice::{VoiceCall, VoiceRoster};

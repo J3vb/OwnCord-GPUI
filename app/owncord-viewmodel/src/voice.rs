@@ -20,7 +20,7 @@ use owncord_client::types::{
 
 use crate::call_link::{CallLink, Pings};
 use crate::calls::call_channel;
-use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
+use crate::channels::tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::identity::CallIdentity;
 use crate::voice_sounds::CallView;
 

@@ -12,7 +12,7 @@ use owncord_client::types::{
 };
 
 use super::{ChannelGroup, ChannelTree, GroupKey, group_channels};
-use crate::sidebar_pins::SidebarPins;
+use crate::channels::sidebar_pins::SidebarPins;
 
 /// Where a dragged channel is let go.
 #[derive(Debug, Clone, PartialEq, Eq)]

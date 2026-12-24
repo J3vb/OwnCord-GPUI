@@ -12,14 +12,13 @@
 //! holds them as GPUI entities and routes delta groups to them, notifying
 //! only the ones that changed.
 
-pub mod activity;
 pub mod autocomplete;
 mod blocked_runs;
 pub mod blocks;
 pub mod call_grid;
 pub mod call_link;
 pub mod calls;
-pub mod channel_tree;
+mod channels;
 pub mod composer_draft;
 pub mod direct;
 pub mod dm_tabs;
@@ -37,7 +36,6 @@ pub mod identity;
 pub mod image_view;
 pub mod invites;
 pub mod layout;
-pub mod main_content;
 pub mod media_layout;
 pub mod media_pages;
 pub mod member_groups;
@@ -47,7 +45,6 @@ pub mod message_window;
 pub mod models;
 pub mod moderation;
 pub mod navigator;
-pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod profile;
@@ -59,7 +56,6 @@ pub mod search;
 pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
-pub mod sidebar_pins;
 pub mod sign_ins;
 pub mod tab_order;
 pub mod thread_pages;
@@ -74,13 +70,16 @@ pub mod voice_sounds;
 
 pub use owncord_text::slash;
 
-pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocked_runs::Fold;
 pub use blocks::Blocks;
 pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
-pub use channel_tree::{
+pub use channels::activity::{Activity, Quiet, UnreadCounts};
+pub use channels::main_content::MainContent;
+pub use channels::notify_levels::NotifyLevels;
+pub use channels::sidebar_pins::SidebarPins;
+pub use channels::tree::{
     ChannelDraft, ChannelGroup, ChannelSpot, ChannelTree, GroupKey, ModeratorAct, Silence,
     VoiceParticipant, group_channels, step_in,
 };
@@ -94,7 +93,6 @@ pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forum_view::{ForumChoices, ForumLayout};
 pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
-pub use main_content::MainContent;
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
@@ -104,7 +102,6 @@ pub use models::{
 };
 pub use moderation::ModerationSignals;
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
-pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
@@ -117,7 +114,6 @@ pub use search::{
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
 pub use settings_tab::{SettingsGroup, SettingsTab};
-pub use sidebar_pins::SidebarPins;
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use tab_order::{FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged};
 pub use tile_pack::{PackRect, PackTile, TileSize, pack_tiles};

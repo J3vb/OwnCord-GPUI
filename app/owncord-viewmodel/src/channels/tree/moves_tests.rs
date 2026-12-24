@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::tests::row;
 use super::{ChannelSpot, ChannelTree, GroupKey};
-use crate::sidebar_pins::SidebarPins;
+use crate::channels::sidebar_pins::SidebarPins;
 
 const A: Option<(i64, &str, i64)> = Some((4, "A", 0));
 const B: Option<(i64, &str, i64)> = Some((5, "B", 1));

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
-use crate::channel_tree::GroupKey;
+use crate::channels::tree::GroupKey;
 use crate::emoji_catalog::{RecentEmoji, SkinTone};
 use crate::tab_order::{TabEdit, edited};
 
