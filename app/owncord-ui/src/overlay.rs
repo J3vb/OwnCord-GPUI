@@ -106,6 +106,14 @@ impl OverlayHost {
         }
     }
 
+    /// The focus goes to `focus` when the last overlay closes, not to what
+    /// had it when the first one was shown.
+    pub fn back_to(&mut self, focus: FocusHandle) {
+        if let Some(first) = self.stack.first_mut() {
+            first.back = Some(focus);
+        }
+    }
+
     /// While held, Escape and a scrim click leave the overlays open: a step
     /// that cannot be taken back runs in the top one.
     pub fn hold(&mut self, held: bool) {

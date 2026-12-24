@@ -28,7 +28,8 @@ use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    RichAction, RichTextView, Text, Theme, UserText, pressable, relative_text, time_text,
+    OverlayHost, RichAction, RichTextView, Text, Theme, UserText, pressable, relative_text,
+    time_text,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, local_time, now_unix, parse_rfc3339};
 
@@ -38,6 +39,7 @@ use super::message_box::MessageBox;
 use super::messages::{
     EMOJI_DECODE, Names, Revealed, RowContext, author_color, follow, row_renderer,
 };
+use super::opened_focus::focus_opened;
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::{ChatResolve, physical};
@@ -70,6 +72,8 @@ pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
+    /// The shell's dialogs.
+    overlay: Entity<OverlayHost>,
     composer: ComposerEditor,
     message_box: Entity<MessageBox>,
     own_typing: OwnTyping,
@@ -117,7 +121,7 @@ impl ThreadPanel {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
-        shell: WeakEntity<ServerShell>,
+        (shell, overlay): (WeakEntity<ServerShell>, Entity<OverlayHost>),
         (today, names, places): (Rc<Cell<Date>>, Names, Places),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -187,6 +191,7 @@ impl ThreadPanel {
             tray,
             chat,
             shell,
+            overlay,
             composer,
             message_box,
             own_typing: OwnTyping::default(),
@@ -493,7 +498,7 @@ impl ThreadPanel {
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
         self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
-        self.composer.focus(window, cx);
+        focus_opened(&self.composer, &self.models, &self.overlay, window, cx);
         self.read_starter(cx);
     }
 

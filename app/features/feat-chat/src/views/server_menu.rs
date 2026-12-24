@@ -350,14 +350,16 @@ impl ServerShell {
 
     /// Closes a confirm dialog whose session is gone, or that was opened
     /// over another server than the one shown now.
-    pub(crate) fn drop_stale_confirm(&mut self, cx: &mut Context<Self>) {
-        let open = self.confirm.as_ref().is_some_and(|d| d.upgrade().is_some());
+    pub(crate) fn drop_stale_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.confirm.as_ref().map(|d| d.entity_id()) else {
+            return;
+        };
         let shown = self.own_presence(cx).session;
         let fits = self
             .confirm_about
             .is_some_and(|(about, over)| over == shown && self.has_server(about, cx));
-        if open && !fits {
-            self.overlay.update(cx, |o, cx| o.clear(cx));
+        if !fits {
+            self.overlay.update(cx, |o, cx| o.close(dialog, window, cx));
             self.confirm = None;
             self.confirm_about = None;
         }

@@ -16,7 +16,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::kit::menu_focused;
-use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
+use owncord_ui::{FieldEvent, Key, MessageList, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 
 use super::call_card::on_card;
@@ -39,6 +39,8 @@ pub struct DirectDock {
     pub(super) models: Entity<ViewModels>,
     pub(super) chat: Rc<dyn ChatActions>,
     pub(super) shell: WeakEntity<ServerShell>,
+    /// The shell's dialogs.
+    pub(super) overlay: Entity<OverlayHost>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
     /// Its autocomplete list and reply.
@@ -107,7 +109,7 @@ impl DirectDock {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
-        shell: WeakEntity<ServerShell>,
+        (shell, overlay): (WeakEntity<ServerShell>, Entity<OverlayHost>),
         today: Rc<Cell<Date>>,
         names: Names,
         window: &mut Window,
@@ -148,11 +150,13 @@ impl DirectDock {
                 owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
-                this.requests_moved(cx);
+                this.requests_moved(window, cx);
                 this.clear_searches(window, cx);
                 this.sync(window, cx);
             }),
-            cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
+            cx.observe_in(&requests, window, |this, _, window, cx| {
+                this.requests_moved(window, cx);
+            }),
             cx.observe_in(&blocks, window, |this, _, window, cx| {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -219,6 +223,7 @@ impl DirectDock {
             places: Rc::default(),
             chat,
             shell,
+            overlay,
             composer,
             message_box,
             posting: super::posting::PostingGate::default(),
@@ -560,9 +565,7 @@ impl DirectDock {
 
     /// Whether a dialog or the image viewer covers the window.
     fn covered(&self, cx: &App) -> bool {
-        self.shell
-            .upgrade()
-            .is_some_and(|s| s.read(cx).overlay.read(cx).depth() > 0)
+        self.overlay.read(cx).depth() > 0
     }
 
     /// A press outside the popup minimises it (a click away, as Esc and the

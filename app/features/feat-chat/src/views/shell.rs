@@ -27,7 +27,7 @@ use owncord_ui::{
     RowFocus, Text, TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::{
-    Date, DraftKey, GonePlace, Side, TabItem, TimeZone, ViewModels, today, until_tomorrow,
+    Date, DraftKey, GonePlace, Route, Side, TabItem, TimeZone, ViewModels, today, until_tomorrow,
 };
 
 use super::cached::CachedColumn;
@@ -35,6 +35,7 @@ use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
+use super::opened_focus::focus_opened;
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
@@ -123,6 +124,8 @@ pub struct ServerShell {
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
     pub(crate) sidebar_overlay: bool,
+    /// What the main pane showed when the lists were last looked at.
+    shows: (Route, bool),
     /// Channels whose followed threads all show, past the first few.
     pub(crate) all_threads: std::collections::HashSet<ChannelId>,
     /// The user bar's status menu is open (UI-14).
@@ -414,15 +417,15 @@ impl ServerShell {
         subs.push(cx.observe_in(&direct, window, |this, _, window, cx| {
             // A group that closed, or whose owner changed, under an open
             // dialog closes the dialog.
-            this.drop_stale_group_dialog(cx);
+            this.drop_stale_group_dialog(window, cx);
             if this.open_dm_title(cx).is_some() {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }
         }));
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
-            this.drop_stale_confirm(cx);
-            this.drop_stale_group_dialog(cx);
+            this.drop_stale_confirm(window, cx);
+            this.drop_stale_group_dialog(window, cx);
             this.sync_rooms(cx);
             this.update_placeholder(window, cx);
             this.sync_pins(cx);
@@ -461,7 +464,7 @@ impl ServerShell {
         let dock = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             let (shell, today_cell, names) = (
-                cx.entity().downgrade(),
+                (cx.entity().downgrade(), overlay.clone()),
                 Rc::clone(&today_cell),
                 Rc::clone(&names),
             );
@@ -495,7 +498,7 @@ impl ServerShell {
         };
         let thread_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let shell = cx.entity().downgrade();
+            let shell = (cx.entity().downgrade(), overlay.clone());
             let shared = (
                 Rc::clone(&today_cell),
                 Rc::clone(&names),
@@ -639,6 +642,7 @@ impl ServerShell {
             search_short: false,
             members_overlay: false,
             sidebar_overlay: false,
+            shows: Default::default(),
             all_threads: std::collections::HashSet::new(),
             status_menu: false,
             own_status,
@@ -804,6 +808,13 @@ impl ServerShell {
         }
         let nav = navigator.read(cx);
         let (session, mut channel) = (nav.session(), nav.main_channel());
+        let shows = (nav.main(), nav.moderation_open());
+        let before = std::mem::replace(&mut self.shows, shows);
+        // The first channel of a server opens by itself, over which the user
+        // may have opened a list already.
+        if before != shows && !matches!(before.0, Route::Server { .. }) {
+            self.close_lists();
+        }
         if let (Some(session), None) = (session, channel) {
             let first = tree
                 .read(cx)
@@ -987,7 +998,7 @@ impl ServerShell {
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
-        self.composer.focus(window, cx);
+        focus_opened(&self.composer, &self.models, &self.overlay, window, cx);
         self.message_box
             .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
     }
@@ -1376,6 +1387,13 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// Closes the channel and the member list where they are over the chat.
+    /// Returns whether one was open.
+    fn close_lists(&mut self) -> bool {
+        let sidebar = std::mem::take(&mut self.sidebar_overlay);
+        std::mem::take(&mut self.members_overlay) || sidebar
+    }
+
     /// Escape closes an open overlay panel; other keys pass.
     pub(super) fn close_overlays(
         &mut self,
@@ -1541,6 +1559,15 @@ impl Render for ServerShell {
                     .flex()
                     .gap(t.space.s2)
                     .px(t.space.s2)
+                    // A press beside an open list closes it, and does what it
+                    // does there too. The lists and their menus are over this.
+                    .when(self.members_overlay || self.sidebar_overlay, |d| {
+                        d.capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                            if this.close_lists() {
+                                cx.notify();
+                            }
+                        }))
+                    })
                     .when(fold != Fold::Narrow, |d| {
                         d.child(CachedColumn::column(
                             &self.sidebar_pane,

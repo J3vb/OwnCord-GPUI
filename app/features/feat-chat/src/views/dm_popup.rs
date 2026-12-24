@@ -20,6 +20,7 @@ use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
 use super::message_box::MessageBox;
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
+use super::opened_focus::focus_opened;
 use super::rich::NameIndex;
 
 /// The open conversation of the popup.
@@ -206,7 +207,7 @@ impl DirectDock {
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
-        self.composer.focus(window, cx);
+        focus_opened(&self.composer, &self.models, &self.overlay, window, cx);
     }
 
     /// Turns the list's paging asks into client commands, and keeps the

@@ -1223,3 +1223,41 @@ fn a_call_on_another_server_keeps_its_names(cx: &mut TestAppContext) {
     );
     assert_eq!(name(cx).as_deref(), Some("anna"));
 }
+
+/// The own name is the member list's, so a change shows without signing in
+/// again; before that list comes it is the name of the sign-in.
+#[gpui::test]
+fn the_own_name_follows_the_member_list(cx: &mut TestAppContext) {
+    use owncord_client::types::{MemberRow, PresenceRow, UserStatus};
+    let (a, me) = (sid(2), UserId::new(1).unwrap());
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let apply = |cx: &mut TestAppContext, rev: u64, kind: DeltaKind| {
+        let group = DeltaGroup::new(a, Rev(rev), vec![kind]);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    };
+    let name = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let m = models.read(cx);
+            let entry = m.servers.read(cx).entry(a).unwrap().clone();
+            m.own_name(&entry, cx).map(|n| n.to_string())
+        })
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |l, _| {
+                l.signed_in("a:1", "a:1", a);
+                l.set_user_name(a, "ann");
+                l.set_user(a, me);
+            });
+            m.apply_group(tree(a), cx);
+        });
+    });
+    assert_eq!(name(cx).as_deref(), Some("ann"));
+    let row = |name: &str| Arc::new(MemberRow::new(me, "ann").with_display_name(Some(name)));
+    let presence = Arc::new(PresenceRow::new(UserStatus::Online));
+    let members = Arc::from(vec![(row("Ann"), presence)]);
+    apply(cx, 2, DeltaKind::MembersSnapshot { members });
+    assert_eq!(name(cx).as_deref(), Some("Ann"));
+    apply(cx, 3, DeltaKind::MemberChanged { row: row("Annie") });
+    assert_eq!(name(cx).as_deref(), Some("Annie"));
+}

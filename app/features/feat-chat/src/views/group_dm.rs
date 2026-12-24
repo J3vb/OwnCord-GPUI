@@ -283,7 +283,7 @@ impl ServerShell {
 
     /// Closes the open group dialog when the group closed, or the viewer
     /// stopped owning it, or its member left (the DM list changed under it).
-    pub(crate) fn drop_stale_group_dialog(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn drop_stale_group_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(guard) = self.group.guard else {
             return;
         };
@@ -293,7 +293,7 @@ impl ServerShell {
         }
         if !self.guard_holds(guard, cx) {
             self.overlay
-                .update(cx, |o, cx| o.close_view(guard.dialog, cx));
+                .update(cx, |o, cx| o.close(guard.dialog, window, cx));
             self.group.guard = None;
         }
     }

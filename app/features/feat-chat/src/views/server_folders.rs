@@ -16,10 +16,11 @@ use gpui::{
 use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
-use owncord_ui::kit::{IconName, context_menu, icon, mention_pill, tooltip};
+use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
     Button, FieldEvent, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme, UserText,
+    name_tooltip,
 };
 use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
@@ -201,6 +202,8 @@ pub(super) struct FolderLook {
     pub mode: TabMode,
     pub width: f32,
     pub active: Option<usize>,
+    /// Its name does not show whole.
+    pub cut: bool,
 }
 
 /// The tab of a folder: a click lists its servers, a right click its menu.
@@ -303,11 +306,10 @@ pub(super) fn folder_tab(
                 .h(px(2.))
                 .bg(folder_color(folder.color)),
         )
-        .when(!full, |d| {
-            d.tooltip(tooltip(name.clone())).when(mentions > 0, |d| {
-                let pill = mention_pill(mentions, cx);
-                d.child(div().absolute().top(px(4.)).right(px(2.)).child(pill))
-            })
+        .when(look.cut, |d| d.tooltip(name_tooltip(name.clone(), None)))
+        .when(!full && mentions > 0, |d| {
+            let pill = mention_pill(mentions, cx);
+            d.child(div().absolute().top(px(4.)).right(px(2.)).child(pill))
         });
     let first = inside.first().map_or_else(SharedString::default, |e| {
         SharedString::from(e.key.to_string())

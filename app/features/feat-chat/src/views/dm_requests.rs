@@ -219,7 +219,7 @@ impl DirectDock {
     /// The list or the viewer's server moved: rows of requests that left
     /// lose their state, and so does a confirm for one that left (or for
     /// another server), which then sends nothing.
-    pub(super) fn requests_moved(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn requests_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let session = m.navigator.read(cx).session();
         let still = |s: SessionId, id: DmRequestId| {
@@ -244,21 +244,17 @@ impl DirectDock {
             self.requests_ui.rows.retain(|id, _| live.contains(id));
         }
         if confirm_gone {
-            self.close_request_confirm(cx);
+            self.close_request_confirm(window, cx);
         }
         cx.notify();
     }
 
-    fn close_request_confirm(&mut self, cx: &mut Context<Self>) {
+    fn close_request_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(confirm) = self.requests_ui.confirm.take() else {
             return;
         };
-        if confirm.dialog.upgrade().is_some()
-            && let Some(shell) = self.shell.upgrade()
-        {
-            let overlay = shell.read(cx).overlay.clone();
-            overlay.update(cx, |o, cx| o.clear(cx));
-        }
+        let dialog = confirm.dialog.entity_id();
+        self.overlay.update(cx, |o, cx| o.close(dialog, window, cx));
     }
 
     /// A click on a row's button: Accept and Ignore go at once, Delete and

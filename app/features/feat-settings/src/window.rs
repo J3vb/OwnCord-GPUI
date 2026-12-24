@@ -139,6 +139,8 @@ pub struct SettingsWindow {
     profile: Entity<ProfilePage>,
     /// The nav's Edit profile link.
     edit_profile_focus: FocusHandle,
+    /// The name over the tabs, as last drawn.
+    own_name: Option<Arc<str>>,
     /// The microphone part of Voice & video; there only while that page
     /// shows, as it keeps the microphone open.
     microphone: Option<Entity<MicrophoneSettings>>,
@@ -204,7 +206,11 @@ impl SettingsWindow {
             cx.observe(&privacy, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
-                if this.shown_tab(cx) == Some(SettingsTab::Account) {
+                let m = this.models.read(cx);
+                let name = (m.servers.read(cx).active()).and_then(|e| m.own_name(e, cx));
+                let renamed = this.own_name != name;
+                this.own_name = name;
+                if renamed || this.shown_tab(cx) == Some(SettingsTab::Account) {
                     // The status can change while the page shows it.
                     cx.notify();
                 }
@@ -344,6 +350,7 @@ impl SettingsWindow {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             edit_profile_focus: cx.focus_handle().tab_stop(true),
+            own_name: None,
             back: None,
             microphone: None,
             about: None,
@@ -934,7 +941,7 @@ impl SettingsWindow {
             .servers
             .read(cx)
             .active()
-            .and_then(|e| e.user_name.clone())
+            .and_then(|e| m.own_name(e, cx))
             .map(|n| SharedString::from(n.to_string()))
             .unwrap_or_default();
         let picture = m

@@ -4,13 +4,14 @@
 //! `+N` menu); the search field is UI-09 (`super::search`). The DM tabs and
 //! the Direct button are `super::direct` (UI-12).
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    AnyView, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
 use owncord_services::{Spot, member_picture};
@@ -19,7 +20,9 @@ use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText};
+use owncord_ui::{
+    Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, UserText, name_tooltip, name_width,
+};
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
 use super::dm_bar::probe;
@@ -56,21 +59,8 @@ const TAB_SIZES: TabSizes = TabSizes {
     gap: TAB_GAP,
 };
 
-/// The width of a tab showing `name`, as the bar draws it, but for its icon.
-fn name_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui::App) -> f32 {
-    let t = Theme::of(cx);
-    let run = TextRun {
-        len: name.len(),
-        font: window.text_style().font(),
-        color: t.colors.text_normal,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let text = window
-        .text_system()
-        .shape_line(name.clone(), t.text.md, &[run], None)
-        .width;
+/// The width of a tab with a name `text` wide, but for its icon.
+fn tab_width(text: f32, mentions: u32) -> f32 {
     // The pill: 8 px gap, 16 px wide for one digit, wider for "42" or "99+".
     let badge = match mentions {
         0 => 0.,
@@ -78,7 +68,7 @@ fn name_width(name: &SharedString, mentions: u32, window: &Window, cx: &gpui::Ap
         10..=99 => 30.,
         _ => 38.,
     };
-    8. + f32::from(text).min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
+    8. + text.min(TAB_NAME_MAX) + badge + 2. * TAB_PAD
 }
 
 /// The width left for the active tab when the others gave way to it;
@@ -140,14 +130,24 @@ fn server_tabs(
         inside.map(|e| e.mentions).sum()
     };
     let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
-    let widths: Vec<f32> = slots
+    let names: Vec<f32> = slots
         .iter()
         .map(|slot| {
-            let (name, faces) = match slot {
-                TabSlot::Server(at) => (name_of(*at), TAB_ICON),
-                TabSlot::Folder(f) => (folder_name(f), folder_extra(f.servers.len())),
+            let name = match slot {
+                TabSlot::Server(at) => name_of(*at),
+                TabSlot::Folder(f) => folder_name(f),
             };
-            faces + name_width(&name, mentions(slot), window, cx)
+            let weight = window.text_style().font_weight;
+            f32::from(name_width(&name, t.text.md, weight, window))
+        })
+        .collect();
+    let widths: Vec<f32> = (slots.iter().zip(&names))
+        .map(|(slot, name)| {
+            let faces = match slot {
+                TabSlot::Server(_) => TAB_ICON,
+                TabSlot::Folder(f) => folder_extra(f.servers.len()),
+            };
+            faces + tab_width(*name, mentions(slot))
         })
         .collect();
     let room = shell.tabs_width.get() - TAB_ADD - TAB_GAP;
@@ -163,6 +163,10 @@ fn server_tabs(
         let Some(mode) = fitted.modes.get(at).copied().flatten() else {
             continue;
         };
+        let narrowed = active_max.filter(|_| Some(at) == active_slot);
+        let cut = mode == TabMode::Icon
+            || names[at] > TAB_NAME_MAX
+            || narrowed.is_some_and(|max| max < widths[at]);
         let i = match slot {
             TabSlot::Server(i) => *i,
             TabSlot::Folder(folder) => {
@@ -177,6 +181,7 @@ fn server_tabs(
                     mode,
                     width,
                     active,
+                    cut,
                 };
                 tabs.push(folder_tab(shell, folder, &look, cx));
                 continue;
@@ -254,7 +259,7 @@ fn server_tabs(
                             .child(name.clone()),
                     )
                     .when(e.mentions > 0, |d| d.child(mention_pill(e.mentions, cx))),
-                TabMode::Icon => d.tooltip(tooltip(name.clone())).when(e.mentions > 0, |d| {
+                TabMode::Icon => d.when(e.mentions > 0, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -263,7 +268,8 @@ fn server_tabs(
                             .child(mention_pill(e.mentions, cx)),
                     )
                 }),
-            });
+            })
+            .when(cut, |d| d.tooltip(name_tooltip(name.clone(), None)));
         let key = SharedString::from(e.key.to_string());
         let item = TabItem::Server(Arc::clone(&e.key));
         let tab = movable(tab, item, key, name, shell, cx);
@@ -537,6 +543,23 @@ fn popout_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> impl IntoEl
         })
 }
 
+/// What hovering over the user bar says: the `name` too when it, `wide` as it
+/// is, does not fit its `room`.
+fn user_tip(
+    name: SharedString,
+    wide: Pixels,
+    room: Rc<Cell<Bounds<Pixels>>>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let hint = Text::new(Key::StatusChange).resolve();
+        if wide > room.get().size.width {
+            name_tooltip(name.clone(), Some(hint))(window, cx)
+        } else {
+            tooltip(hint)(window, cx)
+        }
+    }
+}
+
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the
 /// Direct button (`super::direct`).
 pub fn bottom_bar(
@@ -547,10 +570,11 @@ pub fn bottom_bar(
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let servers = shell.models.read(cx).servers.read(cx).clone();
+    let m = shell.models.read(cx);
+    let servers = m.servers.read(cx).clone();
     let user: SharedString = servers
         .active()
-        .and_then(|e| e.user_name.as_ref())
+        .and_then(|e| m.own_name(e, cx))
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
     let me = cx.entity().downgrade();
@@ -568,6 +592,9 @@ pub fn bottom_bar(
                 cx,
             )
         });
+    // How wide the name is and where it is drawn, for the tooltip.
+    let wide = name_width(&user, t.text.md, FontWeight::SEMIBOLD, window);
+    let room = Rc::default();
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
         || status_name(own.status),
@@ -614,9 +641,7 @@ pub fn bottom_bar(
                     .rounded(t.radius.sm)
                     .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))
-                    .tooltip(owncord_ui::kit::tooltip(
-                        Text::new(Key::StatusChange).resolve(),
-                    ))
+                    .tooltip(user_tip(user.clone(), wide, Rc::clone(&room)))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_status_menu(window, cx);
                     }))
@@ -631,6 +656,8 @@ pub fn bottom_bar(
                             .min_w_0()
                             .flex()
                             .flex_col()
+                            .relative()
+                            .child(probe(room))
                             .child(
                                 div()
                                     .truncate()

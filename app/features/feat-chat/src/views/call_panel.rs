@@ -300,7 +300,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         let name = if mine {
             server
                 .entry(session)
-                .and_then(|e| e.user_name.clone())
+                .and_then(|e| m.own_name(e, cx))
                 .unwrap_or_default()
         } else {
             name_of(m, session, dm, id, cx)

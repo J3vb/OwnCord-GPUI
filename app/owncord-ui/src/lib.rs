@@ -17,6 +17,7 @@ pub mod color_field;
 pub mod components;
 pub mod confirm;
 pub mod crop;
+pub mod cut_name;
 pub mod destinations;
 pub mod dialog;
 mod edge;
@@ -52,6 +53,7 @@ pub use certificate::{CertPrompt, CertificateCard};
 pub use components::{OnPerson, file_icon, opens_person};
 pub use confirm::{ConfirmDialog, OnChoice};
 pub use crop::{CropFrame, CropView};
+pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;
 pub use edge::edge;
 pub use kit::{

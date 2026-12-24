@@ -330,10 +330,10 @@ impl AccountPage {
         let entry =
             (servers.entries().iter()).find(|e| e.session.is_some() && e.session == self.session);
         entry
-            .map(|e| match &e.user_name {
+            .map(|e| match self.models.read(cx).own_name(e, cx) {
                 Some(user) => format!(
                     "{} · {}",
-                    UserText::new(&**user).0,
+                    UserText::new(&*user).0,
                     UserText::new(&*e.name).0
                 ),
                 None => UserText::new(&*e.name).0.to_string(),

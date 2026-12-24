@@ -1407,6 +1407,8 @@ mod message_pick;
 mod navigation;
 #[path = "shell/new_names.rs"]
 mod new_names;
+#[path = "shell/opened_focus.rs"]
+mod opened_focus;
 #[path = "shell/own_status.rs"]
 mod own_status;
 #[path = "shell/panels.rs"]

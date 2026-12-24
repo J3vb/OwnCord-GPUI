@@ -1464,3 +1464,20 @@ fn trusted_sites_can_be_removed(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     bounds(&mut vcx, "trusted-site-new.example");
 }
+
+/// The name over the tabs follows a change of the own name on any page;
+/// the same name draws nothing again.
+#[gpui::test]
+fn a_new_own_name_redraws_the_window(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    let row = |name: &str| MemberRow::new(UserId::new(1).unwrap(), name);
+    own_row_changes(&mut vcx, &models, row("owl"));
+    let drawn = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&drawn);
+    let _watch = vcx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+    own_row_changes(&mut vcx, &models, row("owl"));
+    assert_eq!(drawn.get(), 0);
+    own_row_changes(&mut vcx, &models, row("night owl"));
+    assert!(drawn.get() > 0);
+}
