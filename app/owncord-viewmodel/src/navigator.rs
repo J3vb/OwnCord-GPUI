@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use owncord_client::types::{ChannelId, SessionId, VisiblePanes};
 
-use crate::dm_tabs::DmTabs;
-use crate::dm_view::DmView;
+use crate::direct::tabs::DmTabs;
+use crate::direct::view::DmView;
 
 /// What the main pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -17,9 +17,7 @@ pub mod call_link;
 pub mod calls;
 mod channels;
 mod conversation;
-pub mod direct;
-pub mod dm_tabs;
-pub mod dm_view;
+mod direct;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod forum_pages;
@@ -32,7 +30,6 @@ mod media;
 pub mod models;
 pub mod navigator;
 mod people;
-pub mod requests;
 pub mod room_info;
 pub mod search;
 pub mod server_list;
@@ -80,9 +77,10 @@ pub use conversation::visit::{OpenAt, UnreadBar, Visit};
 pub use conversation::window::{
     GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow, index_by_key,
 };
-pub use direct::{DirectMessages, DmEntry, title_of};
-pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
-pub use dm_view::{DirectTab, DmView};
+pub use direct::messages::{DirectMessages, DmEntry, title_of};
+pub use direct::requests::DmRequests;
+pub use direct::tabs::{DmTabs, MAX_OPEN_TABS};
+pub use direct::view::{DirectTab, DmView};
 pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forum_view::{ForumChoices, ForumLayout};
@@ -99,7 +97,6 @@ pub use people::groups::{GroupEntry, GroupKind, MemberGroup};
 pub use people::members::{Member, MemberList};
 pub use people::moderation::ModerationSignals;
 pub use people::rights::{Right, Rights};
-pub use requests::DmRequests;
 pub use room_info::{RoomInfo, StreamKind};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,

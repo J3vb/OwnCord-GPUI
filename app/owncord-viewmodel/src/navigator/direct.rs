@@ -3,8 +3,8 @@
 use owncord_client::types::{ChannelId, SessionId};
 
 use super::Navigator;
-use crate::dm_tabs::DmTabs;
-use crate::dm_view::DirectTab;
+use crate::direct::tabs::DmTabs;
+use crate::direct::view::DirectTab;
 
 impl Navigator {
     /// The open DM tabs of the shown session, newest first.

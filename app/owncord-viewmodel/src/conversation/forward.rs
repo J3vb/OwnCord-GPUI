@@ -11,7 +11,7 @@ use owncord_client::types::{
 };
 
 use crate::channels::tree::ChannelGroup;
-use crate::direct::DmEntry;
+use crate::direct::messages::DmEntry;
 use crate::people::blocks::Blocks;
 
 /// The most targets of one run. The server takes one target per request.
