@@ -285,7 +285,8 @@ fn arm(cx: &mut App) {
     let told = std::mem::replace(&mut keys.failing, failing);
     show_talk(cx);
     if failing && !told {
-        Toast::new(ToastKind::Warning, Text::new(Key::TalkNotWorking)).show(cx);
+        let toast = Toast::new(ToastKind::Warning, Text::new(Key::TalkNotWorking));
+        crate::voice_notices::show_at_call(toast, cx);
     }
 }
 
@@ -738,6 +739,7 @@ mod tests {
     use gpui::{Keystroke, TestAppContext};
     use owncord_client::SettingValue;
     use owncord_client::types::{ChannelId, SessionId};
+    use owncord_ui::toast::Toasts;
     use owncord_viewmodel::TimeZone;
 
     use super::*;
@@ -1084,6 +1086,22 @@ mod tests {
         models.update(cx, |m, cx| m.set_call_status(joining(), Instant::now(), cx));
         press("ctrl-shift-l", false, cx);
         assert_eq!(*left.borrow(), [SessionId::new(1).unwrap()]);
+    }
+
+    /// The call is in a window of its own: that is where the user looks.
+    #[gpui::test]
+    fn the_calls_own_window_says_that_push_to_talk_stopped(cx: &mut TestAppContext) {
+        let (models, store, _) = started(cx);
+        let call = cx.update(|cx| Toasts::of_call(gpui::px(0.), cx));
+        push_to_talk(&store, true);
+        models.update(cx, |m, cx| m.set_call_status(joining(), Instant::now(), cx));
+        cx.run_until_parked();
+        let text = Text::new(Key::TalkNotWorking).resolve();
+        let said: Vec<_> = call.read_with(cx, |t, _| {
+            t.shown().iter().map(|t| t.message.to_string()).collect()
+        });
+        assert_eq!(said, [text.to_string()]);
+        assert_eq!(cx.update(|cx| owncord_ui::toast::shown(cx).len()), 0);
     }
 
     /// Edge case: the key goes up where our window cannot see it.

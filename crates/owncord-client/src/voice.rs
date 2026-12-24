@@ -261,7 +261,6 @@ impl CallMedia {
 /// Something about voice the user has to be told once; the words are the
 /// UI's.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum VoiceNotice {
     /// A join did not go through. A call held meanwhile goes on.
     JoinRefused {

@@ -369,28 +369,71 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     assert_eq!(said(&gone, &models, cx), None);
 }
 
-/// A camera or share that stops says why in the call's own window; the end of
-/// the call, which closes that window, is said in the main one.
+/// What concerns a call that goes on is said in the call's own window; a join
+/// that was refused and the end of the call, which closes that window, are
+/// said in the main one.
 #[gpui::test]
-fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
+fn a_call_in_its_own_window_says_there_what_concerns_it(cx: &mut TestAppContext) {
     let models = open(cx);
-    let call = cx.update(|cx| Toasts::of_call(px(0.), cx));
-    let here = [
-        VoiceNotice::Camera(CameraProblem::Stopped),
-        VoiceNotice::ScreenShare(ScreenShareProblem::Gone),
-        VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::AppGone),
-    ];
-    for (n, notice) in here.iter().enumerate() {
-        assert_eq!(said(notice, &models, cx), None, "{notice:?}");
-        assert_eq!(call.read_with(cx, |t, _| t.shown().len()), n + 1);
-    }
-    let over = VoiceNotice::Disconnected {
-        session: session(1),
-        channel: channel(LOUNGE),
-        end: CallEnd::Unsaid,
+    let (session, channel) = (session(1), channel(LOUNGE));
+    let device = DeviceReport {
+        kind: DeviceKind::AudioInput,
+        status: DeviceStatus::Missing,
     };
-    assert!(said(&over, &models, cx).is_some());
-    assert_eq!(call.read_with(cx, |t, _| t.shown().len()), here.len());
+    let code = None;
+    let user = UserId::new(2).unwrap();
+    let here = [
+        moved(session, LOUNGE, Some(2), false),
+        VoiceNotice::Device(device),
+        VoiceNotice::MicrophoneNotSent,
+        VoiceNotice::PeerKeyChanged { session, user },
+        VoiceNotice::Camera(CameraProblem::Stopped),
+        VoiceNotice::CameraKept,
+        VoiceNotice::CameraRefused {
+            session,
+            channel,
+            code,
+        },
+        VoiceNotice::ScreenShare(ScreenShareProblem::Gone),
+        VoiceNotice::ScreenShareKept,
+        VoiceNotice::ScreenShareRefused {
+            session,
+            channel,
+            code,
+        },
+        VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::AppGone),
+        VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::Failed),
+    ];
+    // How much `notice` says in the call's window and in the main one.
+    let counts = |notice: &VoiceNotice, cx: &mut TestAppContext| {
+        let call = cx.update(|cx| Toasts::of_call(px(0.), cx));
+        let main = usize::from(said(notice, &models, cx).is_some());
+        (call.read_with(cx, |t, _| t.shown().len()), main)
+    };
+    for notice in &here {
+        assert_eq!(counts(notice, cx), (1, 0), "{notice:?}");
+    }
+    for notice in [
+        VoiceNotice::JoinRefused {
+            session,
+            channel,
+            code,
+        },
+        VoiceNotice::Disconnected {
+            session,
+            channel,
+            end: CallEnd::Unsaid,
+        },
+        VoiceNotice::EndedWhileAway { session, channel },
+        VoiceNotice::Failed {
+            session,
+            channel,
+            error: VoiceError::Connect,
+            was_connected: true,
+        },
+    ] {
+        assert_eq!(counts(&notice, cx), (0, 1), "{notice:?}");
+    }
 
     // The user is in the main window: its panel has the same buttons.
     let main = cx.add_window(|_, _| gpui::Empty);
@@ -400,5 +443,7 @@ fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    assert!(said(&here[0], &models, cx).is_some());
+    for notice in &here {
+        assert_eq!(counts(notice, cx), (0, 1), "{notice:?}");
+    }
 }
