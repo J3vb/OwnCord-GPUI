@@ -1,7 +1,7 @@
 //! Takes over what the user chose in the current client: to them all of it
 //! is settings.
 
-use owncord_persist::GamesFile;
+use owncord_persist::{GamesFile, PeerVolumeFile};
 
 use super::{Found, ImportTarget, import_settings};
 use crate::settings::registry;
@@ -50,7 +50,7 @@ impl ImportTarget {
             || self.notify.import(&found.notify),
         );
         out.part(
-            !found.volumes.servers.is_empty(),
+            found.volumes != PeerVolumeFile::default(),
             self.volumes_blocked,
             || self.volumes.import(&found.volumes),
         );

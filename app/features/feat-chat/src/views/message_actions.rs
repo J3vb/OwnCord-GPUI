@@ -124,15 +124,15 @@ pub struct Replying {
 /// The message being edited in place (UI-28).
 pub(crate) struct Editing {
     /// The row as it was when the edit began.
-    row: Arc<MessageRow>,
+    pub(super) row: Arc<MessageRow>,
     field: ComposerEditor,
     /// The mentions shown by name, turned back into ids when saved.
     picks: Vec<PickedMention>,
     /// The line under the field (too long, or not taken by the server).
-    error: Option<Text>,
+    pub(super) error: Option<Text>,
     session: SessionId,
     /// The list that draws the field.
-    list: Entity<MessageList>,
+    pub(super) list: Entity<MessageList>,
     _events: Subscription,
     _row_gone: Subscription,
 }
@@ -417,7 +417,7 @@ impl ServerShell {
         };
         if focused {
             match self.shown(e.row.channel, cx) {
-                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
+                Some(p) => p.message_box.update(cx, |b, cx| b.focus_box(window, cx)),
                 None => self.focus_composer(window, cx),
             }
         }
@@ -510,7 +510,7 @@ impl ServerShell {
             }
             self.remeasure_row(&e.row, cx);
             match self.shown(e.row.channel, cx) {
-                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
+                Some(p) => p.message_box.update(cx, |b, cx| b.focus_box(window, cx)),
                 None => self.focus_composer(window, cx),
             }
             cx.notify();
@@ -633,7 +633,7 @@ impl ServerShell {
                     }));
                 }
                 if writing {
-                    composer.focus(window, cx);
+                    (shown.message_box).update(cx, |b, cx| b.focus_box(window, cx));
                 }
                 s.remeasure_edited(cx);
                 cx.notify();
@@ -851,7 +851,7 @@ impl ServerShell {
         // shown: its dialog has no preview line.
         let preview = (!row.is_server_row()).then(|| {
             let names = self.names.borrow();
-            let time = say_time(self.models.read(cx), cx);
+            let time = say_time(self.models.read(cx), None, cx);
             Text::new(Key::DeletePreview)
                 .arg("author", author_names(row, &names).0)
                 .arg("text", plain_text(&row.content, &names, &time))

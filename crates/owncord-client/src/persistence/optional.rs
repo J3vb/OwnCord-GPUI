@@ -19,7 +19,7 @@ use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 
 /// A document the app runs without. One that does not load, and one from a
 /// newer version, is left as it is: changes last for this run only, which
-/// [`Persistence::problems`] says.
+/// [`super::Persistence::problems`] says.
 fn load_or_go_without<T: Document>(
     doc: SavedDoc,
     path: PathBuf,

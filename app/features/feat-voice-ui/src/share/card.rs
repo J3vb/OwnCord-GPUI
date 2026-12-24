@@ -17,7 +17,10 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
 use owncord_viewmodel::ViewModels;
 
-use super::{ScreenShares, ShareChoice, modes, qualities, rate_text, segments, size_text, words};
+use super::{
+    ScreenShares, ShareChoice, modes, qualities, rate_text, segments, sending, size_text,
+    waits_for, words,
+};
 use crate::CallActions;
 use crate::focus::Back;
 use crate::surface::{Surface, open};
@@ -132,7 +135,8 @@ impl ShareCard {
         let Some((surface, _)) = &self.picture else {
             return div().flex().child(button).into_any_element();
         };
-        let waiting = !surface.read(cx).has_picture();
+        let state = self.models.read(cx).voice.read(cx).screen();
+        let waits = waits_for(state, surface.read(cx).has_picture());
         div()
             .debug_selector(|| "share-preview".into())
             .relative()
@@ -155,11 +159,7 @@ impl ShareCard {
                     .bg(gpui::black().opacity(0.7))
                     .text_size(t.text.sm)
                     .text_color(gpui::white())
-                    .child(words(if waiting {
-                        Key::ShareStarting
-                    } else {
-                        Key::ShareWhatOthersSee
-                    })),
+                    .child(words(waits.unwrap_or(Key::ShareWhatOthersSee))),
             )
             .child(div().absolute().bottom(px(6.)).right(px(6.)).child(button))
             .into_any_element()
@@ -274,7 +274,7 @@ fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
 }
 
 impl Render for ShareCard {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
@@ -363,23 +363,27 @@ impl Render for ShareCard {
                             .debug_selector(move || sound_name.into()),
                     ),
             )
-            .when(matches!(shared.source, ScreenSource::Desktop { .. }), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(t.text.sm)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c.text_normal)
-                        .child(words(Key::ShareAllSound))
-                        .child(div().debug_selector(|| "share-card-sound".into()).child(
-                            Toggle::new("share-card-sound", choice.sound).on_change(
-                                move |sound, _, cx| set(ShareChoice { sound, ..choice }, cx),
-                            ),
-                        )),
-                )
-            })
+            .children(sending::line(live, &self.models, &self.actions, window, cx))
+            .when(
+                matches!(shared.share.source, ScreenSource::Desktop { .. }),
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(t.text.sm)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(c.text_normal)
+                            .child(words(Key::ShareAllSound))
+                            .child(div().debug_selector(|| "share-card-sound".into()).child(
+                                Toggle::new("share-card-sound", choice.sound).on_change(
+                                    move |sound, _, cx| set(ShareChoice { sound, ..choice }, cx),
+                                ),
+                            )),
+                    )
+                },
+            )
             .child(heading(Key::ShareModeHeading, cx))
             .child(mode.flex_none())
             .child(heading(Key::ShareQualityHeading, cx))
@@ -407,7 +411,7 @@ impl Render for ShareCard {
             .border_1()
             .border_color(c.border_strong)
             .shadow_lg()
-            .child(title(shared.source, live, cx))
+            .child(title(shared.share.source, live, cx))
             .child(rest)
             .child(self.buttons(cx));
         slot.child(body)

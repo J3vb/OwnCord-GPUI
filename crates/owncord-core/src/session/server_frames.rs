@@ -1,21 +1,19 @@
-//! Dispatch of the server-wide frames reduced by [`crate::server_state`]
+//! Dispatch of the server-wide frames reduced by [`crate::state::ServerState`]
 //! and `nsfw_ack` (section 5.5, "Sidebar", "Emoji and stickers",
 //! "Policies"), kept out of the main dispatch.
 
+use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
+use crate::error::ApiError;
+use crate::session::{ActionOutcome, Waits};
+use crate::state::ListRead;
 use owncord_proto::payloads::{
     ChannelCategories, EmojiUpdate, GameActivityPolicy, JoinAlarm, ModQueue, NotificationDefault,
     NsfwAck, ServerSettingsUpdate, SidebarPin, SidebarPinOk, SidebarPinsUpdate, StickerUpdate,
-    UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat,
+    UploadPolicyUpdate, VideoBitrateCap, VoiceTextChat, WireEmoji, WireSticker,
 };
-use owncord_proto::payloads::{WireEmoji, WireSticker};
 use owncord_proto::{ChannelId, DecodeError, Envelope, RequestId, ServerMsgType};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
-
-use super::{FETCH_RETRY_DELAYS, Live, Task, decode, write};
-use crate::actions::{ActionOutcome, Waits};
-use crate::error::ApiError;
-use crate::server_state::ListRead;
 
 /// The emoji and sticker lists one `ready` asked for.
 pub(super) struct ListsRead {

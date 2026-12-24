@@ -377,7 +377,7 @@ pub(crate) fn kind_line(
         }
         let members = m.shown_members().read(cx);
         (members.session() == Some(session))
-            .then(|| members.members().iter().find(|x| x.user == user))
+            .then(|| members.member(user))
             .flatten()
             .map(|x| SharedString::from(x.name.to_string()))
     };
@@ -764,7 +764,7 @@ fn message(
         .children(files)
         .children(uploads)
         .children(links);
-    let chip = super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx);
+    let chip = super::thread_panel::thread_chip(&r.row, ix, ctx, window, cx);
     let chip = chip.map(|c| own_click(c.into_any_element()));
     let said = match &r.row.forward {
         None => vec![body, media.into_any_element()],
@@ -871,7 +871,11 @@ fn message(
                         ctx.window.read(cx),
                         &ctx.names.borrow(),
                         &ctx.quotes,
-                        &say_time(ctx.models.read(cx), cx),
+                        &say_time(
+                            ctx.models.read(cx),
+                            Some((&ctx.clock, window.current_view())),
+                            cx,
+                        ),
                     )
                     .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
@@ -983,7 +987,7 @@ pub(super) fn follow(
 /// types. Wording as the current client's `typing.*` strings.
 pub(crate) fn typing_text(users: &[UserId], members: &MemberList) -> Option<SharedString> {
     let name = |u: &UserId| -> SharedString {
-        members.members().iter().find(|m| m.user == *u).map_or_else(
+        members.member(*u).map_or_else(
             || Text::new(Key::TypingSomeone).resolve(),
             |m| m.name.to_string().into(),
         )
@@ -1409,7 +1413,7 @@ fn chat_body(
             ),
     };
     match call {
-        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        Some(view) => super::call::call_pane(shell, view, chat, window, cx),
         None => chat.flex_1().into_any_element(),
     }
 }

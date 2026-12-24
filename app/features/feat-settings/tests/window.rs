@@ -27,8 +27,8 @@ use owncord_client::platform::global_keys::Backend;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, DeltaGroup, DeltaKind, DeviceId, DeviceInfo, DeviceKind, MemberRow, MicLevel,
-    NotificationLevel, PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
+    ChannelId, DeltaGroup, DeltaKind, DeviceKind, MemberRow, MicLevel, NotificationLevel,
+    PresenceRow, Rev, ServerPolicies, UserId, UserStatus,
 };
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue};
 use owncord_ui::import_card::{ImportCard, ImportServer};
@@ -89,7 +89,7 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     let (view, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     let label = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput, cx))
+        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput))
     };
     assert_eq!(label(&mut vcx), "System default");
 
@@ -104,26 +104,11 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     );
     assert_eq!(label(&mut vcx), "Desk mic");
 
-    // A device that was unplugged keeps its pick and says so, by its name.
-    let mic = DeviceKind::AudioInput;
-    fake.store.pick_device(mic, "wasapi:{0}.{1}", "Travel mic");
-    assert_eq!(label(&mut vcx), "Travel mic (not connected)");
-    fake.store.pick_device(mic, "wasapi:{0}.{1}", "");
+    // A device that was unplugged keeps its pick and says so. Its id says
+    // nothing to the user, so it never shows.
+    let kind = DeviceKind::AudioInput;
+    fake.store.pick_device(kind, "gone", "").unwrap();
     assert_eq!(label(&mut vcx), "Your device (not connected)");
-
-    // Plugged in while the window is open: the list is read again when the
-    // menu opens, and the name is kept from then on.
-    fake.plugged.borrow_mut().push(DeviceInfo {
-        id: DeviceId(Arc::from("wasapi:{0}.{1}")),
-        name: Arc::from("Travel mic"),
-        kind: mic,
-        is_default: false,
-    });
-    click(&mut vcx, "settings-input-device");
-    assert_eq!(label(&mut vcx), "Travel mic");
-    assert_eq!(fake.store.device(mic).1, "Travel mic");
-    vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
@@ -1308,7 +1293,7 @@ fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
     assert_eq!(text(registry::VIDEO_FORMAT).as_deref(), Some("h264"));
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::Camera, "cam-1", cx));
-        let label = view.read(cx).device_label(DeviceKind::Camera, cx);
+        let label = view.read(cx).device_label(DeviceKind::Camera);
         assert_eq!(label, "Webcam");
     });
 }
@@ -1336,6 +1321,24 @@ fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-share_copy-on");
     assert_eq!(on(registry::SHARE_CURSOR), Some(false));
     assert_eq!(on(registry::SHARE_COPY), Some(true));
+}
+
+/// Another mode brings the rate that goes with it; the same one pressed
+/// again leaves the rate.
+#[gpui::test]
+fn another_share_mode_brings_its_rate(cx: &mut TestAppContext) {
+    let (_view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    for (button, rate) in [
+        ("settings-share_mode-motion", "60"),
+        ("settings-share_fps-15", "15"),
+        ("settings-share_mode-motion", "15"),
+        ("settings-share_mode-detail", "30"),
+    ] {
+        click(&mut vcx, button);
+        let value = fake.store.get(registry::SHARE_FPS).unwrap();
+        assert_eq!(value.as_text(), Some(rate), "{button}");
+    }
 }
 
 /// UI-73: the graphics card shows only where there is a choice (Windows);

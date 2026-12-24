@@ -38,10 +38,9 @@ use super::messages::{Names, Revealed};
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
-use super::search_panel::{SearchMode, ThreadHit};
+use super::search_panel::{PANEL_WIDTH, SearchMode, ThreadHit};
 use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
-use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
 use crate::actions::{SHELL_CONTEXT, ToggleMembers};
 
@@ -115,7 +114,7 @@ pub struct ServerShell {
     /// The filter list under the field in message-search mode.
     pub(crate) search_suggest: Option<super::search_suggest::FilterList>,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
-    /// its fingerprint moves.
+    /// one of them changed.
     pub(crate) names: Names,
     /// The member list open over the chat (folded layouts).
     pub(crate) members_overlay: bool,
@@ -170,9 +169,11 @@ pub struct ServerShell {
     /// What the viewer picked in polls (UI-99).
     pub(crate) polls: super::poll_card::PollCards,
     pub(super) member_rows: super::member_rows::MemberRows,
-    /// The channel sidebar and the member list, drawn only on change.
+    /// The channel sidebar, the member list and the results of a search,
+    /// drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
     pub(super) member_pane: Entity<CachedColumn>,
+    pub(super) search_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -210,6 +211,8 @@ pub struct ServerShell {
     pub(crate) room_info: Entity<super::room_info::RoomInfoView>,
     /// The held call in the bottom bar of the narrow layout.
     pub(crate) voice_strip: Entity<super::voice::VoicePanelView>,
+    /// The user's picture in the user bar.
+    pub(crate) own_face: Entity<super::own_face::OwnFace>,
     /// The top bar's ping.
     pub(crate) ping: Entity<super::ping::PingView>,
     /// The voice channels' timers and the status line being written (UI-65).
@@ -219,13 +222,14 @@ pub struct ServerShell {
     /// The user bar's voice buttons as last drawn: a call status change
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
-    /// Where the reader left each conversation.
     /// The call's parts, drawn by another feature.
     pub(crate) call: Option<super::call::CallSlots>,
     /// The views that take the chat's place, drawn by other features.
     pub(crate) contents: super::content::ContentSlots,
     /// The voice channel password dialog, while it is up (UI-59).
-    voice_password: Option<WeakEntity<VoicePasswordDialog>>,
+    pub(super) voice_password: Option<WeakEntity<super::voice_password::VoicePasswordDialog>>,
+    /// The question where the user's key is kept, while it is up (UI-185).
+    pub(super) identity_ask: Option<WeakEntity<super::identity_ask::IdentityAskDialog>>,
     /// The open volume menu (UI-57).
     pub(crate) volume_menu: Option<Entity<super::volume_menu::VolumeMenu>>,
     /// The clock the press budget reads (tests move it).
@@ -234,20 +238,23 @@ pub struct ServerShell {
     /// shell, never a typing change.
     unread_rev: u64,
     pub(crate) focus: FocusHandle,
-    /// The keyboard on the rows of the channel list.
-    pub(crate) channel_rows: RowFocus,
+    /// The rows of the channel list, and the keyboard on them.
+    pub(crate) channel_rows: super::channel_list::ChannelList,
     /// The message picked with the keyboard (UI-143).
     pub(crate) picked: Option<super::message_pick::Picked>,
     /// The same on the tabs of the servers.
     pub(crate) server_tabs: RowFocus,
     /// The same in the open pop-out.
-    pub(crate) popout_rows: RowFocus,
+    pub(crate) popout_rows: super::popout::PopoutRows,
     /// The page of a session that ended, and the certificate question of a
     /// waiting one (UI-46, UI-03).
     pub(crate) halted: super::ended::Halted,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
 }
+
+mod jump;
+mod shown;
 
 impl ServerShell {
     /// The shell over `models`, sending through `chat`.
@@ -323,7 +330,7 @@ impl ServerShell {
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
-                this.remeasure_on_new_places(cx);
+                this.remeasure_on_new_names(cx);
                 this.open_pending_thread(cx);
                 this.open_pending_hit(cx);
             }),
@@ -411,7 +418,7 @@ impl ServerShell {
             // A group that closed, or whose owner changed, under an open
             // dialog closes the dialog.
             this.drop_stale_group_dialog(cx);
-            this.remeasure_on_new_places(cx);
+            this.remeasure_on_new_names(cx);
             if this.open_dm_title(cx).is_some() {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -500,6 +507,7 @@ impl ServerShell {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             cx.new(|cx| super::voice::VoicePanelView::new(look, models, chat, cx))
         });
+        let own_face = super::own_face::OwnFace::of(&models, cx);
         let ping = {
             let models = models.clone();
             cx.new(|cx| super::ping::PingView::new(models, cx))
@@ -520,15 +528,8 @@ impl ServerShell {
             this.room_of_call_changed(cx);
         }));
         subs.push(
-            cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
-                let up = this
-                    .voice_password
-                    .as_ref()
-                    .is_some_and(|d| d.upgrade().is_some());
-                if !up && voice.read(cx).password_ask().is_some() {
-                    let dialog = VoicePasswordDialog::open(this, window, cx);
-                    this.voice_password = Some(dialog.downgrade());
-                }
+            cx.observe_in(&voice, window, |this: &mut Self, _, window, cx| {
+                this.ask_for_join(window, cx);
             }),
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
@@ -565,12 +566,9 @@ impl ServerShell {
             let shell = cx.entity().downgrade();
             cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Main, window, cx))
         };
-        let sidebar_pane = CachedColumn::new(
-            &models,
-            |shell, cx| super::panels::sidebar(shell, cx).into_any_element(),
-            cx,
-        );
-        let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);
+        let sidebar_pane = CachedColumn::sidebar(&models, cx);
+        let member_pane = CachedColumn::members(&models, cx);
+        let search_pane = CachedColumn::search(&models, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
         let member_rows = super::member_rows::MemberRows::new(window, cx);
         subs.push(
@@ -591,6 +589,7 @@ impl ServerShell {
         let mut shell = Self {
             sidebar_pane,
             member_pane,
+            search_pane,
             models,
             tray,
             chat,
@@ -655,6 +654,7 @@ impl ServerShell {
             voice_panel,
             room_info,
             voice_strip,
+            own_face,
             ping,
             rooms: super::voice_rooms::Rooms::default(),
             in_air: None,
@@ -662,13 +662,14 @@ impl ServerShell {
             call: None,
             contents: super::content::ContentSlots::default(),
             voice_password: None,
+            identity_ask: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
-            channel_rows: RowFocus::within(focus.clone()),
+            channel_rows: super::channel_list::ChannelList::new(focus.clone()),
             picked: None,
             server_tabs: RowFocus::across(),
-            popout_rows: RowFocus::within(popout_focus),
+            popout_rows: super::popout::PopoutRows::new(popout_focus),
             focus,
             halted: super::ended::Halted::new(cx),
             _subscriptions: subs,
@@ -698,25 +699,13 @@ impl ServerShell {
     }
 
     /// Measures the open list's rows again when a name they may show
-    /// changed (members, roles, channels): mentions resolve to names, so a
+    /// changed (members, roles, channels, threads): mentions resolve to names, so a
     /// rename can rewrap a row. Presence and voice updates leave it alone.
     fn remeasure_on_new_names(&mut self, cx: &mut Context<Self>) {
-        let m = self.models.read(cx);
-        if NameIndex::fingerprint(m, cx) == self.names.borrow().fingerprint {
-            return;
-        }
-        *self.names.borrow_mut() = Rc::new(NameIndex::build(m, cx));
-        if let Some(open) = &self.open {
+        if NameIndex::renew(&self.names, self.models.read(cx), cx)
+            && let Some(open) = &self.open
+        {
             open.list.update(cx, MessageList::remeasure_all);
-        }
-    }
-
-    /// [`Self::remeasure_on_new_names`] for the threads and direct messages,
-    /// which change often: only their own names are looked at.
-    fn remeasure_on_new_places(&mut self, cx: &mut Context<Self>) {
-        let places = NameIndex::places(self.models.read(cx), cx);
-        if places != self.names.borrow().places {
-            self.remeasure_on_new_names(cx);
         }
     }
 
@@ -740,11 +729,9 @@ impl ServerShell {
     /// (tests).
     pub fn draws(&self, cx: &gpui::App) -> [u64; 3] {
         let list = self.open.as_ref().map(|o| o.list.read(cx).draws());
-        [
-            self.sidebar_pane.read(cx).draws(),
-            self.member_pane.read(cx).draws(),
-            list.unwrap_or_default(),
-        ]
+        let panes = [&self.sidebar_pane, &self.member_pane];
+        let [sidebar, members] = panes.map(|p| p.read(cx).draws());
+        [sidebar, members, list.unwrap_or_default()]
     }
 
     /// The typing line's text now (tests).
@@ -899,7 +886,7 @@ impl ServerShell {
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
-        *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        NameIndex::renew(&self.names, self.models.read(cx), cx);
         let line = super::conversation::NewLine::default();
         let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = super::messages::row_renderer(super::messages::RowContext {
@@ -964,7 +951,7 @@ impl ServerShell {
                 line,
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
-                cached: Some(cx.weak_entity()),
+                shell: cx.weak_entity(),
             };
             cx.new(|cx| Conversation::new(parts, cx))
         };
@@ -1238,57 +1225,16 @@ impl ServerShell {
         cx.notify();
     }
 
-    /// Shows `message` (a reply's original, a pin, a message link). A
-    /// conversation on screen scrolls where it is, a DM popup and a thread
-    /// panel included; any other opens first, a thread beside its parent
-    /// channel. A thread nobody told this client about is read first; for a
-    /// place the viewer does not see there is only a notice.
-    pub fn jump_to(&mut self, channel: ChannelId, message: MessageId, cx: &mut Context<Self>) {
-        let m = self.models.read(cx);
-        let navigator = m.navigator.clone();
-        let nav = navigator.read(cx);
-        let Some(session) = nav.session() else {
-            return;
-        };
-        let shown = [nav.main_channel_shown(), nav.open_dm(), nav.thread_panel()];
-        if !shown.contains(&Some(channel)) {
-            let parent = m.threads.read(cx).get(session, channel).map(|t| t.parent);
-            let main = parent.unwrap_or(channel);
-            let seen = m.shown_tree().read(cx).channel(main).is_some()
-                || m.direct.read(cx).is_dm(session, main);
-            if !seen && parent.is_some() {
-                Toast::new(ToastKind::Info, Text::new(Key::JumpChannelGone)).show(cx);
-                return;
-            }
-            if !seen {
-                let hit = ThreadHit {
-                    session,
-                    from: nav.main_channel(),
-                    thread: channel,
-                    message,
-                };
-                self.open_thread_hit(hit, cx);
-                return;
-            }
-            self.select_channel(main, cx);
-            if parent.is_some() {
-                navigator.update(cx, |n, cx| {
-                    if n.open_thread(channel) {
-                        cx.notify();
-                    }
-                });
-            }
-        }
-        self.chat
-            .jump_to_message(session, WindowKey(channel), message, cx);
-    }
-
     /// A click on voice channel `channel`'s row: joins it, unless the
-    /// user is joining it already or the socket is down; the channel of the
+    /// user is joining it already or the socket is down, or says why the user
+    /// may join none; the channel of the
     /// call held now opens the call view (the current client's
     /// `voiceChannelClick`).
     pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.sidebar_overlay = false;
+        // Nobody is waited for with an ordinary click.
+        let voice = self.models.read(cx).voice.clone();
+        voice.update(cx, |v, _| v.watch_next(None));
         let m = self.models.read(cx);
         let Some(session) = m.navigator.read(cx).session() else {
             return;
@@ -1296,7 +1242,9 @@ impl ServerShell {
         let voice = m.voice.read(cx);
         if self.call.is_some() && voice.held() && voice.place() == Some((session, channel)) {
             self.models.update(cx, |m, cx| m.open_call(cx));
-        } else if may_join(m, session, channel, cx) {
+        } else if !self.refuse_join(session, channel, cx)
+            && may_join(self.models.read(cx), session, channel, cx)
+        {
             self.chat.join_voice(session, channel, cx);
         }
         cx.notify();
@@ -1469,7 +1417,6 @@ impl Render for ServerShell {
         if fold != Fold::Narrow {
             self.sidebar_overlay = false;
         }
-        let scale = window.scale_factor();
         let members = self.models.read(cx).navigator.read(cx).members_open();
         let searching = self.search_panel.is_some();
         // The search results take the place of the thread and the members.
@@ -1490,7 +1437,7 @@ impl Render for ServerShell {
                     }
                 })
                 .child(self.thread_panel.clone())
-                .children(super::pins::thread_pins(self, scale, cx))
+                .children(super::pins::thread_pins(self, window, cx))
         });
         let popout = super::pins::pins_popout(self, window, cx)
             .or_else(|| super::thread_list::threads_popout(self, window, cx));
@@ -1576,14 +1523,14 @@ impl Render for ServerShell {
                         )
                     })
                     .when(search_in_layout, |d| {
-                        d.child(super::search_panel::search_panel(self, cx))
+                        d.child(CachedColumn::column(&self.search_pane, px(PANEL_WIDTH)))
                     })
                     .when(searching && !search_in_layout, |d| {
                         d.child(
                             overlay(div())
                                 .debug_selector(|| "search-overlay".into())
                                 .right(t.space.s2)
-                                .child(super::search_panel::search_panel(self, cx)),
+                                .child(CachedColumn::column(&self.search_pane, px(PANEL_WIDTH))),
                         )
                     })
                     .when(self.members_overlay, |d| {

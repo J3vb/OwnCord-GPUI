@@ -11,6 +11,7 @@
 
 pub mod avatar;
 pub mod backdrop;
+mod capped_rows;
 pub mod certificate;
 pub mod chrome;
 pub mod color_field;
@@ -30,6 +31,7 @@ pub mod message_list;
 pub mod message_row;
 pub mod moderation_words;
 pub mod overlay;
+pub mod popover;
 pub mod qr;
 pub mod rich_text;
 mod row_focus;
@@ -46,6 +48,7 @@ pub mod virtual_rows;
 pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
+pub use capped_rows::CappedRows;
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::{OnPerson, file_icon, opens_person};
 pub use confirm::{ConfirmDialog, OnChoice};
@@ -62,6 +65,7 @@ pub use message_list::{
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
+pub use popover::popover;
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,
     OnAction, Resolve, RichAction, RichTextView, is_jumbo, link_to_open, one_line, selected_in,
@@ -81,6 +85,3 @@ pub fn init(cx: &mut gpui::App) {
     overlay::bind_keys(cx);
     toast::init(cx);
 }
-
-// Imported so that the declared layer edge counts as used.
-use owncord_bridge as _;

@@ -112,9 +112,19 @@ impl Playground for NoGames {
     fn share(&self, _: Option<&PlayedGame>) {}
 }
 
-/// The other way: what the search finds a page by is marked on that page.
+/// The other way: what the search finds a page by is marked on that page. In
+/// two halves: it draws the window for each text there is.
 #[gpui::test]
 fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
+    texts_are_marked(&BUILT[..BUILT.len() / 2], cx);
+}
+
+#[gpui::test]
+fn a_later_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
+    texts_are_marked(&BUILT[BUILT.len() / 2..], cx);
+}
+
+fn texts_are_marked(tabs: &[SettingsTab], cx: &mut TestAppContext) {
     cx.update(|cx| owncord_services::init_themes(std::sync::Arc::default(), cx));
     let (_, fake, mut vcx, models) = open(cx);
     vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
@@ -123,7 +133,7 @@ fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
         owncord_services::games::init_games_with(games, settings, &models, Rc::new(NoGames), cx);
     });
     vcx.simulate_resize(size(px(1400.), px(2400.)));
-    for &tab in BUILT {
+    for &tab in tabs {
         // Its rows show only with the whole app's keymap.
         if tab == SettingsTab::Keybinds {
             continue;

@@ -193,7 +193,14 @@ impl ClientHandle {
     /// Tells the server whose shared screens the user watches in the held
     /// call; all of them each time. Every call starts with nobody.
     pub fn set_voice_watching(&self, users: Vec<UserId>) {
+        if self.remembers_stream_mutes() {
+            self.inner.voice.recall_stream_mutes(None, &users);
+        }
         self.inner.voice.set_watching(users);
+    }
+
+    fn remembers_stream_mutes(&self) -> bool {
+        (self.inner.settings).bool(crate::settings::registry::REMEMBER_MUTED_STREAMS)
     }
 
     /// Shares a sound of this computer in the held call, or stops that with
@@ -218,15 +225,33 @@ impl ClientHandle {
     }
 
     /// Changes how the music or the screen sound of somebody on `session`'s
-    /// server plays, until the app ends.
+    /// server plays, until the app ends. A muted screen stays muted after
+    /// that where the user chose so.
     pub fn set_shared_sound(&self, session: SessionId, source: SoundSource, sound: PeerSound) {
-        self.inner.voice.set_shared_sound(session, source, sound);
+        let voice = &self.inner.voice;
+        voice.set_shared_sound(session, source, sound);
+        let silent = sound.silent();
+        // The end of a mute counts also while none is remembered.
+        if source.sound == SharedSound::Stream && (!silent || self.remembers_stream_mutes()) {
+            voice.keep_stream_mute(session, source.user, silent);
+        }
+    }
+
+    /// Mutes that sound on this device only, or plays it again at the volume
+    /// it had (the default one when that was 0).
+    pub fn set_shared_sound_muted(&self, session: SessionId, source: SoundSource, muted: bool) {
+        let sound = self.shared_sound(session, source).mute(muted);
+        self.set_shared_sound(session, source, sound);
     }
 
     /// How that plays.
     #[must_use]
     pub fn shared_sound(&self, session: SessionId, source: SoundSource) -> PeerSound {
-        self.inner.voice.shared_sound(session, source)
+        let voice = &self.inner.voice;
+        if source.sound == SharedSound::Stream && self.remembers_stream_mutes() {
+            voice.recall_stream_mutes(Some(session), &[source.user]);
+        }
+        voice.shared_sound(session, source)
     }
 
     /// Where the screen opens views on the cameras and shared screens of a
@@ -265,15 +290,7 @@ impl ClientHandle {
         user: UserId,
         muted: bool,
     ) -> Result<(), ClientError> {
-        self.inner.voice.set_peer_sound(session, user, |s| {
-            let silent = !muted && s.volume.percent() == 0;
-            let volume = if silent {
-                PeerVolume::DEFAULT
-            } else {
-                s.volume
-            };
-            PeerSound { volume, muted }
-        })
+        (self.inner.voice).set_peer_sound(session, user, |s| s.mute(muted))
     }
 
     /// How this device plays `user` on `session`'s server.

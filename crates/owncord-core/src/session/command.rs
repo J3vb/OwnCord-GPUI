@@ -1,16 +1,16 @@
 //! The commands a session takes.
 
-use std::sync::Arc;
-
-use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId};
-use secrecy::SecretString;
-use tokio::sync::oneshot;
-
-use super::{HeldFiles, LeaveOutcome, VoiceFrame, dm_requests, thread_actions};
-use crate::actions::{ActionOutcome, MessageAction};
+use super::{HeldFiles, LeaveOutcome, VoiceFrame, actions, dm_requests};
 use crate::delta::WindowKey;
 use crate::outbox::{OutboxError, ReplyTo};
 use crate::rows::{FailReason, MessageRow};
+use crate::session::{ActionOutcome, GroupDmOp, MessageAction};
+use owncord_proto::{ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId};
+use secrecy::SecretString;
+use std::sync::Arc;
+use tokio::sync::oneshot;
+
+mod run;
 
 /// A session command (UI -> client -> session).
 #[non_exhaustive]
@@ -74,7 +74,7 @@ pub enum SessionCommand {
         id: ClientMessageId,
     },
     /// The viewer types in a channel: a `typing_start` goes out at most once
-    /// per [`crate::typing::TYPING_SEND_INTERVAL`] and channel. Dropped
+    /// per [`crate::session::TYPING_SEND_INTERVAL`] and channel. Dropped
     /// while offline and where the viewer may not send.
     Typing {
         /// The channel, DM or thread.
@@ -84,7 +84,7 @@ pub enum SessionCommand {
     ReadRequests,
     /// Asks the server for a sign of life now (the connection test).
     /// Answered when its next `pong` arrives; dropped unanswered while
-    /// offline, when the connection drops, or past [`MAX_PINGS`] waiting.
+    /// offline, when the connection drops, or past [`MAX_PINGS`](super::MAX_PINGS) waiting.
     Ping {
         /// Answered by the `pong`.
         reply: oneshot::Sender<()>,
@@ -113,7 +113,7 @@ pub enum SessionCommand {
         reply: oneshot::Sender<LeaveOutcome>,
     },
     /// The orchestrator needs the call state again (the engine refused a
-    /// call signal): a [`VoiceSignal::Resync`] follows, after any signals
+    /// call signal): a [`VoiceSignal::Resync`](super::VoiceSignal::Resync) follows, after any signals
     /// already waiting.
     VoiceResync,
     /// Read one page of older history into a window (section 4.8). Ignored
@@ -168,14 +168,14 @@ pub enum SessionCommand {
     VoiceFrame(VoiceFrame),
     /// The viewer's own status and, when set, custom status line (`""`
     /// clears it). Waits for the server's budget ([`crate::presence`]).
-    SetPresence(crate::presence::PresenceChange),
+    SetPresence(crate::session::PresenceChange),
     /// The user is away (no input for the auto-idle delay) or back: an
     /// Online becomes an automatic Idle, and only that Idle becomes Online
-    /// again ([`crate::presence::PresenceOut::away`]).
+    /// again ([`crate::session::PresenceOut::away`]).
     Away(bool),
     /// The game that runs on this device, `None` for none or while the user
-    /// does not share it ([`crate::game::GameOut`]).
-    Playing(Option<crate::game::PlayedGame>),
+    /// does not share it ([`crate::session::GameOut`]).
+    Playing(Option<crate::session::PlayedGame>),
     /// The OS reports the network came back, or the user pressed Retry
     /// now: probe at once (section 4.5). A backoff wait ends at once; an
     /// announced restart or `SERVER_BUSY` wait does not.
@@ -288,12 +288,12 @@ pub enum SessionCommand {
         reply: oneshot::Sender<ActionOutcome>,
     },
     /// A DM call or voice moderation command (see
-    /// [`crate::actions::CallAction`]).
+    /// [`crate::session::CallAction`]).
     CallAct {
         /// The envelope id of the frame.
         request: RequestId,
         /// What to do.
-        action: crate::actions::CallAction,
+        action: crate::session::CallAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -309,7 +309,7 @@ pub enum SessionCommand {
         /// The envelope id of the frame.
         request: RequestId,
         /// What to do.
-        action: crate::polls::PollAction,
+        action: crate::session::PollAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -332,7 +332,7 @@ pub enum SessionCommand {
         /// The envelope id of the frame.
         request: RequestId,
         /// What to do.
-        action: crate::threads::ThreadAction,
+        action: crate::session::ThreadAction,
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -341,12 +341,12 @@ pub enum SessionCommand {
         /// The envelope id of the frame.
         request: RequestId,
         /// The post.
-        post: crate::forums::NewPost,
+        post: crate::session::NewPost,
         /// What became of it.
-        reply: crate::forums::PostReply,
+        reply: crate::session::PostReply,
     },
     /// Pins or unpins a channel or DM in the viewer's sidebar. The new
-    /// list arrives as [`DeltaKind::SidebarPinsChanged`].
+    /// list arrives as [`SidebarPinsChanged`](crate::DeltaKind::SidebarPinsChanged).
     SetSidebarPin {
         /// The envelope id of the frame.
         request: RequestId,
@@ -364,7 +364,7 @@ pub enum SessionCommand {
         /// Open or archived, and the cursor.
         query: crate::history::ThreadQuery,
         /// The page.
-        reply: thread_actions::ThreadsReply,
+        reply: actions::ThreadsReply,
     },
     /// Read `thread` alone (REST); it joins the known set before the reply.
     LoadThread {
@@ -465,49 +465,4 @@ impl std::fmt::Debug for SessionCommand {
         };
         f.write_str(name)
     }
-}
-
-/// One group DM route with its arguments (api.md "Group DMs").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GroupDmOp {
-    /// `POST /dms/group`.
-    Create {
-        /// 2 to 9 other users.
-        recipients: Vec<UserId>,
-        /// The name, or `""`.
-        name: String,
-    },
-    /// `PATCH /dms/{id}`.
-    Rename {
-        /// The group.
-        channel: ChannelId,
-        /// The new name; `""` clears it.
-        name: String,
-    },
-    /// `POST /dms/{id}/members`.
-    AddMembers {
-        /// The group.
-        channel: ChannelId,
-        /// 1 to 9 users.
-        users: Vec<UserId>,
-    },
-    /// `DELETE /dms/{id}/members/{user}` (owner only).
-    RemoveMember {
-        /// The group.
-        channel: ChannelId,
-        /// The member to remove.
-        user: UserId,
-    },
-    /// `PUT /dms/{id}/owner` (owner only).
-    TransferOwner {
-        /// The group.
-        channel: ChannelId,
-        /// The new owner, a member.
-        user: UserId,
-    },
-    /// `DELETE /dms/{id}/icon`.
-    RemoveIcon {
-        /// The group.
-        channel: ChannelId,
-    },
 }

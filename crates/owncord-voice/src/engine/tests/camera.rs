@@ -10,17 +10,17 @@ use owncord_voice_api::{
     CameraProblem, CameraQuality, DeviceId, VideoFormat, VideoSettings, VideoView,
 };
 
-use super::super::format::DOWN_AFTER;
 use super::super::task::OPEN_LIMIT;
+use super::super::video_format::DOWN_AFTER;
 use super::*;
 use crate::camera::CameraError;
 
-const LARGE: PictureSize = PictureSize {
+pub(super) const LARGE: PictureSize = PictureSize {
     width: 1280,
     height: 720,
 };
 
-const SPEC: VideoSpec = VideoSpec {
+pub(super) const SPEC: VideoSpec = VideoSpec {
     screen: None,
     format: VideoFormat::Vp8,
     hardware: false,
@@ -31,7 +31,7 @@ const SPEC: VideoSpec = VideoSpec {
 };
 
 /// Waits until `done`, 5 seconds at most.
-async fn wait(h: &Harness, what: &str, mut done: impl FnMut() -> bool) {
+pub(super) async fn wait(h: &Harness, what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..500 {
         h.settle().await;
         if done() {
@@ -46,11 +46,11 @@ async fn wait(h: &Harness, what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// Waits for `last` and returns everything told about the camera until then.
-async fn told(h: &mut Harness, owner: VoiceOwner, last: &str) -> Vec<String> {
+pub(super) async fn told(h: &mut Harness, owner: VoiceOwner, last: &str) -> Vec<String> {
     let mut all = Vec::new();
     for _ in 0..500 {
         let new = h.outputs(owner).await;
-        all.extend(new.into_iter().filter(|o| o.contains("Camera(")));
+        all.extend(new.into_iter().filter(|o| o.contains("Camera")));
         if all.iter().any(|o| o == last) {
             return all;
         }
@@ -63,7 +63,7 @@ async fn told(h: &mut Harness, owner: VoiceOwner, last: &str) -> Vec<String> {
 }
 
 /// What the rooms were asked about the camera.
-fn camera_log(script: &Script) -> Vec<Log> {
+pub(super) fn camera_log(script: &Script) -> Vec<Log> {
     let about = |l: &Log| {
         matches!(
             l,
@@ -73,16 +73,16 @@ fn camera_log(script: &Script) -> Vec<Log> {
     script.log().into_iter().filter(about).collect()
 }
 
-fn publish(room: u64, spec: VideoSpec) -> Log {
+pub(super) fn publish(room: u64, spec: VideoSpec) -> Log {
     Log::PublishVideo { room, spec }
 }
 
-fn pictures(script: &Script, room: u64) -> usize {
+pub(super) fn pictures(script: &Script, room: u64) -> usize {
     let pictures = script.pictures.lock().unwrap();
     pictures.get(&room).copied().unwrap_or_default()
 }
 
-fn switch(h: &Harness, owner: VoiceOwner, on: bool) {
+pub(super) fn switch(h: &Harness, owner: VoiceOwner, on: bool) {
     h.submit(VoiceDirective::SetCamera { owner, on });
 }
 
@@ -94,7 +94,7 @@ fn rights(camera: bool) -> RoomSignal {
 }
 
 /// A call with the camera on.
-async fn on_air() -> (Harness, VoiceOwner) {
+pub(super) async fn on_air() -> (Harness, VoiceOwner) {
     let mut h = Harness::new();
     let a = owner(1);
     h.start(a, KeyRole::Holder);
@@ -334,8 +334,8 @@ async fn idle(time: Duration) {
     }
 }
 
-/// The time for a planned change of the format passes while another camera
-/// opens: the change is made with that camera's first picture.
+/// The time for a planned change of the format passes while the camera opens
+/// again in another quality: the change is made with its first picture.
 #[tokio::test(start_paused = true)]
 async fn a_change_of_format_waits_for_the_camera_that_opens() {
     let mut h = Harness::new();
@@ -354,19 +354,28 @@ async fn a_change_of_format_waits_for_the_camera_that_opens() {
     h.submit(signal(a, VoiceInboundEvent::State(participant(3))));
     h.settle().await;
     h.cameras.stick(true);
-    h.submit(VoiceDirective::SetDevices(DeviceSelection {
-        camera: Some(DeviceId("usb".into())),
-        ..DeviceSelection::default()
+    h.submit(VoiceDirective::SetVideo(VideoSettings {
+        camera: CameraQuality::Source,
+        format: Some(VideoFormat::Vp9),
     }));
-    wait(&h, "second camera", || h.cameras.opened().len() == 2).await;
+    wait(&h, "opened again", || h.cameras.opened().len() == 2).await;
     idle(DOWN_AFTER * 2).await;
     assert_eq!(camera_log(&h.script).len(), 1);
 
     h.cameras.stick(false);
     told(&mut h, a, "Camera(On)").await;
+    let source = VideoSpec {
+        size: PictureSize {
+            width: 3840,
+            height: 2160,
+        },
+        bitrate: 8_000_000,
+        copies: false,
+        ..SPEC
+    };
     assert_eq!(
         camera_log(&h.script)[1..],
-        [Log::WithdrawVideo { room: 1 }, publish(1, SPEC)]
+        [Log::WithdrawVideo { room: 1 }, publish(1, source)]
     );
     h.engine.close().await;
 }

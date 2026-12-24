@@ -35,9 +35,12 @@ impl MenuSource {
             ChannelKind::Voice => row.name.to_string(),
             _ => format!("#{}", row.name),
         };
+        let Some(overlay) = self.overlay.upgrade() else {
+            return;
+        };
         let (chat, session) = (Rc::clone(&self.chat), self.session);
         ConfirmDialog::ask(
-            &self.overlay,
+            &overlay,
             "delete-channel",
             Text::new(Key::ChannelDelete),
             vec![Text::new(Key::ChannelDeleteWarning).arg("channel", name)],

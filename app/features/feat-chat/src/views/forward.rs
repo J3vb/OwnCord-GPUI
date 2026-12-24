@@ -132,10 +132,11 @@ impl ForwardDialog {
             files: !row.attachments.is_empty(),
         };
         let watched = (m.shown_tree().clone(), m.direct.clone(), m.blocks.clone());
-        let preview: String = plain_text(&row.content, &shell.names.borrow(), &say_time(m, cx))
-            .chars()
-            .take(PREVIEW_CHARS)
-            .collect();
+        let preview: String =
+            plain_text(&row.content, &shell.names.borrow(), &say_time(m, None, cx))
+                .chars()
+                .take(PREVIEW_CHARS)
+                .collect();
         let search = TextField::new(Text::new(Key::ForwardSearch), false, window, cx);
         let note = ComposerEditor::area(Text::new(Key::ForwardNote), 2, 4, window, cx);
         let host = shell.overlay.clone();

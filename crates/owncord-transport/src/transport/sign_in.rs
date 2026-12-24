@@ -72,7 +72,7 @@ impl Transport {
         let url = self.addr.resolve("/api/v1/auth/me")?;
         let request = self.http.get(url);
         let body = self
-            .execute_with_refusal(request, Some(token), Some(MAX_ERROR_BODY_BYTES))
+            .execute_with_refusal(request, Some(token), Some(MAX_ERROR_BODY_BYTES), None)
             .await?;
         Ok(decode_json("current user", utf8("current user", &body)?)?)
     }
@@ -133,7 +133,7 @@ impl Transport {
     }
 }
 
-fn utf8<'a>(what: &'static str, body: &'a [u8]) -> Result<&'a str, DecodeError> {
+pub(super) fn utf8<'a>(what: &'static str, body: &'a [u8]) -> Result<&'a str, DecodeError> {
     std::str::from_utf8(body).map_err(|_| DecodeError::new(what, DecodeErrorKind::Syntax, ""))
 }
 

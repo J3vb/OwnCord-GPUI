@@ -39,6 +39,7 @@ enum Asked {
     Call(Person),
     Warn(Person),
     Role(Person),
+    Main,
 }
 
 struct Fake {
@@ -129,6 +130,9 @@ impl ProfileActions for Actions {
     }
     fn developer_mode(&self) -> bool {
         self.0.developer.get()
+    }
+    fn show_main_window(&self, _: &mut App) {
+        self.0.asked.borrow_mut().push(Asked::Main);
     }
 }
 
@@ -692,3 +696,6 @@ fn the_panel_and_the_card_share_the_note(cx: &mut TestAppContext) {
 
 #[path = "profiles/note_again.rs"]
 mod note_again;
+
+#[path = "profiles/other_window.rs"]
+mod other_window;

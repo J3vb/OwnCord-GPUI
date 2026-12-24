@@ -1,13 +1,15 @@
 //! Remote video of the live room: which sources are asked for, and their
 //! tracks on the way to the screen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use owncord_proto::{SessionId, UserId};
-use owncord_voice_api::{CameraProblem, PictureSize, VideoKind, VideoSource, VideoStage};
+use owncord_voice_api::{
+    CameraProblem, PictureSize, StreamInfo, VideoKind, VideoSource, VideoStage,
+};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
@@ -306,6 +308,15 @@ impl Video {
         wanted
             .get(&VideoSource { user: me, kind })
             .is_some_and(Option::is_some)
+    }
+
+    /// The sources whose [`StreamInfo`] shows.
+    pub(super) fn infos_wanted(&self, session: SessionId) -> HashSet<VideoSource> {
+        self.stage.infos_wanted(session)
+    }
+
+    pub(super) fn tell_info(&self, session: SessionId, source: VideoSource, info: StreamInfo) {
+        self.stage.tell_info(session, source, info);
     }
 
     /// Whether the screen shows a preview of the camera.

@@ -11,6 +11,7 @@
 
 mod fake_account;
 mod fake_keys;
+pub mod fake_phones;
 mod fake_standing;
 pub mod fake_updates;
 mod fake_uploads;
@@ -21,6 +22,7 @@ pub use fake_standing::FakeStanding;
 pub use fake_uploads::FakeUploads;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,8 +52,6 @@ pub const SOUND_LENGTH: Duration = Duration::from_millis(200);
 
 pub struct Fake {
     pub store: Arc<SettingsStore>,
-    /// Devices beside the ones always there.
-    pub plugged: RefCell<Vec<DeviceInfo>>,
     pub log_outs: RefCell<Vec<SessionId>>,
     pub statuses: RefCell<Vec<(SessionId, UserStatus)>>,
     pub resets: std::cell::Cell<usize>,
@@ -82,6 +82,8 @@ pub struct Fake {
     pub clear_fails: std::cell::Cell<bool>,
     pub account: Arc<FakeAccount>,
     pub uploads: Arc<FakeUploads>,
+    /// The picture files asked for, and whether as the small preview.
+    pub pictures: RefCell<BTreeMap<String, bool>>,
     pub standing: Arc<FakeStanding>,
     pub log: Arc<LogRing>,
     pub no_folder: std::cell::Cell<bool>,
@@ -95,6 +97,8 @@ pub struct Fake {
     pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
     /// The camera; each preview holds a clone.
     pub camera: Rc<()>,
+    /// What is plugged in.
+    pub devices: RefCell<Vec<DeviceInfo>>,
     /// The graphics cards of the PC, and what is wrong with the picked one.
     pub cards: RefCell<(Vec<GraphicsCard>, Option<CardProblem>)>,
 }
@@ -133,19 +137,7 @@ impl SettingsActions for Actions {
         Arc::clone(&self.0.store)
     }
     fn audio_devices(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
-        let device = |id: &str, name: &str, kind| DeviceInfo {
-            id: DeviceId(Arc::from(id)),
-            name: Arc::from(name),
-            kind,
-            is_default: false,
-        };
-        let mut all = vec![
-            device("mic-1", "Desk mic", DeviceKind::AudioInput),
-            device("out-1", "Headset", DeviceKind::AudioOutput),
-            device("cam-1", "Webcam", DeviceKind::Camera),
-        ];
-        all.extend(self.0.plugged.borrow().iter().cloned());
-        Task::ready(all)
+        Task::ready(self.0.devices.borrow().clone())
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
@@ -282,7 +274,15 @@ impl SettingsActions for Actions {
     fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         Some(Arc::clone(&self.0.standing) as Arc<dyn StandingApi>)
     }
-    fn picture(&self, _: SessionId, _: &str, _: (u32, u32), _: &App) -> Option<Arc<RenderImage>> {
+    fn picture(
+        &self,
+        _: SessionId,
+        id: &str,
+        preview: bool,
+        _: (u32, u32),
+        _: &App,
+    ) -> Option<Arc<RenderImage>> {
+        (self.0.pictures.borrow_mut()).insert(id.to_owned(), preview);
         None
     }
     fn watch_pictures(&self, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<Subscription> {
@@ -333,12 +333,20 @@ pub fn session() -> SessionId {
     SessionId::new(3).unwrap()
 }
 
+pub fn device(id: &str, name: &str, kind: DeviceKind) -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId(Arc::from(id)),
+        name: Arc::from(name),
+        kind,
+        is_default: false,
+    }
+}
+
 /// The app: default settings, two blocked users, an account without
 /// two-factor or a recovery kit.
 pub fn fake() -> Fake {
     Fake {
         store: Arc::new(SettingsStore::new()),
-        plugged: RefCell::default(),
         log_outs: RefCell::default(),
         statuses: RefCell::default(),
         resets: std::cell::Cell::default(),
@@ -367,6 +375,7 @@ pub fn fake() -> Fake {
         clear_fails: std::cell::Cell::default(),
         account: Arc::default(),
         uploads: Arc::default(),
+        pictures: RefCell::default(),
         standing: Arc::default(),
         log: Arc::default(),
         no_folder: std::cell::Cell::default(),
@@ -376,6 +385,11 @@ pub fn fake() -> Fake {
         level: Rc::default(),
         keys: std::cell::OnceCell::new(),
         camera: Rc::default(),
+        devices: RefCell::new(vec![
+            device("mic-1", "Desk mic", DeviceKind::AudioInput),
+            device("out-1", "Headset", DeviceKind::AudioOutput),
+            device("cam-1", "Webcam", DeviceKind::Camera),
+        ]),
         cards: RefCell::default(),
     }
 }

@@ -57,7 +57,7 @@ pub use paths::{
 };
 pub use peer_volumes::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
-    SavedVolume,
+    SavedVolume, SavedVolumes,
 };
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{

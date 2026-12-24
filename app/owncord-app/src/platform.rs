@@ -435,7 +435,7 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
         // Not `MainWindow::opened`: only the step below may quit, so a
         // recovery secret that holds it is asked about.
         cx.set_global(MainWindow::default());
-        owncord_services::set_pictures_in_view(false, cx);
+        owncord_services::main_window_gone(cx);
     }
     if main || cx.windows().is_empty() {
         // Later: the closed window lets go of what it showed first.

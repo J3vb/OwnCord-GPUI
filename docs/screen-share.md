@@ -127,7 +127,9 @@ after three in a minute no new one is started (section 6).
   through GStreamer's `pipewiresrc`, which needs the package
   `gstreamer1.0-pipewire`. The desktop's own dialog takes the place of our
   picker, and only the desktop knows what was picked. It asks again for every new
-  share, also when a lost call is joined again.
+  share, also when a lost call is joined again. The desktop is told how many
+  pictures a second are sent, so it makes no more; another rate is a new stream
+  of what was picked, without a question.
 - X11: our own reader with our picker (D-294).
 - Encoder (step 6, after its own hand test): `vah264enc` or `nvh264enc` when installed. Sharing picture memory
   between PipeWire and the encoder differs per driver, so a pipeline that does
@@ -136,7 +138,7 @@ after three in a minute no new one is started (section 6).
 
 ### 4.2 `owncord-voice`
 
-- `room/publish.rs`: a second way to publish, `NativeVideoSource::new_encoded`
+- `room/video_track.rs`: a second way to publish, `NativeVideoSource::new_encoded`
   with `VideoEncoderBackend::PreEncoded` and `simulcast: false`.
 - `engine/task/share_screen.rs`, beside `camera.rs`: wanted state, and later the
   lane choice. Both use `publish_video.rs`: format choice from the same `Viewers`,
@@ -171,9 +173,10 @@ libwebrtc does these for its own encoders. For a pre-encoded track it does not.
 | Encoder can't change its rate while it runs | Make it again with a keyframe, at most every 5 s |
 
 Quality levels, their rates and sizes are the current client's
-(`docs/parity.md` rows), Crisp 1080p30 and Smooth 720p60 by default. H.264
-encoders stop at about 4096 pixels wide, so an ultrawide 5120x1440 screen goes
-out as 3840x1080.
+(`docs/parity.md` rows), Crisp 1080p30 and Smooth 720p60 by default. A size
+stands for its number of pixels (D-295): at 1080p an ultrawide 5120x1440 screen
+goes out as 2714x762, and an upright 1080x1920 one as it is. H.264 encoders stop
+at about 4096 pixels wide, so at full size that ultrawide goes out as 3840x1080.
 
 ## 6. When something fails
 
@@ -187,6 +190,9 @@ out as 3840x1080.
 | The backup copy is switched on | General lane, because it needs two layers |
 | The window closes, the screen is unplugged | The share ends, with a message |
 | The window is minimised | The last picture stays |
+| The window is minimised when it is picked | There is no picture to send. After 3 s the user's own tile says so; picture and sound begin when the window is opened |
+| Windows takes the screen away from Desktop Duplication | The last picture stays: for as long as a lock screen or a question for more rights is up, else for 5 s |
+| The window is hidden for 3 s: its app was closed to the tray | The share ends, as when the window closes |
 | The call reconnects | The share stays wanted and is published again, as the camera is |
 
 ## 7. Limits we accept

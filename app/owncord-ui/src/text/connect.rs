@@ -315,7 +315,7 @@ keys! {
         "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
     /// The system keychain did not open.
     NoKeychain =
-        "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
+        "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. If it is locked, unlock it and sign in again.";
     /// The unsent text of the last run does not open.
     UnsentSetAside =
         "Messages and drafts you had not sent on {server} could not be read, so they are not back. OwnCord put their file aside.";

@@ -35,6 +35,8 @@ fn a_refused_follow_says_so(cx: &mut TestAppContext) {
 /// messages again; a change they show does.
 #[gpui::test]
 fn the_heavy_parts_are_drawn_again_only_on_a_change(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, MemberRow, UserId};
+
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let draws = |vcx: &mut VisualTestContext| vcx.read_entity(&shell, |s, cx| s.draws(cx));
     vcx.simulate_input("h");
@@ -42,11 +44,11 @@ fn the_heavy_parts_are_drawn_again_only_on_a_change(cx: &mut TestAppContext) {
     vcx.simulate_input("ello there");
     assert_eq!(draws(&mut vcx), typed);
 
-    let typing = owncord_client::types::DeltaKind::TypingChanged {
-        channel: ch(fixtures::GENERAL),
-        users: vec![owncord_client::types::UserId::new(2).unwrap()].into(),
-    };
-    apply(&models, &mut vcx, 90, typing);
+    // Somebody in a voice channel, in the list and among the authors.
+    let fox = UserId::new(2).unwrap();
+    let row = MemberRow::new(fox, "fox").with_display_name(Some("fox cooper"));
+    let named = DeltaKind::MemberChanged { row: Arc::new(row) };
+    apply(&models, &mut vcx, 90, named);
     let changed = draws(&mut vcx);
     assert!(
         changed.iter().zip(typed).all(|(now, was)| *now > was),

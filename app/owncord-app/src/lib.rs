@@ -21,6 +21,7 @@ pub mod failure;
 pub mod forums;
 pub mod graphics;
 pub mod health;
+mod identity_ask;
 pub mod idle;
 pub mod logging;
 pub mod metrics;

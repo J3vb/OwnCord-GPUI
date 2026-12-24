@@ -230,13 +230,13 @@ pub enum DeltaKind {
     /// they are in. Last write wins.
     CallsChanged {
         /// The whole state.
-        calls: Arc<crate::calls::CallsView>,
+        calls: Arc<crate::rows::CallsView>,
     },
     /// The running session of every server voice channel in use, by channel
     /// id. Last write wins.
     VoiceRoomsChanged {
         /// Every session.
-        rooms: Arc<[crate::voice_rooms::VoiceRoom]>,
+        rooms: Arc<[crate::rows::VoiceRoom]>,
     },
     /// The set of users typing in a channel.
     TypingChanged {
@@ -266,7 +266,7 @@ pub enum DeltaKind {
     /// list's length: only waiting requests are held.
     DmRequestsChanged {
         /// Every waiting request.
-        requests: Arc<[Arc<crate::dm_requests::RequestRow>]>,
+        requests: Arc<[Arc<crate::rows::RequestRow>]>,
     },
     /// The users the viewer has blocked, by id (the whole list; last write
     /// wins).
@@ -275,10 +275,10 @@ pub enum DeltaKind {
         users: Arc<[UserId]>,
     },
     /// Where the message request list stands. Last write wins; a session
-    /// starts at [`crate::dm_requests::InboxState::Reading`].
+    /// starts at [`crate::rows::InboxState::Reading`].
     DmInboxChanged {
         /// The state.
-        state: crate::dm_requests::InboxState,
+        state: crate::rows::InboxState,
     },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
@@ -297,7 +297,7 @@ pub enum DeltaKind {
     /// Moderation Center reads again. Last write wins.
     ModerationChanged {
         /// The counters.
-        changes: crate::moderation::ModerationChanges,
+        changes: crate::rows::ModerationChanges,
     },
     /// The viewer's sidebar pins, oldest first. Last write wins.
     SidebarPinsChanged {
@@ -323,7 +323,7 @@ pub enum DeltaKind {
     /// The threads the session knows, by id. Last write wins.
     ThreadsChanged {
         /// Every known thread.
-        threads: Arc<[Arc<crate::threads::ThreadRow>]>,
+        threads: Arc<[Arc<crate::rows::ThreadRow>]>,
     },
     /// Barrier: the session ended (section 3.5 step 5). Nothing for this
     /// session follows it.

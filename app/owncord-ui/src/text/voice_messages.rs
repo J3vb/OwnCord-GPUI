@@ -10,7 +10,7 @@ keys! {
     /// The speed button.
     VoiceMessageSpeed = "Playback speed";
     /// The file did not load or play.
-    VoiceMessageFailed = "Couldn't load this voice message";
+    VoiceMessageFailed = "Couldn't play this voice message";
     /// The microphone button of the message box.
     VoiceRecord = "Record voice message";
     /// The trash button of the recording bar.
@@ -23,6 +23,8 @@ keys! {
     VoiceRecordFull = "Reached the 5 minute limit: send it or discard it";
     /// There is no microphone.
     VoiceRecordNoMicrophone = "No microphone was found";
+    /// The system keeps the microphone away from the app.
+    VoiceRecordRefused = "Microphone access was denied — allow it in your system settings and try again";
     /// The microphone did not open.
     VoiceRecordNotStarted = "Couldn't start recording";
     /// The microphone went away.

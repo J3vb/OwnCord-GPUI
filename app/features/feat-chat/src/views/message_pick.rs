@@ -12,6 +12,7 @@ use gpui::{
 use owncord_client::types::{MessageKey, MessageRow};
 use owncord_ui::kit::{IconName, icon, menu_focused, open_menu};
 use owncord_ui::{Key, MessageListEvent, Text, Theme, focus_ring};
+use owncord_viewmodel::{Fold, MessageWindow};
 
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
@@ -30,6 +31,18 @@ pub(crate) struct Picked {
 pub(crate) struct PickKeys {
     pub(crate) reply: bool,
     pub(crate) edit: bool,
+}
+
+/// Whether row `ix` is a message to see: a folded one is not.
+fn shows(held: &MessageWindow, ix: usize) -> bool {
+    matches!(held.fold_at(ix), Fold::None | Fold::Head { open: true, .. })
+}
+
+impl Picked {
+    /// What the row of the message shows of it.
+    pub(super) fn shown(&self) -> impl PartialEq + use<> {
+        (self.row.key, self.row.channel, self.focus.clone())
+    }
 }
 
 impl ServerShell {
@@ -63,16 +76,17 @@ impl ServerShell {
             return false;
         }
         let (row, to) = {
-            let rows = p.shown.list.read(cx).window().read(cx).rows();
-            let last = rows.len().saturating_sub(1);
+            let held = p.shown.list.read(cx).window().read(cx);
+            let rows = held.rows();
+            let shown = |ix: &usize| shows(held, *ix);
             let here = rows.iter().position(|r| r.row.key == p.row.key);
             // The row as it is now: it may have changed since it was picked.
             let row = here.and_then(|at| rows.get(at)).map_or(&p.row, |r| &r.row);
             let to = match (k.key.as_str(), here) {
-                ("up", Some(at)) => Some(at.saturating_sub(1)),
-                ("down", Some(at)) => Some((at + 1).min(last)),
-                ("home", _) => Some(0),
-                ("end", _) => Some(last),
+                ("up", Some(at)) => (0..at).rev().find(shown).or(here),
+                ("down", Some(at)) => (at + 1..rows.len()).find(shown).or(here),
+                ("home", _) => (0..rows.len()).find(shown),
+                ("end", _) => (0..rows.len()).rev().find(shown),
                 _ => None,
             };
             let to = to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row));
@@ -126,10 +140,12 @@ impl ServerShell {
         let row = {
             let list = shown.list.read(cx);
             let newest = list.newest_in_view();
-            let rows = list.window().read(cx).rows();
-            (rows.iter().find(|r| Some(r.row.key) == newest))
-                .or(rows.last())
-                .map(|r| Arc::clone(&r.row))
+            let held = list.window().read(cx);
+            let rows = held.rows();
+            let at = (rows.iter().position(|r| Some(r.row.key) == newest))
+                .unwrap_or(rows.len().saturating_sub(1));
+            let at = (0..=at).rev().find(|ix| shows(held, *ix));
+            at.and_then(|at| rows.get(at)).map(|r| Arc::clone(&r.row))
         };
         let Some(row) = row else {
             return false;
@@ -184,10 +200,10 @@ impl ServerShell {
         let Some(p) = &self.picked else {
             return;
         };
-        let composer = p.shown.message_box.read(cx).composer.clone();
+        let message_box = p.shown.message_box.clone();
         // A menu or a dialog of the message keeps the focus it has.
         if p.focus.is_focused(window) {
-            composer.focus(window, cx);
+            message_box.update(cx, |b, cx| b.focus_box(window, cx));
         }
         self.end_pick(cx);
     }

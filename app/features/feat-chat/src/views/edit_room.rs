@@ -9,7 +9,7 @@ use gpui::{
 };
 use owncord_client::ChannelError;
 use owncord_client::types::{ChannelId, ChannelOp};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present, tell_if_closed};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
@@ -88,13 +88,12 @@ impl EditRoom {
                 _subs: subs,
             }
         });
-        present(&source.overlay, &dialog, window, cx);
+        source.show(&dialog, window, cx);
         dialog.read(cx).name.clone().focus_all(window, cx);
     }
 
     fn close(&self, cx: &mut Context<Self>) {
-        let host = self.source.overlay.downgrade();
-        close_later(&host, cx.entity_id(), self.window, cx);
+        close_later(&self.source.overlay, cx.entity_id(), self.window, cx);
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {

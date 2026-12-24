@@ -166,7 +166,7 @@ impl MessageRowView {
         self
     }
 
-    /// Content under the body (the [`ReactionChips`]).
+    /// Content under the body (the [`ReactionChips`](crate::components::ReactionChips)).
     pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
         self.footer = footer;
         self

@@ -8,6 +8,7 @@
 mod picker;
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -21,7 +22,7 @@ use owncord_client::types::{
 };
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::{TileKey, ViewModels};
+use owncord_viewmodel::{CallExtra, TileKey, ViewModels};
 
 use crate::CallActions;
 use crate::call_view::CallView;
@@ -60,6 +61,8 @@ pub struct Music {
     place: Option<(SessionId, ChannelId)>,
     /// In which call the client was told to listen to whom.
     told: Option<(VoiceOwner, UserId)>,
+    /// Whose music the user heard last, and their name.
+    hears: Option<(UserId, Arc<str>)>,
     /// Ends the listening to somebody whose music stopped.
     linger: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -99,6 +102,7 @@ impl Music {
             actions,
             picker: None,
             told: None,
+            hears: None,
             linger: None,
             _subscriptions: subs,
         }
@@ -116,7 +120,8 @@ impl Music {
             return; // The grid still has the call before this one.
         }
         let now = grid.listening().map(|user| (*owner, user));
-        let silent = now.is_some() && grid.hears().is_none();
+        let hears = grid.hears().map(|p| (p.user, Arc::clone(&p.name)));
+        let silent = now.is_some() && hears.is_none();
         if std::mem::replace(&mut self.told, now) != now {
             self.actions.listen_to_music(now.map(|n| n.1), cx);
         }
@@ -128,7 +133,11 @@ impl Music {
                 this.update(cx, |this, cx| this.listen(None, cx)).ok();
             }));
         }
-        cx.notify();
+        // The call changes with everybody who starts or stops speaking.
+        if self.hears != hears {
+            self.hears = hears;
+            cx.notify();
+        }
     }
 
     /// Listens to the music of `user`, or to nobody's.
@@ -150,6 +159,13 @@ impl Music {
         }
     }
 
+    pub(crate) fn set_muted(&self, of: SoundSource, muted: bool, cx: &mut Context<Self>) {
+        if let Some((session, _)) = self.place {
+            self.actions.set_sound_muted(session, of, muted, cx);
+            cx.notify();
+        }
+    }
+
     /// The music button is pressed: what is shared stops, or the picker
     /// opens in `window`.
     pub fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -158,7 +174,7 @@ impl Music {
             self.actions.share_music(None, cx);
             return;
         }
-        if !voice.held() {
+        if voice.why_off(CallExtra::Music).is_some() {
             return;
         }
         let (me, actions) = (cx.entity().downgrade(), Rc::clone(&self.actions));

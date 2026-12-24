@@ -1,22 +1,33 @@
 //! What a message says on one line of plain words: a reply's quote, a search
 //! result, the preview in a dialog.
 
-use gpui::{App, SharedString};
+use gpui::{App, EntityId, SharedString};
 use owncord_ui::{Key, Text, TimestampStyle, timestamp_text};
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{ViewModels, now_unix, plain_line, told_times};
 
-use super::rich::NameIndex;
+use super::rich::{NameIndex, RelativeClock, relative_lasts};
 
 /// Says a `<t:unix:style>` in words.
 pub(super) type SayTime<'a> = &'a dyn Fn(i64, TimestampStyle) -> SharedString;
 
-/// Times as the reader set them.
+/// Times as the reader set them. The view in `on` is drawn again when a
+/// relative one it shows moves on.
 pub(super) fn say_time<'a>(
     m: &'a ViewModels,
+    on: Option<(&'a RelativeClock, EntityId)>,
     cx: &'a App,
 ) -> impl Fn(i64, TimestampStyle) -> SharedString + 'a {
-    |unix, style| timestamp_text(unix, style, m.tz(), m.times.read(cx), now_unix())
+    move |unix, style| {
+        let now = now_unix();
+        if style == TimestampStyle::Relative
+            && let Some((clock, view)) = on
+            && let Some(lasts) = relative_lasts(unix, now)
+        {
+            clock.redraw_in(lasts, view, cx);
+        }
+        timestamp_text(unix, style, m.tz(), m.times.read(cx), now)
+    }
 }
 
 /// `content` (markup) as one line of words, with its mentions by name.

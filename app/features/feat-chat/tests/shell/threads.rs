@@ -565,33 +565,20 @@ fn thread_messages_follow_the_parent_channels_rules(cx: &mut TestAppContext) {
     assert!(!own.edit && own.delete, "no edit where posting is refused");
 }
 
-/// A thread shows where its new replies begin and leads back to the newest
-/// one, as a channel does. Mark Unread is offered where the viewer follows
-/// the thread: only there anything counts.
-#[gpui::test]
-fn a_thread_shows_what_is_new_in_it(cx: &mut TestAppContext) {
-    use owncord_client::types::{DeltaGroup, DeltaKind, HistoryEdge, Rev, UnreadRow};
-    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
-    let rows = fixtures::messages(50, 40);
-    let mut unread = UnreadRow::default();
-    (unread.unread, unread.last_read) = (30, rows[9].server_id());
+/// `rows` are all of thread 50.
+pub(super) fn replies(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    rows: &Arc<[Arc<owncord_client::types::MessageRow>]>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, HistoryEdge, Rev};
     let window = WindowKey(ch(50));
-    let kinds = vec![DeltaKind::UnreadChanged {
-        channel: ch(50),
-        unread,
-    }];
-    vcx.update(|_, cx| {
-        models.update(cx, |m, cx| {
-            m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
-        });
-    });
-    click(&mut vcx, "thread-chip-3");
     let kinds = vec![
         DeltaKind::WindowSnapshot {
             window,
-            rev: Rev(4),
-            rows: Arc::clone(&rows),
+            rev: Rev(rev),
+            rows: Arc::clone(rows),
             stale: false,
         },
         DeltaKind::HistoryChanged {
@@ -602,10 +589,34 @@ fn a_thread_shows_what_is_new_in_it(cx: &mut TestAppContext) {
     ];
     vcx.update(|_, cx| {
         models.update(cx, |m, cx| {
-            m.apply_group(DeltaGroup::new(session(), Rev(4), kinds), cx);
+            m.apply_group(DeltaGroup::new(session(), Rev(rev), kinds), cx);
         });
     });
     vcx.run_until_parked();
+}
+
+/// A thread shows where its new replies begin and leads back to the newest
+/// one, as a channel does. Mark Unread is offered where the viewer follows
+/// the thread: only there anything counts.
+#[gpui::test]
+fn a_thread_shows_what_is_new_in_it(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UnreadRow};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    let rows = fixtures::messages(50, 40);
+    let mut unread = UnreadRow::default();
+    (unread.unread, unread.last_read) = (30, rows[9].server_id());
+    let kinds = vec![DeltaKind::UnreadChanged {
+        channel: ch(50),
+        unread,
+    }];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
+        });
+    });
+    click(&mut vcx, "thread-chip-3");
+    replies(&models, &mut vcx, 4, &rows);
     let panel = bounds(&mut vcx, "thread-panel");
     for part in ["unread-bar", "to-newest"] {
         let b = bounds(&mut vcx, part);

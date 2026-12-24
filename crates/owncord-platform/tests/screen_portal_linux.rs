@@ -298,14 +298,33 @@ impl Screen {
 
     /// Its number in PipeWire.
     fn node() -> u32 {
+        Self::node_with("\"the-screen\"")
+    }
+
+    /// The highest rate the share asked for, once it is connected.
+    fn most() -> String {
+        let reader = Self::node_with("Stream/Input/Video").to_string();
+        let mut most = None;
+        until("a format", || {
+            let format = printed("pw-cli", &["enum-params", &reader, "Format"]);
+            let mut lines = format.lines().skip_while(|l| !l.contains("maxFramerate"));
+            let rate = lines.find_map(|l| l.trim().strip_prefix("Fraction "));
+            most = rate.map(str::to_owned);
+            most.is_some()
+        });
+        most.unwrap()
+    }
+
+    /// The node that says `what` about itself.
+    fn node_with(what: &str) -> u32 {
         let mut node = None;
-        until("the screen's node", || {
+        until(what, || {
             // "id 33, type PipeWire:Interface:Node/3", then its properties.
             let mut id = None;
             for line in printed("pw-cli", &["ls", "Node"]).lines() {
                 if let Some(rest) = line.trim().strip_prefix("id ") {
                     id = rest.split(',').next().and_then(|n| n.parse().ok());
-                } else if line.contains("\"the-screen\"") {
+                } else if line.contains(what) {
                     node = id;
                 }
             }
@@ -340,17 +359,19 @@ enum Told {
     Ended(ScreenProblem),
 }
 
+const SHAPE: Shape = Shape {
+    max: Size {
+        width: 1920,
+        height: 1080,
+    },
+    fps: 30,
+    bitrate: 0,
+};
+
 fn share(cursor: bool) -> (Share, Receiver<Told>) {
     let request = Request {
         source: desktop_picks().unwrap(),
-        shape: Shape {
-            max: Size {
-                width: 1920,
-                height: 1080,
-            },
-            fps: 30,
-            bitrate: 0,
-        },
+        shape: SHAPE,
         output: Output::Pictures,
         cursor,
         method: Method::Auto,
@@ -454,6 +475,18 @@ fn the_desktop_asks_and_pipewire_gives_the_pictures() {
     next(&told, "red", |e| *e == Told::Picture(0x00ff_0000));
     screen.show("blue");
     next(&told, "blue", |e| *e == Told::Picture(0x0000_00ff));
+    assert_eq!(Screen::most(), "30/1");
+
+    // It rests: the desktop hears that fewer pictures do, and does not ask
+    // again what to share. Nor for the pointer, which stays as it is.
+    running.set_cursor(false);
+    running.set_shape(Shape { fps: 2, ..SHAPE });
+    Screen::connect();
+    assert_eq!(Screen::most(), "2/1");
+    screen.show("green");
+    next(&told, "green", |e| *e == Told::Picture(0x0000_ff00));
+    assert_eq!(stub.lock().unwrap().questions, 3);
+    screen.show("blue");
 
     // The desktop hears that a share is over.
     let closed = stub.lock().unwrap().closed;

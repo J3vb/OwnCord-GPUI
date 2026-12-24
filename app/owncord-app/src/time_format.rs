@@ -6,7 +6,9 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, Window};
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
-use owncord_viewmodel::{ClockCycle, DateOrder, TimeFormats, TimeZone, ViewModels};
+use owncord_viewmodel::{
+    ClockCycle, DateOrder, TimeFormats, TimeZone, ViewModels, reset_system_time_zone_cache,
+};
 
 use crate::shell::AppShell;
 
@@ -57,8 +59,13 @@ pub fn system_zone() -> TimeZone {
 pub fn follow_zone(models: &Entity<ViewModels>, window: &mut Window, cx: &mut Context<AppShell>) {
     let models = models.clone();
     cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            return;
+        }
+        // Kept for minutes otherwise, longer than the user stays away.
+        reset_system_time_zone_cache();
         let zone = TimeZone::try_system().ok();
-        let zone = zone.filter(|z| window.is_window_active() && z != models.read(cx).tz());
+        let zone = zone.filter(|z| z != models.read(cx).tz());
         if let Some(zone) = zone {
             models.update(cx, |m, cx| m.set_tz(zone, cx));
             // Pins, the search panel and Settings draw times too.

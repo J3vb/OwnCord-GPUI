@@ -63,9 +63,7 @@ pinned commit (section 5).
 - `unsafe_code = "forbid"` everywhere except `owncord-platform` (section 2).
 - Budgets (gating on mid-tier reference hardware: 4C/8T laptop, 16 GB,
   integrated GPU, 1080p 60 Hz). The table below holds them; changing a number
-  is a reviewed PR with before and after data. CI gates the scroll budget
-  (`.github/workflows/perf.yml`), and `scripts/measure.sh` and `measure.ps1`
-  measure a release build.
+  is a reviewed PR with before and after data.
 
 | ID | Budget | Target | Hard fail |
 | --- | --- | --- | --- |
@@ -84,10 +82,11 @@ pinned commit (section 5).
 | B12 | Installed size | <= 110 MB (D-368) | > 130 MB |
 | B13 | UI cost of applying a batch of <= 100 events | <= 1 ms | > 4 ms |
 
-CI gates the draw time of the scroll program, p99: 8 ms on a pull request and
-6 ms in the nightly run (D-460). Its runners render in software, so the other
-timings are measured on release builds (`docs/measurements.md`) and on
-reference machines.
+CI runners render with software Vulkan, so CI gates what hardly moves there,
+with ceilings close to today's numbers in `budgets.json` (D-552): B5 on a PR
+that changes the app or a crate (D-460), B1, B1c, B2, B3 and B7 at night, B12 and the
+installers with the packages. The other numbers are measured on release builds
+(`docs/measurements.md`) and on reference machines.
 
 ---
 
@@ -137,7 +136,7 @@ flowchart LR
 Trust boundaries: every byte from the server, peers, external sites and the
 update host is untrusted input for parsing, size and rendering. The GPUI layer
 never sees wire JSON, raw URLs from content, secrets or network-supplied paths;
-it receives typed, validated, bounded values (rule B-1).
+it receives typed, validated, bounded values.
 
 ### 2.2 Repository layout
 
@@ -145,6 +144,8 @@ it receives typed, validated, bounded values (rule B-1).
 Cargo.toml                 workspace, [workspace.dependencies]
 rust-toolchain.toml        pinned toolchain (the app's toolchain)
 deny.toml  clippy.toml  .config/nextest.toml  .cargo/  .github/
+budgets.json               sizes, times and memory that CI holds us to (D-552)
+rules/  sgconfig.yml       rules for our own code, for ast-grep
 crates/                    no crate here depends on GPUI
   owncord-proto/           L0  wire types: generated constants + payload shapes + fixtures
   owncord-text/            L0  message markup parser -> RichText AST, link and unicode policy
@@ -157,7 +158,6 @@ crates/                    no crate here depends on GPUI
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
-  owncord-testutil/        dev: fixture loader
   owncord-testserver/      dev: scripted fake server
   owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
   owncord-bench/           dev: the message mix and the memory and tick counters of measurements
@@ -265,23 +265,23 @@ Enforcement:
    `#![deny(unsafe_op_in_unsafe_fn)]`, clippy `undocumented_unsafe_blocks` and
    `multiple_unsafe_ops_per_block`, and a `// SAFETY:` comment per block. All
    other crates inherit `unsafe_code = "forbid"`.
-4. `deny.toml` bans globally: `openssl`, `openssl-sys`, `native-tls`, `git2`,
-   `gtk` and `gtk-sys`; `ring`, as the rustls feature and as a crate; LiveKit's `rustls-tls-*` and `native-tls*`
-   features; wildcard versions; unknown registries; git sources other than the
-   pinned OwnCord repository.
-5. `clippy.toml` `disallowed-methods`: `tokio::sync::mpsc::unbounded_channel`,
-   `std::sync::mpsc::channel`, `futures::channel::mpsc::unbounded`,
-   `Runtime::block_on`, `Handle::block_on`, `futures::executor::block_on`,
-   `std::thread::sleep`, `image::load_from_memory*`, `PngDecoder::new`,
-   `WebPDecoder::new`,
-   `image::ImageReader::with_guessed_format`, `gpui::App::set_http_client`;
-   plus `std::fs::*` in `app/` crates. Exceptions use
-   `#[expect(..., reason = "...")]` with a tracking id.
+4. `deny.toml` lists the banned crates and features, each with the reason:
+   other TLS stacks, GTK, wildcard versions, unknown registries and git sources.
+5. `clippy.toml` lists the banned methods, each with the reason: queues without
+   a bound, blocking on a future, decoding a picture without limits; and in
+   `app/clippy.toml` the file system. Exceptions use
+   `#[expect(..., reason = "...")]`.
 6. `cargo xtask check-limits`: the length of files and functions, and how
    branched a function may be. Older code over a limit is on a list that only
    shrinks (D-550).
-7. Everything under `crates/` except `owncord-voice` builds and tests without
-   GPUI system libraries, without libwebrtc and without a GPU.
+7. `rules/checks`, run by `scripts/check-rules.sh`: which crate may use which
+   part of the client, where a secret comes out of its wrapper, how an HTTP
+   client is built, no text on screen outside the text table (D-552).
+8. `cargo xtask check-manifests`: exact pins, test features only in
+   `[dev-dependencies]`, and lists that have to say the same in two files.
+9. `cargo xtask check-docs`: an id, a link and a path that a document or a
+    comment cites exist, an entry file has its form (section 16), and comments
+    name no work package, lane or phase.
 
 ---
 
@@ -676,7 +676,7 @@ chat (D-450), the pop-out of pins or threads, the DM tabs of each session, the
 open DM popup and the Direct popup.
 
 `Navigator` is the single writer. From it the view-model layer publishes
-`VisiblePanes` (defined in `crates/owncord-core/src/subscriptions.rs`: the
+`VisiblePanes` (defined in `crates/owncord-core/src/session/subscriptions.rs`: the
 session, the channels and popups on screen, the window's focus and which panes
 are scrolled to the bottom) to the client over a `watch`. Core derives from
 `VisiblePanes`, and nothing else does:
@@ -692,8 +692,10 @@ The view models are GPUI entities, one per domain slice. `ViewModels` in
 `app/owncord-viewmodel/src/router.rs` lists them and routes each delta group to
 the ones it changes, which alone notify.
 
-Chatty signals live in their own small entities and are never fields of an
-entity the message list observes.
+Chatty signals live in their own small entities. Where one also holds quiet
+state, the sidebar, the member list and the messages follow a `Revision` of
+that state and not the entity: `ViewModels::audiences` says for each entity
+what each of the three follows (D-565).
 
 ### 4.8 Subscriptions and freshness
 
@@ -874,7 +876,7 @@ has 44 client-to-server and 78 server-to-client types.
 - `scripts/update-protocol.sh <sha>` copies schema, fixtures and URL vectors
   from that commit, writes `schema/OWNCORD_COMMIT` and the `owncord-parse` rev;
   the diff is then reviewed frame by frame.
-- `scripts/update-protocol.sh --check` (PR gate, the `xtask` job): re-fetches
+- `scripts/update-protocol.sh --check` (PR gate, "Quick checks"): re-fetches
   the pinned commit and fails on any byte difference, the fixtures folder of
   the schema's `protocol_epoch` included.
 - The nightly real-server scenarios against OwnCord `dev` report drift.
@@ -942,9 +944,9 @@ them into text. No `String` errors across crate boundaries; no `anyhow` outside
 | crypto | `CryptoError` | `crates/owncord-crypto/src/error.rs` |
 | transport | `TransportError` | `crates/owncord-transport/src/error.rs` |
 | persist | `PersistError` | `crates/owncord-persist/src/error.rs` |
-| platform | `PlatformError` (the keychain's) | `crates/owncord-platform/src/keychain.rs` |
+| platform | `PlatformError` (the keychain's) | `crates/owncord-platform/src/secrets/keychain.rs` |
 | core | `SessionError`, `ApiError` | `crates/owncord-core/src/error.rs` |
-| voice-api | `VoiceError` | `crates/owncord-voice-api/src/types.rs` |
+| voice-api | `VoiceError` | `crates/owncord-voice-api/src/output.rs` |
 | client | `ClientError`, `DmError`, `PrivacyError`, `ProfileEditError`, ... | `crates/owncord-client/src/error.rs` |
 
 `PinRejected` comes from the verifier as a typed rustls error that the
@@ -1050,8 +1052,9 @@ Requirements with stable IDs; PRs and tests cite them.
 - **NET-5** Checked or saturating arithmetic on every wire counter.
 - **NET-6** Server strings are plain text: control characters stripped, length
   capped, bidi isolated.
-- **NET-7** Timeouts on connect, handshake, auth reply, each REST call, each
-  download (idle and total), LiveKit connect, keychain calls.
+- **NET-7** Timeouts on connect, handshake, auth reply, each REST call (a
+  `GET` idle and total), each download (idle and total), LiveKit connect,
+  keychain calls.
 
 ### 7.3 Secrets
 
@@ -1064,7 +1067,8 @@ Requirements with stable IDs; PRs and tests cite them.
   TOTP data, identity private keys, room and frame keys, LiveKit tokens,
   unsent message text.
 - **KEY-4** No Secret Service available (D-486): default "do not remember" with an
-  explanation; an opt-in sealed-file fallback with a visible warning.
+  explanation; an opt-in sealed-file fallback with a visible warning, offered at
+  the sign-in and at the join of a call (D-516).
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the
@@ -1215,7 +1219,8 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   window 500 rows per open conversation (2,000 while scrolling history); recent
   channel cache of 100 rows for 8 channels, stale-marked (4.8).
   `owncord_ui::MessageList` maps the window's `ListChange`s onto the
-  `ListState` (rows in place become remeasures, G-220), keeps the anchor by
+  `ListState` (rows in place become remeasures, G-220; a folded run is one
+  item, D-571), keeps the anchor by
   message key across a snapshot (to the next newer row when the anchored one
   is gone) and asks its owner for pages through `MessageListEvent`
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
@@ -1252,7 +1257,8 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   opens it; once open, the link or chip under it acts. Spoilers the reader
   opened are kept per message for the open window.
 - **Images.** `ImageStore`: request de-duplication, fetch limits (6 per server,
-  16 global), visibility-epoch cancellation, decode to display size,
+  16 global), what the last draw asked for first and nothing that no draw asks
+  for any more (D-575), decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
   (thumbnails 96 MB, avatars 16 MB, emoji 16 MB, global ceiling 160 MB, halved
   under memory pressure or when minimised).
@@ -1318,7 +1324,11 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     join was granted meanwhile, an unanswered or refused join is also taken
     back with a `voice_leave`. A grant for another channel that comes after
     its join was given up ends the held call, since the server moved the
-    user out of it, and is left too. A call held on another
+    user out of it, and is left too. A join whose socket drops before the
+    answer is given up the same way; out of a held call, a `ready` or
+    replayed `voice_state` that shows the user in its channel means the
+    server made the switch, and the client leaves and joins there once more
+    for a token. A call held on another
     session's server gets its `voice_leave` only once the new token is here.
   - `voice_disconnected` "Call moved to another device" sets
     `ElsewhereOnAccount` and never triggers a rejoin.
@@ -1342,7 +1352,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     followed after 1 s by one join without `user_initiated`. When a
     `voice_state` in that second shows the user in a call on another device,
     the call is there now and no join follows. A refusal of that join, or a
-    `voice_disconnected`, ends the call and tells the user.
+    `voice_disconnected`, ends the call and tells the user. After more than
+    5 min without the server, time asleep included, the call is over instead
+    (D-515).
   - A `voice_moved` rejoins the
     new channel with one ordinary `voice_join`, also when it answers the
     session's outstanding join (a join-to-create hub is answered with
@@ -1362,8 +1374,8 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_moved` from a session that neither owns the call, has a join
     outstanding nor just had its call ended by the server, are ignored for
     the call.
-- libwebrtc and audio devices initialise on first join only. Linux raises
-  `RLIMIT_RTPRIO` through `owncord-platform` before first join.
+- libwebrtc and audio devices initialise on first join only. The device
+  callbacks run at raised priority on Windows, not on Linux (D-514).
 
 ### 9.3 Signalling TLS
 
@@ -1481,12 +1493,15 @@ VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread 
   apply to path B.
 - **Path A (three plane textures and a shader):** only through an upstream GPUI
   API for external textures; not by patching GPUI's renderers. Phase 5 at the
-  earliest (O6).
+  earliest.
 - **Path C (zero-copy native buffers):** phase 5 at the earliest, only if
   measurements demand it.
 - Ceilings (16,384 px side, 8K) before allocating. Local previews use the
   same path, capped to tile size and 30 fps.
 - Pop-out tiles are separate GPUI windows with a view of their own.
+- How a stream goes (rate, codec, loss, what holds one of the user's own back)
+  is read from its counters once a second, and only while an `InfoWatch` of it
+  is open (UI-183).
 - The call announces the video formats libwebrtc finds a decoder for on this
   PC, out of VP8, H.264 and VP9 (D-281).
 
@@ -1730,14 +1745,16 @@ speaker and camera choices stay behind.
 | Visual | Golden screenshots on lavapipe, perceptual diff | off until the first release (D-461) |
 | Fuzz | markup, server frames, pictures, deep links (`crates/owncord-text/fuzz`, `fuzz/`; D-461) | PR corpus replay (markup); nightly |
 | Mutation | `cargo-mutants` sharded, score ratchets | off until the first release (D-461) |
-| Perf and memory | the scroll benchmark (`app/owncord-app/examples/scroll.rs`, perf.yml); `budgets.rs` beside it and `scripts/measure-b3.sh`; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that touch what it measures (D-460); nightly release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
+| Perf and memory | the scroll benchmark (`app/owncord-app/examples/scroll.rs`, perf.yml); `budgets.rs` beside it and `scripts/measure-b3.sh`; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | scroll gate on PRs that change the app or a crate (D-460); nightly release-build measurements on Linux and Windows runners (software rendering; those that hardly move are held to `budgets.json`); release manual |
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
-Windows (with the patched crates' tests), cargo-deny, hygiene (xtask checks, the
-protocol copy, workflow lint), secret scan, the real-server scenarios, and the
-performance gate and voice interop when their paths changed (D-460). Coverage
-floors, the duplication baseline, the quarantine list, the mutants score and the
-minimum Rust version job are off until the first release (D-461).
+Windows (with the patched crates' tests), the short checks in one job
+(cargo-deny, cargo-shear, the xtask checks, the rules in `rules/`, copied code,
+the protocol copy, workflow and script lint, secret scan), the real-server
+scenarios, and the performance gate and voice interop when their paths changed
+(D-460). The goal is under 20 minutes for a PR; D-551 has the times and what the
+build cache is for. Coverage floors, the quarantine list, the mutants score and
+the minimum Rust version job are off until the first release (D-461).
 
 Review roles, each with an explicit approval line: architecture, concurrency,
 security, voice, protocol, performance, design and UX. The independent reviewer
@@ -1761,15 +1778,18 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
 - **CI.** One Linux job for clippy then tests, two Windows jobs side by side
-  (D-400); `rust-cache` saved only from `main`; each job that needs libwebrtc
-  downloads it and checks its SHA-256. The nightly run has the property tests
-  with 10,000 cases, the real-server scenarios at the pinned commit and at
-  OwnCord's `dev` head, advisories against an unlocked lockfile, fuzzing and the
-  measurements. Voice interop is its own workflow (`interop.yml`); packaging and
-  the update rehearsal are `packages.yml` (weekly and on PRs that touch them).
+  (D-400); one shared setup, and a build cache saved only from `main` for the
+  jobs a PR waits for (D-551); each job that needs libwebrtc downloads it and
+  checks its SHA-256. The nightly run has the property tests with 10,000 cases,
+  the real-server scenarios at the pinned commit and at OwnCord's `dev` head,
+  advisories against an unlocked lockfile, fuzzing and the measurements. Voice
+  interop is its own workflow (`interop.yml`); packaging and the update
+  rehearsal are `packages.yml` (weekly and on PRs that touch them). A red run on
+  main or on a schedule opens an issue.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools through
-  `taiki-e/install-action`, `go install` and `cargo install`; Dependabot weekly with a cooldown (GPUI, gpui-kit
-  and LiveKit bumped by hand); `cargo auditable` builds; CycloneDX SBOM plus a
+  `taiki-e/install-action`, `go install` and `cargo install`; Dependabot weekly
+  with a cooldown, grouped, without major versions (GPUI, gpui-kit and LiveKit
+  bumped by hand; D-551); `cargo auditable` builds; CycloneDX SBOM plus a
   notice for the C/C++ inside libwebrtc; build provenance attestations.
 - **Packaging (D-364).** Our own scripts in `packaging/`: a per-user NSIS
   installer on Windows; `.deb` and AppImage on Linux built on the oldest
@@ -1857,8 +1877,8 @@ end with an `- Area:` line. Format per entry:
 - Symptom: what you see (error text, behaviour).
 - Cause: why it happens.
 - Fix: what to do (or the workaround and its exit condition).
-- Date: YYYY-MM-DD (found); Status: open | workaround | resolved (date).
-- Refs: crate versions, files, links.
+- Date: YYYY-MM-DD (found); Status: open | workaround | accepted | resolved (date).
+- Refs: crate versions, files, links (optional).
 ```
 
 Add an entry when: a build, link, toolchain or CI problem took more than a few
@@ -1900,9 +1920,19 @@ source path in a comment at the top.
   it, one fresh server and LiveKit per test (D-32).
 - **No plain HTTP for local work:** a local server is reached over HTTPS like
   any other (NET-2); the app asks about its own certificate once.
-- **Checks:** `cargo fmt --all -- --check`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, `cargo nextest run --workspace`,
-  `cargo test --workspace --doc` and `cargo xtask all`.
+- **Checks** before a push: `cargo fmt --all -- --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` (or
+  `cargo test`), `cargo xtask`, `scripts/check-rules.sh` (Node) and
+  `scripts/check-copies.sh` (Node and jq, which Git for Windows lacks). And when
+  you changed
+  - dependencies: `cargo deny --all-features --locked check` and `cargo shear
+    --deny-warnings`;
+  - a workflow or a script: `actionlint`, `zizmor .github/workflows/
+    .github/actions/` and `shellcheck`;
+  - a patched crate: `bash patches/verify.sh`;
+  - a link in a comment: `cargo doc` with the flags of `ci.yml`.
+
+  CI runs all of these, and gitleaks.
 - **Logs:** `OWNCORD_LOG=debug` raises our targets; LiveKit and libwebrtc stay
   capped at `warn` unless `OWNCORD_LOG_MEDIA=1` is also set on a development
   build.

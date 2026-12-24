@@ -1,0 +1,366 @@
+//! Signing in by a phone (UI-170): the code, the number and every way back
+//! to the form.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::time::Duration;
+
+use feat_connect::qr_sign_in::MAX_CODES;
+use feat_connect::{
+    BackendStep, CertPrompt, ConnectBackend, ConnectView, PhoneNumber, PhoneStep, RecoverForm,
+    RegisterForm, Registrations, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
+};
+use gpui::{
+    App, AppContext as _, Entity, Modifiers, SharedString, Task, TestAppContext, VisualTestContext,
+    px, size,
+};
+use owncord_client::device_codes::QrText;
+use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
+use owncord_ui::{DestinationRegistry, Key, Text};
+use owncord_viewmodel::{TimeZone, ViewModels};
+
+type Reply = Result<BackendStep, StepFailure>;
+
+/// Answers each step a second after it was asked.
+#[derive(Default)]
+struct Fake {
+    calls: RefCell<Vec<String>>,
+    replies: RefCell<VecDeque<Reply>>,
+    /// The session starts already: too late to cancel.
+    connecting: Cell<bool>,
+}
+
+impl Fake {
+    fn step(&self, call: &str, cx: &App) -> StepTask {
+        self.calls.borrow_mut().push(call.to_owned());
+        let Some(reply) = self.replies.borrow_mut().pop_front() else {
+            return cx.background_executor().spawn(std::future::pending());
+        };
+        let timer = cx.background_executor().timer(Duration::from_secs(1));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            reply
+        })
+    }
+}
+
+struct Shared(Rc<Fake>);
+
+impl ConnectBackend for Shared {
+    fn phone_code(&self, address: &str, cx: &mut App) -> StepTask {
+        self.0.step(&format!("code {address}"), cx)
+    }
+    fn wait_for_phone(&self, cx: &mut App) -> StepTask {
+        self.0.step("wait", cx)
+    }
+    fn trust_certificate(&self, _: SharedString, cx: &mut App) -> StepTask {
+        self.0.step("trust", cx)
+    }
+    fn abandon(&self, _: &mut App) {
+        self.0.calls.borrow_mut().push("abandon".into());
+    }
+    fn close_ended(&self, session: SessionId, _: &mut App) {
+        let id = session.get();
+        self.0.calls.borrow_mut().push(format!("close {id}"));
+    }
+    fn cancel(&self, _: &mut App) -> bool {
+        self.0.calls.borrow_mut().push("cancel".into());
+        !self.0.connecting.get()
+    }
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        Vec::new()
+    }
+    fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
+        Vec::new()
+    }
+    fn check_health(&self, _: &str, _: &mut App) -> Task<ServerHealth> {
+        Task::ready(ServerHealth::Untrusted)
+    }
+    fn registrations(&self, _: &str, _: &mut App) -> Task<Option<Registrations>> {
+        Task::ready(None)
+    }
+    fn sign_in(&self, _: SignInRequest, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn come_back(&self, _: &str, _: Option<UserId>, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn verify_totp(&self, _: SecretString, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn look_up(&self, _: &str, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn register(&self, _: RegisterForm, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn recover(&self, _: RecoverForm, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn retry_connect(&self, _: &mut App) -> StepTask {
+        unreachable!()
+    }
+    fn forget_server(&self, _: &str, _: &mut App) {}
+    fn add_server(&self, _: &str, _: &str) -> Result<String, ProfileError> {
+        unreachable!()
+    }
+    fn edit_server(&self, _: &str, _: &str, _: &str, _: &mut App) -> Result<String, ProfileError> {
+        unreachable!()
+    }
+    fn set_auto_login(&self, _: &str, _: bool) -> bool {
+        false
+    }
+}
+
+struct Screen {
+    fake: Rc<Fake>,
+    view: Entity<ConnectView>,
+    models: Entity<ViewModels>,
+    vcx: VisualTestContext,
+}
+
+impl Screen {
+    fn open(cx: &mut TestAppContext, replies: impl IntoIterator<Item = Reply>) -> Self {
+        owncord_ui::testing::init(cx);
+        let fake = Rc::new(Fake::default());
+        fake.replies.borrow_mut().extend(replies);
+        let models =
+            cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+        let backend: Rc<dyn ConnectBackend> = Rc::new(Shared(Rc::clone(&fake)));
+        cx.update(|cx| {
+            let registry = &mut DestinationRegistry::default();
+            feat_connect::register(registry, models.clone(), Rc::clone(&backend), cx);
+        });
+        let m = models.clone();
+        let (view, _, vcx) =
+            owncord_ui::testing::open_window(cx, size(px(1280.), px(900.)), move |w, cx| {
+                cx.new(|cx| ConnectView::new(backend, m, w, cx))
+            });
+        Self {
+            fake,
+            view,
+            models,
+            vcx,
+        }
+    }
+
+    /// Types the server's address and presses the button.
+    fn start(cx: &mut TestAppContext, replies: impl IntoIterator<Item = Reply>) -> Self {
+        let mut s = Self::open(cx, replies);
+        s.vcx.simulate_input("chat.example:8443");
+        s.press();
+        s
+    }
+
+    fn press(&mut self) {
+        let at = self.vcx.debug_bounds("qr-sign-in-button").unwrap();
+        self.vcx.simulate_click(at.center(), Modifiers::default());
+        self.vcx.run_until_parked();
+    }
+
+    fn wait(&mut self, secs: u64) {
+        for _ in 0..secs {
+            self.vcx.executor().advance_clock(Duration::from_secs(1));
+            self.vcx.run_until_parked();
+        }
+    }
+
+    fn drawn(&mut self, name: &'static str) -> bool {
+        self.vcx.debug_bounds(name).is_some()
+    }
+
+    fn number(&mut self) -> Option<String> {
+        self.vcx.read_entity(&self.view, |v, cx| {
+            let panel = v.qr_sign_in()?;
+            panel.read(cx).number().map(str::to_owned)
+        })
+    }
+
+    fn error(&mut self) -> Vec<SharedString> {
+        self.vcx
+            .read_entity(&self.view, |v, _| v.flow().error_lines())
+    }
+
+    fn on_form(&mut self) -> bool {
+        self.drawn("qr-sign-in-button") && !self.drawn("qr-sign-in")
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.fake.calls.borrow().clone()
+    }
+}
+
+fn code() -> Reply {
+    Ok(BackendStep::Phone(PhoneStep::Code {
+        text: QrText::for_test("owncord-signin:ok?v=1&h=chat.example%3A8443&c=x"),
+        host: "chat.example:8443".into(),
+        lasts: Duration::from_secs(120),
+    }))
+}
+
+fn number() -> Reply {
+    Ok(BackendStep::Phone(PhoneStep::Number(PhoneNumber {
+        number: "47".into(),
+        username: "alice".into(),
+    })))
+}
+
+fn over() -> Reply {
+    Ok(BackendStep::Phone(PhoneStep::Over))
+}
+
+fn line(key: Key) -> Vec<SharedString> {
+    vec![Text::new(key).resolve()]
+}
+
+#[gpui::test]
+fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
+    let session = SessionId::new(7).unwrap();
+    let connected = BackendStep::Connected(SignedInfo {
+        waiting: false,
+        notes: Vec::new(),
+        session,
+        server: "chat.example:8443".into(),
+        user_name: Some("alice".into()),
+        user: None,
+        last_channel: None,
+        drafts: Vec::new(),
+    });
+    let mut s = Screen::start(cx, [code(), number(), Ok(connected)]);
+    // The panel shows while the code is on its way, and keeps its size.
+    let card = s.vcx.debug_bounds("qr-card").unwrap();
+    s.wait(1);
+    assert_eq!(s.vcx.debug_bounds("qr-card"), Some(card));
+    s.wait(1);
+    assert!(s.drawn("qr-sign-in-number") && !s.drawn("qr-card"));
+    assert_eq!(s.number().as_deref(), Some("47"));
+    s.wait(1);
+    assert_eq!(s.calls(), ["code chat.example:8443", "wait", "wait"]);
+    let models = s.models.clone();
+    s.vcx.read_entity(&models, |m, cx| {
+        assert!(m.servers.read(cx).entry(session).is_some());
+    });
+    assert!(s.on_form());
+}
+
+/// A code nobody scans gives way to the next, a few times.
+#[gpui::test]
+fn an_old_code_gives_way_to_a_new_one(cx: &mut TestAppContext) {
+    let rounds = (0..MAX_CODES).flat_map(|_| [code(), over()]);
+    let mut s = Screen::start(cx, rounds);
+    let last = u64::from(MAX_CODES) * 2;
+    s.wait(last - 1);
+    assert!(s.drawn("qr-card"));
+    s.wait(1);
+    assert!(s.on_form());
+    assert_eq!(s.error(), line(Key::ErrorQrExpired));
+    let codes = s.calls().iter().filter(|c| c.starts_with("code")).count();
+    assert_eq!(codes, usize::from(MAX_CODES));
+    // The count starts afresh with the user.
+    s.fake.replies.borrow_mut().extend([code(), over(), code()]);
+    s.press();
+    s.wait(3);
+    assert!(s.drawn("qr-card"));
+}
+
+/// Each end names its reason on the form.
+#[gpui::test]
+fn the_form_comes_back_with_the_reason(cx: &mut TestAppContext) {
+    let mut s = Screen::start(cx, [Err(FailureKind::NoPhoneSignIn.into())]);
+    s.wait(1);
+    assert!(s.on_form());
+    assert_eq!(s.error(), line(Key::ErrorNoPhoneSignIn));
+    for (end, why) in [
+        (over(), Key::ErrorQrNumberExpired),
+        (Err(FailureKind::NotApproved.into()), Key::ErrorNotApproved),
+        (
+            Ok(BackendStep::NotConnected(FailureKind::Session)),
+            Key::ErrorSessionFailed,
+        ),
+    ] {
+        s.fake.replies.borrow_mut().extend([code(), number(), end]);
+        s.press();
+        s.wait(2);
+        assert!(s.number().is_some());
+        s.wait(1);
+        assert!(s.on_form());
+        assert_eq!(s.error(), line(why));
+    }
+}
+
+/// Edge: Escape goes back to the password, and what still comes is dropped;
+/// a session that starts already is not lost.
+#[gpui::test]
+fn escape_goes_back_to_the_form(cx: &mut TestAppContext) {
+    let mut s = Screen::start(cx, [code(), number()]);
+    s.wait(1);
+    s.fake.connecting.set(true);
+    s.vcx.simulate_keystrokes("escape");
+    assert!(s.drawn("qr-card"), "too late");
+    s.fake.connecting.set(false);
+    s.vcx.simulate_keystrokes("escape");
+    assert!(s.on_form() && s.error().is_empty());
+    s.wait(2);
+    assert!(s.on_form());
+    assert_eq!(s.calls().last().unwrap(), "cancel");
+}
+
+/// A certificate that needs an answer is asked about over the form; the code
+/// comes after it.
+#[gpui::test]
+fn the_certificate_comes_first(cx: &mut TestAppContext) {
+    let prompt = BackendStep::Certificate(CertPrompt {
+        host: "chat.example:8443".into(),
+        fingerprint: "aa:bb".into(),
+        previous: None,
+    });
+    let mut s = Screen::start(cx, [Ok(prompt), code()]);
+    s.wait(1);
+    assert!(s.on_form());
+    let view = s.view.clone();
+    s.vcx
+        .update(|window, cx| view.update(cx, |v, cx| v.trust_certificate(window, cx)));
+    s.wait(1);
+    assert!(s.drawn("qr-card"));
+    assert_eq!(s.calls(), ["code chat.example:8443", "trust", "wait"]);
+}
+
+#[gpui::test]
+fn an_empty_address_is_asked_for(cx: &mut TestAppContext) {
+    let mut s = Screen::open(cx, []);
+    s.press();
+    assert_eq!(s.error(), line(Key::HostRequired));
+    assert!(s.calls().is_empty());
+}
+
+/// A session that ended for good leaves only its tab: the phone signs in to
+/// that server, which closes it.
+#[gpui::test]
+fn an_ended_session_makes_room_for_the_phone(cx: &mut TestAppContext) {
+    use owncord_client::types::{ConnectionState, TerminalReason};
+    let mut s = Screen::open(cx, []);
+    let session = SessionId::new(7).unwrap();
+    let models = s.models.clone();
+    s.vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |servers, _| {
+            servers.signed_in("chat.example:8443", "Home", session);
+            let ended = ConnectionState::Terminal(TerminalReason::SessionReplaced);
+            servers.set_state(session, &ended);
+        });
+    });
+    s.vcx.simulate_input("chat.example:8443");
+    s.press();
+    assert_eq!(
+        *s.fake.calls.borrow(),
+        ["close 7", "code chat.example:8443"]
+    );
+}

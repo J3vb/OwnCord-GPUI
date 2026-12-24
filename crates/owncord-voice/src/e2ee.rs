@@ -10,6 +10,11 @@
 //! [`Input`]s with the current instant, carries out the [`Action`]s in order
 //! and calls again with [`Input::Tick`] at [`E2eeMachine::next_deadline`].
 
+mod announces;
+mod join;
+mod offers;
+mod room_key;
+mod roster;
 mod slots;
 mod trust;
 
@@ -18,10 +23,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owncord_crypto::{
-    CryptoError, EphemeralKey, EphemeralPublic, Epoch, IdentityKey, KeySlot, OfferVersion,
-    Placement, RoomKey, VerifiedPeer, WrappedOffer,
-};
+use owncord_crypto::{CryptoError, EphemeralKey, Epoch, IdentityKey, KeySlot, Placement, RoomKey};
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, E2eeFailure, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
@@ -29,6 +31,10 @@ use owncord_voice_api::{
 };
 use zeroize::Zeroizing;
 
+use join::{
+    Join, Peer, Room, Wait, cap_roster, digest, enqueue, lowest_id, replaced_or_new, retire,
+    stand_down,
+};
 use slots::Slots;
 
 /// Most peers tracked: the server's room limit.
@@ -161,66 +167,13 @@ pub enum Action {
     /// An offer was refused (diagnostics only; the call goes on).
     Refused {
         /// The claimed sender.
+        #[expect(dead_code, reason = "diagnostics: only Debug shows it")]
         from: UserId,
         /// Why.
         why: E2eeFailure,
     },
     /// The call cannot be secured: the engine leaves (E2E-5).
     Failed(E2eeFailure),
-}
-
-struct Peer {
-    verified: VerifiedPeer,
-    public_key: Arc<str>,
-    key_slots: bool,
-    bound_offers: bool,
-    high_water: Option<Epoch>,
-}
-
-struct Room {
-    key: RoomKey,
-    placement: Placement,
-    serial: u64,
-}
-
-#[derive(Clone, Copy)]
-struct Queued {
-    target: UserId,
-    serial: u64,
-    staged: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Wait {
-    due: Instant,
-    retried: bool,
-}
-
-struct Join {
-    ephemeral: EphemeralKey,
-    announce: OutboundSignal,
-    role: KeyRole,
-    snapshot_seen: bool,
-    roster: BTreeSet<UserId>,
-    announces: BTreeMap<UserId, PeerAnnounce>,
-    trust: BTreeMap<UserId, PeerSecurity>,
-    peers: BTreeMap<UserId, Peer>,
-    retired: VecDeque<(UserId, Arc<str>)>,
-    /// Digests of the room keys made in this join.
-    made: VecDeque<String>,
-    room: Option<Room>,
-    serial: u64,
-    epoch: Epoch,
-    slots: Slots,
-    queue: VecDeque<Queued>,
-    sent: VecDeque<Instant>,
-    rotation_due: Option<Instant>,
-    /// The last rotation as this holder; a next one waits for the switch.
-    rotated_at: Option<Instant>,
-    wait: Option<Wait>,
-    confirm: Option<(Instant, u64)>,
-    stale_at: Option<Instant>,
-    secured: bool,
 }
 
 /// One call's E2EE key exchange. Every per-call secret lives in here and is
@@ -270,6 +223,7 @@ impl<K: KeySource> E2eeMachine<K> {
     }
 
     /// Whether this join has a room key in place.
+    #[cfg(test)]
     pub fn is_secured(&self) -> bool {
         self.join.as_ref().is_some_and(|j| j.secured)
     }
@@ -428,12 +382,6 @@ impl<K: KeySource> E2eeMachine<K> {
         }
     }
 
-    fn send_announce(&mut self, out: &mut Vec<Action>) {
-        if let Some(j) = &self.join {
-            out.push(Action::Send(j.announce.clone()));
-        }
-    }
-
     // ── Resume (section 9.4; e2eeSetup.ts reannounceForReconnect) ──────────
 
     fn resumed(&mut self, now: Instant, out: &mut Vec<Action>) {
@@ -452,341 +400,6 @@ impl<K: KeySource> E2eeMachine<K> {
         } else if let Some(room) = &j.room {
             j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
         }
-    }
-
-    // ── Roster and holder (e2eeLeave.ts) ────────────────────────────────────
-
-    fn snapshot(&mut self, now: Instant, list: Vec<UserId>, out: &mut Vec<Action>) {
-        let me = self.me;
-        let mut next: BTreeSet<UserId> = list.into_iter().filter(|u| *u != me).collect();
-        cap_roster(&mut next);
-        let gone: BTreeSet<UserId> = match &self.join {
-            Some(j) => j
-                .roster
-                .iter()
-                .chain(j.announces.keys())
-                .chain(j.peers.keys())
-                .filter(|u| !next.contains(u))
-                .copied()
-                .collect(),
-            None => return,
-        };
-        let mut had_key = false;
-        for user in gone {
-            had_key |= self.forget(user, out);
-        }
-        self.with_join(|j| {
-            j.roster = next;
-            j.snapshot_seen = true;
-        });
-        self.derive_role(now, had_key, out);
-    }
-
-    /// Drops everything held for a departed peer; true if it held a key.
-    fn forget(&mut self, user: UserId, out: &mut Vec<Action>) -> bool {
-        let Some(j) = self.join.as_mut() else {
-            return false;
-        };
-        j.announces.remove(&user);
-        if j.trust.remove(&user).is_some() {
-            out.push(Action::PeerGone(user));
-        }
-        j.queue.retain(|q| q.target != user);
-        match j.peers.remove(&user) {
-            Some(peer) => {
-                retire(j, user, peer.public_key);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Lowest user id of the roster, the verified announcers and this user
-    /// takes the key over (an announce can come before its sender's state);
-    /// that needs a full roster. A holder stands down only for a lower id
-    /// whose announce verified: the roster also lists members who are away
-    /// for the moment, and they hand out no key. A holder whose keyed peer
-    /// left rotates (membership forward secrecy); a member then expects a
-    /// new key and announces again if none comes.
-    fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
-        let me = self.me;
-        let Some(j) = self.join.as_mut() else { return };
-        match j.role {
-            KeyRole::Member if j.snapshot_seen && lowest_id(j, me) == me => {
-                j.role = KeyRole::Holder;
-                self.rotate(now, out);
-            }
-            KeyRole::Holder if j.peers.keys().next().is_some_and(|user| *user < me) => {
-                stand_down(j);
-            }
-            KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
-            KeyRole::Member if keyed_peer_left => {
-                // A check already waiting for this key keeps its time.
-                if let Some(room) = &j.room
-                    && j.confirm.is_none_or(|(_, serial)| serial != room.serial)
-                {
-                    j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
-                }
-            }
-            KeyRole::Member | KeyRole::Holder => {}
-        }
-    }
-
-    // ── Announces (e2eeAnnounce.ts, e2eePeerState.ts) ───────────────────────
-
-    fn announce(&mut self, now: Instant, mut a: PeerAnnounce, out: &mut Vec<Action>) {
-        if a.user == self.me {
-            return;
-        }
-        // Kept in one spelling.
-        if let Ok(key) = EphemeralPublic::from_base64(&a.public_key) {
-            a.public_key = Arc::from(key.to_base64());
-        }
-        let Some(j) = self.join.as_mut() else { return };
-        if j.retired
-            .iter()
-            .any(|(u, k)| *u == a.user && **k == *a.public_key)
-        {
-            return;
-        }
-        if !j.announces.contains_key(&a.user) && j.announces.len() >= MAX_PEERS {
-            return;
-        }
-        let user = a.user;
-        j.announces.insert(user, a);
-        self.recheck(now, user, out);
-    }
-
-    fn recheck(&mut self, now: Instant, user: UserId, out: &mut Vec<Action>) {
-        let me = self.me;
-        let Some(j) = self.join.as_mut() else { return };
-        let Some(a) = j.announces.get(&user).cloned() else {
-            return;
-        };
-        let checked = trust::check(self.pins.as_ref(), &a);
-        let shown = PeerSecurity {
-            user,
-            trust: checked.trust,
-            safety_number: checked.safety_number,
-            key: checked.key,
-        };
-        if j.trust.get(&user) != Some(&shown) {
-            j.trust.insert(user, shown.clone());
-            out.push(Action::Peer(shown));
-        }
-        let Some(verified) = checked.peer else {
-            // Fail closed: no key goes to or comes from this peer now, and
-            // a key it held is rotated away as if it had left.
-            j.queue.retain(|q| q.target != user);
-            if let Some(peer) = j.peers.remove(&user) {
-                retire(j, user, peer.public_key);
-                self.derive_role(now, true, out);
-            }
-            return;
-        };
-        let replaced = match j.peers.get_mut(&user) {
-            Some(peer) if peer.public_key == a.public_key => {
-                peer.key_slots = a.key_slots;
-                peer.bound_offers |= a.bound_offers;
-                None
-            }
-            Some(peer) => Some(peer.public_key.clone()),
-            None => None,
-        };
-        if let Some(old) = replaced {
-            retire(j, user, old);
-        }
-        if replaced_or_new(j, user, &a) {
-            j.peers.insert(
-                user,
-                Peer {
-                    verified,
-                    public_key: a.public_key.clone(),
-                    key_slots: a.key_slots,
-                    bound_offers: a.bound_offers,
-                    high_water: None,
-                },
-            );
-        }
-        if j.role != KeyRole::Holder {
-            return;
-        }
-        if user < me {
-            return self.derive_role(now, false, out);
-        }
-        let Some(slot) = j.room.as_ref().map(|r| r.placement.slot) else {
-            return;
-        };
-        if !a.key_slots && slot != KeySlot::Zero {
-            // An older client only knows slot 0: rotate everyone back to it.
-            self.rotate(now, out);
-        } else {
-            enqueue(j, user, false);
-        }
-    }
-
-    // ── Offers received (e2eeOffer.ts handleOffer) ──────────────────────────
-
-    fn offer(&mut self, now: Instant, offer: PeerOffer, out: &mut Vec<Action>) {
-        let me = self.me;
-        let from = offer.from;
-        let Some(j) = self.join.as_mut() else { return };
-        let Some(peer) = j.peers.get_mut(&from) else {
-            out.push(Action::Refused {
-                from,
-                why: E2eeFailure::UnpinnedKey,
-            });
-            return;
-        };
-        if j.role == KeyRole::Holder && from >= me {
-            return;
-        }
-        let min = if peer.bound_offers {
-            OfferVersion::V3
-        } else {
-            OfferVersion::V1
-        };
-        let wrapped = WrappedOffer {
-            encrypted_key: offer.encrypted_key.to_string(),
-            iv: offer.iv.to_string(),
-        };
-        let opened = match j.ephemeral.unwrap(&peer.verified, me, &wrapped, min) {
-            Ok(opened) => opened,
-            Err(_) => {
-                out.push(Action::Refused {
-                    from,
-                    why: E2eeFailure::BadFormat,
-                });
-                // Only the holder's own offer bears on the wait for its key.
-                if lowest_id(j, me) == from {
-                    self.offer_failed(now, out);
-                }
-                return;
-            }
-        };
-        if peer.high_water.is_some_and(|hw| opened.epoch < hw)
-            || j.made.contains(&digest(&opened.room_key))
-        {
-            out.push(Action::Refused {
-                from,
-                why: E2eeFailure::EpochRollback,
-            });
-            return;
-        }
-        peer.high_water = Some(opened.epoch);
-        let placement = if j.room.is_none() {
-            Placement {
-                slot: opened.placement.slot,
-                stage: false,
-            }
-        } else {
-            opened.placement
-        };
-        if j.role == KeyRole::Holder {
-            stand_down(j);
-        }
-        self.install(now, opened.room_key, placement, out);
-    }
-
-    /// A failed offer from the holder while waiting for the first key ends
-    /// the wait early.
-    fn offer_failed(&mut self, now: Instant, out: &mut Vec<Action>) {
-        let Some(wait) = self.join.as_ref().and_then(|j| j.wait) else {
-            return;
-        };
-        if wait.retried {
-            return self.fail(E2eeFailure::NoRoomKey, out);
-        }
-        self.send_announce(out);
-        self.with_join(|j| {
-            j.wait = Some(Wait {
-                due: now + RETRY_OFFER_WAIT,
-                retried: true,
-            });
-        });
-    }
-
-    // ── Room key and rotation (e2eeEpoch.ts) ────────────────────────────────
-
-    fn install(&mut self, now: Instant, key: RoomKey, placement: Placement, out: &mut Vec<Action>) {
-        let Some(j) = self.join.as_mut() else { return };
-        j.serial += 1;
-        j.slots
-            .install(now, FrameKey(key.frame_key_material()), placement, out);
-        j.room = Some(Room {
-            key,
-            placement,
-            serial: j.serial,
-        });
-        j.wait = None;
-        j.stale_at = Some(now + KEY_STALE_AFTER);
-        if !j.secured {
-            j.secured = true;
-            out.push(Action::Secured);
-        }
-    }
-
-    /// A new room key at the next epoch; false when the call failed.
-    fn new_room_key(&mut self, now: Instant, placement: Placement, out: &mut Vec<Action>) -> bool {
-        let Some(next) = self.join.as_ref().and_then(|j| j.epoch.next()) else {
-            self.fail(E2eeFailure::NoRoomKey, out);
-            return false;
-        };
-        let Ok(key) = self.keys.room_key() else {
-            self.fail(E2eeFailure::NoRoomKey, out);
-            return false;
-        };
-        self.with_join(|j| {
-            j.epoch = next;
-            j.rotation_due = Some(now + ROTATION_INTERVAL);
-            if j.made.len() >= MAX_MADE_KEYS {
-                j.made.pop_front();
-            }
-            j.made.push_back(digest(&key));
-        });
-        self.install(now, key, placement, out);
-        true
-    }
-
-    /// Staged in the free slot when every peer has key slots, else slot 0
-    /// at once; then offered to every keyed peer, those still waiting for
-    /// the previous key first. A rotation asked for before the last one's
-    /// switch is over runs when it is.
-    fn rotate(&mut self, now: Instant, out: &mut Vec<Action>) {
-        let Some(j) = self.join.as_mut() else { return };
-        if j.role != KeyRole::Holder {
-            return;
-        }
-        if let Some(free) = j.rotated_at.map(|t| t + KEY_SWITCH_DELAY)
-            && now < free
-        {
-            j.rotation_due = Some(free);
-            return;
-        }
-        let placement = if j.peers.is_empty() || j.peers.values().any(|p| !p.key_slots) {
-            Placement::LEGACY
-        } else {
-            Placement {
-                slot: j.slots.send_slot().other(),
-                stage: true,
-            }
-        };
-        if !self.new_room_key(now, placement, out) {
-            return;
-        }
-        self.with_join(|j| {
-            j.rotated_at = Some(now);
-            let waiting: Vec<UserId> = j.queue.drain(..).map(|q| q.target).collect();
-            let rest: Vec<UserId> = j
-                .peers
-                .keys()
-                .filter(|u| !waiting.contains(u))
-                .copied()
-                .collect();
-            for target in waiting.into_iter().chain(rest) {
-                enqueue(j, target, true);
-            }
-        });
     }
 
     // ── Timers ──────────────────────────────────────────────────────────────
@@ -833,106 +446,6 @@ impl<K: KeySource> E2eeMachine<K> {
         {
             self.rotate(now, out);
         }
-    }
-
-    // ── Offers sent (e2eeOffer.ts sendOfferPaced, distributeRoomKey) ────────
-
-    fn flush_offers(&mut self, now: Instant, out: &mut Vec<Action>) {
-        let me = self.me;
-        let Some(j) = self.join.as_mut() else { return };
-        while j
-            .sent
-            .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) >= OFFER_WINDOW)
-        {
-            j.sent.pop_front();
-        }
-        while j.sent.len() < OFFER_BUDGET {
-            let Some(q) = j.queue.pop_front() else { break };
-            if j.role != KeyRole::Holder {
-                continue;
-            }
-            let (Some(room), Some(peer)) = (&j.room, j.peers.get(&q.target)) else {
-                continue;
-            };
-            if room.serial != q.serial {
-                continue;
-            }
-            let placement = if !peer.key_slots {
-                Placement::LEGACY
-            } else if q.staged {
-                room.placement
-            } else {
-                Placement {
-                    slot: room.placement.slot,
-                    stage: false,
-                }
-            };
-            let version = OfferVersion::for_peer(peer.key_slots, peer.bound_offers);
-            let Ok(w) =
-                j.ephemeral
-                    .wrap(&peer.verified, me, &room.key, j.epoch, version, placement)
-            else {
-                continue;
-            };
-            out.push(Action::Send(OutboundSignal::Offer {
-                target: q.target,
-                encrypted_key: Arc::from(w.encrypted_key),
-                iv: Arc::from(w.iv),
-            }));
-            j.sent.push_back(now);
-        }
-    }
-}
-
-fn replaced_or_new(j: &Join, user: UserId, a: &PeerAnnounce) -> bool {
-    j.peers
-        .get(&user)
-        .is_none_or(|peer| peer.public_key != a.public_key)
-}
-
-/// The lowest id of the roster, the verified announcers and `me`.
-fn lowest_id(j: &Join, me: UserId) -> UserId {
-    [j.roster.first(), j.peers.keys().next(), Some(&me)]
-        .into_iter()
-        .flatten()
-        .min()
-        .copied()
-        .unwrap_or(me)
-}
-
-fn stand_down(j: &mut Join) {
-    j.role = KeyRole::Member;
-    j.rotation_due = None;
-    j.rotated_at = None;
-    j.queue.clear();
-}
-
-/// What is kept of a key to know it again.
-fn digest(key: &RoomKey) -> String {
-    owncord_crypto::sha256_hex(&key.frame_key_material())
-}
-
-fn enqueue(j: &mut Join, target: UserId, staged: bool) {
-    j.queue.retain(|q| q.target != target);
-    j.queue.push_back(Queued {
-        target,
-        serial: j.serial,
-        staged,
-    });
-}
-
-fn retire(j: &mut Join, user: UserId, key: Arc<str>) {
-    if j.retired.len() >= MAX_RETIRED_KEYS {
-        j.retired.pop_front();
-    }
-    j.retired.push_back((user, key));
-}
-
-/// Keeps the lowest ids, so the holder is still derived correctly.
-fn cap_roster(roster: &mut BTreeSet<UserId>) {
-    while roster.len() > MAX_PEERS {
-        roster.pop_last();
     }
 }
 

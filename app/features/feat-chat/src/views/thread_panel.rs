@@ -2,7 +2,7 @@
 //! the chat and the member list (UI-80), so the channel stays readable. A header with the thread's name, Follow and
 //! close; the starter message and the reply count; the thread's own
 //! message list and composer. The starter message in the channel carries a
-//! chip that opens it: "<name> · N replies · last 5m ago".
+//! chip that opens it: `<name> · N replies · last 5m ago`.
 
 mod open;
 
@@ -34,14 +34,16 @@ use owncord_viewmodel::{Date, ViewModels, now_unix, parse_rfc3339};
 use super::conversation::{Conversation, PaneShared};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{EMOJI_DECODE, Names, author_names, follow};
+use super::messages::{EMOJI_DECODE, Names, RowContext, author_names, follow};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::{ChatResolve, physical};
+use super::rich::{ChatResolve, SeenNames, physical, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
+
+mod rows;
 
 /// The most height the starter's text takes above the replies.
 const STARTER_HEIGHT: gpui::Pixels = px(120.);
@@ -76,7 +78,8 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
-    /// Where the reader left each conversation, shared with the main pane.
+    /// The names its messages were last measured with.
+    names_seen: SeenNames,
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -135,7 +138,7 @@ impl ThreadPanel {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         let m = models.read(cx);
-        let blocks = m.blocks.clone();
+        let (blocks, direct) = (m.blocks.clone(), m.direct.clone());
         let (navigator, servers, threads, members, tree, times) = (
             m.navigator.clone(),
             m.servers.clone(),
@@ -144,6 +147,7 @@ impl ThreadPanel {
             m.shown_tree().clone(),
             m.times.clone(),
         );
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 // The connection came or went.
@@ -161,8 +165,9 @@ impl ThreadPanel {
                 this.drop_deleted(cx);
                 this.read_starter(cx);
                 this.update_placeholder(window, cx);
-                cx.notify();
+                this.names_moved(cx);
             }),
+            cx.observe(&direct, |this, _, cx| this.places_moved(cx)),
             cx.observe(&message_box, |_, _, cx| cx.notify()),
             cx.observe(&blocks, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
@@ -174,7 +179,7 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
             cx.observe_in(&times, window, |this, _, window, cx| {
-                this.names_moved(cx);
+                this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
         ];
@@ -199,6 +204,7 @@ impl ThreadPanel {
             open: None,
             today,
             names,
+            names_seen,
             drag: None,
             resize_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -223,9 +229,9 @@ impl ThreadPanel {
     }
 
     /// The box a letter typed with the panel focused goes to.
-    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<ComposerEditor> {
+    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         let writes = self.open.is_some() && !self.posting.locked() && self.may_write(cx);
-        (self.focus.is_focused(window) && writes).then(|| self.composer.clone())
+        (self.focus.is_focused(window) && writes).then(|| self.message_box.clone())
     }
 
     /// Whether the panel itself has the focus.
@@ -324,15 +330,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed, or how
-    /// times are written.
-    fn names_moved(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            open.list.update(cx, MessageList::remeasure_all);
-        }
-        cx.notify();
-    }
-
     /// Leaves the thread: its text becomes its draft, and an edit in it is
     /// dropped.
     fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -376,10 +373,11 @@ impl ThreadPanel {
         });
     }
 
-    /// "Message <thread>".
+    /// `Message <thread>`.
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -388,6 +386,10 @@ impl ThreadPanel {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.open.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);
@@ -988,24 +990,29 @@ impl Render for ThreadPanel {
     }
 }
 
-/// The chip under a starter message: "<name> · N replies · last 5m ago",
+/// The chip under a starter message: `<name> · N replies · last 5m ago`,
 /// which opens the thread. `None` when the row starts no known thread.
 pub(crate) fn thread_chip(
     row: &MessageRow,
     ix: usize,
-    session: SessionId,
-    models: &Entity<ViewModels>,
+    ctx: &RowContext,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let id = row.thread?;
-    let thread = models.read(cx).threads.read(cx).get(session, id)?.clone();
+    let models = &ctx.models;
+    let thread = (models.read(cx).threads.read(cx).get(ctx.session, id))?.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
     if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
-        let when = relative_text(unix, now_unix());
+        let now = now_unix();
+        let when = relative_text(unix, now);
         detail.push_str(" \u{b7} ");
         detail.push_str(&Text::new(Key::ThreadLast).arg("when", when).resolve());
+        if let Some(wait) = relative_lasts(unix, now) {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
     }
     let models = models.clone();
     Some(

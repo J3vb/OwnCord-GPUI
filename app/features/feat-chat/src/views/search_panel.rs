@@ -30,7 +30,7 @@ use owncord_viewmodel::{
 };
 
 use super::plain::say_time;
-use super::rich::NameIndex;
+use super::rich::{NameIndex, RelativeClock};
 use super::search_hits::{HitWords, group_header};
 use super::shell::ServerShell;
 use owncord_ui::time_text;
@@ -63,15 +63,18 @@ pub(crate) enum SearchMode {
 /// The open results panel and the search it shows.
 pub(crate) struct SearchPanel {
     pub(crate) session: SessionId,
-    results: SearchResults,
+    pub(super) results: SearchResults,
     /// The channel the search is limited to; `None` is the whole server.
-    scope: Option<ChannelId>,
-    sort: SearchSort,
-    /// The selected hit (an index into the hits).
-    pick: usize,
+    pub(super) scope: Option<ChannelId>,
+    pub(super) sort: SearchSort,
+    /// The selected hit (an index into the hits), and how often a key moved
+    /// the list to it.
+    pub(super) pick: usize,
+    pub(super) steps: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
     words: HitWords,
+    clock: RelativeClock,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -126,7 +129,7 @@ impl ServerShell {
         let Some(p) = &self.search_panel else {
             return Vec::new();
         };
-        let time = say_time(self.models.read(cx), cx);
+        let time = say_time(self.models.read(cx), None, cx);
         let words = |i: usize| {
             let hit = p.results.hits().get(i)?;
             let names = self.names.borrow();
@@ -236,9 +239,11 @@ impl ServerShell {
             scope: None,
             sort: SearchSort::Recent,
             pick: 0,
+            steps: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             words: HitWords::default(),
+            clock: RelativeClock::default(),
             task: None,
         });
         let mut request = owncord_client::types::SearchRequest::new(query);
@@ -392,11 +397,9 @@ impl ServerShell {
         if count == 0 {
             return;
         }
-        let next = p
-            .pick
-            .saturating_add_signed(step)
-            .min(count.saturating_sub(1));
+        let next = p.pick.saturating_add_signed(step).min(count - 1);
         p.pick = next;
+        p.steps += 1;
         let lead = usize::from(p.results.too_broad());
         p.scroll
             .scroll_to_item(child_index(&p.results.groups(), next, lead));
@@ -1067,7 +1070,8 @@ fn hit_list(
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let time = say_time(shell.models.read(cx), cx);
+            let on = Some((&panel.clock, shell.search_pane.entity_id()));
+            let time = say_time(shell.models.read(cx), on, cx);
             let preview = (panel.words).preview(content, terms, &shell.names.borrow(), &time);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),

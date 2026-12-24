@@ -51,7 +51,7 @@ struct Copied {
 
 impl Bitmap {
     /// Gives `bytes` back when they are no bitmap, or one over the limits of
-    /// [`decode`].
+    /// [`decode()`].
     pub fn new(bytes: Vec<u8>) -> Result<Self, Vec<u8>> {
         if !is_bmp(&bytes) {
             return Err(bytes);
@@ -118,7 +118,7 @@ impl UploadData {
     }
 
     /// The picture in it, scaled down to `fit`, within the limits of
-    /// [`decode`]; `None` when it holds none, or one over 15 MiB. Reads and
+    /// [`decode()`]; `None` when it holds none, or one over 15 MiB. Reads and
     /// decodes in place: call it off the UI thread.
     pub fn preview(&self, fit: Fit) -> Option<DecodedImage> {
         let (from_disk, png);

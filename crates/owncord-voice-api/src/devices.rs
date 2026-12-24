@@ -1,0 +1,145 @@
+//! Audio and video devices: which to use, how the microphone is processed
+//! and gated, what it hears and how a device class does.
+
+use std::sync::Arc;
+
+use crate::sound::PeerVolume;
+
+/// An audio or video device id as the OS backend names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeviceId(pub Arc<str>);
+
+/// Device class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceKind {
+    /// Microphone.
+    AudioInput,
+    /// Speakers or headphones.
+    AudioOutput,
+    /// Camera.
+    Camera,
+}
+
+/// One device the engine can use.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeviceInfo {
+    /// Backend id.
+    pub id: DeviceId,
+    /// Display name (sanitised before display).
+    pub name: Arc<str>,
+    /// Class.
+    pub kind: DeviceKind,
+    /// The OS default for its class.
+    pub is_default: bool,
+}
+
+/// Which devices to use; `None` follows the OS default.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceSelection {
+    /// Microphone.
+    pub input: Option<DeviceId>,
+    /// Output.
+    pub output: Option<DeviceId>,
+    /// Camera.
+    pub camera: Option<DeviceId>,
+}
+
+/// How loud the microphone must be before it is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sensitivity {
+    /// The engine follows the room's noise and the user's voice.
+    Auto,
+    /// A fixed level on the settings slider, `0..=100`: 0 lets only loud
+    /// speech through, 100 sends everything (no gate).
+    Manual(u8),
+}
+
+/// What happens to the user's own sound before it is sent, and how loud the
+/// call plays. One set for every call; a change applies to a running one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioProcessing {
+    /// Take what the speakers play out of the microphone.
+    pub echo_cancellation: bool,
+    /// Filter out steady background noise.
+    pub noise_suppression: bool,
+    /// Filter out keyboards, pets and other sounds that are not a voice, on
+    /// top of [`Self::noise_suppression`] (without which it does nothing).
+    pub enhanced_suppression: bool,
+    /// Keep the voice at an even level.
+    pub auto_gain: bool,
+    /// The microphone's volume.
+    pub input_volume: PeerVolume,
+    /// The volume of everything the call plays, on top of each peer's own.
+    pub output_volume: PeerVolume,
+    /// When the microphone opens.
+    pub sensitivity: Sensitivity,
+}
+
+impl Default for AudioProcessing {
+    fn default() -> Self {
+        Self {
+            echo_cancellation: true,
+            noise_suppression: true,
+            enhanced_suppression: false,
+            auto_gain: true,
+            input_volume: PeerVolume::DEFAULT,
+            output_volume: PeerVolume::DEFAULT,
+            sensitivity: Sensitivity::Auto,
+        }
+    }
+}
+
+/// What the open microphone hears now (the settings' level bar): after the
+/// processing and the input volume, as the voice gate compares it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MicLevel {
+    /// The loudest 10 ms since the last reading, in dBFS.
+    pub level_db: f32,
+    /// Where the voice gate opens, in dBFS; `None` when no gate runs.
+    pub threshold_db: Option<f32>,
+    /// The gate is open: this would be sent.
+    pub open: bool,
+}
+
+/// Push-to-talk: whether the microphone sends
+/// ([`crate::VoiceEngine::set_talk`]). It never lifts a mute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TalkGate {
+    /// Not in use: the sensitivity decides.
+    #[default]
+    Off,
+    /// The key is down: everything is sent.
+    Held,
+    /// The key is up: nothing is sent.
+    Released {
+        /// How long a microphone the key held open goes on sending, so the
+        /// tail of a word is not cut.
+        delay_ms: u16,
+    },
+}
+
+/// How a device class does in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DeviceStatus {
+    /// Works again after [`DeviceStatus::Missing`] or
+    /// [`DeviceStatus::Failed`].
+    Working,
+    /// The device in use went away or kept stopping, or the chosen one did
+    /// not open; another one took over.
+    Switched,
+    /// The OS lists no device of this kind.
+    Missing,
+    /// Devices are listed, but none can be used.
+    Failed,
+}
+
+/// A device class changed how it does, sent once per change. A call starts
+/// with every device assumed to work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DeviceReport {
+    /// Which class.
+    pub kind: DeviceKind,
+    /// How it does now.
+    pub status: DeviceStatus,
+}

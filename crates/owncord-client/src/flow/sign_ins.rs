@@ -7,6 +7,11 @@
 //! the remembered password is read from the keychain here too, so it never
 //! reaches the form.
 
+mod notes;
+mod phone;
+
+pub use notes::SignInNote;
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -26,13 +31,13 @@ use super::{
     Target,
 };
 use crate::client::{ClientHandle, TeardownKind};
+use crate::device_codes::sign_in::{PhoneStep, Waiting};
 use crate::error::ClientError;
 use crate::platform::deep_link::InviteInput;
 use crate::platform::server_key_for;
 use crate::profiles::{ProfileStore, SavedServer};
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 use crate::types::{FailureKind, RegistrationMode};
-use crate::unsent::UnsentTrouble;
 
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
@@ -97,28 +102,6 @@ impl From<FailureKind> for StepFailure {
     }
 }
 
-/// What the user should know after a sign-in or a log out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SignInNote {
-    /// A recovery code was used; so many are left.
-    RecoveryCodesLeft(u32),
-    /// The password was to be remembered and could not be saved.
-    PasswordNotSaved,
-    /// The system keychain did not open.
-    NoKeychain,
-    /// What the last run left unsent does not open; the file was moved aside.
-    UnsentSetAside,
-    /// What the last run left unsent could not be read now. The file stays,
-    /// and nothing is kept in this run.
-    UnsentNotRead,
-    /// A log out left something in the keychain or on disk.
-    LogOutNotRemoved,
-    /// The server did not get the log out.
-    LogOutNotTold,
-    /// A removed server left something behind on this PC.
-    ServerNotCleared,
-}
-
 /// Where a step led.
 pub enum Step {
     /// The session started, with what the user should know now.
@@ -137,6 +120,8 @@ pub enum Step {
     Busy(Option<Duration>),
     /// How the server takes registrations ([`SignIns::look_up`]).
     Registrations(Registrations),
+    /// A phone signs this PC in: what to show ([`SignIns::phone_code`]).
+    Phone(PhoneStep),
     /// The account exists and waits for an admin; there is no session.
     PendingApproval,
     /// The launch signed in to this saved server just before: it has its
@@ -166,6 +151,7 @@ enum Resume {
         password: SecretString,
     },
     LookUp,
+    Phone,
     Register(Registration),
     Recover {
         username: String,
@@ -192,6 +178,7 @@ struct Pending {
     totp: Option<TotpChallenge>,
     signed: Option<SignedIn>,
     cert: Option<PendingCert>,
+    phone: Option<Waiting>,
     /// The address and username of the attempt, saved once it connects.
     who: Option<(String, String)>,
     /// What to remember once it connects.
@@ -1246,6 +1233,7 @@ impl SignIns {
             } => self.kept_step(username, user, saved).await,
             Resume::Password { username, password } => self.password_step(username, password).await,
             Resume::LookUp => self.look_up_step().await,
+            Resume::Phone => self.phone_step().await,
             Resume::Register(registration) => self.register_step(registration).await,
             Resume::Recover {
                 username,
@@ -1490,10 +1478,7 @@ impl SignIns {
                 if !done.has_keychain {
                     notes.push(SignInNote::NoKeychain);
                 }
-                notes.extend(done.unsent_trouble.map(|t| match t {
-                    UnsentTrouble::SetAside => SignInNote::UnsentSetAside,
-                    UnsentTrouble::NotRead => SignInNote::UnsentNotRead,
-                }));
+                notes.extend(done.unsent_trouble.map(SignInNote::from));
                 self.client.note_sign_in(
                     done.session,
                     Live {
@@ -1554,6 +1539,7 @@ impl SignIns {
                 && s.totp.is_none()
                 && s.signed.is_none()
                 && s.cert.is_none()
+                && s.phone.is_none()
                 && matches!(s.keep, Keep::Nothing)
         })
     }

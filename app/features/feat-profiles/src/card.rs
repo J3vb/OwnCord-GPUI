@@ -25,15 +25,16 @@ use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
-use owncord_viewmodel::{Member, ViewModels};
+use owncord_viewmodel::{Audience, Member, ViewModels};
 
+pub(crate) use self::place::GAP;
 use self::place::{EDGE, arrow, beside};
 use self::rows::{eyebrow, status_line};
 use crate::ProfileActions;
 use crate::layer::{Profiles, connected, is_me, member};
 use crate::note::NoteField;
 
-const WIDTH: Pixels = px(320.);
+pub(crate) const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
 pub const PANEL_WIDTH: Pixels = px(340.);
 const BANNER: Pixels = px(104.);
@@ -80,7 +81,8 @@ impl ProfileCard {
     ) -> Self {
         let note = (!is_me(models.read(cx), person, cx))
             .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
-        let mut _subscriptions = ViewModels::observe_all(&models, cx, |_, cx| cx.notify());
+        let view = cx.entity_id();
+        let mut _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
         let servers = models.read(cx).servers.clone();
         _subscriptions.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.follow_connection(window, cx);

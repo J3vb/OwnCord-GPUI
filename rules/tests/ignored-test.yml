@@ -1,0 +1,8 @@
+id: ignored-test
+valid:
+  - "#[test]\nfn f() {}"
+  - "#[should_panic]\nfn ignore() {}"
+invalid:
+  - "#[ignore]\nfn f() {}"
+  - '#[ignore = "slow"]\nfn f() {}'
+  - '#[cfg_attr(windows, ignore)]\nfn f() {}'

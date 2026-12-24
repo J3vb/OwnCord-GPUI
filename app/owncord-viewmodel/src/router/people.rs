@@ -85,7 +85,7 @@ impl ViewModels {
     pub fn known_rights(&self, session: SessionId, cx: &App) -> Option<Rights> {
         let me = self.servers.read(cx).user(session)?;
         let list = self.members_of(session, cx)?;
-        let held = &list.members().iter().find(|m| m.user == me)?.row.role_ids;
+        let held = &list.member(me)?.row.role_ids;
         let known = list.roles().iter().any(|r| held.contains(&r.id));
         known.then(|| Rights::of(list.roles(), held))
     }

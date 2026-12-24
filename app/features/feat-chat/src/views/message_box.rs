@@ -349,7 +349,7 @@ impl MessageBox {
             mentionable,
         });
         self.keep_draft(cx);
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
         cx.notify();
     }
 
@@ -369,7 +369,7 @@ impl MessageBox {
             self.keep_draft(cx);
             cx.notify();
         }
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
     }
 
     /// Sends the composer's text (Enter): typed shortcodes as their emoji,
@@ -452,13 +452,18 @@ impl MessageBox {
         self.tray = Some((tray.downgrade(), follow));
     }
 
+    /// The box's files, and the voice message recorded in it.
+    pub(super) fn tray(&self) -> Option<Entity<UploadTray>> {
+        self.tray.as_ref()?.0.upgrade()
+    }
+
     /// "Send as message.txt" on the line of a text that is too long; `None`
     /// where the file would not be taken.
     fn as_file_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.ring.read(cx).is_too_long() {
             return None;
         }
-        let tray = self.tray.as_ref()?.0.upgrade()?;
+        let tray = self.tray()?;
         let bytes = self.composer.value(cx).trim().len();
         if !tray.read(cx).takes_long_text(bytes, cx) {
             return None;
@@ -488,7 +493,7 @@ impl MessageBox {
     /// Moves the text of the box into a file that waits with the others: it
     /// goes with the next Enter, and more can be typed beside it.
     fn text_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tray) = self.tray.as_ref().and_then(|t| t.0.upgrade()) else {
+        let Some(tray) = self.tray() else {
             return;
         };
         self.composer.end_composition(window, cx);
@@ -784,7 +789,7 @@ fn gif_chip(
         .on_click(cx.listener(|this, _, window, cx| {
             cx.stop_propagation();
             this.set_gif(None, cx);
-            this.composer.focus(window, cx);
+            this.focus_box(window, cx);
         }))
         .child(icon(IconName::X).size(px(12.)));
     let chip = div()
@@ -858,7 +863,7 @@ fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement
             .on_click(move |window, cx| {
                 drop(me.update(cx, |s, cx| {
                     s.cancel_reply(cx);
-                    s.composer.focus(window, cx);
+                    s.focus_box(window, cx);
                 }));
             }),
     );

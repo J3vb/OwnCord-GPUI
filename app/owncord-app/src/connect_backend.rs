@@ -4,6 +4,8 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod notice;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,7 +19,6 @@ use owncord_bridge::spawn_tokio;
 use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SecretStore, SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
-use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
@@ -27,6 +28,8 @@ use owncord_client::{
 };
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
+
+use notice::notice;
 
 /// Runs `step` on the runtime and tells the user what it found about the
 /// server `name`.
@@ -47,32 +50,6 @@ fn show_notes(
         });
     })
     .detach();
-}
-
-/// The sign-in screen's notice for a saved file that did not load. Files the
-/// app runs without are only named once a server shows (`saved_files`).
-fn notice(p: &owncord_client::persistence::LoadProblem) -> Option<SavedFileNotice> {
-    let path = SharedString::from(p.path.display().to_string());
-    Some(match (p.doc, p.issue) {
-        (
-            SavedDoc::NotifyChoices
-            | SavedDoc::Layout
-            | SavedDoc::Volumes
-            | SavedDoc::TrustedSites
-            | SavedDoc::Themes
-            | SavedDoc::Games,
-            _,
-        ) => return None,
-        (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),
-        (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
-        (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
-        (SavedDoc::Servers, LoadIssue::Unreadable) => SavedFileNotice::ServersUnreadable(path),
-        // Voice stays off this run (D-53); sign-in still works.
-        (SavedDoc::IdentityPins, LoadIssue::Unreadable) => {
-            SavedFileNotice::VoicePinsUnreadable(path)
-        }
-        (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
-    })
 }
 
 /// The production backend.
@@ -263,6 +240,7 @@ fn backend_step(step: Step) -> BackendStep {
         Step::Registrations(r) => BackendStep::Registrations(r),
         Step::PendingApproval => BackendStep::PendingApproval,
         Step::OpenAlready(key) => BackendStep::OpenAlready(key.into()),
+        Step::Phone(step) => BackendStep::Phone(step),
         Step::NotConnected(kind) => BackendStep::NotConnected(kind),
     }
 }
@@ -398,6 +376,17 @@ impl ConnectBackend for ClientConnect {
                 Err(_) => Err(FailureKind::Certificate.into()),
             }
         })
+    }
+
+    fn phone_code(&self, address: &str, cx: &mut App) -> StepTask {
+        if self.blocked() {
+            return refused();
+        }
+        self.spawn(cx, self.sign_ins.phone_code(address.to_owned()))
+    }
+
+    fn wait_for_phone(&self, cx: &mut App) -> StepTask {
+        self.spawn(cx, self.sign_ins.wait_for_phone())
     }
 
     fn retry_connect(&self, cx: &mut App) -> StepTask {
@@ -614,39 +603,6 @@ mod tests {
     use super::*;
 
     type StepResult = Result<BackendStep, StepFailure>;
-
-    /// The sign-in screen names each saved file that a sign-in is about:
-    /// unreadable voice peer pins with a notice that leaves sign-in on. The
-    /// others wait for a server.
-    #[test]
-    fn every_unreadable_saved_file_has_a_notice() {
-        use owncord_client::persistence::LoadProblem;
-        let named = |doc, issue| {
-            notice(&LoadProblem {
-                doc,
-                issue,
-                path: std::path::PathBuf::from("/data/f.json"),
-            })
-        };
-        assert_eq!(named(SavedDoc::Layout, LoadIssue::Newer), None);
-        let at = |doc, issue| named(doc, issue).unwrap();
-        let path = SharedString::from("/data/f.json");
-        let voice = at(SavedDoc::IdentityPins, LoadIssue::Unreadable);
-        assert_eq!(voice, SavedFileNotice::VoicePinsUnreadable(path.clone()));
-        assert!(!voice.blocks_sign_in());
-        assert_eq!(
-            at(SavedDoc::Pins, LoadIssue::Unreadable),
-            SavedFileNotice::PinsUnreadable(path.clone())
-        );
-        assert_eq!(
-            at(SavedDoc::Servers, LoadIssue::Unreadable),
-            SavedFileNotice::ServersUnreadable(path.clone())
-        );
-        assert_eq!(
-            at(SavedDoc::IdentityPins, LoadIssue::Newer),
-            SavedFileNotice::Newer(path)
-        );
-    }
 
     type Release = tokio::sync::oneshot::Receiver<()>;
 

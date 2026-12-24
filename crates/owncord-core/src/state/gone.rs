@@ -10,7 +10,7 @@ use owncord_proto::ChannelId;
 
 use super::DomainState;
 use crate::delta::{DeltaKind, WindowKey};
-use crate::threads::ThreadRow;
+use crate::rows::ThreadRow;
 
 /// The channels that are away.
 #[derive(Debug, Default)]

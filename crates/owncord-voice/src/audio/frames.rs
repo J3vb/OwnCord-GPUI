@@ -20,12 +20,12 @@ pub const FRAME: usize = SAMPLE_RATE as usize / 100;
 /// alternate between sound and silence.
 pub const PRIME: usize = SAMPLE_RATE as usize * 30 / 1000;
 
-/// A ring that outgrows this (the device clock running slower than the
-/// sender's) drops its oldest audio back to [`PRIME`].
+/// A ring that outgrows this (the device stood still for a while) drops its
+/// oldest audio back to [`PRIME`].
 pub const MAX_QUEUED: usize = SAMPLE_RATE as usize * 200 / 1000;
 
 /// The latency trim: a ring still holding more than [`PRIME`] plus one
-/// device period after every pull, for this long without a break, has kept
+/// device period (at least [`FRAME`]) after every pull, for this long without a break, has kept
 /// a backlog a stall left behind, so its oldest audio is dropped back to
 /// [`PRIME`]. Slow on purpose: a burst of network jitter must not cost
 /// audio, a backlog that persists costs mouth-to-ear delay.
@@ -56,7 +56,8 @@ pub const CHECK_EVERY: Duration = Duration::from_millis(250);
 /// default device and returns to a pinned device that came back.
 pub const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 
-/// How long opening a stream may take on backends that honour it.
+/// How long opening a stream may take on backends that honour it, and how
+/// long a microphone may take to send its first sound after that.
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A float sample (-1 to 1) as i16, clamped.

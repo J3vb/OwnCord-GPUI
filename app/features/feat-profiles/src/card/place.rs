@@ -11,7 +11,7 @@ use super::WIDTH;
 pub(super) const EDGE: Pixels = px(8.);
 
 /// Space to what the card points at; the arrow lies in it.
-pub(super) const GAP: Pixels = px(10.);
+pub(crate) const GAP: Pixels = px(10.);
 
 /// How near the arrow comes to the card's corners.
 const ARROW_INSET: Pixels = px(18.);

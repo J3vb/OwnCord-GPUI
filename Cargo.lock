@@ -741,6 +741,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
 
 [[package]]
+name = "audio_thread_priority"
+version = "0.35.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b1b4a0adbf971420cca66a75361a1190f34a6762d66361e5cde03dda35d1ed3"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "log",
+ "mach2 0.4.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "audioadapter"
 version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1563,6 +1576,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
 dependencies = [
  "alsa",
+ "alsa-sys",
+ "audio_thread_priority",
  "block2 0.6.2",
  "coreaudio-rs",
  "dasp_sample",
@@ -2487,7 +2502,6 @@ name = "feat-connect"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-ui",
  "owncord-viewmodel",
@@ -2498,7 +2512,6 @@ name = "feat-forums"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -2525,7 +2538,6 @@ name = "feat-profiles"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -2551,7 +2563,6 @@ name = "feat-voice-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "owncord-bridge",
  "owncord-client",
  "owncord-services",
  "owncord-ui",
@@ -5774,6 +5785,15 @@ dependencies = [
 
 [[package]]
 name = "mach2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d640282b302c0bb0a2a8e0233ead9035e3bed871f0b7e81fe4a1ec829765db44"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
@@ -7040,9 +7060,9 @@ version = "0.1.0"
 dependencies = [
  "fastrand",
  "jiff 1.1.1",
- "owncord-crypto",
  "owncord-persist",
  "owncord-proto",
+ "owncord-testserver",
  "owncord-text",
  "owncord-transport",
  "proptest",
@@ -7166,8 +7186,6 @@ dependencies = [
 name = "owncord-proto"
 version = "0.1.0"
 dependencies = [
- "owncord-testutil",
- "proptest",
  "secrecy",
  "serde",
  "serde_json",
@@ -7211,23 +7229,15 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.1.0"
 dependencies = [
- "jiff 1.1.1",
  "owncord-core",
- "owncord-persist",
  "owncord-proto",
  "owncord-transport",
  "rcgen",
- "secrecy",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
 ]
-
-[[package]]
-name = "owncord-testutil"
-version = "0.1.0"
 
 [[package]]
 name = "owncord-text"
@@ -7276,7 +7286,6 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-kit",
- "owncord-bridge",
  "owncord-client",
  "owncord-text",
  "owncord-viewmodel",
@@ -12196,7 +12205,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "globset",
  "proc-macro2",
+ "regex",
  "serde",
  "serde_json",
  "syn 3.0.10",

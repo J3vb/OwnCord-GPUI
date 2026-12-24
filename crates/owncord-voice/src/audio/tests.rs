@@ -1,5 +1,7 @@
 //! The audio path against a scripted device host (no audio device in CI).
 
+mod lost_microphone;
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,9 +21,10 @@ use super::capture::{CaptureShared, CaptureStage, FrameSink, PassThrough, Sender
 use super::frames::{
     CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER,
 };
+use super::lane::{MAX_BREAKS, REFUSE_EXPIRY};
 use super::mixer::{MAX_LANES, Sound, mixer};
-use super::process::{Processing, Processor};
-use super::system::{MAX_BREAKS, REFUSE_EXPIRY};
+use super::process::Processor;
+use super::processing::Processing;
 use super::{AudioEvent, AudioIo, SystemAudio};
 
 const MUSIC: Sound = Sound::Shared(owncord_voice_api::SharedSound::Music);
@@ -380,6 +383,8 @@ struct Rig {
     renewed: bool,
     /// Listing devices panics (the device thread ends).
     panic_on_list: bool,
+    /// The next capture stream does not start: it fails once this is told to.
+    input_hangs: Option<std::sync::mpsc::Receiver<()>>,
     input: Option<OpenIn>,
     output: Option<OpenOut>,
     /// Every open, in order.
@@ -457,6 +462,11 @@ impl Backend for FakeHost {
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
         rig.tried.push((Direction::Input, id.0.to_string()));
+        if let Some(given_up) = rig.input_hangs.take() {
+            drop(rig);
+            let _ = given_up.recv();
+            return Err(BackendError("no first sound".into()));
+        }
         if rig.refuse.contains(id) || !rig.inputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));
         }

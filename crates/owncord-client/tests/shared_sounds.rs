@@ -14,97 +14,24 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
 use std::sync::Arc;
-use std::time::Duration;
 
+use owncord_client::settings::registry;
 use owncord_client::{
-    CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, PeerSound, VoiceNotice,
+    CallStatus, Client, ClientHandle, PeerSound, PeerVolumeStore, SettingValue, VoiceNotice,
 };
-use owncord_core::{ConnectionState, SessionConfig};
 use owncord_proto::{ChannelId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{
-    CallOwnership, FakeVoiceEngine, PeerVolume, SharedSound, SoundShareProblem, SoundShareState,
-    SoundSource, SoundTarget, VoiceDirective, VoiceError, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    output_channel, test_security,
+    DeviceKind, DeviceReport, DeviceStatus, EngineState, FakeVoiceEngine, PeerVolume, ShareRights,
+    SharedSound, SoundShareProblem, SoundShareState, SoundSource, SoundTarget, VoiceDirective,
+    VoiceError, VoiceOutputKind, VoiceOwner,
 };
-use secrecy::SecretString;
 use serde_json::{Value, json};
-use tokio::time::Instant;
 
-const A: &str = "device-a";
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(A, 7, "me");
-    s
-}
-
-fn start() -> (Client, Arc<FakeVoiceEngine>) {
-    let (tx, rx) = output_channel();
-    let engine = Arc::new(FakeVoiceEngine::new(tx));
-    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
-    (client, engine)
-}
-
-fn params(server: &FakeServer) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{A}"),
-        token: SecretString::from(A),
-        connector: Arc::new(MemConnector::new(server.clone())),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        uploads: server.uploads(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(100)).await;
-}
-
-/// A call held in channel 10.
-async fn held(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
-    let sid = h.connect(params(server)).await.unwrap();
-    let state = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*state.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
-        .unwrap();
-    h.join_voice(sid, ChannelId::new(10).unwrap()).unwrap();
-    until("held", || owner(h, sid).is_some()).await;
-    (sid, owner(h, sid).unwrap())
-}
-
-fn owner(h: &ClientHandle, sid: SessionId) -> Option<VoiceOwner> {
-    match h.ownership(sid) {
-        CallOwnership::HeldHere(owner) => Some(owner),
-        _ => None,
-    }
-}
+use common::{A, emit, held, held_with, owner, params, server, settle, start, until};
 
 fn user(id: i64) -> UserId {
     UserId::new(id).unwrap()
@@ -113,11 +40,6 @@ fn user(id: i64) -> UserId {
 fn source(id: i64, sound: SharedSound) -> SoundSource {
     let user = user(id);
     SoundSource { user, sound }
-}
-
-async fn emit(engine: &FakeVoiceEngine, owner: VoiceOwner, kind: VoiceOutputKind) {
-    engine.emit(VoiceOutput { owner, kind }).await.unwrap();
-    settle().await;
 }
 
 /// What `of`'s call was told to play, in order: user, sound and percent.
@@ -178,6 +100,64 @@ async fn restart_with(
     .await;
     settle().await;
     owner(h, sid).unwrap()
+}
+
+/// A muted screen is muted again after a restart of the app where the user
+/// chose so, and only there.
+#[tokio::test(start_paused = true)]
+async fn a_muted_stream_is_remembered_where_the_user_wants_it() {
+    use SharedSound::Stream;
+    let server = server();
+    let store = Arc::new(PeerVolumeStore::default());
+    let run = async |remember: bool| {
+        let (client, engine) = start();
+        let h = client.handle();
+        h.set_peer_volumes(Arc::clone(&store));
+        let on = SettingValue::Bool(remember);
+        h.settings()
+            .set(registry::REMEMBER_MUTED_STREAMS, on)
+            .unwrap();
+        let mut params = params(&server);
+        let policy = owncord_transport::AddrPolicy::default();
+        let addr = owncord_transport::ServerAddr::parse("https://a.example.org", policy);
+        params.server = Some(addr.unwrap());
+        let (sid, call) = held_with(params, &h).await;
+        h.set_voice_watching(vec![user(5)]);
+        settle().await;
+        let first = heard(&engine, call).pop().unwrap();
+        (client, sid, first)
+    };
+    let end = async |client: Client| client.handle().shutdown().await;
+
+    let (client, sid, first) = run(false).await;
+    assert_eq!(first, [(5, Stream, 100)]);
+    client
+        .handle()
+        .set_shared_sound_muted(sid, source(5, Stream), true);
+    end(client).await;
+    let (client, sid, first) = run(true).await;
+    assert_eq!(first, [(5, Stream, 100)], "it was off then");
+    let h = client.handle();
+    h.set_shared_sound_muted(sid, source(5, Stream), true);
+    end(client).await;
+
+    let (client, sid, first) = run(true).await;
+    assert_eq!(first, [(5, Stream, 0)]);
+    let h = client.handle();
+    assert!(h.shared_sound(sid, source(5, Stream)).muted);
+    end(client).await;
+    let (client, _, first) = run(false).await;
+    assert_eq!(first, [(5, Stream, 100)]);
+    end(client).await;
+    let (client, sid, _) = run(true).await;
+    let loud = PeerSound::from(PeerVolume::new(60));
+    client
+        .handle()
+        .set_shared_sound(sid, source(5, Stream), loud);
+    end(client).await;
+    let (client, _, first) = run(true).await;
+    assert_eq!(first, [(5, Stream, 100)], "the mute ended");
+    end(client).await;
 }
 
 /// The sound of a screen plays while it is watched, music of one person at
@@ -336,5 +316,49 @@ async fn shares_and_their_problems_are_shown() {
         notices.try_recv().unwrap(),
         VoiceNotice::SoundShare(music, gone)
     );
+    h.shutdown().await;
+}
+
+/// The status shows what may not or cannot be sent, over a lost room too;
+/// the next call starts without.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_cannot_send_is_shown() {
+    use DeviceStatus::{Failed, Missing, Switched, Working};
+    let server = server();
+    let (client, engine) = start();
+    let h = client.handle();
+    let (sid, call) = held(&server, &h).await;
+    let status = h.call_status();
+    let now = || match &*status.borrow() {
+        CallStatus::Held { media, .. } => (media.listen_only, media.no_microphone, media.rights),
+        other => panic!("{other:?}"),
+    };
+    let all = ShareRights::default();
+    assert_eq!(now(), (false, false, all));
+
+    let rights = ShareRights {
+        camera: false,
+        ..all
+    };
+    emit(&engine, call, VoiceOutputKind::ShareRights(rights)).await;
+    emit(&engine, call, VoiceOutputKind::ListenOnly(true)).await;
+    for (kind, status, none) in [
+        (DeviceKind::AudioOutput, Missing, false),
+        (DeviceKind::AudioInput, Switched, false),
+        (DeviceKind::AudioInput, Failed, true),
+        (DeviceKind::AudioInput, Working, false),
+        (DeviceKind::AudioInput, Missing, true),
+    ] {
+        let report = DeviceReport { kind, status };
+        emit(&engine, call, VoiceOutputKind::Device(report)).await;
+        assert_eq!(now(), (true, none, rights), "{report:?}");
+    }
+    let lost = VoiceOutputKind::State(EngineState::Reconnecting);
+    emit(&engine, call, lost).await;
+    assert_eq!(now(), (true, true, rights));
+
+    h.join_voice(sid, ChannelId::new(11).unwrap()).unwrap();
+    until("the next call", || owner(&h, sid) != Some(call)).await;
+    assert_eq!(now(), (false, false, all));
     h.shutdown().await;
 }

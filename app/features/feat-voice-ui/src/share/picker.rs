@@ -560,6 +560,12 @@ impl SharePicker {
             })
             .into();
         div()
+            // On a choice the arrows are not for the tabs of the list.
+            .on_key_down(|ev, _, cx| {
+                if matches!(ev.keystroke.key.as_str(), "left" | "right") {
+                    cx.stop_propagation();
+                }
+            })
             .flex_none()
             .flex()
             .flex_col()

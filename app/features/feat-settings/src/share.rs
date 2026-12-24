@@ -29,6 +29,11 @@ pub(crate) const COPY: Setting = Setting::noted(
     Key::ShareSetCopy,
     Key::ShareSetCopyDesc,
 );
+pub(crate) const REMEMBER: Setting = Setting::noted(
+    registry::REMEMBER_MUTED_STREAMS,
+    Key::ShareSetRemember,
+    Key::ShareSetRememberDesc,
+);
 
 const MODES: &[(&str, Key)] = &[("detail", Key::ShareCrisp), ("motion", Key::ShareSmooth)];
 
@@ -46,6 +51,15 @@ const RATES: &[(&str, Key)] = &[
 ];
 
 impl SettingsWindow {
+    /// Another mode brings the rate that goes with it, as in the picker.
+    pub(crate) fn pick_share_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        if mode != self.text_setting(registry::SHARE_MODE) {
+            self.set_text(registry::SHARE_MODE, mode, cx);
+            let rate = if mode == "motion" { "60" } else { "30" };
+            self.set_text(registry::SHARE_FPS, rate, cx);
+        }
+    }
+
     /// The Screen share section.
     pub(crate) fn share_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.choice(registry::SHARE_MODE, MODES, window, cx);
@@ -53,12 +67,14 @@ impl SettingsWindow {
         let rate = self.choice(registry::SHARE_FPS, RATES, window, cx);
         let cursor = self.switch(registry::SHARE_CURSOR, window, cx);
         let copy = self.switch(registry::SHARE_COPY, window, cx);
+        let remember = self.switch(registry::REMEMBER_MUTED_STREAMS, window, cx);
         let rows = [
             MODE.row(mode, cx),
             QUALITY.row(quality, cx),
             FPS.row(rate, cx),
             CURSOR.row(cursor, cx),
             COPY.row(copy, cx),
+            REMEMBER.row(remember, cx),
         ];
         section(Key::ShareHeading, rows, cx)
     }

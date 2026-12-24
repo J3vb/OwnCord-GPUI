@@ -21,6 +21,7 @@ pub mod client;
 pub mod clips;
 pub mod connection_test;
 pub mod consent;
+pub mod device_codes;
 pub mod diagnostics;
 pub mod downloads;
 pub mod error;
@@ -112,7 +113,7 @@ pub use trusted_sites::TrustedSites;
 pub use unsent::{SavedDraft, UnsentTrouble};
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,
-    VoiceCounters, VoiceNotice, VoiceOrchestrator,
+    REJOIN_WITHIN, VoiceCounters, VoiceNotice, VoiceOrchestrator,
 };
 pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,

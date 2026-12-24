@@ -17,7 +17,7 @@ use owncord_viewmodel::{ConnectionBadge, Member, SettingsTab, ViewModels};
 
 use crate::card::{ProfileCard, Shape};
 use crate::note::{NoteField, NoteSaved};
-use crate::{ProfileActions, menu};
+use crate::{ProfileActions, home, menu};
 
 /// The profile beside a direct message.
 struct Panel {
@@ -43,7 +43,7 @@ pub struct Profiles {
     open: Option<Open>,
     panel: Option<Panel>,
     /// The window it is drawn in: a new main window starts without a card.
-    window: Option<AnyWindowHandle>,
+    pub(crate) window: Option<AnyWindowHandle>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -52,10 +52,7 @@ pub(crate) struct Opener(pub(super) WeakEntity<Profiles>);
 
 impl People for Opener {
     fn open(&self, person: Person, beside: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        drop(
-            self.0
-                .update(cx, |p, cx| p.open(person, beside, window, cx)),
-        );
+        home::open(&self.0, person, beside, window, cx);
     }
 
     fn panel(

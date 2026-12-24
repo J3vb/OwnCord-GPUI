@@ -76,8 +76,8 @@ pub enum SettingKind {
     Level(&'static [i64]),
     /// `Text`, one of these ids.
     Choice(&'static [&'static str]),
-    /// `Text`, an audio or video device id as the OS names it, or that
-    /// device's name; empty follows the OS default.
+    /// `Text`, the id or the name of an audio or video device as the OS gives
+    /// it; empty follows the OS default.
     Device,
     /// `Text`, a colour as `#rrggbb` in lower case; empty follows the
     /// theme.
@@ -241,11 +241,12 @@ pub const INPUT_DEVICE: &str = "voice.input_device";
 pub const OUTPUT_DEVICE: &str = "voice.output_device";
 /// `voice.camera_device`.
 pub const CAMERA_DEVICE: &str = "voice.camera_device";
-/// `voice.input_device_name`: how the OS named the microphone picked.
+/// `voice.input_device_name`: what the picked one is called, for when it is
+/// not connected.
 pub const INPUT_DEVICE_NAME: &str = "voice.input_device_name";
-/// `voice.output_device_name`: the same for the speaker.
+/// `voice.output_device_name`: the same.
 pub const OUTPUT_DEVICE_NAME: &str = "voice.output_device_name";
-/// `voice.camera_device_name`: the same for the camera.
+/// `voice.camera_device_name`: the same.
 pub const CAMERA_DEVICE_NAME: &str = "voice.camera_device_name";
 /// `voice.input_volume` (percent).
 pub const INPUT_VOLUME: &str = "voice.input_volume";
@@ -277,6 +278,9 @@ pub const SHARE_FPS: &str = "voice.share_fps";
 pub const SHARE_CURSOR: &str = "voice.share_cursor";
 /// `voice.share_copy`: a smaller copy goes out beside a shared screen.
 pub const SHARE_COPY: &str = "voice.share_copy";
+/// `voice.remember_muted_streams`: a shared screen that was muted is muted
+/// the next time that person shares.
+pub const REMEMBER_MUTED_STREAMS: &str = "voice.remember_muted_streams";
 /// `voice.video_format`: the format video is sent in; `auto` leaves it to
 /// the engine.
 pub const VIDEO_FORMAT: &str = "voice.video_format";
@@ -460,11 +464,16 @@ fn text(s: &'static str) -> SettingValue {
     SettingValue::Text(Arc::from(s))
 }
 
+fn device(key: &'static str, keywords: &'static [&'static str]) -> SettingDef {
+    let (group, kind) = (SettingGroup::Voice, SettingKind::Device);
+    def(key, group, kind, text(""), keywords)
+}
+
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
     use SettingGroup::{App, Appearance, Logs, Notifications, TextImages, Voice};
-    use SettingKind::{Bool, Choice, Color, Device, Int, Level, Version};
+    use SettingKind::{Bool, Choice, Color, Int, Level, Version};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         vec![
@@ -566,24 +575,12 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 &["colour", "names", "usernames"],
             ),
-            def(
-                INPUT_DEVICE,
-                Voice,
-                Device,
-                text(""),
-                &["microphone", "mic"],
-            ),
-            def(
-                OUTPUT_DEVICE,
-                Voice,
-                Device,
-                text(""),
-                &["speakers", "headphones", "headset"],
-            ),
-            def(CAMERA_DEVICE, Voice, Device, text(""), &["webcam", "video"]),
-            def(INPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
-            def(OUTPUT_DEVICE_NAME, Voice, Device, text(""), &[]),
-            def(CAMERA_DEVICE_NAME, Voice, Device, text(""), &[]),
+            device(INPUT_DEVICE, &["microphone", "mic"]),
+            device(OUTPUT_DEVICE, &["speakers", "headphones", "headset"]),
+            device(CAMERA_DEVICE, &["webcam", "video"]),
+            device(INPUT_DEVICE_NAME, &[]),
+            device(OUTPUT_DEVICE_NAME, &[]),
+            device(CAMERA_DEVICE_NAME, &[]),
             def(
                 INPUT_VOLUME,
                 Voice,
@@ -691,6 +688,13 @@ pub fn all() -> &'static [SettingDef] {
                 &["screen", "share", "stream", "simulcast", "slow"],
             ),
             def(
+                REMEMBER_MUTED_STREAMS,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                &["screen", "share", "volume", "silent"],
+            ),
+            def(
                 VIDEO_FORMAT,
                 Voice,
                 Choice(&["auto", "vp8", "h264", "vp9"]),
@@ -711,13 +715,7 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(false),
                 &["webcam", "video", "flip"],
             ),
-            def(
-                GRAPHICS_CARD,
-                Voice,
-                Device,
-                text(""),
-                &["gpu", "video", "hardware"],
-            ),
+            device(GRAPHICS_CARD, &["gpu", "video", "hardware"]),
             def(
                 CALL_PEOPLE,
                 Voice,
@@ -1067,6 +1065,48 @@ pub fn find(key: &str) -> Option<&'static SettingDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every value a setting may have been saved with; of a range, the ends.
+    fn values(def: &SettingDef) -> Vec<serde_json::Value> {
+        match &def.kind {
+            SettingKind::Bool => vec![true.into(), false.into()],
+            SettingKind::Int { min, max } => vec![(*min).into(), (*max).into()],
+            SettingKind::Level(levels) => levels.iter().map(|l| (*l).into()).collect(),
+            SettingKind::Choice(ids) => ids.iter().map(|id| (*id).into()).collect(),
+            SettingKind::Device => vec!["usb-1".into(), "".into()],
+            SettingKind::Color => vec!["#7c5cff".into(), "".into()],
+            SettingKind::Version => vec!["1.2.3".into(), "".into()],
+        }
+    }
+
+    // `saved_values.json` holds every key and value a settings.json may have
+    // (D-553). A setting that is new is added there. One that is renamed or
+    // loses a value keeps its old line and needs a migration, or the choice
+    // of everyone who made it is gone. Until the first release a line may
+    // simply go.
+    #[test]
+    fn a_saved_setting_is_still_understood() {
+        let saved: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+            serde_json::from_str(include_str!("saved_values.json")).unwrap();
+        for (key, values) in &saved {
+            let def = find(key).unwrap_or_else(|| panic!("no setting `{key}` any more"));
+            for value in values {
+                assert!(def.from_json(value).is_some(), "`{key}` refuses {value}");
+            }
+        }
+        for def in all() {
+            let known = saved.get(def.key).map(Vec::as_slice).unwrap_or_default();
+            let new: Vec<_> = values(def)
+                .into_iter()
+                .filter(|v| !known.contains(v))
+                .collect();
+            assert!(
+                new.is_empty(),
+                "add to saved_values.json: `{}` {new:?}",
+                def.key
+            );
+        }
+    }
 
     #[test]
     fn keys_are_unique_named_by_group_and_defaults_are_valid() {

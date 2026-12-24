@@ -18,7 +18,7 @@ use secrecy::SecretString;
 
 use crate::error::{Phase, TransportError};
 use crate::transport::Transport;
-use crate::transport::rest::{bearer_value, is_filter_page, is_web_page, read_capped};
+use crate::transport::rest::{bearer_value, is_filter_page, is_web_page};
 
 /// What an automatic media load fetches; it picks the label extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,7 +65,7 @@ impl std::fmt::Debug for MediaReply {
 /// The header on the still preview of an animated picture.
 const ANIMATED: &str = "x-image-animated";
 
-/// The longest a download may take in all; a stalled body fails much
+/// The longest a media file may take in all; a stalled body fails much
 /// sooner (the request timeout between pieces).
 const DOWNLOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
@@ -257,16 +257,7 @@ impl Transport {
     ) -> Result<MediaDownload, TransportError> {
         let canonical = path.split_once('?').map_or(path, |(p, _)| p);
         self.check_media_route(canonical)?;
-        let stall = self.options().request_timeout;
-        let response = tokio::time::timeout(
-            stall,
-            self.media_request(path, bearer)?
-                .timeout(DOWNLOAD_LIMIT)
-                .send(),
-        )
-        .await
-        .map_err(|_| TransportError::Timeout(Phase::Request))?
-        .map_err(|e| TransportError::from_reqwest(&e, Phase::Request))?;
+        let response = self.media_response(path, bearer).await?;
         let status = response.status();
         if status.is_redirection() {
             return Err(TransportError::Redirect);
@@ -283,12 +274,34 @@ impl Transport {
         if is_foreign_page(response.headers()) {
             return Err(self.media_page(status));
         }
+        self.media_body(response, cap)
+    }
+
+    /// The reply to a `GET` of `path`. Its body may take as long as it needs
+    /// while it moves ([`MediaDownload::chunk`]).
+    async fn media_response(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+    ) -> Result<reqwest::Response, TransportError> {
+        let request = self.media_request(path, bearer)?.timeout(DOWNLOAD_LIMIT);
+        tokio::time::timeout(self.options().request_timeout, request.send())
+            .await
+            .map_err(|_| TransportError::Timeout(Phase::Request))?
+            .map_err(|e| TransportError::from_reqwest(&e, Phase::Request))
+    }
+
+    fn media_body(
+        &self,
+        response: reqwest::Response,
+        cap: u64,
+    ) -> Result<MediaDownload, TransportError> {
         if response.content_length().is_some_and(|n| n > cap) {
             return Err(TransportError::BodyTooLarge { cap });
         }
         Ok(MediaDownload {
             response,
-            stall,
+            stall: self.options().request_timeout,
             cap,
             read: 0,
         })
@@ -304,12 +317,7 @@ impl Transport {
             error,
             vary_star: false,
         };
-        let mut response = self
-            .media_request(path, bearer)
-            .map_err(fail)?
-            .send()
-            .await
-            .map_err(|e| fail(TransportError::from_reqwest(&e, Phase::Request)))?;
+        let response = self.media_response(path, bearer).await.map_err(fail)?;
         let vary_star = response
             .headers()
             .get(VARY)
@@ -343,7 +351,11 @@ impl Transport {
             .headers()
             .get(ANIMATED)
             .is_some_and(|v| v.as_bytes() == b"1");
-        let bytes = read_capped(&mut response, cap).await.map_err(fail)?;
+        let mut body = self.media_body(response, cap).map_err(fail)?;
+        let mut bytes = Vec::new();
+        while let Some(piece) = body.chunk().await.map_err(fail)? {
+            bytes.extend_from_slice(&piece);
+        }
         Ok(MediaReply {
             bytes,
             content_type,

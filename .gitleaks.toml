@@ -1,4 +1,4 @@
-# Secret-scanning config for gitleaks (the secrets job in
+# Secret-scanning config for gitleaks ("Quick checks" in
 # .github/workflows/ci.yml). The default rules stay on. Each allowlist is
 # limited to one rule and one file of made-up test data and says why it is
 # safe (G-066, G-079). A real credential is rotated and removed, never listed.

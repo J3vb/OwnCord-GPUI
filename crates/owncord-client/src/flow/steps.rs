@@ -3,15 +3,16 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use owncord_proto::UserId;
-use owncord_proto::payloads::ServerInfo;
-use owncord_transport::PendingCert;
+use owncord_proto::payloads::{DeviceCodeOpened, DeviceCodeOutcome, ServerInfo};
+use owncord_proto::{SessionId, UserId};
+use owncord_transport::{PendingCert, TransportError};
 use secrecy::SecretString;
 
 use super::{
     Connected, FlowError, Retry, SavedPassword, SecretStore, ServerHealth, SignInFlow, Target,
 };
 use crate::client::ClientHandle;
+use crate::error::ClientError;
 use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChallenge};
 
 /// A boxed `Send` future.
@@ -52,6 +53,21 @@ pub trait SignInSteps: Send + Sync + 'static {
         &'a self,
         target: &'a Target,
     ) -> StepFuture<'a, Result<ServerInfo, FlowError>>;
+    /// Opens a request to be signed in by a phone.
+    fn open_device_code<'a>(
+        &'a self,
+        _target: &'a Target,
+    ) -> StepFuture<'a, Result<DeviceCodeOpened, FlowError>> {
+        Box::pin(std::future::ready(Err(no_route())))
+    }
+    /// Asks how the request behind `secret` stands.
+    fn poll_device_code<'a>(
+        &'a self,
+        _target: &'a Target,
+        _secret: SecretString,
+    ) -> StepFuture<'a, Result<DeviceCodeOutcome, FlowError>> {
+        Box::pin(std::future::ready(Err(no_route())))
+    }
     /// See [`SignInFlow::kept_session`].
     fn kept_session<'a>(
         &'a self,
@@ -129,6 +145,23 @@ pub trait SignInSteps: Send + Sync + 'static {
     fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
         self.secret_store()
     }
+    /// See [`SignInFlow::identity_key`].
+    fn identity_key<'a>(
+        &'a self,
+        _client: &'a ClientHandle,
+        _session: SessionId,
+        _account: (&'a str, UserId),
+    ) -> StepFuture<'a, Result<(), ClientError>> {
+        Box::pin(std::future::ready(Err(ClientError::VoiceNotReady)))
+    }
+}
+
+/// The answer of a server that cannot do it.
+fn no_route() -> FlowError {
+    FlowError::Transport(TransportError::Http {
+        status: 404,
+        api_code: None,
+    })
 }
 
 impl SignInSteps for SignInFlow {
@@ -174,6 +207,21 @@ impl SignInSteps for SignInFlow {
         target: &'a Target,
     ) -> StepFuture<'a, Result<ServerInfo, FlowError>> {
         Box::pin(SignInFlow::server_info(self, target))
+    }
+
+    fn open_device_code<'a>(
+        &'a self,
+        target: &'a Target,
+    ) -> StepFuture<'a, Result<DeviceCodeOpened, FlowError>> {
+        Box::pin(async move { Ok(target.transport.open_device_code().await?) })
+    }
+
+    fn poll_device_code<'a>(
+        &'a self,
+        target: &'a Target,
+        secret: SecretString,
+    ) -> StepFuture<'a, Result<DeviceCodeOutcome, FlowError>> {
+        Box::pin(async move { Ok(target.transport.poll_device_code(secret).await?) })
     }
 
     fn kept_session<'a>(
@@ -285,5 +333,14 @@ impl SignInSteps for SignInFlow {
 
     fn keep_in_files(&self) -> StepFuture<'_, SecretStore> {
         Box::pin(SignInFlow::keep_in_files(self))
+    }
+
+    fn identity_key<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        session: SessionId,
+        account: (&'a str, UserId),
+    ) -> StepFuture<'a, Result<(), ClientError>> {
+        Box::pin(SignInFlow::identity_key(self, client, session, account))
     }
 }

@@ -14,19 +14,27 @@
 //! ```
 
 mod backend;
+mod beside;
 mod capture;
-mod clip;
+mod denoise;
+mod device_thread;
 mod frames;
 mod gate;
 mod host;
+mod lane;
+mod lookahead;
+mod loudness;
 mod mixer;
 mod noise_floor;
-mod probe;
+mod outside_call;
+mod pace;
 mod process;
-mod recording;
+mod processing;
+mod reopen;
 mod resample;
-mod sounds;
+mod start;
 mod system;
+mod talk;
 #[cfg(test)]
 mod tests;
 
@@ -40,14 +48,14 @@ use owncord_voice_api::{
 use tokio::sync::mpsc;
 
 pub use capture::{CaptureStage, FrameSink};
-pub use clip::{ClipFill, ClipOutput};
 pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey, Sound};
-pub use probe::{MicProbe, probe_microphone};
-pub use recording::{RecordedFrames, Recording, RecordingState};
-pub use sounds::{MAX_SOUNDS, SoundOutput, SoundSamples};
+pub use outside_call::{
+    ClipFill, ClipOutput, MAX_SOUNDS, MicProbe, RecordedFrames, Recording, RecordingState,
+    SoundOutput, SoundSamples, probe_microphone,
+};
 pub use system::SystemAudio;
 
 /// Capacity of the audio side's event queue to the engine.

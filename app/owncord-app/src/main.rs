@@ -18,6 +18,8 @@ use owncord_client::platform::{
 use owncord_ui::text::{Key, Text};
 
 fn main() -> ExitCode {
+    // Before any other thread starts: it could have become realtime by then.
+    os::drop_realtime_priority();
     metrics::mark_start();
     panics::install();
     // First, before the log file is opened: a second launch hands over its
@@ -69,6 +71,7 @@ fn main() -> ExitCode {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
+        limits = os::realtime_limits(),
         "owncord-native starting"
     );
     if let Some(e) = errors {

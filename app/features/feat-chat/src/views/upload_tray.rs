@@ -378,6 +378,11 @@ impl UploadTray {
         }
     }
 
+    /// Whether a voice message is in the place of the text.
+    pub(super) fn is_recording(&self, cx: &App) -> bool {
+        self.voice.read(cx).is_open()
+    }
+
     /// What [`Self::focus_box`] gives the keyboard to.
     pub(super) fn box_handle(&self, cx: &App) -> FocusHandle {
         let bar = self.voice.read(cx).keyboard();
@@ -497,7 +502,7 @@ impl UploadTray {
     fn drop_paths(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(at) = self.at {
             // Enter sends them.
-            self.composer.focus(window, cx);
+            self.focus_box(window, cx);
             take(&self.models, at, files_at(paths.paths().to_vec()), cx);
         }
     }
@@ -969,7 +974,7 @@ impl Render for UploadTray {
                     .children(self.error_bar(at, &desk, &files, &gate, cx))
                     .children(self.tray(at, &desk, &files, &gate, cx))
             }))
-            .child(if self.voice.read(cx).is_open() {
+            .child(if self.is_recording(cx) {
                 self.voice.clone().into_any_element()
             } else {
                 div()

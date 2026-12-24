@@ -15,6 +15,7 @@ pub mod appearance;
 pub mod bad_ending;
 pub mod camera;
 mod controls;
+mod devices;
 pub mod diagnostics;
 pub mod first_start;
 pub mod kept_secret;
@@ -210,11 +211,13 @@ pub trait SettingsActions: 'static {
     fn standing(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn StandingApi>>;
 
     /// The picture file `id` of `session` for a box of `size` physical
-    /// pixels; `None` while it loads or when it cannot be shown.
+    /// pixels, from the server's `preview` of it or the file itself; `None`
+    /// while it loads or when it cannot be shown.
     fn picture(
         &self,
         session: SessionId,
         id: &str,
+        preview: bool,
         size: (u32, u32),
         cx: &App,
     ) -> Option<Arc<RenderImage>>;

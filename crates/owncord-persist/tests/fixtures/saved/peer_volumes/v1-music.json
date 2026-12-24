@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "servers": {},
+  "music": { "chat.example:8443": [{ "user": 42, "percent": 60 }] }
+}

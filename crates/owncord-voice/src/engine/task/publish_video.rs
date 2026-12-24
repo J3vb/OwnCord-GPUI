@@ -8,15 +8,15 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use owncord_proto::UserId;
-use owncord_voice_api::{PictureSize, VideoFormat};
+use owncord_voice_api::VideoFormat;
 use tokio::time::Instant;
 use tokio_util::sync::DropGuard;
 
-use super::super::format::{FormatPick, Viewers};
 use super::super::video::Own;
+use super::super::video_format::{FormatPick, Viewers};
 use super::{Call, Done, EngineTask, MAX_PUBLISH_TRIES, Media, retry_delay};
 use crate::outlets::PictureSink;
-use crate::room::{LocalVideo, PublishFailed, VideoSpec};
+use crate::room::{BoxFuture, LocalVideo, PublishFailed, StreamCounters, VideoSpec};
 use crate::video::Encoders;
 
 const BOTH: [Own; 2] = [Own::Camera, Own::Screen];
@@ -173,11 +173,25 @@ impl Call {
         }
     }
 
-    /// The size a video is published in.
-    pub(super) fn own_video_size(&self, which: Own) -> Option<PictureSize> {
+    /// What a video is published with.
+    pub(super) fn own_video_spec(&self, which: Own) -> Option<&VideoSpec> {
         match &self.media {
             Media::Live { own, .. } => match &own.of(which).publication {
-                Publication::Live { spec, .. } => Some(spec.size),
+                Publication::Live { spec, .. } => Some(spec),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Reads how a video goes, once it is published.
+    pub(super) fn own_video_counters(
+        &self,
+        which: Own,
+    ) -> Option<BoxFuture<Option<StreamCounters>>> {
+        match &self.media {
+            Media::Live { own, .. } => match &own.of(which).publication {
+                Publication::Live { video, .. } => Some(video.counters()),
                 _ => None,
             },
             _ => None,

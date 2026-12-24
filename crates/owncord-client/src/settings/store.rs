@@ -1,6 +1,6 @@
 //! The authoritative settings store, tokio side (section 10.6).
 //!
-//! Values are checked against the [`registry`](super::registry). One `watch`
+//! Values are checked against the [`super::registry`]. One `watch`
 //! per key group carries the group's effective values (the user's value, or
 //! the default); typed views (voice devices, network) have their own
 //! `watch` for the consumers that predate the registry.
@@ -130,15 +130,6 @@ impl std::fmt::Debug for SettingsStore {
 impl Default for SettingsStore {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Where the pick for `kind` is saved: its id and its name.
-fn device_keys(kind: DeviceKind) -> (&'static str, &'static str) {
-    match kind {
-        DeviceKind::AudioInput => (registry::INPUT_DEVICE, registry::INPUT_DEVICE_NAME),
-        DeviceKind::AudioOutput => (registry::OUTPUT_DEVICE, registry::OUTPUT_DEVICE_NAME),
-        DeviceKind::Camera => (registry::CAMERA_DEVICE, registry::CAMERA_DEVICE_NAME),
     }
 }
 
@@ -444,24 +435,17 @@ impl SettingsStore {
         ])
     }
 
-    /// The id of the device picked for `kind` (empty: the system's own) and
-    /// the name it had, as far as it is known.
-    #[must_use]
-    pub fn device(&self, kind: DeviceKind) -> (String, String) {
-        let (id, name) = device_keys(kind);
-        (self.text(id), self.text(name))
-    }
-
-    /// Picks the device `id` for `kind` (empty: the system's own) and keeps
-    /// its `name`, which says which one it was while it is not connected.
-    pub fn pick_device(&self, kind: DeviceKind, id: &str, name: &str) {
-        let (id_key, name_key) = device_keys(kind);
-        let text = |t: &str| SettingValue::Text(Arc::from(t));
-        // A name the file does not take is left out; the pick still counts.
-        // An id is at most 512 bytes and the OS gives shorter ones.
-        let _ = self
-            .set_many(&[(id_key, text(id)), (name_key, text(name))])
-            .or_else(|_| self.set_many(&[(id_key, text(id)), (name_key, text(""))]));
+    /// The camera `wanted` does not work and `kept` is still used: that is
+    /// the chosen one again, unless another was picked meanwhile. Its name is
+    /// saved when the devices are listed next.
+    pub(crate) fn camera_kept(&self, wanted: Option<&DeviceId>, kept: Option<DeviceId>) {
+        if self.voice().camera.as_ref() != wanted {
+            return;
+        }
+        let kept = kept.as_ref().map_or("", |id| &*id.0);
+        if let Err(e) = self.pick_device(DeviceKind::Camera, kept, "") {
+            tracing::warn!(target: "owncord_client", error = %e, "the camera in use was not saved");
+        }
     }
 }
 
@@ -497,20 +481,6 @@ mod tests {
         s.set(registry::CLOSE_TO_TRAY, SettingValue::Bool(!on))
             .unwrap();
         assert!(rx.has_changed().unwrap());
-    }
-
-    #[test]
-    fn a_pick_keeps_the_name_of_its_device() {
-        let s = SettingsStore::new();
-        let mic = DeviceKind::AudioInput;
-        s.pick_device(mic, "wasapi:{0}", "Desk mic");
-        assert_eq!(s.device(mic), ("wasapi:{0}".into(), "Desk mic".into()));
-        // A name that cannot be saved does not stop the pick.
-        s.pick_device(mic, "mic-2", "Bad\nname");
-        assert_eq!(s.device(mic), ("mic-2".into(), String::new()));
-        assert_eq!(s.device(DeviceKind::Camera), Default::default());
-        s.pick_device(mic, "", "");
-        assert_eq!(s.voice().input, None);
     }
 
     #[test]

@@ -112,14 +112,14 @@ async fn direct_messages_and_groups() {
     let (mut alice, alice_id) = world.device("alice").await;
     let (mut bob, bob_id) = world.device("bob").await;
     let (mut owner, owner_id) = world.owner().await;
-    owner.pump();
-    let carol_id = owner
-        .view
-        .members
-        .values()
-        .find(|m| &*m.username == "carol")
-        .map(|m| m.id)
-        .expect("carol is a member");
+    let mut carol = None;
+    seen(&mut owner, "carol among the members", |d| {
+        let mut members = d.view.members.values();
+        carol = members.find(|m| &*m.username == "carol").map(|m| m.id);
+        carol.is_some()
+    })
+    .await;
+    let carol_id = carol.unwrap();
 
     // A first message from a stranger waits as a request.
     let dm = alice.h().open_dm(alice.sid(), bob_id).await.unwrap();
@@ -480,9 +480,17 @@ async fn files_up_and_down() {
         .await
         .unwrap()
         .unwrap();
-    alice.wait_delivered(general, "with a file").await;
-    let attachment = alice.with_content(general, "with a file")[0].attachments[0].clone();
-    let path = attachment.url.clone().expect("a delivered file has a url");
+    // The acknowledgement makes the row delivered; its file gets an address
+    // with the message the server sends to everyone (G-851).
+    let mut found = None;
+    until("the file with its address", || {
+        let rows = alice.with_content(general, "with a file");
+        let file = rows.first().and_then(|r| r.attachments.first().cloned());
+        found = file.and_then(|f| f.url.clone().map(|url| (f, url)));
+        found.is_some()
+    })
+    .await;
+    let (attachment, path) = found.unwrap();
 
     let reply = h.media_fetch().fetch(sid, path, 1024).await.unwrap();
     assert_eq!(&reply.bytes[..], &bytes[..]);
@@ -703,6 +711,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "video",
     "set_peer_volume",
     "set_peer_muted",
+    "set_shared_sound_muted",
     "peer_sound",
     "trusted_keys",
     "confirm_peer_key",
@@ -739,8 +748,14 @@ fn every_action_has_a_scenario() {
         include_str!("forums.rs"),
         include_str!("forward.rs"),
         include_str!("polls.rs"),
-        include_str!("../realserver.rs"),
+        include_str!("sign_in.rs"),
+        include_str!("connection.rs"),
+        include_str!("account.rs"),
+        include_str!("media.rs"),
+        include_str!("shapes.rs"),
         include_str!("../harness/mod.rs"),
+        include_str!("../harness/device.rs"),
+        include_str!("../harness/livekit.rs"),
     );
 
     let mut missing = BTreeSet::new();
@@ -762,11 +777,11 @@ fn every_action_has_a_scenario() {
         }
     }
     for (file, name) in [
-        ("actions", "MessageAction"),
-        ("actions", "CallAction"),
-        ("session/forward_actions", "ForwardAction"),
-        ("polls", "PollAction"),
-        ("threads", "ThreadAction"),
+        ("session/actions/pending", "MessageAction"),
+        ("session/actions/pending", "CallAction"),
+        ("session/actions/forward", "ForwardAction"),
+        ("session/actions/polls", "PollAction"),
+        ("session/actions/threads", "ThreadAction"),
     ] {
         let source = read(&format!("owncord-core/src/{file}.rs"));
         let body = source

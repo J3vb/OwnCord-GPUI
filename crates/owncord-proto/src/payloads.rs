@@ -14,6 +14,7 @@ mod channel_media;
 mod channels;
 mod chat;
 mod connection;
+mod device_code;
 mod dm_requests;
 mod dms;
 mod forums;
@@ -66,6 +67,10 @@ pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
+};
+pub use device_code::{
+    DeviceCodeAdded, DeviceCodeApproval, DeviceCodeOpened, DeviceCodeOutcome, DeviceCodePoll,
+    DeviceCodePollRequest, DeviceCodeRequest, DeviceCodeStatus, is_device_number,
 };
 pub use dm_requests::{
     DmRequest, DmRequestItem, DmRequestList, DmRequestPreview, DmRequestSender, DmRequestState,
@@ -137,7 +142,7 @@ pub use threads::{
 };
 pub use uploads::UploadReply;
 pub use voice::{
-    VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    CallEnd, VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
     VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceScreenshare, VoiceSpeak,
     VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch, VoiceWatching,

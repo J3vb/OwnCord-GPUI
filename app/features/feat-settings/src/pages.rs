@@ -134,6 +134,7 @@ const VOICE_VIDEO: &[Setting] = {
         share::FPS,
         share::CURSOR,
         share::COPY,
+        share::REMEMBER,
     ]
 };
 
@@ -539,6 +540,10 @@ mod tests {
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,
         registry::FEEDBACK,
+        // Kept with the device picked in a row.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
     ];
 
     /// A new setting needs a row on a page, or a place in `NO_ROW`.

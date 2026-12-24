@@ -1,9 +1,15 @@
 //! What a frame from the server does.
 
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::time::Duration;
-
+use super::{
+    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live, Phase, RestartPlan,
+    Task, VoiceSignal, bump, calls, decode, healthy, new_request_id, server_frames, write,
+};
+use crate::delta::WindowKey;
+use crate::error::TerminalReason;
+use crate::outbox::Delivery;
+use crate::rows::clean_name;
+use crate::session::{LiveAlert, SeqVerdict, gap_delay, jitter};
+use crate::state::{Me, ReadyMembers};
 use owncord_proto::payloads::{
     ActivityEntry, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDeleted, ChatEdited, ChatForwardOk, ChatMessage, ChatPinned, ChatSendOk,
@@ -17,21 +23,10 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tokio::time::Instant;
-
-use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, call_frames, decode,
-    healthy, new_request_id, server_frames, write,
-};
-use crate::alerts::LiveAlert;
-use crate::connection::{SeqVerdict, gap_delay, jitter};
-use crate::delta::WindowKey;
-use crate::error::TerminalReason;
-use crate::members::ReadyMembers;
-use crate::outbox::Delivery;
-use crate::rows::clean_name;
-use crate::state::Me;
 
 /// Whether `env` is a voice change the server replayed out of order: after a
 /// resume it sends those of the user's own room last, under their old `seq`.
@@ -61,6 +56,9 @@ impl Task {
         live: &Live,
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
+        if matches!(msg, Inbound::Activity | Inbound::Text(..)) {
+            self.note_heard(ctx);
+        }
         match msg {
             Inbound::Activity => None,
             Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
@@ -292,33 +290,6 @@ impl Task {
         self.flush_game(live);
     }
 
-    /// Tells the orchestrator when somebody watches or hears something else.
-    pub(super) fn signal_watching(&mut self) {
-        let watching = self.domain.voice_watching();
-        if watching != self.watching {
-            self.watching = Arc::clone(&watching);
-            self.voice(VoiceSignal::Watching(watching));
-        }
-    }
-
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(super) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
-        }
-    }
-
-    pub(super) fn signal_resumed(&mut self) {
-        if let Some(me) = self.domain.me().map(|m| m.id) {
-            let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.domain.forget_voice_watching();
-            self.signal_watching();
-            self.voice(VoiceSignal::Resumed { me, after_restart });
-        }
-    }
-
     /// Step 8: revalidate stale windows. DMs always arrive, so after a
     /// buffer replay a DM window is fetched only when it has never been;
     /// after a full resync (`full`) every window is, DMs included, because
@@ -444,6 +415,7 @@ impl Task {
                         roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
+                        away: self.away(),
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -746,7 +718,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -810,7 +782,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
-            k if call_frames::handles(k) => self.dispatch_call_frame(k, env),
+            k if calls::handles(k) => self.dispatch_call_frame(k, env),
             k if server_frames::handles(k) => {
                 let done = self.dispatch_server_frame(k, env);
                 self.follow_game_policy(live);
@@ -881,20 +853,7 @@ impl Task {
             if self.game.refused(req, code) {
                 return None;
             }
-            if self.thread_focus_sent == Some(req) {
-                // Threads opened faster than the server allows: without the
-                // focus the newest one gets no messages, so it asks again.
-                if code == Some(WsErrorCode::RateLimited) {
-                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
-                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
-                }
-                // Deleted while the connection was away: the read says so,
-                // and the panel closes.
-                if code == Some(WsErrorCode::NotFound)
-                    && let Some(thread) = self.subs.panes().thread
-                {
-                    self.read_thread(thread, None);
-                }
+            if self.thread_focus_refused(req, e) {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -920,13 +879,13 @@ impl Task {
                 return None;
             }
             if let Some(waits) = self.actions.refused(req, code) {
-                if waits == crate::actions::Waits::ThreadCreate
+                if waits == crate::session::Waits::ThreadCreate
                     && code == Some(WsErrorCode::ThreadExists)
                     && let Some(t) = e.thread_id
                 {
                     self.read_thread(t, None);
                 }
-                if let crate::actions::Waits::Ring(channel) = waits {
+                if let crate::session::Waits::Ring(channel) = waits {
                     self.ring_refused(channel, code);
                 }
                 self.undo_refused(waits);
@@ -934,7 +893,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -965,7 +928,10 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }

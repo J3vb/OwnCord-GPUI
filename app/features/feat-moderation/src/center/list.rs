@@ -15,6 +15,8 @@ use super::ModerationCenter;
 use crate::center::queue::{Load, Queue, Said, Source};
 use crate::parts::{button, hint_key, pill};
 
+mod rows;
+
 /// The width of the list.
 const LIST: f32 = 280.;
 
@@ -27,7 +29,7 @@ impl ModerationCenter {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
-        let list = self.list(queue, cx);
+        let list = self.list(queue, window, cx);
         let pane = self.pane(queue, window, cx);
         div()
             .flex_1()
@@ -57,65 +59,6 @@ impl ModerationCenter {
                     .p(t.space.s4)
                     .children(pane),
             )
-            .into_any_element()
-    }
-
-    fn list<S: Drafts>(&self, queue: &Entity<Queue<S>>, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let q = queue.read(cx);
-        let retry = || {
-            let queue = queue.clone();
-            button(
-                "mod-list-retry",
-                ButtonKind::Secondary,
-                Key::ModRetry,
-                None,
-                false,
-                Rc::new(move |_, cx| queue.update(cx, Queue::retry_list)),
-            )
-        };
-        let note = div()
-            .p(t.space.s3)
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(t.space.s2);
-        let rows = match q.rows() {
-            Load::Loading => return note.child(hint_key(Key::ModLoading, cx)).into_any_element(),
-            Load::Failed => {
-                return note
-                    .child(hint_key(S::LIST_FAILED, cx))
-                    .child(retry())
-                    .into_any_element();
-            }
-            Load::Ready(rows) => rows,
-        };
-        let open = q.open_id();
-        let lines: Vec<_> = rows
-            .iter()
-            .map(|row| self.line(queue, S::line(self, row, cx), open, cx))
-            .collect();
-        div()
-            .id("mod-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .when(q.stale(), |d| {
-                d.child(
-                    div()
-                        .p(t.space.s3)
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(t.space.s2)
-                        .child(hint_key(S::LIST_FAILED, cx))
-                        .child(retry()),
-                )
-            })
-            .when(lines.is_empty(), |d| {
-                d.child(note.child(hint_key(S::LIST_EMPTY, cx)))
-            })
-            .children(lines)
             .into_any_element()
     }
 

@@ -20,7 +20,6 @@ use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
 use super::message_box::MessageBox;
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
-use super::rich::NameIndex;
 
 /// The open conversation of the popup.
 pub(crate) struct PopupWindow {
@@ -114,7 +113,6 @@ impl DirectDock {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
-        self.names_fp = NameIndex::fingerprint(self.models.read(cx), cx);
         let line = NewLine::default();
         let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
@@ -182,7 +180,7 @@ impl DirectDock {
                 line,
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
-                cached: None,
+                shell: self.shell.clone(),
             };
             cx.new(|cx| Conversation::new(parts, cx))
         };
@@ -192,6 +190,8 @@ impl DirectDock {
         });
         self.set_dm_at_bottom(pane.read(cx).reading(), cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        let reply = super::cached::follow_reply(&self.message_box, list.entity_id(), cx);
+        media.push(reply);
         self.popup = Some(PopupWindow {
             session,
             channel,
@@ -237,14 +237,19 @@ impl DirectDock {
         self.nav_update(cx, |n| n.set_dm_at_bottom(at));
     }
 
-    /// Measures the popup's rows again when a name they may show changed.
-    pub(super) fn names_moved(&mut self, cx: &mut Context<Self>) {
-        let fp = NameIndex::fingerprint(self.models.read(cx), cx);
-        if fp != self.names_fp {
-            self.names_fp = fp;
+    /// Measures the popup's rows again when a name they may show changed, and
+    /// looks at the name in the message box.
+    pub(super) fn names_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.places_moved(cx);
+        self.update_placeholder(window, cx);
+        cx.notify();
+    }
+
+    /// The same where nothing else of the popup can have changed.
+    pub(super) fn places_moved(&mut self, cx: &mut Context<Self>) {
+        if self.names_seen.moved(self.models.read(cx), cx) {
             self.remeasure(cx);
         }
-        cx.notify();
     }
 
     /// Measures the popup's rows again: a timestamp in a message got another
@@ -260,6 +265,7 @@ impl DirectDock {
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.popup.as_ref().map(|p| (p.session, p.channel));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -268,6 +274,10 @@ impl DirectDock {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.popup.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);

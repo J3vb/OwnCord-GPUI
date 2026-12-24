@@ -44,6 +44,7 @@ mod calls;
 mod channels;
 mod composer;
 mod connect;
+mod device_sign_in;
 mod diagnostics;
 mod dms;
 mod forums;

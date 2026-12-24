@@ -1,0 +1,20 @@
+id: http-client
+language: rust
+severity: error
+message: An HTTP client says what it does with redirects and proxies (TLS-9, TLS-10).
+files: ["app/**", "crates/**"]
+ignores: ["**/tests.rs", "**/tests/**", "crates/owncord-testserver/**", "crates/owncord-realserver-tests/**"]
+rule:
+  any:
+    - pattern: reqwest::Client::new()
+    - pattern: Client::builder()
+      not:
+        all:
+          - { inside: { stopBy: end, kind: call_expression, has: { field: function, regex: "\\.no_proxy$" } } }
+          - { inside: { stopBy: end, kind: call_expression, has: { field: function, regex: "\\.redirect$" } } }
+    - pattern: reqwest::Client::builder()
+      not:
+        all:
+          - { inside: { stopBy: end, kind: call_expression, has: { field: function, regex: "\\.no_proxy$" } } }
+          - { inside: { stopBy: end, kind: call_expression, has: { field: function, regex: "\\.redirect$" } } }
+  not: { matches: in-test }

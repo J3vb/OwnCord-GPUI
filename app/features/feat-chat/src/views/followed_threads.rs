@@ -7,11 +7,13 @@
 //! `Client/src/features/channels/channelRowModel.ts` and
 //! `sidebar/threadMenu.ts`.
 
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, ThreadAction};
+use owncord_client::types::{ChannelId, SessionId, ThreadAction, ThreadRow};
 use owncord_ui::components::{ChannelGlyph, ChannelRowView};
 use owncord_ui::kit::{IconName, MenuItem, context_menu};
 use owncord_ui::{Key, Text, Theme, UserText};
@@ -20,27 +22,62 @@ use super::channel_menu::MenuSource;
 use super::shell::ServerShell;
 
 /// Threads shown under a channel before the rest folds into "N more".
-const MAX_ROWS: usize = 5;
+pub(super) const MAX_ROWS: usize = 5;
 
-/// The rows under `parent`, none while it waits for the viewer's consent; a
-/// muted channel's threads look as quiet as it.
+/// The threads under `parent`, none while it waits for the viewer's consent.
+fn followed(
+    shell: &ServerShell,
+    session: SessionId,
+    parent: ChannelId,
+    cx: &App,
+) -> Vec<Arc<ThreadRow>> {
+    let m = shell.models.read(cx);
+    // A thread's name tells what its channel hides.
+    if (m.channel(session, parent)).is_some_and(|c| c.needs_age_consent()) {
+        return Vec::new();
+    }
+    m.threads.read(cx).followed(session, parent)
+}
+
+fn thread_key(thread: ChannelId) -> (&'static str, u64) {
+    ("followed-thread", thread.get().unsigned_abs())
+}
+
+fn more_key(parent: ChannelId) -> (&'static str, u64) {
+    ("more-threads", parent.get().unsigned_abs())
+}
+
+/// Names what [`rows`] draws among the rows the keyboard goes through.
+pub(super) fn keys(
+    shell: &ServerShell,
+    session: SessionId,
+    parent: ChannelId,
+    cx: &App,
+) -> Vec<ElementId> {
+    let threads = followed(shell, session, parent, cx);
+    let all = shell.all_threads.contains(&(session, parent));
+    let shown = if all { threads.len() } else { MAX_ROWS };
+    let ids = threads.iter().take(shown).map(|t| thread_key(t.id).into());
+    let more = (threads.len() > MAX_ROWS).then(|| more_key(parent).into());
+    ids.chain(more).collect()
+}
+
+/// The rows under `parent`, in row `ix` of the list; a muted channel's
+/// threads look as quiet as it.
 pub(super) fn rows(
     shell: &ServerShell,
+    ix: usize,
     session: SessionId,
     parent: ChannelId,
     muted: bool,
     cx: &Context<ServerShell>,
 ) -> Vec<AnyElement> {
     let m = shell.models.read(cx);
-    // A thread's name tells what its channel hides.
-    if (m.channel(session, parent)).is_some_and(|c| c.needs_age_consent()) {
-        return Vec::new();
-    }
-    let threads = m.threads.read(cx).followed(session, parent);
+    let threads = followed(shell, session, parent, cx);
     let (activity, open) = (m.activity.read(cx), m.navigator.read(cx).thread_panel());
     let list = (session, parent);
     let all = shell.all_threads.contains(&list);
-    let keys = &shell.channel_rows;
+    let keys = &shell.channel_rows.keys;
     let shown = if all { threads.len() } else { MAX_ROWS };
     let mut out: Vec<AnyElement> = threads
         .iter()
@@ -49,14 +86,14 @@ pub(super) fn rows(
             let (id, me) = (t.id, cx.entity().downgrade());
             let (unread, mentions) = activity.unread(session, id);
             let row = ChannelRowView::new(
-                ("followed-thread", id.get().unsigned_abs()),
+                thread_key(id),
                 UserText::new(t.name.to_string()),
                 ChannelGlyph::Thread,
             )
             .active(open == Some(id))
             .unread(unread > 0 && !muted, mentions)
             .muted(muted)
-            .focus(keys.row(("followed-thread", id.get().unsigned_abs()), cx))
+            .focus(keys.drawn_row(ix, thread_key(id), cx))
             .on_click(move |_, cx| {
                 drop(me.update(cx, |s, cx| s.open_followed(parent, id, cx)));
             });
@@ -78,9 +115,9 @@ pub(super) fn rows(
             let rest = threads.len().saturating_sub(MAX_ROWS);
             Text::new(Key::ThreadMoreFollowed).arg("n", rest.to_string())
         };
-        let more = ElementId::from(("more-threads", parent.get().unsigned_abs()));
+        let more = more_key(parent);
         out.push(
-            (keys.row(more.clone(), cx).on(div().id(more), cx))
+            (keys.drawn_row(ix, more, cx).on(div().id(more), cx))
                 .debug_selector(move || format!("more-threads-{parent}"))
                 .ml(px(66.))
                 .py(px(3.))

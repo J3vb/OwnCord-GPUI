@@ -10,6 +10,7 @@
 pub mod backend;
 pub mod flow;
 mod launch;
+pub mod qr_sign_in;
 pub mod recover;
 pub mod register;
 pub mod servers;
@@ -23,8 +24,8 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use backend::{
     BackendStep, ConnectBackend, ImportDone, ImportRowState, ImportServer, LaunchTask, NoteToast,
-    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
-    SignedInfo, StepFailure, StepTask,
+    PhoneNumber, PhoneStep, RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote,
+    SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 pub use flow::{ConnectFlow, Job, MAX_SIGN_OUT_WAITS, Next, Stage};
 pub use owncord_ui::certificate::{self as cert, CertPrompt};
@@ -47,6 +48,3 @@ pub fn register(
             .into()
     });
 }
-
-// Imported so that the declared layer edge counts as used.
-use owncord_bridge as _;

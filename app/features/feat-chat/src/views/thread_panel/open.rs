@@ -9,6 +9,7 @@ use owncord_ui::message_row::RowLook;
 use owncord_ui::{MessageList, MessageListEvent, Theme};
 use owncord_viewmodel::DraftKey;
 
+use super::super::cached;
 use super::super::conversation::{
     Conversation, ConversationEvent, ConversationParts, NewLine, focus_box,
 };
@@ -51,7 +52,7 @@ impl ThreadPanel {
             line,
             names: Rc::clone(&self.names),
             today: Rc::clone(&self.today),
-            cached: None,
+            shell: self.shell.clone(),
         };
         let pane = cx.new(|cx| Conversation::new(parts, cx));
         let reading = cx.subscribe(&pane, |this, _, ev, cx| {
@@ -59,7 +60,9 @@ impl ThreadPanel {
             this.set_at_bottom(*on, cx);
         });
         self.set_at_bottom(pane.read(cx).reading(), cx);
-        let media = self.redraws(session, thread, &list, cx);
+        let mut media = self.redraws(session, thread, &list, cx);
+        let reply = cached::follow_reply(&self.message_box, list.entity_id(), cx);
+        media.push(reply);
         self.open = Some(OpenThread {
             session,
             thread,

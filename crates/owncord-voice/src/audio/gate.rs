@@ -85,6 +85,11 @@ impl VoiceGate {
         !self.closed && self.heard
     }
 
+    /// For how many frames it has heard nothing while it is open.
+    pub(crate) fn quiet(&self) -> u32 {
+        self.silent
+    }
+
     /// Takes one frame's level and RNNoise's speech probability; returns
     /// whether the gate is open for it.
     pub(crate) fn update(&mut self, rms: f32, probability: f32) -> bool {

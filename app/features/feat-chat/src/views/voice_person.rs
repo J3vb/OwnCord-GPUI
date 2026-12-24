@@ -6,8 +6,8 @@
 //! `Client/src/features/channels/{voiceRow,voiceUserRow}.view.ts`.
 
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use owncord_client::types::{ChannelId, UserId};
 use owncord_ui::components::{ParticipantMark, VoiceParticipantRow};
@@ -34,9 +34,10 @@ pub(super) fn lock(channel: ChannelId, cx: &App) -> AnyElement {
 
 /// `row` with what `p` plays or listens to under their name, and with the
 /// music they share: a mark on the user's `own` row, a button on another's.
+/// It is in row `at.1` of the channel list.
 pub(super) fn doing_and_music(
     row: VoiceParticipantRow,
-    shell: &ServerShell,
+    at: (&ServerShell, usize),
     p: &VoiceParticipant,
     own: bool,
     name: &SharedString,
@@ -60,14 +61,24 @@ pub(super) fn doing_and_music(
             danger: false,
             tooltip: Some(Key::MusicMark),
         }),
-        (true, false) => row.end(listen(shell, p.user, name, p.heard, cx)),
+        (true, false) => row.end(listen(at, p.user, name, p.heard, cx)),
     }
+}
+
+/// Whether the row of `p` has the button that listens to their music.
+pub(super) fn offers_listen(p: &VoiceParticipant, own: bool) -> bool {
+    p.music && !own
+}
+
+/// Names that button among the rows the keyboard goes through.
+pub(super) fn listen_key(user: UserId) -> ElementId {
+    ("voice-listen", user.get().unsigned_abs()).into()
 }
 
 /// "Listen" on the row of `user`, who shares music in the user's call;
 /// "Listening" while the user does.
 fn listen(
-    shell: &ServerShell,
+    (shell, ix): (&ServerShell, usize),
     user: UserId,
     name: &SharedString,
     on: bool,
@@ -85,10 +96,9 @@ fn listen(
             Key::MusicListenTo,
         )
     };
-    let id = ("voice-listen", user.get().unsigned_abs());
     let models = shell.models.clone();
     let pill = div()
-        .id(id)
+        .id(listen_key(user))
         .debug_selector(move || format!("voice-listen-{user}"))
         .flex_none()
         .flex()
@@ -110,7 +120,8 @@ fn listen(
         (pill.border_color(c.accent).text_color(c.accent_text)).hover(move |s| s.bg(c.bg_hover))
     };
     let tip = Text::new(tip).arg("name", name.to_string()).resolve();
-    (shell.channel_rows.row(id, cx).on(pill, cx))
+    let keys = &shell.channel_rows.keys;
+    (keys.drawn_row(ix, listen_key(user), cx).on(pill, cx))
         .tooltip(tooltip(tip))
         // The row under it opens the call, or is dragged to another channel.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

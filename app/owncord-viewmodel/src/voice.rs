@@ -8,7 +8,11 @@
 //! (`formatDuration`) and `Client/src/features/channels/voiceChannelClick.ts`
 //! (a click on the channel the user is in does not join again).
 
+mod identity_ask;
+mod own_mic;
 mod sharing;
+mod watch_next;
+mod why_off;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -25,6 +29,10 @@ use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::identity::CallIdentity;
 use crate::voice_sounds::CallView;
+
+pub use identity_ask::{IdentityAsk, JoinBy};
+pub use own_mic::OwnMic;
+pub use why_off::{CallExtra, WhyOff};
 
 /// One change of the user's own voice controls, sent to the client in
 /// order.
@@ -56,36 +64,6 @@ pub enum Talk {
     Open,
     /// The microphone waits for the key.
     Closed,
-}
-
-/// What the user's own microphone is doing, for its button: the first that
-/// applies, as the current client's `micControlState` orders them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnMic {
-    /// Muted by a moderator.
-    MutedByModerator,
-    /// In the AFK channel, where nobody speaks.
-    AfkLocked,
-    /// Muted by the user.
-    Muted,
-    /// Closed until the push-to-talk key goes down.
-    WaitsForKey,
-    /// The user's to speak with.
-    Open,
-}
-
-impl OwnMic {
-    /// Whether nothing the user presses opens it.
-    #[must_use]
-    pub fn locked(self) -> bool {
-        matches!(self, Self::MutedByModerator | Self::AfkLocked)
-    }
-
-    /// Whether speaking, or the push-to-talk key, is heard.
-    #[must_use]
-    pub fn is_users(self) -> bool {
-        matches!(self, Self::WaitsForKey | Self::Open)
-    }
 }
 
 /// The user's own mute and deafen (the user bar's buttons). They hold in
@@ -353,9 +331,17 @@ pub struct VoiceCall {
     names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
     /// The AFK channels of each session, as its tree last showed them.
     afk: HashMap<SessionId, BTreeSet<ChannelId>>,
+    /// How many cameras and shared screens a channel takes, where there is a
+    /// limit, and how many the call's channel has.
+    video_limits: HashMap<SessionId, HashMap<ChannelId, u32>>,
+    videos: u32,
     talk: Talk,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
+    /// The question where the user's key is kept, while it is up.
+    identity_ask: Option<IdentityAsk>,
+    /// Whose video goes on the stage once the call of their channel is held.
+    watch_next: Option<(SessionId, ChannelId, UserId)>,
     /// The held call's pings.
     pings: Pings,
 }
@@ -386,14 +372,6 @@ impl VoiceCall {
             CallStatus::Held { media, .. } => media.screen,
             CallStatus::Joining { resumes, .. } if resumes.screen => ScreenShareState::Starting,
             _ => ScreenShareState::Off,
-        }
-    }
-
-    /// The sound of it.
-    pub fn share_sound(&self) -> SoundShareState {
-        match &self.status {
-            CallStatus::Held { media, .. } => media.share_sound,
-            _ => SoundShareState::Off,
         }
     }
 
@@ -478,27 +456,6 @@ impl VoiceCall {
         self.in_afk() != before
     }
 
-    /// The call is in its server's AFK channel.
-    fn in_afk(&self) -> bool {
-        call_channel(&self.status)
-            .is_some_and(|(s, c)| self.afk.get(&s).is_some_and(|afk| afk.contains(&c)))
-    }
-
-    /// The user's own microphone.
-    pub fn own_mic(&self) -> OwnMic {
-        if self.moderation.muted {
-            OwnMic::MutedByModerator
-        } else if self.in_afk() {
-            OwnMic::AfkLocked
-        } else if self.controls.muted() {
-            OwnMic::Muted
-        } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
-            OwnMic::WaitsForKey
-        } else {
-            OwnMic::Open
-        }
-    }
-
     /// The call as its sounds follow it.
     pub fn view(&self) -> CallView {
         CallView {
@@ -553,7 +510,9 @@ impl VoiceCall {
     pub fn session_ended(&mut self, session: SessionId) {
         self.names.remove(&session);
         self.afk.remove(&session);
+        self.video_limits.remove(&session);
         self.password.take_if(|p| p.session == session);
+        self.identity_ask.take_if(|a| a.session == session);
     }
 
     /// The name of `channel` in `session`, when its tree showed it.
@@ -591,6 +550,7 @@ impl VoiceCall {
                 if sent {
                     self.password = None;
                 }
+                self.watch_next = None;
                 return false;
             }
         };
@@ -620,7 +580,10 @@ impl VoiceCall {
 
     /// The dialog is gone.
     pub fn password_closed(&mut self) {
-        self.password = None;
+        // Not when the join itself ended the dialog.
+        if self.password.take().is_some() {
+            self.watch_next = None;
+        }
     }
 
     /// The session and channel of the call.

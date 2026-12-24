@@ -430,5 +430,46 @@ fn closing_the_center_drops_what_it_read(cx: &mut TestAppContext) {
     assert_ne!(old.entity_id(), center.entity_id());
 }
 
+/// Two hundred reports: the rows in view are built, and the wheel and Tab
+/// reach the last one.
+#[gpui::test]
+fn a_long_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    let row = |n: usize| -> &'static str { format!("mod-row-n{n:03}").leak() };
+    for n in 0..200 {
+        s.api.put(report(&format!("n{n:03}"), "{}"));
+    }
+    s.moved(5, 0);
+    let built = (0..200).filter(|n| s.shows(row(*n))).count();
+    assert!((10..60).contains(&built), "{built}");
+
+    // The word that the list is an old one stands above the rows.
+    s.api.fail_reads(Some(ModerationError::Unconfirmed));
+    s.moved(6, 0);
+    let retry = s.vcx.debug_bounds("mod-list-retry").unwrap();
+    assert!(retry.bottom() < s.vcx.debug_bounds("mod-row-a").unwrap().top());
+    s.api.fail_reads(None);
+    s.click("mod-list-retry");
+    assert!(!s.shows("mod-list-retry"));
+
+    let position = s.vcx.debug_bounds("mod-row-a").unwrap().center();
+    for _ in 0..120 {
+        s.vcx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-150.))),
+            ..Default::default()
+        });
+        s.vcx.run_until_parked();
+    }
+    assert!(s.shows(row(199)) && !s.shows(row(0)));
+    s.click(row(199));
+    assert!(s.shows("mod-title"));
+    for _ in 0..40 {
+        s.vcx.simulate_keystrokes("shift-tab");
+        s.vcx.run_until_parked();
+    }
+    assert!(s.shows(row(160)) && !s.shows(row(199)));
+}
+
 #[path = "center/unsent.rs"]
 mod unsent;

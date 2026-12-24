@@ -71,7 +71,7 @@ impl ConnectView {
 
     /// Closes the tab an ended session left at `address`, for the account
     /// that signs in there now.
-    pub(super) fn make_room_at(&self, address: &str, cx: &mut Context<Self>) {
+    pub(crate) fn make_room_at(&self, address: &str, cx: &mut Context<Self>) {
         if let Some(session) = self.ended_at(address, cx) {
             self.backend.close_ended(session, cx);
         }
@@ -79,7 +79,7 @@ impl ConnectView {
 
     /// Closes the dialog and shows the server at `address` when it is signed
     /// in to already: a server has one session.
-    pub(super) fn leaves_for_open_server(&mut self, address: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn leaves_for_open_server(&mut self, address: &str, cx: &mut Context<Self>) -> bool {
         let key = server_key_of(address);
         if self.ended_at(address, cx).is_some()
             || !self.show_open_server(key.as_ref().map(|k| k.as_str()), cx)

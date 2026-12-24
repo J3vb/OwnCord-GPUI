@@ -18,6 +18,7 @@ mod channels;
 mod dms;
 mod forums;
 mod forward;
+mod identity_key;
 mod messages;
 mod moderation;
 mod polls;
@@ -59,7 +60,7 @@ use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
     PictureSize, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenSource, ShareableScreen,
     SharedSound, SoundApp, SoundShareProblem, SoundSource, SoundTarget, VideoSettings,
-    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    VoiceDirective, VoiceEngine, VoiceError, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -82,8 +83,9 @@ use crate::signin::SignOutApi;
 use crate::unsent::{SavedDraft, UnsentStore, UnsentTrouble, Unwritten};
 use crate::uploads::Uploads;
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
-use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+use crate::voice_identity::{IdentityError, PeerPinStore};
 use crate::voice_trust::{self, KeyChange, TrustedKey};
+use identity_key::IdentitySource;
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
 pub type PinsReply =
@@ -602,7 +604,8 @@ impl Client {
             inner.mic_watchers.subscribe(),
             root.clone(),
         ));
-        let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
+        let settings = Arc::clone(&inner.settings);
+        let output_router = rt.spawn(route_outputs(voice, outputs, settings, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
         drop(rt.spawn_blocking(owncord_core::warm_markup));
@@ -744,6 +747,7 @@ async fn follow_voice_settings(
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
+    settings: Arc<SettingsStore>,
     events: Arc<OnceLock<Arc<EventLog>>>,
     stop: CancellationToken,
 ) {
@@ -758,6 +762,12 @@ async fn route_outputs(
                         voice.send_frame(&o);
                     } else {
                         let accepted = voice.accept_output(&o);
+                        if accepted
+                            && let VoiceOutputKind::Error(e) = &o.kind
+                            && let VoiceError::CameraKept { wanted, kept } = e
+                        {
+                            settings.camera_kept(wanted.as_ref(), kept.clone());
+                        }
                         if let (true, Some(events)) = (accepted, events.get()) {
                             note_output(events, &o.kind);
                         }
@@ -779,94 +789,6 @@ fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
             what: CallTrouble::of(e),
         }),
         _ => {}
-    }
-}
-
-/// Where a session's voice identity key comes from, kept for the session's
-/// life so that a failed load can be tried again.
-struct IdentitySource {
-    user: UserId,
-    host: String,
-    keychain: Keychain,
-    pins: Arc<PeerPinStore>,
-    load: Mutex<LoadState>,
-}
-
-struct LoadState {
-    running: bool,
-    /// What the last finished load ran into.
-    failed: Option<IdentityError>,
-}
-
-impl IdentitySource {
-    async fn load(&self) -> Result<LoadedIdentity, IdentityError> {
-        load_identity(&self.keychain, self.user, &self.host).await
-    }
-
-    /// Sets the session's call security from a load's result. On failure
-    /// joins stay refused.
-    fn set(
-        &self,
-        voice: &VoiceOrchestrator,
-        session: SessionId,
-        result: Result<LoadedIdentity, IdentityError>,
-    ) {
-        *lock(&self.load) = LoadState {
-            running: false,
-            failed: result.as_ref().err().copied(),
-        };
-        match result {
-            Ok(identity) => {
-                let security = CallSecurity {
-                    me: self.user,
-                    identity: identity.secret,
-                    pins: self.pins.book(&self.host),
-                };
-                if let Err(e) = voice.set_security(session, security) {
-                    tracing::warn!(error = %e, "voice identity not accepted");
-                }
-            }
-            Err(e) => tracing::warn!(error = %e, "voice identity unavailable; voice stays off"),
-        }
-    }
-}
-
-/// A session's first voice identity key load and how far it got.
-struct IdentityLoad {
-    source: Arc<IdentitySource>,
-    key: IdentityKeyState,
-}
-
-enum IdentityKeyState {
-    /// Loaded before the session started; `auth` carries its public key.
-    Ready(Result<LoadedIdentity, IdentityError>),
-    /// Still loading when the session had to start.
-    Later(JoinHandle<Result<LoadedIdentity, IdentityError>>),
-}
-
-impl IdentityLoad {
-    /// Sets the session's call security once the key is there: at once
-    /// when it was loaded before the session started, else from a task of
-    /// its own, which the client's root token ends. On failure joins stay
-    /// refused.
-    fn finish(self, voice: Arc<VoiceOrchestrator>, session: SessionId, stop: CancellationToken) {
-        let Self { source, key } = self;
-        match key {
-            IdentityKeyState::Ready(result) => source.set(&voice, session, result),
-            IdentityKeyState::Later(mut load) => {
-                tokio::spawn(async move {
-                    // Cancel safety: `cancelled` loses nothing, and the load
-                    // is aborted when the client stops first.
-                    tokio::select! {
-                        () = stop.cancelled() => load.abort(),
-                        joined = &mut load => {
-                            let result = joined.unwrap_or(Err(IdentityError::Keychain));
-                            source.set(&voice, session, result);
-                        }
-                    }
-                });
-            }
-        }
     }
 }
 
@@ -1265,45 +1187,6 @@ impl ClientHandle {
             Arc::clone(entry.media.as_ref()?),
             entry.token.clone(),
         ))
-    }
-
-    /// Loads the voice identity key of `params`' account when the peer pin
-    /// store is set, waiting at most [`ClientTimings::identity`] so the
-    /// session's `auth` carries the public key (E2E-3); a load still
-    /// running then goes on in its own task.
-    async fn load_identity_for(
-        &self,
-        public_key: &mut Option<String>,
-        account: Option<&AccountData>,
-    ) -> Option<IdentityLoad> {
-        let account = account?;
-        let pins = lock(&self.inner.peer_pins).clone()?;
-        let source = Arc::new(IdentitySource {
-            user: account.user,
-            host: account.host.clone(),
-            keychain: account.keychain.clone(),
-            pins,
-            load: Mutex::new(LoadState {
-                running: true,
-                failed: None,
-            }),
-        });
-        let loading = Arc::clone(&source);
-        let mut load = tokio::spawn(async move { loading.load().await });
-        let key = match tokio::time::timeout(self.inner.timings.identity, &mut load).await {
-            Ok(joined) => {
-                let result = joined.unwrap_or(Err(IdentityError::Keychain));
-                if let Ok(identity) = &result {
-                    public_key.get_or_insert_with(|| identity.public.clone());
-                }
-                IdentityKeyState::Ready(result)
-            }
-            Err(_) => {
-                tracing::info!("voice identity key still loading; signing in without it");
-                IdentityKeyState::Later(load)
-            }
-        };
-        Some(IdentityLoad { source, key })
     }
 
     /// What may be fetched from other sites; the views ask and record the

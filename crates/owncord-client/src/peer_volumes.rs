@@ -1,5 +1,5 @@
-//! How loud this device plays each person in a call, per server, saved in
-//! `<config>/peer_volumes.json` (D-252).
+//! How loud this device plays each person in a call, and the music they
+//! share, per server, saved in `<config>/peer_volumes.json` (D-252).
 //!
 //! The store's one lock is a leaf: nothing is locked, awaited or called back
 //! under it except the sink, which only leaves the newest file for the
@@ -8,12 +8,14 @@
 //! [`from_current_client`] reads what J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/lib/voice/audioVolumePrefs.ts` saves.
 
+mod streams;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use owncord_persist::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
-    SavedVolume,
+    SavedVolume, SavedVolumes,
 };
 use owncord_proto::UserId;
 use owncord_voice_api::PeerVolume;
@@ -42,6 +44,24 @@ impl PeerSound {
         } else {
             self.volume
         }
+    }
+
+    /// Whether nothing is heard.
+    #[must_use]
+    pub fn silent(self) -> bool {
+        self.heard().percent() == 0
+    }
+
+    /// The same with the mute as told; the end of one at volume 0 brings the
+    /// default volume back.
+    #[must_use]
+    pub fn mute(self, muted: bool) -> Self {
+        let volume = if !muted && self.volume.percent() == 0 {
+            PeerVolume::DEFAULT
+        } else {
+            self.volume
+        };
+        Self { volume, muted }
     }
 }
 
@@ -92,27 +112,7 @@ impl PeerVolumeStore {
     /// taken.
     pub fn import(&self, from: &PeerVolumeFile) -> usize {
         let mut file = self.lock();
-        let mut taken = 0;
-        for (key, theirs) in &from.servers {
-            let known = file.servers.contains_key(key);
-            if theirs.is_empty()
-                || (!known
-                    && (file.servers.len() >= MAX_VOLUME_SERVERS
-                        || key.len() > MAX_VOLUME_SERVER_KEY_BYTES))
-            {
-                continue;
-            }
-            let ours = file.servers.entry(key.clone()).or_default();
-            let room = MAX_VOLUMES_PER_SERVER.saturating_sub(ours.len());
-            let new: Vec<SavedVolume> = theirs
-                .iter()
-                .filter(|t| ours.iter().all(|o| o.user != t.user))
-                .take(room)
-                .copied()
-                .collect();
-            taken += new.len();
-            ours.splice(0..0, new);
-        }
+        let taken = add(&mut file.servers, &from.servers) + add(&mut file.music, &from.music);
         if let (Some(sink), true) = (&self.sink, taken > 0) {
             sink.volumes_changed(&file);
         }
@@ -129,9 +129,38 @@ impl PeerVolumeStore {
     }
 }
 
+/// Adds to `ours` who of `from` is not in it, as set before everyone who is;
+/// returns how many were.
+fn add(ours: &mut SavedVolumes, from: &SavedVolumes) -> usize {
+    let mut taken = 0;
+    for (key, theirs) in from {
+        if theirs.is_empty() || !has_room(ours, key) {
+            continue;
+        }
+        let ours = ours.entry(key.clone()).or_default();
+        let room = MAX_VOLUMES_PER_SERVER.saturating_sub(ours.len());
+        let new: Vec<SavedVolume> = theirs
+            .iter()
+            .filter(|t| ours.iter().all(|o| o.user != t.user))
+            .take(room)
+            .copied()
+            .collect();
+        taken += new.len();
+        ours.splice(0..0, new);
+    }
+    taken
+}
+
+/// Whether `volumes` can hold the server `key`.
+fn has_room(volumes: &SavedVolumes, key: &str) -> bool {
+    volumes.contains_key(key)
+        || (volumes.len() < MAX_VOLUME_SERVERS && key.len() <= MAX_VOLUME_SERVER_KEY_BYTES)
+}
+
 /// The volumes and mutes per person the current client saved
-/// (`userVolume_<user>:<host>` and `userLocalMute_<user>:<host>`, `prefs` by
-/// key without its prefix) under our server keys; `key_of` names a host's.
+/// (`userVolume_<user>:<host>` and `userLocalMute_<user>:<host>`, and for
+/// their music `userMusicVolume_` and `userMusicMute_`; `prefs` by key
+/// without its prefix) under our server keys; `key_of` names a host's.
 /// Left out: malformed entries, and those from before that client saved the
 /// host, as nothing says which server their user id is from.
 #[must_use]
@@ -139,7 +168,8 @@ pub fn from_current_client(
     prefs: &BTreeMap<String, serde_json::Value>,
     key_of: impl Fn(&str) -> Option<String>,
 ) -> PeerVolumeFile {
-    let mut found: BTreeMap<String, BTreeMap<i64, PeerSound>> = BTreeMap::new();
+    type Found = BTreeMap<String, BTreeMap<i64, PeerSound>>;
+    let (mut voices, mut music) = (Found::new(), Found::new());
     for (name, value) in prefs {
         // The host may hold colons itself: a port, an IPv6 address.
         let Some((what, host)) = name.split_once(':') else {
@@ -148,11 +178,15 @@ pub fn from_current_client(
         let Some((kind, user)) = what.split_once('_') else {
             continue;
         };
-        let volume = match kind {
-            "userVolume" => value.as_f64().map(percent),
-            _ => None,
+        let (found, volume) = match kind {
+            "userVolume" => (&mut voices, value.as_f64().map(percent)),
+            "userLocalMute" => (&mut voices, None),
+            // It plays music no louder than it was sent.
+            "userMusicVolume" => (&mut music, value.as_f64().map(|v| percent(v.min(100.0)))),
+            "userMusicMute" => (&mut music, None),
+            _ => continue,
         };
-        let muted = kind == "userLocalMute" && value.as_bool() == Some(true);
+        let muted = kind.ends_with("Mute") && value.as_bool() == Some(true);
         if volume.is_none() && !muted {
             continue;
         }
@@ -168,23 +202,22 @@ pub fn from_current_client(
         person.volume = volume.unwrap_or(person.volume);
         person.muted |= muted;
     }
-    let servers = found
-        .into_iter()
-        .map(|(key, people)| {
-            let changed = people
+    let changed = |found: Found| {
+        let servers = found.into_iter().map(|(key, people)| {
+            let people = people
                 .into_iter()
                 .filter(|(_, s)| *s != PeerSound::DEFAULT)
-                .map(|(user, s)| SavedVolume {
-                    user,
-                    percent: s.volume.percent(),
-                    muted: s.muted,
-                })
+                .map(|(user, s)| saved(user, s))
                 .collect::<Vec<_>>();
-            (key, changed)
-        })
-        .filter(|(_, people)| !people.is_empty())
-        .collect();
-    PeerVolumeFile { servers }
+            (key, people)
+        });
+        servers.filter(|(_, people)| !people.is_empty()).collect()
+    };
+    PeerVolumeFile {
+        servers: changed(voices),
+        music: changed(music),
+        ..PeerVolumeFile::default()
+    }
 }
 
 /// A saved volume, clamped like the current client clamps it.
@@ -202,6 +235,48 @@ fn sound(v: &SavedVolume) -> PeerSound {
         volume: PeerVolume::new(v.percent),
         muted: v.muted,
     }
+}
+
+fn saved(user: i64, sound: PeerSound) -> SavedVolume {
+    SavedVolume {
+        user,
+        percent: sound.volume.percent(),
+        muted: sound.muted,
+    }
+}
+
+/// How `user` plays in `volumes` on `server`.
+fn find(volumes: &SavedVolumes, server: &str, user: UserId) -> PeerSound {
+    volumes
+        .get(server)
+        .and_then(|list| list.iter().find(|v| v.user == user.get()))
+        .map_or(PeerSound::DEFAULT, sound)
+}
+
+/// Sets how `user` plays in `volumes` on `server`; `false` when nothing was
+/// done.
+fn put(volumes: &mut SavedVolumes, server: &str, user: UserId, sound: PeerSound) -> bool {
+    if sound == PeerSound::DEFAULT {
+        let Some(list) = volumes.get_mut(server) else {
+            return false;
+        };
+        list.retain(|v| v.user != user.get());
+        if list.is_empty() {
+            volumes.remove(server);
+        }
+        return true;
+    }
+    if !has_room(volumes, server) {
+        tracing::warn!("no room to save a volume for another server");
+        return false;
+    }
+    let list = volumes.entry(server.to_owned()).or_default();
+    list.retain(|v| v.user != user.get());
+    if list.len() >= MAX_VOLUMES_PER_SERVER {
+        list.remove(0);
+    }
+    list.push(saved(user.get(), sound));
+    true
 }
 
 /// The saved volumes of one server.
@@ -226,12 +301,13 @@ impl ServerVolumes {
     /// How `user` plays.
     #[must_use]
     pub fn get(&self, user: UserId) -> PeerSound {
-        self.store
-            .lock()
-            .servers
-            .get(&*self.server)
-            .and_then(|list| list.iter().find(|v| v.user == user.get()))
-            .map_or(PeerSound::DEFAULT, sound)
+        find(&self.store.lock().servers, &self.server, user)
+    }
+
+    /// How the music `user` shares plays.
+    #[must_use]
+    pub fn music(&self, user: UserId) -> PeerSound {
+        find(&self.store.lock().music, &self.server, user)
     }
 
     /// The volume everyone plays at who is not at the default.
@@ -250,36 +326,19 @@ impl ServerVolumes {
     /// Sets how `user` plays; the default is not kept. Past the cap the one
     /// set longest ago goes.
     pub fn set(&self, user: UserId, sound: PeerSound) {
+        self.change(|file| put(&mut file.servers, &self.server, user, sound));
+    }
+
+    /// Sets how the music `user` shares plays, as [`Self::set`].
+    pub fn set_music(&self, user: UserId, sound: PeerSound) {
+        self.change(|file| put(&mut file.music, &self.server, user, sound));
+    }
+
+    fn change(&self, change: impl FnOnce(&mut PeerVolumeFile) -> bool) {
         let mut file = self.store.lock();
-        let known = file.servers.contains_key(&*self.server);
-        if sound == PeerSound::DEFAULT {
-            let Some(list) = file.servers.get_mut(&*self.server) else {
-                return;
-            };
-            list.retain(|v| v.user != user.get());
-            if list.is_empty() {
-                file.servers.remove(&*self.server);
-            }
-        } else {
-            if !known
-                && (file.servers.len() >= MAX_VOLUME_SERVERS
-                    || self.server.len() > MAX_VOLUME_SERVER_KEY_BYTES)
-            {
-                tracing::warn!("no room to save a volume for another server");
-                return;
-            }
-            let list = file.servers.entry(self.server.to_string()).or_default();
-            list.retain(|v| v.user != user.get());
-            if list.len() >= MAX_VOLUMES_PER_SERVER {
-                list.remove(0);
-            }
-            list.push(SavedVolume {
-                user: user.get(),
-                percent: sound.volume.percent(),
-                muted: sound.muted,
-            });
-        }
-        if let Some(sink) = &self.store.sink {
+        if change(&mut file)
+            && let Some(sink) = &self.store.sink
+        {
             sink.volumes_changed(&file);
         }
     }
@@ -338,8 +397,12 @@ mod tests {
             ("userVolume_0:a.example:8443", json!(20)),
             ("userVolume_x:a.example:8443", json!(20)),
             ("userVolume_11:a.example:8443", json!("20")),
-            ("userMusicVolume_12:a.example:8443", json!(20)),
             ("userVolume_7:bad host", json!(20)),
+            // Their music has a volume of its own, never above 100 there.
+            ("userMusicVolume_7:a.example:8443", json!(15)),
+            ("userMusicMute_7:a.example:8443", json!(true)),
+            ("userMusicVolume_12:a.example:8443", json!(130)),
+            ("userMusicMute_13:a.example:8443", json!(true)),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
@@ -360,6 +423,13 @@ mod tests {
                 ),
             ])
         );
+        assert_eq!(
+            found.music,
+            BTreeMap::from([(
+                "a.example:8443".to_owned(),
+                vec![one(7, 15, true), one(13, 100, true)]
+            )])
+        );
     }
 
     /// Edge case: what the user set here stays, also in a full list.
@@ -373,6 +443,7 @@ mod tests {
             });
             PeerVolumeFile {
                 servers: BTreeMap::from([("a".to_owned(), list.collect())]),
+                ..PeerVolumeFile::default()
             }
         };
         let store = Arc::new(PeerVolumeStore::default());
@@ -390,6 +461,25 @@ mod tests {
         );
         assert_eq!(heard(2), 60);
         assert!(store.lock().within_bounds());
+    }
+
+    #[test]
+    fn music_has_a_volume_of_its_own() {
+        let store = Arc::new(PeerVolumeStore::default());
+        let a = store.server("a");
+        a.set_music(uid(7), at(15));
+        assert_eq!((a.get(uid(7)), a.music(uid(7))), (at(100), at(15)));
+        assert!(a.all().is_empty(), "nobody's voice changes");
+        let theirs = vec![saved(7, at(80)), saved(8, at(30))];
+        let theirs = PeerVolumeFile {
+            music: BTreeMap::from([("a".to_owned(), theirs)]),
+            ..PeerVolumeFile::default()
+        };
+        assert_eq!(store.import(&theirs), 1);
+        assert_eq!((a.music(uid(7)), a.music(uid(8))), (at(15), at(30)));
+        a.set_music(uid(8), PeerSound::DEFAULT);
+        a.set_music(uid(7), PeerSound::DEFAULT);
+        assert!(store.lock().music.is_empty(), "nothing left behind");
     }
 
     #[test]

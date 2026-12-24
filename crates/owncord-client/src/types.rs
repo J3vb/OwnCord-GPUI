@@ -18,6 +18,7 @@ pub use owncord_core::polls::{
     PollAction, PollAnswerRow, PollDraft, PollProblem, PollRow, TimeLeft,
 };
 pub use owncord_core::presence::PresenceChange;
+pub use owncord_core::state::HISTORY_ROWS;
 pub use owncord_core::threads::{
     ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };
@@ -41,7 +42,7 @@ pub use owncord_core::{
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
+    Attachment, CallEnd, CallLog, ChannelKind, GroupEvent, ImageHash, ImportedAuthor, JoinAlarm,
     LinkPreview, LinkPreviewImage, MAX_MESSAGE_CHARS, MAX_POLL_ANSWER_CHARS, MAX_POLL_ANSWERS,
     MAX_POLL_QUESTION_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS,
     MIN_POLL_ANSWERS, MessageForward, MessageKind, MessagePoll, MessageSticker, NotificationLevel,
@@ -61,10 +62,11 @@ pub use owncord_transport::{
 pub use owncord_voice_api::{
     AppIcon, Arrived, CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId,
     DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture,
-    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode,
-    ShareQuality, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem,
-    SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoKind, VideoSource,
-    VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
+    E2eeFailure, EngineState, InfoWatch, JoinAttempt, MicLevel, PeerSecurity, PeerTrust,
+    PeerVolume, Picture, PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState,
+    ScreenSource, ShareMode, ShareQuality, ShareRights, ShareableScreen, SharedSound, SoundApp,
+    SoundAppId, SoundShareProblem, SoundShareState, SoundSource, SoundTarget, StreamInfo,
+    StreamLimit, TalkGate, Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews,
+    VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

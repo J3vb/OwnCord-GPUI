@@ -100,6 +100,8 @@ struct Sent {
     marks_read: RefCell<Vec<Vec<ChannelId>>>,
     /// Joins with a password, in order.
     password_joins: RefCell<Vec<(ChannelId, String)>>,
+    /// How often the user chose a file for their key.
+    keys_kept: Cell<usize>,
     /// How the people whose volume was changed play.
     peer_sounds: RefCell<HashMap<owncord_client::types::UserId, owncord_client::PeerSound>>,
     /// Sessions closed, removed or read, and certificates trusted, in order.
@@ -475,6 +477,9 @@ impl ChatActions for Chat {
         let password = password.expose_secret().to_owned();
         self.0.password_joins.borrow_mut().push((channel, password));
         true
+    }
+    fn keep_identity_key(&self, _: &mut App) {
+        self.0.keys_kept.set(self.0.keys_kept.get() + 1);
     }
     fn peer_sound(
         &self,
@@ -1349,6 +1354,8 @@ mod composer;
 mod content;
 #[path = "shell/create_channel.rs"]
 mod create_channel;
+#[path = "shell/draws.rs"]
+mod draws;
 #[path = "shell/edit_channel.rs"]
 mod edit_channel;
 #[path = "shell/edit_room.rs"]
@@ -1365,6 +1372,8 @@ mod files;
 mod forward;
 #[path = "shell/gifs.rs"]
 mod gifs;
+#[path = "shell/identity_ask.rs"]
+mod identity_ask;
 #[path = "shell/input.rs"]
 mod input;
 #[path = "shell/invites.rs"]
@@ -1375,6 +1384,8 @@ mod jumps;
 mod layout;
 #[path = "shell/leaving.rs"]
 mod leaving;
+#[path = "shell/long_lists.rs"]
+mod long_lists;
 #[path = "shell/media.rs"]
 mod media;
 #[path = "shell/members.rs"]
@@ -1425,6 +1436,8 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/voice_gate.rs"]
+mod voice_gate;
 #[path = "shell/voice_messages.rs"]
 mod voice_messages;
 #[path = "shell/voice_people.rs"]

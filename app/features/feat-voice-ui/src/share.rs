@@ -7,6 +7,8 @@
 
 mod card;
 mod picker;
+mod running;
+mod sending;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,16 +17,16 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, WindowId, div, prelude::FluentBuilder as _, px,
+    Subscription, Task, Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ChannelId, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, SessionId,
     ShareMode, ShareQuality,
 };
-use owncord_client::{SettingValue, SettingsStore};
+use owncord_client::{SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{CallExtra, ViewModels};
 
 use crate::CallActions;
 use crate::preview::{PreviewPlace, PreviewSlot};
@@ -145,7 +147,8 @@ impl ShareChoice {
 /// What this client shares, as the user asked for it.
 #[derive(Debug, Clone)]
 struct Shared {
-    source: ScreenSource,
+    /// What the call was asked last.
+    share: ScreenShare,
     /// The window's title, or which screen; empty where only the desktop
     /// knows.
     name: SharedString,
@@ -163,8 +166,18 @@ pub fn problem_text(problem: ScreenShareProblem) -> Text {
         ScreenShareProblem::Gone => Key::ShareGone,
         ScreenShareProblem::NotAllowed => Key::ShareNotAllowed,
         ScreenShareProblem::NotSent => Key::ShareNotSent,
+        ScreenShareProblem::Stopped => Key::ShareStopped,
         _ => Key::ShareFailed,
     })
+}
+
+/// What to say on the user's own picture; `None` while that has a `picture`
+/// for the others to see.
+pub(crate) fn waits_for(state: ScreenShareState, picture: bool) -> Option<Key> {
+    match state {
+        ScreenShareState::NoPicture => Some(Key::ShareOpenWindow),
+        _ => (!picture).then_some(Key::ShareStarting),
+    }
 }
 
 /// The user's own shared screen: its picker and its card.
@@ -172,12 +185,16 @@ pub struct ScreenShares {
     models: Entity<ViewModels>,
     actions: Rc<dyn CallActions>,
     shared: Option<Shared>,
+    /// What was shared before that without a break: one of them is shared
+    /// again when the next one does not work.
+    earlier: Vec<Shared>,
     picker: Option<(WindowId, Entity<SharePicker>)>,
     card: Option<(PreviewPlace, WindowId, Entity<ShareCard>)>,
     /// The call: its server and channel.
     place: Option<(SessionId, ChannelId)>,
     /// When a click outside closed the card.
     left: Option<Instant>,
+    _follows: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -190,12 +207,24 @@ impl ScreenShares {
     ) -> Self {
         let voice = models.read(cx).voice.clone();
         let me = cx.weak_entity();
+        let mut settings = actions.store().subscribe(SettingGroup::Voice);
+        let follows = cx.spawn(async move |this, cx| {
+            while settings.changed().await.is_ok() {
+                if this.update(cx, Self::follow_settings).is_err() {
+                    return;
+                }
+            }
+        });
         let subs = vec![
             cx.observe(&voice, |this: &mut Self, voice, cx| {
-                let (place, on) = {
+                let (place, on, kept) = {
                     let voice = voice.read(cx);
-                    (voice.place(), voice.screen() != ScreenShareState::Off)
+                    let on = voice.screen() != ScreenShareState::Off;
+                    (voice.place(), on, voice.share_kept())
                 };
+                if let Some((picked, kept)) = kept {
+                    this.go_back(picked, kept, cx);
+                }
                 if std::mem::replace(&mut this.place, place) != place {
                     this.close_picker(cx);
                 }
@@ -219,10 +248,12 @@ impl ScreenShares {
             models,
             actions,
             shared: None,
+            earlier: Vec::new(),
             picker: None,
             card: None,
             left: None,
             place: voice.read(cx).place(),
+            _follows: follows,
             _subscriptions: subs,
         }
     }
@@ -235,11 +266,13 @@ impl ScreenShares {
     /// screen is shared the card above the button, or that one closes.
     pub fn press(&mut self, place: PreviewPlace, window: &mut Window, cx: &mut Context<Self>) {
         let on = self.on(cx);
-        if !self.models.read(cx).voice.read(cx).held() {
+        let voice = self.models.read(cx).voice.read(cx);
+        if voice.why_off(CallExtra::Screen).is_some() {
+            return;
+        }
+        if !voice.held() {
             // It goes on once the lost call is back, unless it stops now.
-            if on {
-                self.stop(cx);
-            }
+            self.stop(cx);
             return;
         }
         if !on {
@@ -273,7 +306,7 @@ impl ScreenShares {
             self.share(source, SharedString::default(), choice, cx);
             return;
         }
-        let source = before.map(|s| s.source);
+        let source = before.map(|s| s.share.source);
         let shares = cx.entity().downgrade();
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         // From the card the focus goes back to what had it before that.
@@ -310,36 +343,6 @@ impl ScreenShares {
 
     fn clicked_outside(&mut self, cx: &mut Context<Self>) {
         self.left = Some(cx.background_executor().now());
-        self.close_card(cx);
-    }
-
-    /// Shares `source` from now on, also in place of another one.
-    fn share(
-        &mut self,
-        source: ScreenSource,
-        name: SharedString,
-        choice: ShareChoice,
-        cx: &mut Context<Self>,
-    ) {
-        let share = choice.share(source, &self.actions.store());
-        self.shared = Some(Shared {
-            source,
-            name,
-            choice,
-        });
-        self.actions.share_screen(Some(share), choice.sound, cx);
-        cx.notify();
-    }
-
-    /// Goes on with what is shared in another way.
-    fn set_choice(&mut self, choice: ShareChoice, cx: &mut Context<Self>) {
-        if let Some(Shared { source, name, .. }) = self.shared.clone() {
-            self.share(source, name, choice, cx);
-        }
-    }
-
-    fn stop(&mut self, cx: &mut Context<Self>) {
-        self.actions.share_screen(None, false, cx);
         self.close_card(cx);
     }
 }
@@ -495,7 +498,7 @@ fn size_text(quality: ShareQuality) -> SharedString {
 }
 
 /// "60 fps".
-fn rate_text(fps: u32) -> SharedString {
+pub(crate) fn rate_text(fps: u32) -> SharedString {
     Text::new(Key::ShareFps)
         .arg("fps", fps.to_string())
         .resolve()
@@ -574,6 +577,17 @@ mod tests {
         let low = sent(detail, ShareQuality::Low, 15);
         assert_eq!(low.with_mode(motion).quality, ShareQuality::High);
         assert_eq!(low.running_in(motion).quality, ShareQuality::Low);
+    }
+
+    #[test]
+    fn a_window_that_shows_nothing_is_to_be_opened() {
+        use ScreenShareState::{NoPicture, On, Starting};
+        assert_eq!(waits_for(Starting, false), Some(Key::ShareStarting));
+        assert_eq!(waits_for(On, true), None);
+        // Black goes out in place of the window before it.
+        for picture in [true, false] {
+            assert_eq!(waits_for(NoPicture, picture), Some(Key::ShareOpenWindow));
+        }
     }
 
     #[test]

@@ -342,7 +342,7 @@ impl Rig {
         self.drag(FileDropEvent::Pending { position: at });
     }
 
-    fn drop_on(&mut self, name: &'static str, paths: &[&str]) {
+    pub(super) fn drop_on(&mut self, name: &'static str, paths: &[&str]) {
         let at = bounds(&mut self.vcx, name).center();
         self.drag_over(at, paths);
         self.drag(FileDropEvent::Submit { position: at });

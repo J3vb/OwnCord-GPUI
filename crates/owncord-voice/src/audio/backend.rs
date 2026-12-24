@@ -52,11 +52,12 @@ pub(crate) enum Fault {
     Fatal,
 }
 
-/// A stream's error callback reports here; the device thread reads it. Two
-/// atomics: the error callback never locks, allocates or logs.
+/// A stream's error callback reports here; the device thread reads it.
+/// Atomics only: the error callback never locks, allocates or logs.
 #[derive(Debug, Default)]
 pub(crate) struct StreamHealth {
     failed: AtomicBool,
+    refused: AtomicBool,
     glitches: AtomicU64,
 }
 
@@ -69,6 +70,17 @@ impl StreamHealth {
             }
             Fault::Fatal => self.failed.store(true, Ordering::Release),
         }
+    }
+
+    /// The stream did not open because the system keeps the device away from
+    /// the app.
+    pub(crate) fn refuse(&self) {
+        self.refused.store(true, Ordering::Release);
+    }
+
+    /// See [`Self::refuse`].
+    pub(crate) fn refused(&self) -> bool {
+        self.refused.load(Ordering::Acquire)
     }
 
     /// The stream stopped for good.

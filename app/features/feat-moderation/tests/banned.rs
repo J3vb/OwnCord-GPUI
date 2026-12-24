@@ -9,6 +9,7 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,6 +59,7 @@ fn session() -> SessionId {
 struct Screen {
     api: Arc<FakeMembers>,
     models: Entity<ViewModels>,
+    list: Entity<BannedList>,
     vcx: VisualTestContext,
     rev: u64,
 }
@@ -75,12 +77,13 @@ fn screen(cx: &mut TestAppContext) -> Screen {
     let api = Arc::new(FakeMembers::default());
     api.banned_are(BANNED);
     let (m, a) = (models.clone(), Rc::new(Around(Arc::clone(&api))));
-    let (_, _, vcx) = owncord_ui::testing::open_window(cx, size(px(260.), px(600.)), |_, cx| {
+    let (list, _, vcx) = owncord_ui::testing::open_window(cx, size(px(260.), px(600.)), |_, cx| {
         cx.new(|cx| BannedList::new(m, a, cx))
     });
     Screen {
         api,
         models,
+        list,
         vcx,
         rev: 10,
     }
@@ -135,6 +138,12 @@ impl Screen {
         self.tell(vec![DeltaKind::MemberChanged { row }]);
     }
 
+    /// The next read may start.
+    fn rest(&mut self) {
+        self.vcx.executor().advance_clock(Duration::from_secs(3));
+        self.vcx.run_until_parked();
+    }
+
     fn shows(&mut self, name: &'static str) -> bool {
         self.vcx.run_until_parked();
         self.vcx.debug_bounds(name).is_some()
@@ -179,10 +188,12 @@ fn a_refused_unban_stays_and_a_change_reads_again(cx: &mut TestAppContext) {
     assert_eq!(s.api.calls(), ["unban 70", "unban 70"]);
 
     // Somebody else unbanned the other one: they are back in the list.
+    s.rest();
     s.api.banned_are("[]");
     s.joins(71);
     assert_eq!(s.api.calls(), ["banned"]);
     assert!(!s.shows("banned-members"));
+    s.rest();
     s.joins(71);
     assert!(s.api.calls().is_empty(), "a change of a member is no ban");
 }
@@ -226,4 +237,70 @@ fn a_failed_read_is_made_up_without_a_reconnect(cx: &mut TestAppContext) {
     assert!(s.shows("banned-70"));
     wait(&mut s, 60);
     assert!(s.api.calls().is_empty());
+
+    // Who comes or goes meanwhile does not wait that long.
+    s.api.refuse(Some(ModerationError::RateLimited));
+    s.joins(1000);
+    s.api.refuse(None);
+    s.joins(1001);
+    assert_eq!(s.api.calls(), ["banned"]);
+    s.rest();
+    assert_eq!(s.api.calls(), ["banned"]);
+    wait(&mut s, 60);
+    assert!(s.api.calls().is_empty(), "nothing left to make up");
+}
+
+/// A raid: the list is read at once, then once in three seconds however many
+/// come, and an answer that changes nothing draws nothing.
+#[gpui::test]
+fn many_joins_read_the_list_now_and_then(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.hold(Right::BAN_MEMBERS);
+    s.api.calls();
+    s.rest();
+    let told = Rc::new(Cell::new(0));
+    let (list, count) = (s.list.clone(), Rc::clone(&told));
+    let _heard = (s.vcx).update(|_, cx| cx.observe(&list, move |_, _| count.set(count.get() + 1)));
+    s.joins(1000);
+    assert_eq!(s.api.calls(), ["banned"], "the first at once");
+    for id in 1001..1050 {
+        s.joins(id);
+    }
+    assert!(s.api.calls().is_empty());
+    s.rest();
+    assert_eq!(s.api.calls(), ["banned"], "one for all of them");
+    s.rest();
+    assert!(s.api.calls().is_empty());
+    assert_eq!(told.get(), 0, "the same bans each time");
+}
+
+/// A long list builds the rows in view, and reaches the last one by wheel and
+/// by Tab.
+#[gpui::test]
+fn a_long_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    let one = |id| format!(r#"{{"id":{id},"username":"raider{id}","role_ids":[1]}}"#);
+    let all: Vec<_> = (100..400).map(one).collect();
+    s.api.banned_are(&format!("[{}]", all.join(",")));
+    s.hold(Right::BAN_MEMBERS);
+    assert!(s.shows("banned-100") && !s.shows("banned-120") && !s.shows("banned-399"));
+    let box_height = s.vcx.debug_bounds("banned-members").unwrap();
+    assert!(box_height.size.height < px(250.), "{box_height:?}");
+
+    let at = s.vcx.debug_bounds("banned-101").unwrap().center();
+    // The first step draws the list again, which then knows about how high the
+    // rows are that were never built.
+    for by in [-20., -90_000.] {
+        s.vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+            ..Default::default()
+        });
+        s.vcx.run_until_parked();
+    }
+    assert!(s.shows("banned-399") && !s.shows("banned-100"));
+    s.api.calls();
+    s.click("unban-399");
+    assert!(!s.shows("banned-399"));
+    assert_eq!(s.api.calls(), ["unban 399"]);
 }
