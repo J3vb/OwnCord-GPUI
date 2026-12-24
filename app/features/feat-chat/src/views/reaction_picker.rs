@@ -219,6 +219,15 @@ pub(crate) struct OpenPicker {
     pub(super) back: Option<FocusHandle>,
 }
 
+impl OpenPicker {
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        match &self.popup {
+            Some(popup) => popup.read(cx).has_focus(window, cx),
+            None => self.focus.contains_focused(window, cx),
+        }
+    }
+}
+
 impl ReactionPicker {
     /// Opens a picker for `target`, its search field focused.
     pub(crate) fn open(
@@ -951,10 +960,7 @@ impl ServerShell {
         };
         // Only while the picker still holds focus: a click elsewhere keeps
         // its own target.
-        let focused = match &open.popup {
-            Some(popup) => popup.read(cx).has_focus(window, cx),
-            None => open.focus.contains_focused(window, cx),
-        };
+        let focused = open.has_focus(window, cx);
         if let Some(back) = open.back.filter(|_| focused) {
             back.focus(window, cx);
         }

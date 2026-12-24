@@ -1381,6 +1381,8 @@ mod emoji;
 mod external;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/floating.rs"]
+mod floating;
 #[path = "shell/forward.rs"]
 mod forward;
 #[path = "shell/gifs.rs"]

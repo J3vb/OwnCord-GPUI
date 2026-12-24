@@ -179,7 +179,7 @@ impl ServerShell {
     }
 
     /// Closes the menu with what was typed in it.
-    fn shut_status_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn shut_status_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(change) = self.typed_status(false, cx) {
             self.send_presence(change, cx);
         }

@@ -7,9 +7,9 @@ use owncord_viewmodel::SettingsTab;
 use super::*;
 
 /// The shell with a control of the settings window over it.
-struct Covered {
-    shell: Entity<ServerShell>,
-    control: FocusHandle,
+pub(super) struct Covered {
+    pub(super) shell: Entity<ServerShell>,
+    pub(super) control: FocusHandle,
     disabled: bool,
 }
 
@@ -27,7 +27,10 @@ impl Render for Covered {
     }
 }
 
-fn covered(cx: &mut TestAppContext) -> (Entity<Covered>, Entity<ViewModels>, VisualTestContext) {
+type View = (Entity<Covered>, Entity<ViewModels>, VisualTestContext);
+
+/// The shell with the control beside it, before the settings open.
+pub(super) fn beside_a_control(cx: &mut TestAppContext) -> View {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
@@ -47,6 +50,11 @@ fn covered(cx: &mut TestAppContext) -> (Entity<Covered>, Entity<ViewModels>, Vis
             })
         });
     vcx.run_until_parked();
+    (view, models, vcx)
+}
+
+/// Opens the settings, whose control takes the keyboard.
+pub(super) fn open_settings((view, models, vcx): &mut View) {
     vcx.update(|window, cx| {
         models.read(cx).navigator.clone().update(cx, |n, cx| {
             n.open_settings(SettingsTab::PrivacySafety);
@@ -55,7 +63,12 @@ fn covered(cx: &mut TestAppContext) -> (Entity<Covered>, Entity<ViewModels>, Vis
         window.focus(&view.read(cx).control.clone(), cx);
     });
     vcx.run_until_parked();
-    (view, models, vcx)
+}
+
+fn covered(cx: &mut TestAppContext) -> View {
+    let mut open = beside_a_control(cx);
+    open_settings(&mut open);
+    open
 }
 
 /// Edge case: the control that had the keyboard is gone. Nothing typed then

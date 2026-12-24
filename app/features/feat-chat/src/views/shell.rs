@@ -581,6 +581,7 @@ impl ServerShell {
         );
         let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);
         let (focus, popout_focus) = (cx.focus_handle(), cx.focus_handle());
+        subs.push(super::floating::watch(&focus, window, cx));
         let member_rows = super::member_rows::MemberRows::new(window, cx);
         subs.push(
             member_rows

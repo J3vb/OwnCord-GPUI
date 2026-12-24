@@ -42,6 +42,7 @@ pub mod expressions;
 pub(crate) mod external;
 pub(crate) mod failed_send;
 pub(crate) mod files;
+mod floating;
 mod followed_threads;
 mod forward;
 mod forward_block;

@@ -52,6 +52,10 @@ pub(crate) struct VolumeMenu {
 }
 
 impl VolumeMenu {
+    pub(super) fn has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
     fn sound(&self, cx: &gpui::App) -> PeerSound {
         self.chat.peer_sound(self.session, self.user, cx)
     }

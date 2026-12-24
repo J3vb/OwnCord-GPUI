@@ -1754,6 +1754,18 @@ pub fn menu_focused(window: &Window, cx: &App) -> bool {
     })
 }
 
+/// Closes every menu but the one that has the focus.
+pub fn close_menus(window: &Window, cx: &mut App) {
+    use gpui::Focusable as _;
+    let menus = cx.try_global::<Menus>().map(|m| m.0.clone());
+    let open = menus.unwrap_or_default().into_iter();
+    for menu in open.filter_map(|m| m.upgrade()) {
+        if !menu.focus_handle(cx).contains_focused(window, cx) {
+            menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+        }
+    }
+}
+
 /// Runs the entry whose key is pressed while the menu has the focus, then
 /// closes the menu as a click on the entry does.
 fn menu_keys(items: &[MenuItem], window: &Window, cx: &mut gpui::Context<PopupMenu>) {
