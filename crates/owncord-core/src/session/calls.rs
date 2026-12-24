@@ -237,6 +237,13 @@ impl Task {
         }
     }
 
+    /// The session ended for good: no call rings here any more, and none was
+    /// missed.
+    pub(super) fn calls_over(&mut self) {
+        self.desk.calls = Calls::default();
+        self.calls_changed(Vec::new(), Vec::new());
+    }
+
     /// The server refused a ring.
     pub(super) fn ring_refused(&mut self, channel: ChannelId, code: Option<WsErrorCode>) {
         self.desk.calls.ring_refused(channel, code);
