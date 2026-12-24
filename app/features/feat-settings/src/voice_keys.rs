@@ -20,8 +20,8 @@ use owncord_client::platform::global_keys::{
     Backend, BindError, Held, KeyCode, KeysStatus, Watched,
 };
 use owncord_client::settings::registry;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, SliderField, Text, Theme};
 
 use crate::SettingsActions;

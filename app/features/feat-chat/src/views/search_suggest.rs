@@ -16,8 +16,8 @@ use gpui::{
 };
 use owncord_client::types::ChannelRow;
 use owncord_ui::Avatar;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::icon;
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::search_suggest::{
     CaretToken, FilterSuggestion, caret_token, filter_suggestions,

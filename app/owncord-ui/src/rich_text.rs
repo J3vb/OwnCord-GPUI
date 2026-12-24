@@ -38,8 +38,9 @@ use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
 
+use crate::fonts::MONO_FONT;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{MONO_FONT, Theme};
+use crate::theme::Theme;
 
 /// What the renderer looks up. Every method answers from the live stores;
 /// `None` means "does not resolve" and the run shows its fallback.

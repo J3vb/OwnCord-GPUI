@@ -7,17 +7,17 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Task, Window, div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FocusHandle,
+    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
 use owncord_ui::dialog::{card, close_later, present, title};
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::streamer;
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind, UserText};
 use owncord_viewmodel::Right;
 use owncord_viewmodel::invites::{InviteState, invite_to_share};
@@ -67,6 +67,7 @@ impl MenuSource {
                 creating: false,
                 sure: None,
                 revoking: BTreeSet::new(),
+                copy: cx.focus_handle(),
             };
             dialog.load(cx);
             dialog
@@ -98,6 +99,8 @@ struct Invites {
     /// The link whose "Revoke" was clicked once, until the time is over.
     sure: Option<(i64, Task<()>)>,
     revoking: BTreeSet<i64>,
+    /// The button that copies the link on top.
+    copy: FocusHandle,
 }
 
 /// "3 days", "1 hour".
@@ -204,7 +207,7 @@ impl Invites {
                 let shared = invite_to_share(&all, &d.me(cx), now);
                 if shared.is_some() {
                     d.links = Links::Known { all, shared };
-                    cx.notify();
+                    d.focus_copy(cx);
                     return Err(());
                 }
                 let new = InviteCall::Create {
@@ -229,11 +232,22 @@ impl Invites {
                     }
                     Err(e) => failed(Key::InviteCreateFailed, e, cx),
                 }
-                cx.notify();
+                d.focus_copy(cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Enter copies the link as soon as there is one.
+    fn focus_copy(&self, cx: &mut Context<Self>) {
+        let (copy, window) = (self.copy.clone(), self.window);
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| window.focus(&copy, cx))
+                .ok();
+        });
+        cx.notify();
     }
 
     /// Links the user just made: the server does not say by whom.
@@ -377,6 +391,7 @@ impl Invites {
                                     Text::new(Key::InviteCopyLink),
                                 )
                                 .leading_icon(IconName::Copy)
+                                .track_focus(&self.copy)
                                 .on_click(move |_, cx| copy(&link, cx)),
                             ),
                     ),

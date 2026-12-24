@@ -415,8 +415,6 @@ impl Conversation {
             .size(px(40.))
             .rounded_full()
             .bg(c.bg_tertiary)
-            .border_1()
-            .border_color(c.border)
             .text_color(c.text_muted)
             .flex()
             .items_center()
@@ -426,6 +424,7 @@ impl Conversation {
             .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
             .tooltip(tooltip(Text::new(Key::ToNewest).resolve()))
             .on_click(cx.listener(|this, _, _, cx| this.show_newest(cx)))
+            .child(owncord_ui::edge(c.border, px(20.)))
             .child(icon(IconName::ArrowDown).size(px(18.)))
             .when(below > 0, |d| {
                 d.child(
