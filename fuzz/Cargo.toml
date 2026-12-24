@@ -44,3 +44,7 @@ bench = false
 # Not a member of the app workspace: built only with cargo-fuzz.
 [workspace]
 members = ["."]
+
+# The targets run what we ship, see patches/README.md.
+[patch.crates-io]
+image-webp = { path = "../patches/image-webp-0.2.5" }
