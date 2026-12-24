@@ -44,6 +44,7 @@ pub mod server_icon;
 pub mod server_marks;
 pub mod sign_in;
 mod span_tips;
+pub mod status_end;
 pub mod streamer;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

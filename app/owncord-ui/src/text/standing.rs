@@ -122,6 +122,10 @@ keys! {
     NoticeTitle = "Warning from the moderators";
     /// The same with several servers signed in.
     NoticeTitleOn = "Warning from the moderators of {server}";
+    /// A timeout started.
+    NoticeTimedOut = "You're timed out until {time}.";
+    /// The same with several servers signed in.
+    NoticeTimedOutOn = "You're timed out on {server} until {time}.";
     /// When it was given.
     NoticeIssued = "Issued {time}";
     /// The user has read it.

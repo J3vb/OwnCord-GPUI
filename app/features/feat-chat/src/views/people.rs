@@ -1,12 +1,15 @@
 //! What a profile or a person's menu asks of the chat: a mention in the
-//! main message box, and joining the voice channel somebody is in.
+//! main message box, joining the voice channel somebody is in, and what a
+//! moderator can do to them there.
 
 use gpui::{App, Context, WeakEntity, Window};
 use owncord_client::types::ChannelId;
 use owncord_services::{PeopleChat, Person};
+use owncord_ui::MenuItem;
 use owncord_viewmodel::autocomplete::{MentionSuggestion, PickedMention};
 
 use super::message_box::MessageBox;
+use super::moderator_items::voice_items;
 use super::shell::ServerShell;
 
 /// The chat of the main window.
@@ -31,6 +34,13 @@ impl PeopleChat for ShellPeople {
             self.0
                 .update(cx, |s, cx| s.click_voice_channel(channel, cx)),
         );
+    }
+
+    fn voice_items(&self, person: Person, cx: &App) -> Vec<MenuItem> {
+        self.0.upgrade().map_or_else(Vec::new, |s| {
+            let shell = s.read(cx);
+            voice_items(&shell.models, &shell.chat, person, cx)
+        })
     }
 }
 

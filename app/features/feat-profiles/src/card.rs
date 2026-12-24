@@ -24,9 +24,10 @@ use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture};
 use owncord_ui::components::status_label;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
+use owncord_ui::status_end::status_clears;
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
-use owncord_viewmodel::{Member, ViewModels};
+use owncord_viewmodel::{Member, ViewModels, now_unix_ms};
 
 use self::place::{EDGE, arrow, beside};
 use self::rows::{eyebrow, status_line};
@@ -130,6 +131,14 @@ impl ProfileCard {
         if let Some(note) = &self.note {
             note.update(cx, |n, cx| n.closed(name, cx));
         }
+    }
+
+    /// When the custom status goes: the server tells only the viewer about
+    /// their own.
+    fn clears(&self, member: &Member, cx: &App) -> Option<SharedString> {
+        let m = self.models.read(cx);
+        let until = (member.presence.custom_until_ms).filter(|_| is_me(m, self.person, cx));
+        status_clears(m, until, now_unix_ms(), cx)
     }
 
     fn plays(&self, cx: &App) -> bool {
@@ -264,6 +273,13 @@ impl Render for ProfileCard {
                     .rounded(t.radius.sm)
                     .bg(c.bg_tertiary)
                     .child(words(status))
+                    .children(self.clears(member, cx).map(|clears| {
+                        div()
+                            .debug_selector(|| "profile-status-clears".into())
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(clears)
+                    }))
             }))
             .child(self.rows(member, list, &t, cx))
             .children(about.filter(filled).map(|about| {

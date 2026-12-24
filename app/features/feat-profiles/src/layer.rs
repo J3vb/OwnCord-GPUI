@@ -91,15 +91,15 @@ pub(crate) fn connected(models: &ViewModels, person: Person, cx: &App) -> bool {
         .is_some_and(|e| e.badge == ConnectionBadge::Connected)
 }
 
+/// Why nothing can be asked of the server of `person` now.
+pub(crate) fn offline(models: &ViewModels, person: Person, cx: &App) -> Option<Key> {
+    (!connected(models, person, cx)).then_some(Key::PersonOffline)
+}
+
 /// Why `person` cannot be messaged or called now.
 pub(crate) fn talk_off(models: &ViewModels, person: Person, cx: &App) -> Option<Key> {
-    if !connected(models, person, cx) {
-        Some(Key::PersonOffline)
-    } else if (models.blocks.read(cx)).is_blocked(person.session, person.user) {
-        Some(Key::PersonBlockedReason)
-    } else {
-        None
-    }
+    let blocked = (models.blocks.read(cx)).is_blocked(person.session, person.user);
+    offline(models, person, cx).or(blocked.then_some(Key::PersonBlockedReason))
 }
 
 impl Profiles {

@@ -21,12 +21,14 @@ use gpui::{
 };
 use owncord_client::PrivacyError;
 use owncord_client::types::{
-    AttemptId, ConnectionState, DeltaGroup, DeltaKind, GameActivity, MemberRow, PresenceRow, Rev,
-    RoleId, RoleRow, SessionId, UserId, UserStatus,
+    AttemptId, ChannelId, ConnectionState, DeltaGroup, DeltaKind, GameActivity, MemberRow,
+    PresenceRow, Rev, RoleId, RoleRow, SessionId, UserId, UserStatus,
 };
-use owncord_services::{HidePanel, Person, open_profile, person_menu, profile_panel};
+use owncord_services::{
+    HidePanel, PeopleChat, Person, open_profile, person_menu, profile_panel, set_people_chat,
+};
 use owncord_ui::{Key, MenuItem, OverlayHost, Text};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{TimeZone, ViewModels, fixtures, now_unix_ms};
 
 const READ_TAKES: Duration = Duration::from_millis(200);
 const SAVE_PAUSE: Duration = Duration::from_secs(1);
@@ -39,6 +41,7 @@ enum Asked {
     Call(Person),
     Warn(Person),
     Role(Person),
+    Mute(Person),
 }
 
 struct Fake {
@@ -129,6 +132,23 @@ impl ProfileActions for Actions {
     }
     fn developer_mode(&self) -> bool {
         self.0.developer.get()
+    }
+}
+
+/// A chat where the user moderates everybody's voice channel.
+struct VoiceChat(Rc<Fake>);
+
+impl PeopleChat for VoiceChat {
+    fn can_mention(&self, _: Person, _: &App) -> bool {
+        true
+    }
+    fn mention(&self, _: Person, _: &mut Window, _: &mut App) {}
+    fn join_room(&self, _: ChannelId, _: &mut App) {}
+    fn voice_items(&self, person: Person, _: &App) -> Vec<MenuItem> {
+        let fake = Rc::clone(&self.0);
+        vec![MenuItem::new(Text::new(Key::ModeratorMute), move |_, _| {
+            fake.asked.borrow_mut().push(Asked::Mute(person));
+        })]
     }
 }
 
@@ -693,6 +713,76 @@ fn a_moderator_acts_from_the_menu_and_the_card(cx: &mut TestAppContext) {
     b.pick("profile-more");
     assert_eq!(b.asked().last(), Some(&Asked::Warn(person(2))));
     assert_eq!(b.shown(), None);
+}
+
+/// The acts in a voice channel are a group of their own in the menu, and
+/// behind the card's "…" also for somebody with no other right. They open no
+/// window, so the card stays.
+#[gpui::test]
+fn a_person_in_voice_is_moderated_there_too(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let chat = Rc::new(VoiceChat(Rc::clone(&b.fake)));
+    b.vcx.update(|_, cx| set_people_chat(chat, cx));
+    b.open(2);
+    b.pick("profile-more");
+    assert_eq!(b.asked(), [Asked::Mute(person(2))]);
+    assert_eq!(b.shown(), Some(person(2)));
+
+    b.fake.moderator.set(true);
+    b.vcx.update(|_, cx| {
+        let menu = person_menu(person(2), cx);
+        let at = menu.iter().position(|i| i.label() == "Server mute");
+        let at = at.unwrap();
+        assert!(menu[at - 1].is_separator() && menu[at + 1].is_separator());
+    });
+}
+
+/// Edge case: the connection goes while the card is open. What the server
+/// would have to do rests, and the menu says why.
+#[gpui::test]
+fn blocking_waits_for_the_connection(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let block = |b: &mut Bench| {
+        b.vcx.update(|_, cx| {
+            let menu = person_menu(person(2), cx);
+            let item = menu.iter().find(|i| i.label() == "Block").unwrap();
+            (item.is_enabled(), item.detail_text().map(str::to_owned))
+        })
+    };
+    assert_eq!(block(&mut b), (true, None));
+    b.open(2);
+    b.connected(false);
+    let (enabled, why) = block(&mut b);
+    assert!(!enabled && why.is_some_and(|w| w.contains("not connected")));
+    b.click("profile-block");
+    assert!(!b.drawn("block-person-confirm"));
+    b.connected(true);
+    b.click("profile-block");
+    assert!(b.drawn("block-person-confirm"));
+}
+
+/// The own card says when the custom status goes. Of others the client does
+/// not know it, and a time that has passed is not shown.
+#[gpui::test]
+fn the_own_card_says_when_the_status_clears(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let clears = |b: &mut Bench, n: i64, ahead: i64| {
+        let mut presence = PresenceRow::new(UserStatus::Online);
+        presence.custom_status = Some("back at eight".into());
+        presence.custom_until_ms = Some(now_unix_ms() + ahead);
+        b.apply(vec![DeltaKind::PresenceChanged {
+            user: person(n).user,
+            presence: Arc::new(presence),
+        }]);
+        b.open(n);
+        assert!(b.drawn("profile-custom-status"));
+        let drawn = b.drawn("profile-status-clears");
+        b.vcx.simulate_keystrokes("escape");
+        drawn
+    };
+    assert!(clears(&mut b, 1, 3_600_000));
+    assert!(!clears(&mut b, 1, -1_000));
+    assert!(!clears(&mut b, 2, 3_600_000));
 }
 
 /// A press beside an open menu of the card closes the menu, not the card.

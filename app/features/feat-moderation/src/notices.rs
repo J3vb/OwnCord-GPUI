@@ -6,6 +6,7 @@
 //! shows is read from the server and kept while it shows (D-320).
 
 mod bar;
+mod timeout;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -39,6 +40,8 @@ struct Own {
     failures: u32,
     /// Oldest first.
     warnings: Vec<OwnAction>,
+    /// The timeouts the last read had; `None` before the first.
+    timeouts: Option<HashSet<i64>>,
     retry: Option<Task<()>>,
     /// The number of the last alarm that was dismissed.
     dismissed: u64,
@@ -143,7 +146,13 @@ impl Notices {
         answer: Result<Vec<OwnAction>, ModerationError>,
         cx: &mut Context<Self>,
     ) {
-        let Some(own) = self.own.get_mut(&session).filter(|o| o.asked == asked) else {
+        if self.own.get(&session).is_none_or(|o| o.asked != asked) {
+            return;
+        }
+        if let Ok(rows) = &answer {
+            self.tell_timeout(session, rows, cx);
+        }
+        let Some(own) = self.own.get_mut(&session) else {
             return;
         };
         match answer {

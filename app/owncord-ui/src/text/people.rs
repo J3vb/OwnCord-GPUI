@@ -1,14 +1,14 @@
 //! Profiles and the menu of a person.
 
 keys! {
-    /// "ROLE" (a profile's row).
-    PersonRole = "ROLE";
-    /// "JOINED".
-    PersonJoined = "JOINED";
-    /// "VOICE".
-    PersonVoice = "VOICE";
-    /// "PLAYING".
-    PersonPlaying = "PLAYING";
+    /// "Role" (a profile's row; the heading of a row draws it in capitals).
+    PersonRole = "Role";
+    /// "Joined".
+    PersonJoined = "Joined";
+    /// "Voice".
+    PersonVoice = "Voice";
+    /// "Playing".
+    PersonPlaying = "Playing";
     /// The voice row of somebody in no voice channel.
     PersonNoVoice = "Not in a voice channel";
     /// The playing row without a game.
@@ -17,10 +17,10 @@ keys! {
     PersonPanelClose = "Close profile";
     /// The top bar's button for it.
     PersonPanelToggle = "Show user profile";
-    /// "ABOUT ME".
-    PersonAbout = "ABOUT ME";
+    /// "About me".
+    PersonAbout = "About me";
     /// The heading of the viewer's own note about someone.
-    PersonNote = "NOTE, ONLY YOU SEE THIS";
+    PersonNote = "Note, only you see this";
     /// The empty note.
     PersonNotePlaceholder = "Click to add a note";
     /// Under the note when the server did not give it.
@@ -39,7 +39,7 @@ keys! {
     PersonAgeMonths = "{months} m";
     /// Below a month.
     PersonAgeNew = "under a month";
-    /// "MEMBER" (the heading of a person's menu).
+    /// "Member" (the heading of a person's menu).
     PersonMenu = "Member";
     /// "Profile".
     PersonOpenProfile = "Profile";

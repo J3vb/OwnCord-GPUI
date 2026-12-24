@@ -100,12 +100,13 @@ impl ProfileCard {
     }
 }
 
+/// A heading, which stands in capitals.
 pub(super) fn eyebrow(label: Key, t: &ThemeTokens) -> Div {
     div()
         .text_size(t.text.xs)
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_muted)
-        .child(Text::new(label).resolve())
+        .child(Text::new(label).resolve().to_uppercase())
 }
 
 fn age(j: &Joined) -> Text {
