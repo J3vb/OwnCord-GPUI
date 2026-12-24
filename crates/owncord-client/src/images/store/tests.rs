@@ -7,9 +7,11 @@ use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
 use tokio::sync::Notify;
 
+use super::super::decode::MAX_INPUT_BYTES;
 use super::*;
 
 mod avatars;
+mod queue;
 
 fn png(w: u32, h: u32) -> Vec<u8> {
     let img = RgbaImage::from_pixel(w, h, Rgba([1, 2, 3, 255]));

@@ -289,6 +289,24 @@ impl Pictures {
         cx.try_global::<Self>()?.store.peek(&key).map(|p| p.image)
     }
 
+    /// Whether `source` in `session` was asked for at that size and has not
+    /// come yet ([`ImageStore::unfinished`]).
+    pub fn unfinished(
+        session: SessionId,
+        source: Option<ImageSource>,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> bool {
+        let fit = Fit { width, height };
+        (source.zip(cx.try_global::<Self>())).is_some_and(|(source, p)| {
+            p.store.unfinished(&ImageKey {
+                session,
+                source,
+                fit,
+            })
+        })
+    }
+
     /// The key of `source` in `session` decoded for a box of `width` x
     /// `height` physical pixels, when it is there and an animation.
     pub fn animation(

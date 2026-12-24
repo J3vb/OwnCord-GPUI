@@ -1285,7 +1285,8 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   opens it; once open, the link or chip under it acts. Spoilers the reader
   opened are kept per message for the open window.
 - **Images.** `ImageStore`: request de-duplication, fetch limits (6 per server,
-  16 global), visibility-epoch cancellation, decode to display size,
+  16 global), what the last draw asked for first and nothing that no draw asks
+  for any more (D-575), decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
   (thumbnails 96 MB, avatars 16 MB, emoji 16 MB, global ceiling 160 MB, halved
   under memory pressure or when minimised).
