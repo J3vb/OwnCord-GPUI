@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, Entity,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, DragMoveEvent, ElementId,
+    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -206,6 +206,11 @@ pub(super) struct FolderLook {
     pub cut: bool,
 }
 
+/// What the tab of the folder `id` is called among those of the keyboard.
+pub(super) fn folder_row(id: u32) -> ElementId {
+    ("server-folder-button", u64::from(id)).into()
+}
+
 /// The tab of a folder: a click lists its servers, a right click its menu.
 pub(super) fn folder_tab(
     shell: &ServerShell,
@@ -279,13 +284,9 @@ pub(super) fn folder_tab(
         cx.entity().downgrade(),
     );
     let (list_models, list_me) = (models.clone(), me.clone());
-    let button = Button::filled_by(
-        ("server-folder-button", u64::from(id)),
-        t.layout.top_bar_height,
-        px(0.),
-        content,
-    )
-    .with_menu_from(move |cx| folder_list(&list_models, &list_me, id, cx));
+    let button = Button::filled_by(folder_row(id), t.layout.top_bar_height, px(0.), content);
+    let button = (shell.server_tabs.row(folder_row(id), cx).on_button(button))
+        .with_menu_from(move |cx| folder_list(&list_models, &list_me, id, cx));
     let tab = div()
         .id(("server-folder", u64::from(id)))
         .debug_selector(move || format!("server-folder-{id}"))

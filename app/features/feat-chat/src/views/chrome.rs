@@ -28,7 +28,7 @@ use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 use super::dm_bar::probe;
 use super::own_status::status_menu;
 use super::server_folders::{
-    FolderLook, folder_extra, folder_name, folder_tab, movable, server_rows, tab_slots,
+    FolderLook, folder_extra, folder_name, folder_row, folder_tab, movable, server_rows, tab_slots,
 };
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
@@ -284,8 +284,6 @@ fn server_tabs(
                 .into_any_element(),
         );
     }
-    let shown = active.and_then(|i| entries.get(i));
-    keys.end(shown.map(|e| e.key.to_string().into()).as_ref());
     // Only servers with a session can be opened from the menu.
     let hidden: Vec<(&TabSlot, Vec<MenuItem>)> = fitted
         .overflow()
@@ -317,11 +315,11 @@ fn server_tabs(
             .relative()
             .flex_none()
             .child(
-                Button::new(
+                (keys.row("server-tabs-more", cx).on_button(Button::new(
                     "server-tabs-more",
                     ButtonKind::Ghost,
                     Text::new(Key::TabsMore).arg("count", count.to_string()),
-                )
+                )))
                 .with_menu(items),
             )
             .when(sum > 0, |d| {
@@ -334,6 +332,11 @@ fn server_tabs(
                 )
             })
     });
+    let shown = active_slot.map(|at| match &slots[at] {
+        TabSlot::Server(i) => entries[*i].key.to_string().into(),
+        TabSlot::Folder(folder) => folder_row(folder.id),
+    });
+    keys.end(shown.as_ref());
     let width = Rc::clone(&shell.tabs_width);
     div()
         .id("server-tabs")

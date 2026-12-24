@@ -304,8 +304,7 @@ pub(super) fn bar(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<AnyE
                     .child(Text::new(Key::AgeAgreed).resolve()),
             )
             .child(
-                div()
-                    .id("age-withdraw")
+                owncord_ui::pressable(div().id("age-withdraw"), cx)
                     .debug_selector(|| "age-withdraw".into())
                     .flex_none()
                     .text_color(c.text_link)

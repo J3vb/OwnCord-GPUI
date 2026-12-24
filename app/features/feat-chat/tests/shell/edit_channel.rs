@@ -288,3 +288,17 @@ impl gpui::Render for Tags {
         gpui::div().h(px(40.)).debug_selector(|| "the-tags".into())
     }
 }
+
+/// Tab reaches the parts and Delete Channel, and Enter presses them.
+#[gpui::test]
+fn the_parts_open_with_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    categories(&models, &mut vcx, 71, LIST);
+    edit(&shell, &mut vcx, GAMES);
+    // The name has the keyboard; Delete Channel and the parts are before it.
+    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
+    assert!(shown(&mut vcx, "edit-nsfw"), "the chat's part");
+    row_keys::press(&mut vcx, "tab enter");
+    assert!(shown(&mut vcx, "delete-channel-confirm"));
+}

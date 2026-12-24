@@ -16,7 +16,7 @@ use gpui::{
     canvas, point, px,
 };
 
-use crate::Theme;
+use crate::{Button, Theme};
 
 /// The width of the ring, which lies inside the row: a list clips its rows.
 const RING: f32 = 2.;
@@ -109,6 +109,12 @@ impl RowHandle {
     pub fn home(mut self, home: &FocusHandle) -> Self {
         self.home = Some(home.clone());
         self
+    }
+
+    /// Gives the focus to `button`, which is the row.
+    #[must_use]
+    pub fn on_button(&self, button: Button) -> Button {
+        button.track_focus(&self.focus)
     }
 
     /// Gives the focus to `el`, the element whose click the row is.

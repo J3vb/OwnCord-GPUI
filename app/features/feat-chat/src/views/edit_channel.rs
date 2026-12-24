@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::ChannelError;
@@ -442,8 +442,7 @@ impl EditChannel {
             (Part::Forum, IconName::MessagesSquare, Key::ChannelPartForum),
         ];
         let line = |id: &'static str, mark: IconName, text: Key| {
-            div()
-                .id(id)
+            owncord_ui::pressable(div().id(id), cx)
                 .debug_selector(move || id.into())
                 .px(t.space.s3)
                 .py(px(6.))
@@ -481,8 +480,13 @@ impl EditChannel {
                     .border_l_2()
                     .border_color(if on { c.accent } else { c.accent.opacity(0.) })
                     .when(on, |d| d.bg(c.bg_active).font_weight(FontWeight::SEMIBOLD))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // The keyboard stays on the part, to go on from there.
+                        let row = window.focused(cx).filter(|_| event.is_keyboard());
                         this.open_part(part, window, cx);
+                        if let Some(row) = row {
+                            window.focus(&row, cx);
+                        }
                     })),
             );
         }
