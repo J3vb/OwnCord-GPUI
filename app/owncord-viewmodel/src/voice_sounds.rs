@@ -521,9 +521,10 @@ mod tests {
         assert_eq!(c.to(sharing(&[2], &[2], None)), [AppSound::StreamStart]);
         // The one who shares leaves, and another joins with a share.
         assert_eq!(c.to(sharing(&[], &[], None)), [AppSound::Leave]);
-        assert_eq!(c.to(sharing(&[3], &[3], None)), [AppSound::Join]);
+        let another = after(1, sharing(&[3], &[3], None));
+        assert_eq!(c.to(another), [AppSound::Join]);
         // The roster sent again as a whole.
-        let mut again = sharing(&[3, 4], &[4], None);
+        let mut again = after(1, sharing(&[3, 4], &[4], None));
         again.others.resyncs = 1;
         assert!(c.to(again).is_empty());
         // Seen before the join is done.

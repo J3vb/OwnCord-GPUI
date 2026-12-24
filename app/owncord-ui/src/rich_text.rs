@@ -13,6 +13,9 @@
 //! `.msg-codeblock`). GPUI text runs have no padding or corner radius, so
 //! chips are a tinted run without the 2 px side padding (G-225).
 
+mod invites;
+mod tip;
+
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -34,7 +37,6 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
-use crate::components::body_text;
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
 use owncord_viewmodel::emoji_catalog::count_emoji;
@@ -413,6 +415,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
         .map(|b| {
             let mut text = String::new();
             let mut spans = Vec::new();
+            let code = matches!(b.kind, BlockKind::CodeBlock { .. });
             for run in rich.block_runs(b) {
                 let emoji = match &run.kind {
                     RunKind::CustomEmoji { shortcode } => r.custom_emoji(shortcode),
@@ -420,6 +423,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 };
                 let (shown, chip, action) = match emoji {
                     Some(_) => (EMOJI_PLACE.into(), None, None),
+                    None if code => (rich.run_text(run).to_owned().into(), None, None),
                     None => resolve_run(rich, run, mentions, r),
                 };
                 if shown.is_empty() {
@@ -430,7 +434,7 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                 let title = if emoji.is_some() {
                     Some(user_text(rich.run_text(run).to_owned()))
                 } else {
-                    tip(rich, run, &shown, action.as_ref(), r)
+                    tip::of(rich, run, &shown, action.as_ref(), r)
                 };
                 let action = action.or(run.link.map(RichAction::Link));
                 spans.push(Span {
@@ -471,7 +475,7 @@ fn resolve_run(
     m: &Mentions,
     r: &dyn Resolve,
 ) -> (SharedString, Option<Chip>, Option<RichAction>) {
-    let raw = || SharedString::from(rich.run_text(run).to_owned());
+    let raw = || invites::run_text(rich, run, r);
     // As the current client (J3vb/OwnCord `Client/src/features/messaging/
     // content/contentMentions.ts`): the server's mention lists decide what
     // pings; a name nobody can resolve is plain text.
@@ -556,37 +560,6 @@ fn resolve_run(
         }
         // A shortcode that names no server emoji shows its text.
         _ => (raw(), None, None),
-    }
-}
-
-/// What hovering a run says, where that is more than the run shows: the
-/// address behind a link's words, a member's username, the full date.
-fn tip(
-    rich: &RichText,
-    run: &Run,
-    shown: &str,
-    action: Option<&RichAction>,
-    r: &dyn Resolve,
-) -> Option<SharedString> {
-    let link = run.link.and_then(|ix| rich.links().get(ix as usize));
-    if let Some(link) = link.filter(|l| l.form == LinkForm::Masked) {
-        return Some(body_text(&link.target));
-    }
-    let to = |key, id| {
-        r.channel_label(id)
-            .map(|label| Text::new(key).arg("channel", label).resolve())
-    };
-    match (&run.kind, action) {
-        (RunKind::Timestamp { unix, .. }, _) => {
-            Some(r.timestamp(*unix, TimestampStyle::LongDateTime))
-        }
-        (_, Some(RichAction::User(id))) => r
-            .username(*id)
-            .map(|name| user_text(format!("@{name}")))
-            .filter(|name| **name != *shown),
-        (_, Some(RichAction::Channel(id))) => to(Key::ChannelGoTo, *id),
-        (_, Some(RichAction::Message { channel, .. })) => to(Key::MessageJumpIn, *channel),
-        _ => None,
     }
 }
 
@@ -922,9 +895,10 @@ fn code_block(
     } else {
         Key::CodeCopy
     };
-    let code = StyledText::new(b.text.clone());
+    let shown = invites::code(b, cx);
+    let code = StyledText::new(shown.text.clone());
     let layout = code.layout().clone();
-    let code = ctx.finish(ix, b, layout, code, Vec::new(), cx);
+    let code = ctx.finish(ix, &shown, layout, code, Vec::new(), cx);
     div()
         .id(ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),

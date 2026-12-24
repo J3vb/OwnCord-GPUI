@@ -199,6 +199,11 @@ fn find(target: &Target) -> Result<Of, SoundProblem> {
     };
     let parents = parents()?;
     family(&parents).check(process, &parents)?;
+    // A folder window may have a process of its own, which is not the shell's
+    // but started what was opened from it.
+    if path_of(process).and_then(|p| file_name(&p)).as_deref() == Some("explorer.exe") {
+        return Err(SoundProblem::Failed);
+    }
     // Held open, its number is not given to another one. An app that runs
     // with higher rights may not be asked: then its end is not noticed.
     let held = open(

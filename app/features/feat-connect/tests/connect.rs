@@ -1803,7 +1803,8 @@ fn the_screen_does_what_it_was_opened_for(cx: &mut TestAppContext) {
 
 /// What an invite link names for its server's certificate is handed on
 /// before anything asks that server, from a link that opened the screen and
-/// from one pasted in the register dialog.
+/// from one pasted in the register dialog. A link to a server the user has an
+/// account on only picks that server.
 #[gpui::test]
 fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
@@ -1816,8 +1817,10 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
         format!("owncord://invite/abc123?host={host}&fp={}", byte.repeat(32))
     };
     go_to(&models, &mut vcx, invite(&with("home:8443", "ab")));
-    assert_eq!(fake.vouched.borrow().as_slice(), ["home:8443 ab:ab"]);
+    assert!(fake.vouched.borrow().is_empty());
 
+    go_to(&models, &mut vcx, invite(&with("new.example", "ab")));
+    assert_eq!(fake.vouched.borrow().as_slice(), ["new.example ab:ab"]);
     go_to(&models, &mut vcx, invite("owncord://invite/abc123?host=x"));
     assert_eq!(fake.vouched.borrow().len(), 1, "this link names none");
     let dialog = vcx
@@ -1831,7 +1834,7 @@ fn an_invite_link_vouches_before_its_server_is_asked(cx: &mut TestAppContext) {
     assert!(!asked(&fake));
     assert_eq!(
         fake.vouched.borrow().as_slice(),
-        ["home:8443 ab:ab", "chat.example cd:cd"]
+        ["new.example ab:ab", "chat.example cd:cd"]
     );
 }
 

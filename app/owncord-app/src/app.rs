@@ -251,6 +251,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
         watchers.push(ViewModels::follow_layout(&models, cx));
+        crate::server_choices::follow(&models, cx);
         watch_call(&handle, &models, cx);
         crate::voice_notices::follow(&handle, &models, cx);
         // Before any call: the first join starts with them.

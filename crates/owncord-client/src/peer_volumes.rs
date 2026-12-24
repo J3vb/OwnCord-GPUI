@@ -87,6 +87,16 @@ impl PeerVolumeStore {
         self.file.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Drops how the people of `server` play: the user removed it.
+    pub fn forget_server(&self, server: &str) {
+        let mut file = self.lock();
+        if file.servers.remove(server).is_some()
+            && let Some(sink) = &self.sink
+        {
+            sink.volumes_changed(&file);
+        }
+    }
+
     /// Takes over how people play whom the user changed nothing for here;
     /// they count as set before everyone who is here. Returns how many were
     /// taken.

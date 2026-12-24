@@ -5,14 +5,17 @@
 //! says with [`set`] whether it is on. After J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/styles/app/streamer-mode.css`.
 
+use std::borrow::Cow;
+
 use gpui::{
     AnyElement, App, Global, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, div, px,
 };
 use owncord_client::profiles::name_is_address;
 
-use crate::components::body_text;
+use crate::components::{body_text, label_text, line_text};
 use crate::rich_text::invite_text;
+use crate::text::UserText;
 use crate::theme::Theme;
 
 /// Whether streamer mode is on.
@@ -95,15 +98,39 @@ pub fn server_text(key: &str, name: &str, cx: &App) -> SharedString {
     }
 }
 
+/// `text`, where no invite names a server while streaming.
+#[must_use]
+pub fn without_invites<'a>(text: &'a str, cx: &App) -> Cow<'a, str> {
+    if on(cx) {
+        owncord_text::replace_invites(text, &invite_text(None))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// A message as it was written, markup and all. An invite in it names no
 /// server while streaming, as in the message itself.
 #[must_use]
 pub fn written(text: &str, cx: &App) -> SharedString {
-    if on(cx) {
-        body_text(&owncord_text::replace_invites(text, &invite_text(None)))
-    } else {
-        body_text(text)
-    }
+    body_text(&without_invites(text, cx))
+}
+
+/// [`written`] on one line of at most `max_chars` characters.
+#[must_use]
+pub fn one_line(text: &str, max_chars: usize, cx: &App) -> SharedString {
+    line_text(&without_invites(text, cx), max_chars)
+}
+
+/// [`written`] for a short text, such as an answer of a poll.
+#[must_use]
+pub fn label(text: &str, cx: &App) -> SharedString {
+    label_text(&without_invites(text, cx))
+}
+
+/// [`written`] for a line of words, such as a status or a thread's name.
+#[must_use]
+pub fn line(text: &str, cx: &App) -> UserText {
+    UserText::new(without_invites(text, cx).into_owned())
 }
 
 #[cfg(test)]
@@ -149,6 +176,15 @@ mod tests {
         assert_eq!(reads(cx), text);
         cx.update(|cx| set(true, cx));
         assert_eq!(reads(cx), "||a|| Join with an invite\n**b**");
+
+        for link in [
+            "owncord-next://invite/ab?host=chat.example&fp=00",
+            "OwnCord://invite/ab?fp=00&host=chat.example:8443",
+        ] {
+            let status = format!("play here: {link}!");
+            let shown = cx.read(|cx| line(&status, cx).0);
+            assert_eq!(shown, "play here: Join with an invite!");
+        }
     }
 
     /// The bar is as large as what it hides, which is not drawn at all.

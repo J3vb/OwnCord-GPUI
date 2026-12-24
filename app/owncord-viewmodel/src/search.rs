@@ -17,7 +17,7 @@ use owncord_client::types::{
     SearchSort,
 };
 pub use owncord_text::search::Preview;
-use owncord_text::{RichText, RunKind};
+use owncord_text::{RichText, replace_invites};
 
 /// Wait after the last key press before searching.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -333,24 +333,21 @@ fn shown_words(rich: &RichText, words: StandIns<'_>) -> String {
     let mut shown = String::new();
     let mut at = 0;
     let mut last = None;
-    for run in rich.runs() {
-        let invite = || matches!(run.kind, RunKind::InviteLink { .. });
-        let word = match (run.spoiler, words.invite) {
-            (Some(_), _) => words.spoiler,
-            (None, Some(word)) if invite() => word,
-            _ => continue,
-        };
+    for run in rich.runs().iter().filter(|run| run.spoiler.is_some()) {
         let range = run.range.start as usize..run.range.end as usize;
         // The runs of one spoiler, and what is between them, read as one.
         if last.is_none() || last != run.spoiler {
             shown.push_str(rich.text().get(at..range.start).unwrap_or(""));
-            shown.push_str(word);
+            shown.push_str(words.spoiler);
             last = run.spoiler;
         }
         at = range.end;
     }
     shown.push_str(rich.text().get(at..).unwrap_or(""));
-    shown
+    match words.invite {
+        Some(word) => replace_invites(&shown, word).into_owned(),
+        None => shown,
+    }
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not

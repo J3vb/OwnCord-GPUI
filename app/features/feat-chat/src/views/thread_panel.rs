@@ -20,9 +20,10 @@ use owncord_client::types::{
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::message_row::RowLook;
+use owncord_ui::streamer;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
-    Theme, UserText, relative_text,
+    Theme, relative_text,
 };
 use owncord_viewmodel::{Date, DraftKey, ShownAgain, ViewModels, now_unix, parse_rfc3339};
 
@@ -855,7 +856,7 @@ impl Render for ThreadPanel {
                                     .truncate()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c.header_primary)
-                                    .child(UserText::new(name).0),
+                                    .child(streamer::line(&name, cx).0),
                             )
                             .child(
                                 div()
@@ -975,7 +976,7 @@ pub(crate) fn thread_chip(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text_link)
                     .truncate()
-                    .child(UserText::new(thread.name.to_string()).0),
+                    .child(streamer::line(&thread.name, cx).0),
             )
             .child(
                 div()

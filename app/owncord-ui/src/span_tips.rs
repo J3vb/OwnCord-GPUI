@@ -11,11 +11,13 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
+    AnyElement, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     InspectorElementId, InteractiveElement as _, IntoElement as _, LayoutId, MouseMoveEvent,
-    Pixels, PlatformInput, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TextLayout, Window, div,
+    ParentElement as _, Pixels, PlatformInput, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TextLayout, Window, div,
 };
+
+use gpui_kit::component::tooltip::Tooltip;
 
 use crate::selectable::quads;
 
@@ -70,6 +72,20 @@ fn part_at(layout: &TextLayout, tips: &Tips, at: Point<Pixels>) -> Option<(usize
         .map(|quad| (ix, quad))
 }
 
+/// The tooltip that says `text`.
+fn says(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let text = text.clone();
+        Tooltip::element(move |_, _| {
+            let shown = text.clone();
+            div()
+                .debug_selector(move || format!("tooltip: {shown}"))
+                .child(text.clone())
+        })
+        .build(window, cx)
+    }
+}
+
 /// The area under the pointer, if it is on a part.
 pub(crate) struct Area {
     part: (usize, Bounds<Pixels>),
@@ -118,7 +134,7 @@ impl Element for SpanTips {
             .debug_selector(|| "span-tip".into())
             .w(quad.size.width)
             .h(quad.size.height)
-            .tooltip(crate::kit::tooltip(self.tips[ix].1.clone()))
+            .tooltip(says(self.tips[ix].1.clone()))
             .into_any_element();
         element.prepaint_as_root(quad.origin, quad.size.into(), window, cx);
         Some(Area { part, element })

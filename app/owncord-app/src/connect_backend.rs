@@ -216,6 +216,7 @@ impl ClientConnect {
     fn clear_server(&self, server: SavedServer, cx: &mut App) {
         ServerPictures::remove(&server.key, cx);
         crate::alerts::server_removed(&server.key, cx);
+        crate::server_choices::removed(&server.key, &self.client, cx);
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
@@ -2308,6 +2309,53 @@ mod tests {
         assert!(taken.0.lock().unwrap().is_empty(), "not in the list");
         cx.update(|cx| s.backend.forget_server(&key, cx));
         assert_eq!(*taken.0.lock().unwrap(), [Arc::from(key)]);
+    }
+
+    /// What the user chose for a server goes with it, and nothing else does.
+    #[gpui::test]
+    fn a_removed_server_takes_its_choices_along(cx: &mut TestAppContext) {
+        use owncord_client::notify::Level;
+        use owncord_client::types::ChannelId;
+
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let volumes = Arc::new(owncord_client::PeerVolumeStore::default());
+        s.backend.client.set_peer_volumes(Arc::clone(&volumes));
+        let models = cx.update(|cx| {
+            cx.new(|cx| {
+                owncord_viewmodel::ViewModels::new(
+                    cx,
+                    owncord_viewmodel::TimeZone::UTC,
+                    Rc::new(|_| {}),
+                )
+            })
+        });
+        cx.update(|cx| crate::server_choices::follow(&models, cx));
+        let (levels, layout) =
+            models.read_with(cx, |m, _| (m.notify_levels.clone(), m.layout.clone()));
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        let (channel, user) = (ChannelId::new(3).unwrap(), UserId::new(7).unwrap());
+        let quiet = owncord_client::PeerSound {
+            muted: true,
+            ..owncord_client::PeerSound::DEFAULT
+        };
+        for server in [key.as_str(), "other.example"] {
+            levels.update(cx, |l, cx| {
+                l.set_server_level(server, Some(Level::All), cx);
+                l.mute(server, channel, None, cx);
+            });
+            layout.update(cx, |l, _| l.close_welcome(server, "Welcome!"));
+            volumes.server(server).set(user, quiet);
+        }
+        let kept = |server: &str, cx: &mut TestAppContext| {
+            let level = levels.read_with(cx, |l, _| {
+                l.choices().server_level(server).is_some() || !l.mutes(server).is_empty()
+            });
+            let closed = layout.read_with(cx, |l, _| l.welcome_closed(server, "Welcome!"));
+            [level, closed, !volumes.server(server).all().is_empty()]
+        };
+        cx.update(|cx| s.backend.forget_server(&key, cx));
+        assert_eq!(kept(&key, cx), [false; 3]);
+        assert_eq!(kept("other.example", cx), [true; 3]);
     }
 
     /// A certificate accepted while signed in is pinned as it was shown; a

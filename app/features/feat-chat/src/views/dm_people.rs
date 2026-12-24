@@ -16,6 +16,7 @@ use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
+use owncord_ui::streamer;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 
@@ -143,7 +144,7 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
             avatar: x.row.avatar.clone(),
             status: x.status(),
             playing: x.presence.activity.is_some(),
-            line: line(x),
+            line: line(x).map(|(glyph, l)| (glyph, streamer::line(&l, cx).0)),
             voice: voice(x.user),
             called: called == Some(x.user),
         })

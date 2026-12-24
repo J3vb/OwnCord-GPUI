@@ -35,10 +35,21 @@ static CHANNEL_NAME: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_-]{1,64})"));
 static EMOJI: LazyLock<Regex> = LazyLock::new(|| compile(r":([A-Za-z0-9_]{2,32}):"));
 
+/// Everything that may name a server in a link that opens an invite, in this
+/// client or the other one.
+static ANY_INVITE: LazyLock<Regex> = LazyLock::new(|| {
+    compile(
+        r"(?i:owncord(?:-next)?)://invite/[A-Za-z0-9_%-]+(?:\?(?:[A-Za-z0-9_.:%\[\]=&-]*[A-Za-z0-9_%\]=-])?)?",
+    )
+});
+
 /// `text` as it was written, with `word` for each pasted invite in it: such a
 /// link can name its server.
 pub fn replace_invites<'a>(text: &'a str, word: &str) -> Cow<'a, str> {
-    INVITE_LINK.replace_all(text, NoExpand(word))
+    if !text.contains("://") {
+        return Cow::Borrowed(text);
+    }
+    ANY_INVITE.replace_all(text, NoExpand(word))
 }
 
 /// What a piece of a text run is, before ids become typed values.

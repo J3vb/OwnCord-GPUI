@@ -8,6 +8,7 @@ use owncord_client::types::{ChannelId, ForumBoard, SessionId, ThreadRow, UserId}
 use owncord_services::{Spot, member_picture};
 use owncord_ui::forum_tag::tag_labels;
 use owncord_ui::rich_text::one_line;
+use owncord_ui::streamer;
 use owncord_ui::{AvatarPicture, Key, Text, UserText, relative_text};
 use owncord_viewmodel::{ViewModels, now_unix, parse_rfc3339};
 
@@ -76,7 +77,7 @@ impl PostText {
         let last = t.last_message_at.as_deref().unwrap_or(&t.created_at);
         Self {
             id: t.id,
-            title: UserText::new(t.name.to_string()).0,
+            title: streamer::line(&t.name, cx).0,
             locked: t.locked,
             archived: t.archived,
             tags: (post.zip(board)).map_or_else(Vec::new, |(p, b)| tag_labels(b, &p.tags)),

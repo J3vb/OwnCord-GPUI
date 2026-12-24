@@ -1304,6 +1304,11 @@ impl ClientHandle {
         *lock(&self.inner.peer_volumes) = volumes;
     }
 
+    /// Drops the call volumes saved for `server`.
+    pub fn forget_peer_volumes(&self, server: &str) {
+        lock(&self.inner.peer_volumes).forget_server(server);
+    }
+
     /// Sets the diagnostic event log; call it once at start.
     pub fn set_event_log(&self, events: Arc<EventLog>) {
         let _ = self.inner.events.set(events);

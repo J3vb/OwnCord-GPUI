@@ -273,6 +273,13 @@ impl NotifyChoices {
         true
     }
 
+    /// Drops every choice for `server`: the user removed it.
+    pub fn forget_server(&self, server: &str) {
+        self.write(|file| {
+            file.servers.remove(server);
+        });
+    }
+
     /// Takes over choices where the user made none here: a server's level,
     /// and each channel level and mute. Returns how many were taken.
     pub fn import(&self, from: &NotifyChoicesFile) -> usize {

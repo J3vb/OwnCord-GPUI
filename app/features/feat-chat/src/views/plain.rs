@@ -63,5 +63,11 @@ mod tests {
         };
         assert_eq!(reads(false), text.replace("||a||", "Spoiler"));
         assert_eq!(reads(true), "Spoiler Join with an invite");
+
+        // As code it stays text, and names no server either.
+        let code = "`owncord://invite/ab?host=chat.example` x";
+        let reads = |streaming| plain_text(code, &NameIndex::default(), streaming);
+        assert_eq!(reads(false), "owncord://invite/ab?host=chat.example x");
+        assert_eq!(reads(true), "Join with an invite x");
     }
 }

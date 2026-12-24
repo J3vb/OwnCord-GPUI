@@ -20,9 +20,10 @@ use gpui::{
     anchored, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture};
-use owncord_ui::components::{body_text, status_label};
+use owncord_ui::components::status_label;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
+use owncord_ui::streamer;
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
 use owncord_viewmodel::{Member, ViewModels};
@@ -239,7 +240,7 @@ impl Render for ProfileCard {
                     .py(px(6.))
                     .rounded(t.radius.sm)
                     .bg(c.bg_tertiary)
-                    .child(words(status))
+                    .child(streamer::line(status, cx).0)
             }))
             .child(self.rows(member, list, &t, cx))
             .children(about.filter(filled).map(|about| {
@@ -249,7 +250,7 @@ impl Render for ProfileCard {
                     .flex_col()
                     .gap(px(4.))
                     .child(eyebrow(Key::PersonAbout, &t))
-                    .child(div().child(body_text(about)))
+                    .child(div().child(streamer::written(about, cx)))
             }))
             .children(self.note.clone().map(|note| {
                 div()
