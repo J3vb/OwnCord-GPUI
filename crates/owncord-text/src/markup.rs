@@ -64,8 +64,12 @@ pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
     };
     let bounded = bound_inbound(text);
     let parsed = parse_bounded(&bounded, true).filter(|rich| !rest_can_change(&bounded, rich));
-    match (parsed, bounded.split_once("||")) {
-        (Some(rich), _) => open_above(&bounded).unwrap_or(rich),
+    let sure = parsed.and_then(|rich| {
+        let above = open_above(&bounded);
+        above.or_else(|| (!last_line_can_change(&bounded, &rich)).then_some(rich))
+    });
+    match (sure, bounded.split_once("||")) {
+        (Some(rich), _) => rich,
         // Whatever its first `||` is, nothing after it is taken in.
         (None, Some((before, _))) => parse(&format!("{before}||\u{2026}||")),
         (None, None) => parse(text),
@@ -73,17 +77,40 @@ pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
 }
 
 /// The last line of a cut `text` may turn out to be no quote, heading or list
-/// (`rest_can_change`): then it goes on with the paragraph above it. When that
-/// one leaves a `||` open, the parse up to there.
+/// (`rest_can_change`): then it goes on with the paragraph above it, or ends
+/// the quote it seemed to be in. When the paragraph above leaves a `||` open,
+/// the parse up to there.
 fn open_above(text: &str) -> Option<RichText> {
     let (above, last) = text.rsplit_once('\n')?;
     let above = blocks::starts_block(last).then(|| build(above, true))?;
     if above.cut_off { above.finish() } else { None }
 }
 
+/// Whether that last line hides or shows something else once it is no such
+/// line: a mark above it can close in it in one reading only, and take in a
+/// `||`.
+fn last_line_can_change(text: &str, rich: &RichText) -> bool {
+    let last = text.rsplit_once('\n').map_or(text, |(_, last)| last);
+    // The end that makes the line plain text.
+    let plain = || parse_bounded(&format!("{text}\r"), true);
+    blocks::starts_block(last)
+        && text.contains("||")
+        && plain().is_none_or(|plain| !letters(&plain).eq(letters(rich)))
+}
+
+/// What `rich` says, without what can be markup, and whether it is hidden.
+fn letters(rich: &RichText) -> impl Iterator<Item = (char, bool)> {
+    let mark = |c: char| c.is_whitespace() || c.is_ascii_punctuation() || c.is_ascii_digit();
+    rich.runs().iter().flat_map(move |run| {
+        let said = rich.run_text(run).chars().filter(move |c| !mark(*c));
+        said.map(|c| (c, run.spoiler.is_some()))
+    })
+}
+
 /// Whether what follows a cut `text`, parsed as `rich`, can change what its
 /// `||` mean: a backtick can turn out to start or end code, a `<` can turn out
-/// to start a link, and a line with a character that JavaScript's `.` does not
+/// to start a link, a mark that is open before a spoiler can still close and
+/// pair what is in it another way, and a line with a character that JavaScript's `.` does not
 /// match is no quote, heading or list.
 fn rest_can_change(text: &str, rich: &RichText) -> bool {
     let open_code =
@@ -93,7 +120,27 @@ fn rest_can_change(text: &str, rich: &RichText) -> bool {
         || scan::angle_url_open(text)
         || rich.runs().iter().any(open_code)
         || rich.links().iter().any(|l| l.target.contains('`'))
+        || open_mark(text, rich)
         || !js::dot_matches_all(&text.replace('\n', ""))
+}
+
+/// Whether the block that may go on, the last one, shows something behind a
+/// spoiler while a mark before that one did not close, or while `text` ends
+/// with a mark that can get longer.
+fn open_mark(text: &str, rich: &RichText) -> bool {
+    const MARKS: [char; 3] = ['*', '_', '~'];
+    let last = rich.blocks().last().map_or(0, |b| b.first_run as usize);
+    let runs = rich.runs().get(last..).unwrap_or_default();
+    let open = |run: &Run| {
+        run.spoiler.is_none()
+            && !run.style.contains(Style::CODE)
+            && rich.run_text(run).contains(MARKS)
+    };
+    let longer = text.ends_with(MARKS);
+    let mut behind = (runs.iter())
+        .skip_while(|run| !longer && !open(run))
+        .skip_while(|run| run.spoiler.is_none());
+    behind.any(|run| run.spoiler.is_none())
 }
 
 /// The parse of already bounded text; `None` past the [`RichText`] caps.
@@ -574,7 +621,7 @@ mod tests {
 
     /// Which letters of a message show and which are under a spoiler: letters
     /// are the CJK ones, each used once.
-    fn letters(r: &RichText, hidden: bool) -> std::collections::HashSet<char> {
+    fn letters_of(r: &RichText, hidden: bool) -> std::collections::HashSet<char> {
         r.runs()
             .iter()
             .filter(|run| run.spoiler.is_some() == hidden)
@@ -632,16 +679,34 @@ mod tests {
         })
     }
 
+    fn hides_as_a_whole(input: &str) {
+        let hidden = letters_of(&parse(input), true);
+        for at in 1..input.chars().count() {
+            let cut: String = input.chars().take(at).collect();
+            let shown = letters_of(&parse_cut(&cut, at), false);
+            assert!(shown.is_disjoint(&hidden), "cut to {cut:?}");
+        }
+    }
+
+    /// After the cut the last line of each stops being a quote, or a mark closes.
+    #[test]
+    fn what_comes_after_a_cut_shows_nothing_more() {
+        for input in [
+            "**一\n> 丁||丂**七||丄||丅\r丆",
+            ">一`丁||丂||七\n> 丄`丅\r丆",
+            "\n> 一`丁\n> 丂||七`丄||丅`丆||万\r丈",
+            "**一*丁||丂*七||丄||丅**丆",
+            "**一||丁*丂||七https://c.example/丄***丅`丆||万",
+        ] {
+            hides_as_a_whole(input);
+        }
+    }
+
     proptest! {
         /// What the whole message hides, no cut of it shows.
         #[test]
         fn a_cut_shows_nothing_the_message_hides(input in lettered_text()) {
-            let hidden = letters(&parse(&input), true);
-            for at in 1..input.chars().count() {
-                let cut: String = input.chars().take(at).collect();
-                let shown = letters(&parse_cut(&cut, at), false);
-                prop_assert!(shown.is_disjoint(&hidden), "cut to {cut:?}");
-            }
+            hides_as_a_whole(&input);
         }
     }
 
@@ -674,6 +739,10 @@ mod tests {
             ("||x|| a ||b\n- c", "(-) a (-)"),
             (">>> a ||b\n1. c", "a (-)"),
             ("||a|| b\n> c", "(-) b c"),
+            // Nor whether a mark above it closes in it, around a `||`.
+            ("**a\n> b||c**d||e", "**a b(-)"),
+            (">a`b||c||\n> d`e", "a`b(-)"),
+            ("**a**\n> b||c||e", "a b(-)e"),
             // A link that goes on can take in the `||` that is in it.
             ("||a <https://b.example/?c=||\"d", "(-)"),
             ("||a <https://b.example/?c=||\"d> e", "(-)"),

@@ -30,7 +30,7 @@ use proptest::test_runner::{Config, TestCaseError};
 use client::{Client, Shared, chan};
 use run::run;
 use server::Server;
-use steps::{Parts, Step, parts, steps};
+use steps::{Change, Net, Parts, Step, View, parts, steps};
 use world::Msg;
 
 /// Compares what is on screen with what is true. With `present` every
@@ -176,4 +176,28 @@ proptest! {
     ) {
         check(p, before, &script)?;
     }
+}
+
+/// Somebody mentions the viewer in a thread they do not follow, which they
+/// close as the message comes: the follow and the total come after it.
+#[test]
+fn a_mention_that_starts_a_follow_marks_the_closed_thread() {
+    let p = Parts {
+        threads: true,
+        ..Parts::default()
+    };
+    let post = |at, by, mention| Step::Change(Change::Post { at, by, mention });
+    let script = [
+        post(0, 0, false),
+        Step::Change(Change::StartThread { at: 0, which: 0 }),
+        Step::Net(Net::Flow),
+        Step::Net(Net::Read(1)),
+        Step::View(View::Thread(Some(0))),
+        Step::Net(Net::Read(1)),
+        post(1, 21, true),
+        Step::Net(Net::Swap),
+        Step::Net(Net::Threads),
+        Step::View(View::Thread(None)),
+    ];
+    check(p, 0, &script).unwrap();
 }
