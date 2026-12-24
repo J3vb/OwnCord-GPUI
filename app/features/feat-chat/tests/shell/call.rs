@@ -3,7 +3,10 @@
 
 use feat_chat::CallParts;
 use gpui::{AnyView, IntoElement as _, Render, point};
-use owncord_client::types::{CallStatus, DeltaGroup, DeltaKind, Rev, ServerPolicies, VoiceOwner};
+use owncord_client::types::{
+    CallStatus, DeltaGroup, DeltaKind, Rev, ScreenShareState, ServerPolicies, SoundShareState,
+    VoiceOwner,
+};
 use owncord_viewmodel::CallViewChoices;
 
 use super::*;
@@ -122,6 +125,21 @@ fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
 }
 
 impl Open {
+    /// What the user shares now.
+    fn sharing(&mut self, screen: ScreenShareState, music: SoundShareState) {
+        self.vcx.update(|_, cx| {
+            let mut status = self.models.read(cx).voice.read(cx).status().clone();
+            let CallStatus::Held { media, .. } = &mut status else {
+                panic!("no call");
+            };
+            (media.screen, media.music) = (screen, music);
+            self.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
     fn main(&mut self) -> Option<ChannelId> {
         self.vcx.run_until_parked();
         self.vcx
@@ -652,4 +670,25 @@ fn the_volume_menu_has_the_volumes_of_what_a_person_shares(cx: &mut TestAppConte
     o.vcx
         .simulate_mouse_up(row, gpui::MouseButton::Right, gpui::Modifiers::default());
     assert!(o.shown("volume-menu") && o.shown("volumes-of-2"));
+}
+
+/// UI-184: a narrow window has the buttons of what is shared in its strip,
+/// and only while that runs.
+#[gpui::test]
+fn the_strip_has_what_is_shared(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(642.), px(480.)));
+    assert!(o.shown("voice-strip"));
+    assert!(!o.shown("voice-strip-screen") && !o.shown("voice-strip-music"));
+
+    o.sharing(ScreenShareState::On, SoundShareState::On);
+    let strip = bounds(&mut o.vcx, "voice-strip");
+    let leave = bounds(&mut o.vcx, "voice-strip-leave");
+    assert!(leave.right() <= strip.right() && strip.right() <= px(642.));
+    click(&mut o.vcx, "voice-strip-screen");
+    assert_eq!((o.pressed.screen.get(), o.pressed.music.get()), (1, 0));
+    click(&mut o.vcx, "voice-strip-music");
+    assert_eq!((o.pressed.screen.get(), o.pressed.music.get()), (1, 1));
+
+    o.sharing(ScreenShareState::Off, SoundShareState::On);
+    assert!(!o.shown("voice-strip-screen") && o.shown("voice-strip-music"));
 }

@@ -160,7 +160,7 @@ shows the full date and time.
   as an overlay over the chat's right edge.
 - Below 900 px: the sidebar leaves the layout behind a menu button at the left
   of the top bar; a held call shrinks to a strip in the bottom bar (dot,
-  channel, lock, timer, leave); search becomes an icon; DM tabs give way to the
+  channel, lock, timer, what is shared (UI-184), leave); search becomes an icon; DM tabs give way to the
   Direct button.
 
 ## UI-11 Voice panel

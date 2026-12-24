@@ -114,8 +114,9 @@ impl ServerShell {
             music: Rc::clone(&parts.music),
             listening: (parts.listening)(window, cx),
         };
-        self.voice_panel
-            .update(cx, |p, cx| p.set_call_buttons(calls, cx));
+        for held in [&self.voice_panel, &self.voice_strip] {
+            held.update(cx, |p, cx| p.set_call_buttons(calls.clone(), cx));
+        }
         let grid = self.models.read(cx).call_grid.clone();
         self.call = Some(CallSlots {
             preview: (parts.preview)(window, cx),

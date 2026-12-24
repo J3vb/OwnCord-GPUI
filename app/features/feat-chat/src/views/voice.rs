@@ -28,6 +28,7 @@ use super::ping::quality_look;
 use crate::ChatActions;
 
 mod link;
+mod strip;
 
 /// What the panel shows apart from the timer, to redraw only on change.
 type Shown = Option<(
@@ -59,7 +60,7 @@ pub enum CallLook {
     /// The sidebar's three rows (UI-11).
     Panel,
     /// The narrow layout's one line in the bottom bar (UI-10): state dot,
-    /// channel, lock, timer, leave.
+    /// channel, lock, timer, what the user shares, leave.
     Strip,
 }
 
@@ -262,6 +263,8 @@ impl VoicePanelView {
             .bg(c.bg_secondary)
             .border_1()
             .border_color(c.border)
+            .relative()
+            .child(strip::accent_edge(cx))
             .text_size(t.text.sm)
             .child(
                 div()
@@ -304,6 +307,7 @@ impl VoicePanelView {
                     .text_color(c.text_muted)
                     .child(format_call_timer(panel.elapsed)),
             )
+            .children(self.strip_shares(cx))
             .child(
                 owncord_ui::pressable(div().id("voice-strip-leave"), cx)
                     .debug_selector(|| "voice-strip-leave".into())
@@ -508,20 +512,7 @@ impl Render for VoicePanelView {
             .bg(c.bg_tertiary)
             .border_1()
             .border_color(c.border)
-            // The accent edge of layout D's panel.
-            .child(
-                // G-370: an overlay whose only border is its top one, so
-                // the accent follows the rounded corners.
-                div()
-                    .absolute()
-                    .top(px(-1.))
-                    .left(px(-1.))
-                    .right(px(-1.))
-                    .bottom(px(-1.))
-                    .rounded(t.radius.lg)
-                    .border_t_2()
-                    .border_color(c.accent),
-            )
+            .child(strip::accent_edge(cx))
             .child(
                 div()
                     .debug_selector(|| "voice-status".into())
