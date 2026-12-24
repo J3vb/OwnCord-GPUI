@@ -581,12 +581,13 @@ impl VoiceCall {
         }
     }
 
-    /// The dialog is gone.
-    pub fn password_closed(&mut self) {
-        // Not when the join itself ended the dialog.
-        if self.password.take().is_some() {
-            self.watch_next = None;
-        }
+    /// The dialog is gone. Returns the session and channel of the join that
+    /// the user takes back with it: its password was sent and not answered.
+    pub fn password_closed(&mut self) -> Option<(SessionId, ChannelId)> {
+        // `None` when the join itself ended the dialog.
+        let ask = self.password.take()?;
+        self.watch_next = None;
+        ask.sent.then_some((ask.session, ask.channel))
     }
 
     /// The session and channel of the call.

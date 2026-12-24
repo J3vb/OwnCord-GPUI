@@ -87,6 +87,7 @@
 //! lock.
 
 mod call_ended;
+mod cancel_join;
 mod connection_back;
 mod cut_switch;
 mod join_refused;
@@ -566,6 +567,8 @@ enum JoinWhy {
     Moved,
     /// The held call was lost with the connection.
     Lost,
+    /// The user took back a switch out of that channel.
+    Back,
 }
 
 #[derive(Debug, Clone, Copy)]
