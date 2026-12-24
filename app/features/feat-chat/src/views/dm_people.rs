@@ -56,6 +56,16 @@ impl PeopleFilter {
         }
     }
 
+    /// What an empty list says.
+    fn nobody(self) -> Key {
+        match self {
+            Self::Online => Key::DmPeopleNoneOnline,
+            Self::All => Key::DmPeopleNone,
+            Self::Voice => Key::DmPeopleNoneInVoice,
+            Self::Playing => Key::DmPeopleNonePlaying,
+        }
+    }
+
     fn takes(self, p: &Person) -> bool {
         match self {
             Self::Online => !matches!(p.status, UserStatus::Offline | UserStatus::Invisible),
@@ -71,8 +81,8 @@ impl PeopleFilter {
 pub(super) struct Voice {
     channel: ChannelId,
     name: SharedString,
-    /// The viewer is in it too.
-    with_me: bool,
+    /// The viewer can go there now: they are not in it, and it takes them.
+    join: bool,
 }
 
 /// One person as the tab lists them.
@@ -130,7 +140,7 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         Some(Voice {
             channel: *id,
             name: SharedString::from(name.to_string()),
-            with_me: mine == Some(id),
+            join: mine != Some(id) && m.may_join_member(session, user, *id, cx),
         })
     };
     members
@@ -295,7 +305,7 @@ impl DirectDock {
             p.voice.is_none().then(status)
         });
         let dock = cx.entity().downgrade();
-        let join = p.voice.as_ref().filter(|v| !v.with_me).map(|v| {
+        let join = p.voice.as_ref().filter(|v| v.join).map(|v| {
             let (dock, channel) = (dock.clone(), v.channel);
             div()
                 .debug_selector(move || format!("dm-person-join-{i}"))
@@ -381,10 +391,41 @@ impl DirectDock {
             .into_any_element()
     }
 
+    /// What an empty list says: nobody was found, nobody fits the chip, or
+    /// the list is still to come.
+    fn no_people(&self, query: &str, cx: &App) -> AnyElement {
+        let t = *Theme::of(cx);
+        let m = self.models.read(cx);
+        let members = m.shown_members().read(cx);
+        // A list that came has the viewer at least.
+        let came =
+            members.session() == m.navigator.read(cx).session() && !members.members().is_empty();
+        if !came && super::placeholders::members_to_come(m, cx) {
+            return super::placeholders::member_rows(cx).into_any_element();
+        }
+        let words = if !came {
+            Key::MembersNotLoaded
+        } else if query.trim().is_empty() {
+            self.people_filter.nobody()
+        } else {
+            Key::MembersSearchEmpty
+        };
+        div()
+            .debug_selector(|| "dm-people-empty".into())
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(t.space.s4)
+            .text_size(t.text.md)
+            .text_color(t.colors.text_muted)
+            .child(Text::new(words).resolve())
+            .into_any_element()
+    }
+
     /// The tab's body: chips, search box and rows.
     pub(super) fn people_body(&self, everyone: &[Person], cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
-        let c = t.colors;
         let query = self.people_search.value(cx);
         let rows: Rc<Vec<Person>> = Rc::new(
             shown(everyone, self.people_filter, &query)
@@ -418,17 +459,7 @@ impl DirectDock {
             )
             .map(|d| {
                 if empty {
-                    d.child(
-                        div()
-                            .debug_selector(|| "dm-people-empty".into())
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(t.text.md)
-                            .text_color(c.text_muted)
-                            .child(Text::new(Key::DmPeopleEmpty).resolve()),
-                    )
+                    d.child(self.no_people(&query, cx))
                 } else {
                     let people = list(
                         self.people_rows.list(),
@@ -476,7 +507,7 @@ mod tests {
         otter.voice = Some(Voice {
             channel: ChannelId::new(9).unwrap(),
             name: "Lounge".into(),
-            with_me: false,
+            join: true,
         });
         vec![
             person(2, "Fox", UserStatus::Online),

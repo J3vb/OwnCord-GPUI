@@ -508,12 +508,16 @@ fn member_title(shell: &ServerShell, anybody: bool, cx: &mut Context<ServerShell
             })
             .into_any_element();
     }
-    let escape = cx.listener(|shell: &mut ServerShell, ev: &KeyDownEvent, window, cx| {
-        let plain = ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified();
-        if plain && !shell.member_rows.search().is_composing(cx) {
-            cx.stop_propagation();
-            shell.close_member_search(window, cx);
+    let leave = cx.listener(|shell: &mut ServerShell, ev: &KeyDownEvent, window, cx| {
+        if ev.keystroke.modifiers.modified() || shell.member_rows.search().is_composing(cx) {
+            return;
         }
+        match ev.keystroke.key.as_str() {
+            "escape" => shell.close_member_search(window, cx),
+            "down" => shell.member_rows.leave_search_down(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     });
     let close = cx.listener(|shell: &mut ServerShell, _, window, cx| {
         shell.close_member_search(window, cx);
@@ -521,7 +525,7 @@ fn member_title(shell: &ServerShell, anybody: bool, cx: &mut Context<ServerShell
     let field = shell.member_rows.search();
     bar.pl(t.space.s3)
         .pr(t.space.s2)
-        .capture_key_down(escape)
+        .capture_key_down(leave)
         .child(
             div()
                 .debug_selector(|| "member-search".into())
@@ -566,15 +570,19 @@ impl ServerShell {
 }
 
 /// The right member list card (design UI-13).
-pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
+pub fn member_list(
+    shell: &ServerShell,
+    window: &mut Window,
+    cx: &mut Context<ServerShell>,
+) -> AnyElement {
     // A group DM in the main pane has its own people (D-133).
     if let Some(view) = shell.open_group(cx) {
-        return super::group_dm::group_panel(&view, cx);
+        return super::group_dm::group_panel(&view, &shell.member_rows.group, cx);
     }
     let t = *Theme::of(cx);
     let c = t.colors;
+    let rows = shell.member_rows.element(&shell.models, window, cx);
     let m = shell.models.read(cx);
-    let rows = shell.member_rows.element(&shell.models, cx);
     let anybody = !m.shown_members().read(cx).members().is_empty();
     let searching = shell.member_rows.searching(cx);
     // A list that came has the viewer at least.

@@ -174,3 +174,40 @@ fn join_goes_to_the_persons_voice_channel(cx: &mut TestAppContext) {
     r.click("dm-people-playing");
     assert!(r.drawn("dm-people-empty"));
 }
+
+/// There is no "Join" for a room that takes nobody more.
+#[gpui::test]
+fn a_full_room_has_no_join(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    in_voice(&mut r, &[(fixtures::LOUNGE, &[2, 3])]);
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    r.click("dm-people-voice");
+    assert!(r.drawn("dm-person-join-0"));
+    let full = (fixtures::channels().iter())
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.voice.max_users = 2;
+            std::sync::Arc::new(c)
+        })
+        .collect();
+    let kinds = vec![DeltaKind::ChannelTreeChanged { channels: full }];
+    r.apply(DeltaGroup::new(session(), Rev(60), kinds));
+    in_voice(&mut r, &[(fixtures::LOUNGE, &[2, 3])]);
+    assert!(r.drawn("dm-person-voice-0") && !r.drawn("dm-person-join-0"));
+}
+
+/// Before the members came the tab shows grey rows, not that nobody is there.
+#[gpui::test]
+fn the_people_tab_waits_for_the_members(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let members = std::sync::Arc::from([]);
+    let kinds = vec![DeltaKind::MembersSnapshot { members }];
+    r.apply(DeltaGroup::new(session(), Rev(60), kinds));
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    assert!(r.drawn("dm-people") && r.drawn("member-skeleton"));
+    assert!(!r.drawn("dm-people-empty"));
+}

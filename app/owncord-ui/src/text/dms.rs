@@ -100,8 +100,14 @@ keys! {
     DmPeopleJoin = "Join";
     /// The People tab's search box.
     DmPeopleSearch = "Search people";
-    /// The People tab with nobody to list.
-    DmPeopleEmpty = "No one to show";
+    /// The People tab when the viewer is the only member.
+    DmPeopleNone = "No one else is on this server yet";
+    /// Its "Online" chip when no one else is there.
+    DmPeopleNoneOnline = "No one else is online";
+    /// Its "In voice" chip, likewise.
+    DmPeopleNoneInVoice = "No one else is in a voice channel";
+    /// Its "Playing" chip, likewise.
+    DmPeopleNonePlaying = "No one else is playing";
     /// A person's "Message" button.
     DmMessage = "Message";
     /// The tooltip of the popup's resize handles.

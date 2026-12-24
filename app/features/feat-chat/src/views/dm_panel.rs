@@ -14,8 +14,8 @@ use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
 use super::dm_bar::{count_pill, probe};
+use super::dm_data::PANEL_W;
 use super::dm_data::Pill;
-use super::dm_data::{PANEL_H, PANEL_W};
 use super::dm_people::Person;
 use super::dm_requests::RequestLine;
 use super::dm_rows::Chats;
@@ -108,7 +108,8 @@ impl DirectDock {
             .into_any_element()
     }
 
-    /// The Direct panel with the body of its tab.
+    /// The Direct panel with the body of its tab, `height` high and with its
+    /// lower edge at `bottom`.
     #[expect(
         clippy::too_many_arguments,
         reason = "one call site: the dock's render"
@@ -120,7 +121,7 @@ impl DirectDock {
         requests: &[RequestLine],
         waiting: usize,
         tab: DirectTab,
-        bottom: Pixels,
+        (bottom, height): (Pixels, Pixels),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -133,7 +134,7 @@ impl DirectDock {
             .bottom(bottom)
             .right_0()
             .w(px(PANEL_W))
-            .h(px(PANEL_H))
+            .h(height)
             .flex()
             .flex_col()
             .rounded(t.radius.lg)

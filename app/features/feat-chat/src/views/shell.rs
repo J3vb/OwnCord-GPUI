@@ -578,7 +578,7 @@ impl ServerShell {
         };
         let sidebar_pane = CachedColumn::new(
             &models,
-            |shell, cx| super::panels::sidebar(shell, cx).into_any_element(),
+            |shell, _, cx| super::panels::sidebar(shell, cx).into_any_element(),
             cx,
         );
         let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);

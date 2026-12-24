@@ -11,7 +11,7 @@ use owncord_viewmodel::ViewModels;
 
 use super::shell::ServerShell;
 
-type Draw = fn(&ServerShell, &mut Context<ServerShell>) -> AnyElement;
+type Draw = fn(&ServerShell, &mut Window, &mut Context<ServerShell>) -> AnyElement;
 
 /// A column of the shell, drawn by `draw`.
 pub(crate) struct CachedColumn {
@@ -54,10 +54,12 @@ impl CachedColumn {
 }
 
 impl Render for CachedColumn {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draws += 1;
         let draw = self.draw;
-        let content = self.shell.update(cx, |shell, cx| draw(shell, cx)).ok();
+        let content = (self.shell)
+            .update(cx, |shell, cx| draw(shell, window, cx))
+            .ok();
         div().size_full().flex().children(content)
     }
 }

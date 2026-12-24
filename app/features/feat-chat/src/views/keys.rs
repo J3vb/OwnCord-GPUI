@@ -32,6 +32,7 @@ impl ServerShell {
         ]
         .into_iter()
         .find_map(|(name, rows)| rows.is_focused(window).then_some(name))
+        .or_else(|| self.member_rows.has_keyboard(window).then_some("members"))
     }
 
     /// Page Up and Page Down scroll the messages, also from the message
@@ -76,7 +77,8 @@ impl ServerShell {
         if self.overlay.read(cx).depth() > 0 {
             return;
         }
-        let main = self.has_keyboard(window) && self.open.is_some() && !self.posting.locked();
+        let on_shell = self.has_keyboard(window) || self.member_rows.has_keyboard(window);
+        let main = on_shell && self.open.is_some() && !self.posting.locked();
         let composer = if main {
             Some(self.composer.clone())
         } else {

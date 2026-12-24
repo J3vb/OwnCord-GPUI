@@ -6,14 +6,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, DispatchPhase, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, AnyView, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource};
-use owncord_ui::{Key, Text, Theme, ThemeTokens};
+use owncord_ui::{Key, Theme, ThemeTokens};
+use owncord_viewmodel::CallViewChoices;
 
+use super::column_edge::{ColumnEdge, Side};
 use super::shell::{Fold, ServerShell};
 use super::voice::CallButtons;
 
@@ -23,8 +23,13 @@ const CHAT_MIN: f32 = 240.;
 const CALL_MIN: f32 = 360.;
 /// The chat's share of the height when it is below the call.
 const CHAT_BELOW: f32 = 0.42;
-/// The width of the edge to drag.
-const EDGE: f32 = 6.;
+/// The edge between the call and its chat.
+const EDGE: Side = Side {
+    id: "call-chat-edge",
+    label: Key::CallChatResize,
+    edge: |shell| shell.call.as_mut().map(|c| &mut c.edge),
+    keep: ServerShell::keep_chat_width,
+};
 
 /// Builds a view, once per window.
 pub type BuildView = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
@@ -78,10 +83,7 @@ pub(crate) struct CallSlots {
     mini: AnyView,
     /// The space for the call and its chat at the last frame.
     room: Rc<std::cell::Cell<Size<Pixels>>>,
-    /// The edge being dragged: where it was pressed, and the width then.
-    drag: Option<(Pixels, f32)>,
-    /// The width while the edge is dragged.
-    live: Option<f32>,
+    edge: ColumnEdge,
     /// The call was in the main pane at the last frame.
     shown: bool,
     _grid: Subscription,
@@ -125,8 +127,7 @@ impl ServerShell {
             parts,
             view: None,
             room: Rc::default(),
-            drag: None,
-            live: None,
+            edge: ColumnEdge::new(cx),
             shown: false,
             // The first camera of a DM call opens it, the last one closes it.
             _grid: cx.observe(&grid, |this, _, cx| {
@@ -237,55 +238,28 @@ impl ServerShell {
     fn wanted_width(&self, cx: &App) -> f32 {
         #[expect(clippy::cast_precision_loss, reason = "a width on the screen")]
         let kept = self.models.read(cx).call_grid.read(cx).choices().chat_width as f32;
-        self.call.as_ref().and_then(|c| c.live).unwrap_or(kept)
+        let live = self.call.as_ref().and_then(|c| c.edge.live());
+        live.unwrap_or(kept)
     }
 
-    fn drag_edge(&mut self, to: Pixels, down: bool, cx: &mut Context<Self>) {
-        let Some(slots) = &mut self.call else {
-            return;
-        };
-        let Some((from, start)) = slots.drag else {
-            return;
-        };
-        if !down {
-            // The button came up outside the window.
-            self.end_edge(cx);
-            return;
+    /// Keeps the chat's width at once in the view, then in the settings.
+    fn keep_chat_width(&mut self, width: Option<u32>, cx: &mut Context<Self>) {
+        let width = width.unwrap_or(CallViewChoices::default().chat_width);
+        let models = self.models.clone();
+        let choices = models.read(cx).call_grid.read(cx).choices();
+        models.update(cx, |m, cx| {
+            m.set_call_choices(
+                CallViewChoices {
+                    chat_width: width,
+                    ..choices
+                },
+                cx,
+            );
+        });
+        if let Some(slots) = &self.call {
+            let keep = Rc::clone(&slots.parts.keep_width);
+            keep(width, cx);
         }
-        let room = f32::from(slots.room.get().width);
-        slots.live = chat_width(start - f32::from(to - from), room);
-        cx.notify();
-    }
-
-    fn end_edge(&mut self, cx: &mut Context<Self>) {
-        let Some(slots) = &mut self.call else {
-            return;
-        };
-        if slots.drag.take().is_none() {
-            return;
-        }
-        if let Some(width) = slots.live.take() {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a width on the screen: positive and small"
-            )]
-            let width = width.round() as u32;
-            // At once in the view, then in the settings.
-            let models = self.models.clone();
-            let choices = models.read(cx).call_grid.read(cx).choices();
-            models.update(cx, |m, cx| {
-                m.set_call_choices(
-                    owncord_viewmodel::CallViewChoices {
-                        chat_width: width,
-                        ..choices
-                    },
-                    cx,
-                );
-            });
-            (slots.parts.keep_width)(width, cx);
-        }
-        cx.notify();
     }
 }
 
@@ -339,30 +313,12 @@ pub(crate) fn call_pane(
             )
             .into_any_element();
     };
-    let dragging = slots.drag.is_some();
-    let edge = div()
-        .id("call-chat-edge")
-        .debug_selector(|| "call-chat-edge".into())
+    let edge = EDGE
+        .handle(&slots.edge, width, (CHAT_MIN, room - CALL_MIN), cx)
         .flex_none()
-        .w(px(EDGE))
         .h_full()
-        .cursor_ew_resize()
         .border_l_1()
-        .border_color(c.border)
-        .hover(move |s| s.bg(c.accent))
-        .when(dragging, |d| d.bg(c.accent))
-        .tooltip(owncord_ui::kit::tooltip(
-            Text::new(Key::CallChatResize).resolve(),
-        ))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                if let Some(slots) = &mut this.call {
-                    slots.drag = Some((ev.position.x, width));
-                }
-                cx.notify();
-            }),
-        );
+        .border_color(c.border);
     pane.child(call)
         .child(edge)
         .child(
@@ -371,34 +327,7 @@ pub(crate) fn call_pane(
                 .h_full()
                 .w(px(width)),
         )
-        .when(dragging, |d| d.child(follow_pointer(cx)))
         .into_any_element()
-}
-
-/// While the edge is dragged: follows the pointer wherever it goes.
-fn follow_pointer(cx: &Context<ServerShell>) -> impl IntoElement + use<> {
-    let me = cx.entity().downgrade();
-    canvas(
-        |_, _, _| {},
-        move |_, (), window, _| {
-            let (moving, ending) = (me.clone(), me.clone());
-            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    let down = ev.pressed_button == Some(MouseButton::Left);
-                    moving
-                        .update(cx, |s, cx| s.drag_edge(ev.position.x, down, cx))
-                        .ok();
-                }
-            });
-            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
-                    ending.update(cx, |s, cx| s.end_edge(cx)).ok();
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_0()
 }
 
 #[cfg(test)]

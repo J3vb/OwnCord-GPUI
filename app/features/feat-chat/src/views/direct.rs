@@ -26,7 +26,7 @@ use super::call_panel::CallPanel;
 use super::conversation::Conversation;
 use super::dm_bar::width_probe;
 use super::dm_data::{
-    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit,
+    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_H, PANEL_W, chat_line, tab_right, tabs_fit,
 };
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
@@ -728,7 +728,10 @@ impl Render for DirectDock {
             } else {
                 Vec::new()
             };
-            self.panel(&chats, &people, &requests, waiting, tab, bottom, cx)
+            // A low or zoomed window has less room than the panel's height.
+            let height = self.popup_room(0., window, cx).h.min(PANEL_H);
+            let place = (bottom, px(height));
+            self.panel(&chats, &people, &requests, waiting, tab, place, cx)
         });
         if let Some(right) = popup_right {
             self.popup_max = self.popup_room(right, window, cx);

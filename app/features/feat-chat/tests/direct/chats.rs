@@ -225,6 +225,23 @@ fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
     );
     assert!(r.drawn("direct-row-activity-0"));
     assert!(!r.drawn("direct-row-activity-1"), "fox is in the group too");
+
+    // A call says more than the game.
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[2], cx));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("direct-row-activity-0"));
+}
+
+/// A window too low for the whole panel still has its tabs and its buttons.
+#[gpui::test]
+fn the_panel_fits_a_low_window(cx: &mut TestAppContext) {
+    let mut r = open_rows(cx, size(px(640.), px(360.)), rows());
+    r.click("direct-button");
+    let panel = r.bounds("direct-panel");
+    assert!(panel.top() >= px(0.) && panel.size.height > px(200.));
+    r.click("dm-tab-people");
+    assert!(r.drawn("dm-people"));
 }
 
 /// The x closes a 1:1 at once and asks before it leaves a group, unless

@@ -236,6 +236,48 @@ fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     assert_eq!(chat.size.width, px(420.));
 }
 
+/// The arrow keys move that edge too, up to its ends, and a double click
+/// gives the width it had at first.
+#[gpui::test]
+fn the_edge_of_the_chat_moves_with_the_keys(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.click_voice(fixtures::LOUNGE);
+    let width = |o: &mut Open| bounds(&mut o.vcx, "call-chat-beside").size.width;
+    let found = (0..40).any(|_| {
+        row_keys::press(&mut o.vcx, "tab left");
+        width(&mut o) != px(320.)
+    });
+    assert!(found, "Tab reaches the edge");
+    assert_eq!(width(&mut o), px(336.));
+    assert_eq!(o.pressed.width.get(), Some(336));
+    row_keys::press(&mut o.vcx, "right right");
+    assert_eq!(width(&mut o), px(304.));
+    row_keys::press(&mut o.vcx, "home right");
+    assert_eq!(width(&mut o), px(240.));
+    row_keys::press(&mut o.vcx, "end left");
+    let call = bounds(&mut o.vcx, "the-call").size.width;
+    assert!(call >= px(350.) && call < px(370.), "{call}");
+
+    let at = bounds(&mut o.vcx, "call-chat-edge").center();
+    let left = gpui::MouseButton::Left;
+    for click_count in [1, 2] {
+        let position = at;
+        o.vcx.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: left,
+            click_count,
+            ..Default::default()
+        });
+        o.vcx.simulate_event(gpui::MouseUpEvent {
+            position,
+            button: left,
+            click_count,
+            ..Default::default()
+        });
+    }
+    assert_eq!(width(&mut o), px(320.));
+}
+
 #[gpui::test]
 fn a_narrow_window_has_the_chat_below(cx: &mut TestAppContext) {
     let mut o = in_call(cx, size(px(700.), px(800.)));

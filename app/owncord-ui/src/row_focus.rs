@@ -113,6 +113,15 @@ pub struct RowHandle {
 }
 
 impl RowHandle {
+    /// A row with the focus `focus`.
+    pub(crate) fn of(focus: &FocusHandle) -> Self {
+        Self {
+            focus: focus.clone(),
+            home: None,
+            at: Rc::default(),
+        }
+    }
+
     /// Where a menu of the row opens from the keyboard: under its left end.
     pub(crate) fn menu_point(&self) -> impl Fn() -> Point<Pixels> + use<> {
         let at = self.at.clone();
