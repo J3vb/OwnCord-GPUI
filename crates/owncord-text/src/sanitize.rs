@@ -10,6 +10,9 @@
 //! is nothing to do.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 use unicode_normalization::char::is_combining_mark;
 
 /// Limits for one kind of string.
@@ -20,13 +23,14 @@ pub struct PlainTextLimits {
     pub max_chars: usize,
     /// Line breaks and tabs become spaces (names, statuses, titles).
     pub single_line: bool,
-    /// Most combining marks kept in a row; further ones are dropped.
+    /// Most stacking marks ([`is_stacking_mark`]) kept in a row; further ones
+    /// are dropped.
     pub max_combining_run: usize,
 }
 
 impl PlainTextLimits {
     /// Display names, statuses, channel and server names: one line, 128
-    /// characters, at most 2 combining marks in a row (the server's own rule
+    /// characters, at most 2 stacking marks in a row (the server's own rule
     /// for names).
     pub const NAME: Self = Self {
         max_chars: 128,
@@ -36,11 +40,12 @@ impl PlainTextLimits {
 
     /// Message bodies and other multi-line server text. 32,000 characters is
     /// well above the server's 4,000 per message, so stored text is never
-    /// cut; 4 marks in a row keeps every script's normal stacking.
+    /// cut. 6 stacking marks in a row: a Hebrew letter can carry a shin dot, a
+    /// dagesh, a vowel, a meteg and an accent.
     pub const TEXT: Self = Self {
         max_chars: 32_000,
         single_line: false,
-        max_combining_run: 4,
+        max_combining_run: 6,
     };
 
     /// Error and notice text the protocol defines as user-visible (section
@@ -80,6 +85,18 @@ pub fn is_zero_width(c: char) -> bool {
         c,
         '\u{180E}' | '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
     )
+}
+
+#[allow(clippy::expect_used, reason = "a constant pattern")]
+static SPACING_MARK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\p{Mc}").expect("valid pattern"));
+
+/// Whether `c` is a mark drawn over, under or around the letter before it, on
+/// no width of its own (Unicode's Mn and Me). The marks with a width (Mc), such
+/// as the vowel signs beside a Burmese letter, do not stack: they count as a
+/// letter, as in the server's rule.
+pub fn is_stacking_mark(c: char) -> bool {
+    is_combining_mark(c) && !SPACING_MARK.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
 /// Characters that are no control or format character and still draw as
@@ -146,7 +163,7 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
                 }
                 // The marks after it still stand on the same letter.
                 zero_width_run = 1;
-            } else if is_combining_mark(m) {
+            } else if is_stacking_mark(m) {
                 if combining_run >= limits.max_combining_run {
                     return false;
                 }
@@ -192,7 +209,7 @@ pub(crate) fn push_message_text(out: &mut String, text: &str, marks: &mut usize)
         if is_direction_control(c) {
             continue;
         }
-        if is_combining_mark(c) {
+        if is_stacking_mark(c) {
             if *marks >= PlainTextLimits::TEXT.max_combining_run {
                 continue;
             }

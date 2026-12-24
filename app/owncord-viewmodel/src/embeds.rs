@@ -253,13 +253,13 @@ fn shown(text: Option<&str>, limits: PlainTextLimits) -> Option<Arc<str>> {
 const DESCRIPTION: PlainTextLimits = PlainTextLimits {
     max_chars: 600,
     single_line: false,
-    max_combining_run: 4,
+    max_combining_run: PlainTextLimits::TEXT.max_combining_run,
 };
 
 const TITLE: PlainTextLimits = PlainTextLimits {
     max_chars: 300,
     single_line: true,
-    max_combining_run: 4,
+    max_combining_run: PlainTextLimits::TEXT.max_combining_run,
 };
 
 /// The embeds of a message with text `rich` and server cards `cards`, at

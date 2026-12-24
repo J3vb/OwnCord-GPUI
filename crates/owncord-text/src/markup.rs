@@ -670,15 +670,15 @@ mod tests {
     #[test]
     fn a_letter_has_few_marks() {
         let pile = "\u{0301}".repeat(200);
-        let four = "\u{0301}".repeat(4);
-        assert_eq!(parse(&format!("a{pile}b")).text(), format!("a{four}b"));
+        let six = "\u{0301}".repeat(6);
+        assert_eq!(parse(&format!("a{pile}b")).text(), format!("a{six}b"));
         // Neither markup nor a joiner starts the count again; a letter does.
-        let styled = parse(&format!("a{four}**{pile}**\u{200D}{pile}b{pile}"));
-        assert_eq!(styled.text(), format!("a{four}\u{200D}b{four}"));
+        let styled = parse(&format!("a{six}**{pile}**\u{200D}{pile}b{pile}"));
+        assert_eq!(styled.text(), format!("a{six}\u{200D}b{six}"));
         // The plain fallback too.
         let many = format!("\u{202E}a{pile}{}", "a\n- b\n".repeat(8_000));
         assert!(try_parse(&many).is_none());
-        assert!(parse(&many).text().starts_with(&format!("a{four}a\n")));
+        assert!(parse(&many).text().starts_with(&format!("a{six}a\n")));
     }
 
     /// Scripts written from right to left, their marks and points, joined
@@ -691,8 +691,14 @@ mod tests {
             // Vocalised Arabic, Persian with a joiner, and both other marks.
             "\u{200F}\u{645}\u{64f}\u{62d}\u{64e}\u{645}\u{651}\u{64e}\u{62f} 12\u{61C}% \u{645}\u{6cc}\u{200C}\u{62e}",
             "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{2764}\u{FE0F}\u{200D}\u{1F525} \u{1F3F4}\u{E0067}\u{E0062}\u{E007F} 1\u{FE0F}\u{20E3}",
+            // A letter with shin dot, dagesh, vowel, meteg and accent.
+            "\u{5e9}\u{5c1}\u{5bc}\u{5b8}\u{5bd}\u{591}\u{5dc}",
             // Devanagari and Thai.
             "\u{915}\u{94d}\u{200D}\u{937}\u{93f} \u{e01}\u{e33}\u{e49}",
+            // Burmese words with five marks on a letter, and Khmer.
+            "မျှော်လင့် လျှော့ တော် ញ៉ាំ",
+            // A Tibetan stack with a vowel on it.
+            "\u{f66}\u{f92}\u{fb2}\u{f74}\u{f56} \u{f67}\u{f71}\u{f74}\u{f82}",
         ] {
             assert_eq!(parse(text).text(), text);
         }

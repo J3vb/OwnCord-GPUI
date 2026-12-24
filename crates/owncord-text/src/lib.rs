@@ -41,5 +41,5 @@ pub use rich::{
 };
 pub use sanitize::{
     ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_blank, is_direction_control,
-    is_zero_width, isolate, sanitize_plain,
+    is_stacking_mark, is_zero_width, isolate, sanitize_plain,
 };

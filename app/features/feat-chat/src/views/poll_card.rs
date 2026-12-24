@@ -605,6 +605,7 @@ mod tests {
         assert_eq!(question_text(&longest), longest);
         let turned = question_text("one\n\u{202e}two");
         assert_eq!(turned, "one two");
+        assert_eq!(question_text("တော် ညား? ញ៉ាំ?"), "တော် ညား? ញ៉ាំ?");
         assert_eq!(question_text(&longest.repeat(2)).chars().count(), 300);
     }
 

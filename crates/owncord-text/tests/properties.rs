@@ -10,10 +10,9 @@
 
 use owncord_text::{
     Block, BlockKind, ELLIPSIS, PlainTextLimits, RichText, RichTextParts, Run, RunKind, Style,
-    TextRange, is_bidi_control, is_zero_width, sanitize_plain,
+    TextRange, is_bidi_control, is_stacking_mark, is_zero_width, sanitize_plain,
 };
 use proptest::prelude::*;
-use unicode_normalization::char::is_combining_mark;
 
 /// Text that leans on the characters the sanitiser cares about.
 fn hostile_text() -> impl Strategy<Value = String> {
@@ -26,6 +25,7 @@ fn hostile_text() -> impl Strategy<Value = String> {
         Just('\u{FEFF}'),
         Just('\u{0301}'),
         Just('\u{0336}'),
+        Just('\u{102C}'),
         Just('\n'),
         Just('\r'),
         Just('\t'),
@@ -64,7 +64,7 @@ proptest! {
                 prop_assert!(!line_break, "line break in single-line output");
             }
             if is_zero_width(c) { zw += 1; marks = 0; }
-            else if is_combining_mark(c) { marks += 1; zw = 0; }
+            else if is_stacking_mark(c) { marks += 1; zw = 0; }
             else { zw = 0; marks = 0; }
             prop_assert!(zw <= 1, "zero-width run");
             prop_assert!(marks <= limits.max_combining_run, "combining run");
