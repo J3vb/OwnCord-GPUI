@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 use owncord_client::settings::registry;
 use owncord_client::{
-    CallStatus, Client, ClientHandle, PeerSound, PeerVolumeStore, SettingValue, VoiceNotice,
+    CallStatus, Client, ClientHandle, ClientTimings, PeerSound, PeerVolumeStore, SettingValue,
+    VoiceNotice,
 };
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::FakeServer;
@@ -31,7 +32,7 @@ use owncord_voice_api::{
 };
 use serde_json::{Value, json};
 
-use common::{A, emit, held, held_with, owner, params, server, settle, start, until};
+use common::{A, emit, held_call, held_with, owner, params, server, settle, start, until};
 
 fn user(id: i64) -> UserId {
     UserId::new(id).unwrap()
@@ -110,14 +111,14 @@ async fn a_muted_stream_is_remembered_where_the_user_wants_it() {
     let server = server();
     let store = Arc::new(PeerVolumeStore::default());
     let run = async |remember: bool| {
-        let (client, engine) = start();
+        let (client, engine) = start(ClientTimings::default());
         let h = client.handle();
         h.set_peer_volumes(Arc::clone(&store));
         let on = SettingValue::Bool(remember);
         h.settings()
             .set(registry::REMEMBER_MUTED_STREAMS, on)
             .unwrap();
-        let mut params = params(&server);
+        let mut params = params(&server, A);
         let policy = owncord_transport::AddrPolicy::default();
         let addr = owncord_transport::ServerAddr::parse("https://a.example.org", policy);
         params.server = Some(addr.unwrap());
@@ -166,10 +167,10 @@ async fn a_muted_stream_is_remembered_where_the_user_wants_it() {
 async fn what_is_watched_and_listened_to_is_heard() {
     use SharedSound::{Music, Stream};
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.listen_to_music(Some(user(3)));
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     settle().await;
     assert!(heard(&engine, call).is_empty(), "nothing asked in the call");
     assert!(watches(&server).is_empty());
@@ -208,10 +209,10 @@ async fn what_is_watched_and_listened_to_is_heard() {
 #[tokio::test(start_paused = true)]
 async fn music_is_back_after_a_lost_call_only() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     h.share_sound(SharedSound::Music, Some(SoundTarget::Everything));
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     assert!(shared(&engine, call).is_empty(), "a call starts without");
     h.share_sound(SharedSound::Music, Some(SoundTarget::Everything));
     h.listen_to_music(Some(user(3)));
@@ -245,9 +246,9 @@ async fn music_is_back_after_a_lost_call_only() {
 async fn what_the_user_does_while_a_call_is_lost_counts() {
     use SharedSound::{Music, Stream};
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     h.share_sound(Music, Some(SoundTarget::Everything));
     h.listen_to_music(Some(user(3)));
     settle().await;
@@ -275,9 +276,9 @@ async fn what_the_user_does_while_a_call_is_lost_counts() {
 #[tokio::test(start_paused = true)]
 async fn a_late_problem_does_not_end_the_sound_picked_since() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     let music = SharedSound::Music;
     h.share_sound(music, Some(SoundTarget::Everything));
     let gone = VoiceError::SoundShare(music, SoundShareProblem::AppGone);
@@ -295,10 +296,10 @@ async fn a_late_problem_does_not_end_the_sound_picked_since() {
 #[tokio::test(start_paused = true)]
 async fn shares_and_their_problems_are_shown() {
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let mut notices = h.take_voice_notices().unwrap();
-    let (_, call) = held(&server, &h).await;
+    let (_, call) = held_call(&server, &h).await;
     let music = SharedSound::Music;
     let theirs: Arc<[_]> = Arc::from([source(3, music)]);
     let on = VoiceOutputKind::SoundShare(music, SoundShareState::On);
@@ -325,9 +326,9 @@ async fn shares_and_their_problems_are_shown() {
 async fn what_the_user_cannot_send_is_shown() {
     use DeviceStatus::{Failed, Missing, Switched, Working};
     let server = server();
-    let (client, engine) = start();
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
-    let (sid, call) = held(&server, &h).await;
+    let (sid, call) = held_call(&server, &h).await;
     let status = h.call_status();
     let now = || match &*status.borrow() {
         CallStatus::Held { media, .. } => (media.listen_only, media.no_microphone, media.rights),

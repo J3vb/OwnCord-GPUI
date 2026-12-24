@@ -15,6 +15,12 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{
+    A, B, ch, connected, connects, held, params, params_with, removed_by_server, server, start,
+    uid, until,
+};
 use std::future::Future;
 use std::io::Write;
 use std::pin::Pin;
@@ -25,12 +31,11 @@ use std::time::Duration;
 use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
-    ConnectParams, IdentityError, JOIN_ANSWER_WAIT, KeyChange, LOST_SETTLE, PeerPinStore,
-    REFRESH_EVERY, REFRESH_GAP, RegisterStep, Registration, SignInApi, SignInError, SignInStep,
-    SignOutApi, TeardownKind, VoiceNotice, connect_then_remember, load_identity, recover, register,
-    sign_in,
+    IdentityError, JOIN_ANSWER_WAIT, KeyChange, LOST_SETTLE, PeerPinStore, REFRESH_EVERY,
+    REFRESH_GAP, RegisterStep, Registration, SignInApi, SignInError, SignInStep, SignOutApi,
+    TeardownKind, VoiceNotice, connect_then_remember, load_identity, recover, register, sign_in,
 };
-use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
+use owncord_core::{DeltaKind, VisiblePanes, VoiceSignal};
 use owncord_platform::{
     AccountKind, Keychain, KeychainAccount, KeyringBackend, PlatformError, SecretBackend,
 };
@@ -38,8 +43,8 @@ use owncord_proto::payloads::{
     CallEnd, LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest,
     RestUser, VerifyTotpRequest, VoiceQuality, VoiceStateRow,
 };
-use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
-use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
+use owncord_proto::{SessionId, UserId, WsErrorCode};
+use owncord_testserver::{FakeServer, MOVED, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
@@ -51,84 +56,6 @@ use owncord_voice_api::{
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
 use tokio::time::Instant;
-
-const A: &str = "device-a";
-const B: &str = "device-b";
-
-fn ch(id: i64) -> ChannelId {
-    ChannelId::new(id).unwrap()
-}
-
-fn uid(id: i64) -> UserId {
-    UserId::new(id).unwrap()
-}
-
-fn server() -> FakeServer {
-    let s = FakeServer::new();
-    s.add_account(A, 7, "me");
-    s.add_account(B, 7, "me");
-    s
-}
-
-fn start(timings: ClientTimings) -> (Client, Arc<FakeVoiceEngine>) {
-    let (tx, rx) = output_channel();
-    let engine = Arc::new(FakeVoiceEngine::new(tx));
-    let client = Client::start(engine.clone(), rx, timings, || {}).unwrap();
-    (client, engine)
-}
-
-fn params(server: &FakeServer, token: &str) -> ConnectParams {
-    params_with(server, token, MemConnector::new(server.clone()))
-}
-
-fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectParams {
-    ConnectParams {
-        profile: format!("fake/{token}"),
-        token: SecretString::from(token),
-        connector: Arc::new(conn),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        uploads: server.uploads(),
-        config: SessionConfig::default(),
-        clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
-    }
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-async fn connected(h: &ClientHandle, sid: SessionId) {
-    let st = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*st.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-}
-
-fn connects(engine: &FakeVoiceEngine) -> usize {
-    engine
-        .directives()
-        .iter()
-        .filter(|d| matches!(d, VoiceDirective::Connect { .. }))
-        .count()
-}
 
 /// Edge case 2: this client and another device of the same user are both
 /// connected. Joining voice on one moves the call; the other shows "in a
@@ -358,30 +285,6 @@ async fn a_held_call_rejoins_once_after_a_server_restart() {
     );
     assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
     h.shutdown().await;
-}
-
-async fn held(server: &FakeServer, h: &ClientHandle) -> SessionId {
-    let sid = h.connect(params(server, A)).await.unwrap();
-    connected(h, sid).await;
-    h.set_voice_security(sid, test_security(uid(7))).unwrap();
-    h.join_voice(sid, ch(10)).unwrap();
-    until("held", || {
-        matches!(h.ownership(sid), CallOwnership::HeldHere(_))
-    })
-    .await;
-    sid
-}
-
-fn removed_by_server(engine: &FakeVoiceEngine) -> bool {
-    engine.directives().into_iter().any(|d| {
-        matches!(
-            d,
-            VoiceDirective::Disconnect {
-                reason: DisconnectReason::RemovedByServer,
-                ..
-            }
-        )
-    })
 }
 
 /// The user leaves before the `voice_token` arrives: the join is given up

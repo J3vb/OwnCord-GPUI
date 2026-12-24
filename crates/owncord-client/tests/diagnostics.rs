@@ -12,6 +12,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{connected, params, until};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,26 +25,15 @@ use owncord_client::platform::System;
 use owncord_client::{
     Client, ClientError, ClientHandle, ClientTimings, ConnectParams, ProfileStore,
 };
-use owncord_core::{ConnectionState, SessionConfig};
 use owncord_proto::{ChannelId, SessionId, UserId};
-use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+use owncord_testserver::FakeServer;
 use owncord_voice_api::{
     CallOwnership, DeviceKind, DeviceReport, DeviceStatus, EngineState, FakeVoiceEngine,
     VoiceError, VoiceOutput, VoiceOutputKind, output_channel, test_security,
 };
-use secrecy::SecretString;
-use tokio::time::Instant;
 
 const TOKEN: &str = "device-a";
 const WAIT: Duration = Duration::from_secs(5);
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
 
 async fn signed_in(server: &FakeServer) -> (Client, Arc<FakeVoiceEngine>, SessionId) {
     server.add_account(TOKEN, 7, "me");
@@ -52,33 +44,11 @@ async fn signed_in(server: &FakeServer) -> (Client, Arc<FakeVoiceEngine>, Sessio
     let sid = h
         .connect(ConnectParams {
             profile: "fake.example#7".into(),
-            token: SecretString::from(TOKEN),
-            connector: Arc::new(MemConnector::new(server.clone())),
-            history: server.history(),
-            dms: server.dms(),
-            assets: server.assets(),
-            warm: None,
-            search: server.search(),
-            profile_source: server.profile(),
-            privacy_source: server.privacy(),
-            channels_source: server.channel_routes(),
-            uploads: server.uploads(),
-            config: SessionConfig::default(),
-            clock: Arc::new(ManualClock::new(1_800_000_000_000)),
-            identity_public_key: None,
-            first_sign_in: false,
-            leave_owed: false,
-            account: None,
-            server: None,
-            media: None,
+            ..params(server, TOKEN)
         })
         .await
         .unwrap();
-    let st = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*st.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
+    connected(&h, sid).await;
     (client, engine, sid)
 }
 

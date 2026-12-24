@@ -14,6 +14,9 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, connected, until};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,22 +28,12 @@ use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
-const A: &str = "device-a";
-
 fn w(n: i64) -> WindowKey {
     WindowKey(ChannelId::new(n).unwrap())
 }
 
 fn mid(n: i64) -> MessageId {
     MessageId::new(n).unwrap()
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
 }
 
 async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
@@ -55,11 +48,7 @@ async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
         SecretString::from(A),
     );
     let sid = h.connect(params).await.unwrap();
-    let st = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*st.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
+    connected(&h, sid).await;
     (client, h, sid)
 }
 
