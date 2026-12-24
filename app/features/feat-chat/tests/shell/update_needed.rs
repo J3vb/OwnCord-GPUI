@@ -42,8 +42,7 @@ impl UpdateHost for Host {
     fn restart(&self, _: &mut App) {}
 }
 
-/// Edge case: another saved server does not take the newer version yet. It
-/// is not offered by itself, but here the user is stuck without it.
+/// Edge case: another saved server does not take the newer version yet.
 #[gpui::test]
 fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -53,20 +52,18 @@ fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
         updates.update(cx, |u, cx| u.set_background(true, cx));
         updates
     });
-    *host.next.borrow_mut() = Some(Verdict::WaitsForServers {
-        offer: Offer {
-            version: Version::new(2, 0, 0),
-            notes_url: String::new(),
-            required: false,
-            package: Some(Package {
-                url: String::new(),
-                size: 1,
-                sha256: String::new(),
-            }),
-            until: 0,
-        },
-        servers: vec!["Club".into()],
-    });
+    *host.next.borrow_mut() = Some(Verdict::Offer(Offer {
+        version: Version::new(2, 0, 0),
+        notes_url: String::new(),
+        required: false,
+        package: Some(Package {
+            url: String::new(),
+            size: 1,
+            sha256: String::new(),
+        }),
+        until: 0,
+        strangers: vec!["Club".into()],
+    }));
     let reason = TerminalReason::EpochUnsupported {
         client: 2,
         server: 3,
@@ -81,7 +78,7 @@ fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(host.checks.get(), 1, "asked as the page opened");
-    assert!(vcx.update(|_, cx| updates.read(cx).offer().is_none()));
+    assert!(vcx.update(|_, cx| updates.read(cx).offer().is_some()));
     click(&mut vcx, "ended-update");
     assert_eq!(host.downloads.get(), 1);
     assert!(vcx.update(|_, cx| Updates::global(cx).unwrap().read(cx).offer().is_some()));

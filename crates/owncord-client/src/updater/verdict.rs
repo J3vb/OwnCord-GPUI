@@ -1,5 +1,5 @@
 //! What a signed manifest means for this install: nothing newer, an offer,
-//! or a release that waits for a server or for its turn.
+//! or a release that waits for its turn.
 
 use std::cmp::Ordering;
 
@@ -17,7 +17,14 @@ pub struct ServerEpoch {
     pub name: String,
     /// The epoch it last said it speaks; `None` until it was heard.
     pub epoch: Option<u32>,
+    /// When the user last signed in there, in Unix seconds; `None` while that
+    /// is not known or still goes on.
+    pub last_used: Option<i64>,
 }
+
+/// A server not used for longer than this may be gone: an offer does not
+/// warn about it.
+const STILL_USED: i64 = 60 * 24 * 60 * 60;
 
 /// A newer release this install can have.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +41,9 @@ pub struct Offer {
     /// The end date of its manifest in Unix seconds; after it the offer is
     /// too old to take.
     pub until: i64,
+    /// The names of the saved servers it cannot talk to yet, as far as is
+    /// known: the user has to know before they take it.
+    pub strangers: Vec<String>,
 }
 
 /// What a check found.
@@ -43,13 +53,6 @@ pub enum Verdict {
     UpToDate,
     /// A newer version can be installed.
     Offer(Offer),
-    /// A newer version would not work with these servers yet.
-    WaitsForServers {
-        /// The newer version.
-        offer: Offer,
-        /// The names of the servers it cannot talk to, as far as is known.
-        servers: Vec<String>,
-    },
     /// A newer version is being handed out in steps; not here yet.
     LaterInRollout,
 }
@@ -93,6 +96,7 @@ pub(super) fn judge(
     install: &Install<'_>,
     servers: &[ServerEpoch],
     asked: bool,
+    now: Timestamp,
 ) -> Verdict {
     // Two builds of one version are the same version.
     if manifest.version.cmp_precedence(install.version).is_le() {
@@ -103,8 +107,10 @@ pub(super) fn judge(
     // server still takes an epoch before its own, which matters when a
     // release goes back.
     let next = manifest.protocol_epoch;
-    let strangers: Vec<String> = servers
+    let since = now.as_second().saturating_sub(STILL_USED);
+    let strangers = servers
         .iter()
+        .filter(|s| s.last_used.is_none_or(|at| at >= since))
         .filter(|s| match next.cmp(&install.epoch) {
             Ordering::Equal => false,
             Ordering::Greater => s.epoch.is_none_or(|e| e < next),
@@ -121,21 +127,14 @@ pub(super) fn judge(
         return Verdict::LaterInRollout;
     }
     let mut platforms = manifest.platforms;
-    let offer = Offer {
+    Verdict::Offer(Offer {
         version: manifest.version,
         notes_url: manifest.notes_url,
         required,
         package: install.target.and_then(|t| platforms.remove(t)),
         until: manifest.expires.as_second(),
-    };
-    if strangers.is_empty() {
-        Verdict::Offer(offer)
-    } else {
-        Verdict::WaitsForServers {
-            offer,
-            servers: strangers,
-        }
-    }
+        strangers,
+    })
 }
 
 /// The place of an install in a rollout, 0 to 99: the same for one release,
@@ -180,17 +179,25 @@ mod tests {
             target: Some("here"),
             id: "0123",
         };
-        judge(m, &install, servers, asked)
+        judge(
+            m,
+            &install,
+            servers,
+            asked,
+            Timestamp::from_second(NOW).unwrap(),
+        )
     }
 
-    /// The servers that hold back `m` for version 1.0.0.
-    fn waits_for(m: Manifest, all: &[ServerEpoch]) -> Vec<String> {
+    const NOW: i64 = 1_800_000_000;
+
+    /// The servers version 1.0.0 would lose by taking `m`.
+    fn strangers(m: Manifest, all: &[ServerEpoch]) -> Vec<String> {
         match judged(m, "1.0.0", all, true) {
-            Verdict::WaitsForServers { offer, servers } => {
+            Verdict::Offer(offer) => {
                 assert_eq!(offer.version, version("1.2.0"));
-                servers
+                offer.strangers
             }
-            other => panic!("nothing waits: {other:?}"),
+            other => panic!("no offer: {other:?}"),
         }
     }
 
@@ -198,6 +205,7 @@ mod tests {
         ServerEpoch {
             name: name.into(),
             epoch,
+            last_used: Some(NOW),
         }
     }
 
@@ -226,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_epoch_waits_for_every_saved_server() {
+    fn a_new_epoch_names_every_saved_server_that_is_not_there_yet() {
         let next = Manifest {
             protocol_epoch: 3,
             ..manifest()
@@ -236,23 +244,20 @@ mod tests {
             server("Club", Some(2)),
             server("Old", None),
         ];
-        assert_eq!(waits_for(next.clone(), &servers), ["Club", "Old"]);
-        servers[1].epoch = Some(3);
+        assert_eq!(strangers(next.clone(), &servers), ["Club", "Old"]);
+        // One not used for two months may be gone.
+        servers[1].last_used = Some(NOW - STILL_USED - 1);
+        servers[2].last_used = None;
+        assert_eq!(strangers(next.clone(), &servers), ["Old"]);
         servers[2].epoch = Some(4);
-        assert!(matches!(
-            judged(next, "1.0.0", &servers, true),
-            Verdict::Offer(_)
-        ));
+        assert!(strangers(next, &servers).is_empty());
         // The same epoch asks nothing of the servers.
         let behind = [server("Old", None)];
-        assert!(matches!(
-            judged(manifest(), "1.0.0", &behind, true),
-            Verdict::Offer(_)
-        ));
+        assert!(strangers(manifest(), &behind).is_empty());
     }
 
     #[test]
-    fn a_release_that_goes_back_an_epoch_waits_for_the_servers_that_moved_on() {
+    fn a_release_that_goes_back_an_epoch_names_the_servers_that_moved_on() {
         let back = Manifest {
             protocol_epoch: 1,
             ..manifest()
@@ -262,12 +267,9 @@ mod tests {
             server("Stayed", Some(1)),
             server("Old", None),
         ];
-        assert_eq!(waits_for(back.clone(), &servers), ["Moved", "Old"]);
+        assert_eq!(strangers(back.clone(), &servers), ["Moved", "Old"]);
         servers[0].epoch = Some(1);
-        assert!(matches!(
-            judged(back, "1.0.0", &servers[..2], true),
-            Verdict::Offer(_)
-        ));
+        assert!(strangers(back, &servers[..2]).is_empty());
     }
 
     #[test]

@@ -294,7 +294,7 @@ impl Updater {
             target: self.target(),
             id: &id,
         };
-        Ok(verdict::judge(manifest, &install, servers, asked))
+        Ok(verdict::judge(manifest, &install, servers, asked, now))
     }
 
     /// Until when this install, which never had a good answer, waits for its

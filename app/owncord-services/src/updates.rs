@@ -108,22 +108,12 @@ impl Progress {
     }
 }
 
-/// A newer version that has to wait for servers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Waits {
-    /// The version as it will be offered.
-    pub offer: Offer,
-    /// The names of the servers it would not work with.
-    pub servers: Vec<String>,
-}
-
 /// What the app knows about newer versions.
 pub struct Updates {
     host: Rc<dyn UpdateHost>,
     offer: Option<Offer>,
     /// The user's own check found `offer`, not one in the background.
     asked_for: bool,
-    waits: Option<Waits>,
     /// It is too long ago that the release channel was heard, or what it says
     /// cannot be remembered.
     overdue: bool,
@@ -148,7 +138,6 @@ pub fn init_updates(host: Rc<dyn UpdateHost>, cx: &mut App) -> Entity<Updates> {
     let updates = cx.new(|_| Updates {
         host,
         offer: None,
-        waits: None,
         overdue: false,
         asked_for: false,
         answer: Answer::None,
@@ -173,12 +162,6 @@ impl Updates {
     #[must_use]
     pub fn offer(&self) -> Option<&Offer> {
         self.offer.as_ref()
-    }
-
-    /// The newer version that waits for servers.
-    #[must_use]
-    pub fn waits(&self) -> Option<&Waits> {
-        self.waits.as_ref()
     }
 
     /// Whether nothing was heard of newer versions for so long that the app
@@ -255,14 +238,13 @@ impl Updates {
         if self.progress.busy() || self.ready.is_some() {
             return;
         }
-        let (offer, waits) = match verdict {
-            Verdict::Offer(offer) => (Some(offer), None),
-            Verdict::WaitsForServers { offer, servers } => (None, Some(Waits { offer, servers })),
-            Verdict::UpToDate => (None, None),
+        let offer = match verdict {
+            Verdict::Offer(offer) => Some(offer),
+            Verdict::UpToDate => None,
             // Not this install's turn: an offer the user asked for stays, one
             // found in the background was taken back.
             Verdict::LaterInRollout if self.asked_for => return,
-            Verdict::LaterInRollout => (None, None),
+            Verdict::LaterInRollout => None,
         };
         if self.offer == offer {
             self.asked_for |= asked;
@@ -271,7 +253,6 @@ impl Updates {
             self.asked_for = asked;
         }
         self.offer = offer;
-        self.waits = waits;
         cx.notify();
     }
 
@@ -349,15 +330,6 @@ impl Updates {
             })
             .ok();
         }));
-    }
-
-    /// Takes the version that waits for servers, for a user whose server
-    /// already refuses this one.
-    pub fn update_anyway(&mut self, cx: &mut Context<Self>) {
-        if let Some(waits) = self.waits.take() {
-            self.offer = Some(waits.offer);
-        }
-        self.update_now(cx);
     }
 
     fn failed(&mut self, why: UpdateError, cx: &mut Context<Self>) {

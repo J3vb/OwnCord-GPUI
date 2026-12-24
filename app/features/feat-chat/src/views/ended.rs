@@ -292,15 +292,13 @@ impl ServerShell {
     }
 }
 
-/// The way to the newer app, on the page of a server that wants one: also a
-/// version that other servers do not take yet, as this one is lost without.
+/// The way to the newer app, on the page of a server that wants one.
 fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
     let updates = Updates::global(cx).filter(|_| end == SessionEnd::AppTooOld)?;
     let u = updates.read(cx);
-    let found = u.offer().or(u.waits().map(|w| &w.offer));
     let asking = u.answer() == Answer::Checking;
-    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match found {
-        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_anyway),
+    let (label, act): (Key, fn(&mut Updates, &mut Context<Updates>)) = match u.offer() {
+        Some(offer) if offer.package.is_some() => (Key::UpdateNow, Updates::update_now),
         // The bar and the About page have the way to download it.
         Some(_) => return None,
         None => (Key::UpdatesCheck, Updates::check_now),

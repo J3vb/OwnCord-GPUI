@@ -83,6 +83,7 @@ fn offer(version: &str) -> Offer {
             sha256: String::new(),
         }),
         until: 0,
+        strangers: Vec::new(),
     }
 }
 
@@ -168,13 +169,6 @@ fn a_failed_check_takes_nothing_away(cx: &mut TestAppContext) {
     assert_eq!(check(Ok(Verdict::UpToDate), cx), Answer::Done);
     assert!(!updates.read_with(cx, |u, _| u.overdue()));
     assert_eq!(offered(&updates, cx), None);
-    let waits = Verdict::WaitsForServers {
-        offer: offer("2.0.0"),
-        servers: vec!["Home".into()],
-    };
-    check(Ok(waits), cx);
-    let servers = updates.read_with(cx, |u, _| u.waits().map(|w| w.servers.clone()));
-    assert_eq!(servers, Some(vec!["Home".into()]));
 }
 
 #[gpui::test]

@@ -40,6 +40,7 @@ fn offer(package: bool) -> Offer {
             sha256: String::new(),
         }),
         until: 0,
+        strangers: Vec::new(),
     }
 }
 
@@ -126,6 +127,23 @@ fn the_button_stays_and_opens_a_card(cx: &mut TestAppContext) {
     assert!(shows(&mut vcx, "update-button"));
 }
 
+/// Edge case: a saved server does not work with the version yet. The card
+/// says so before the user takes it, and not once it is on its way.
+#[gpui::test]
+fn the_card_warns_of_a_server_left_behind(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let (host, all) = cx.update(updates);
+    let mut vcx = button(cx, all.clone());
+    let mut leaves = offer(true);
+    leaves.strangers = vec!["Old club".into()];
+    found(&host, &all, Ok(Verdict::Offer(leaves)), &mut vcx);
+    click(&mut vcx, "update-button");
+    assert!(shows(&mut vcx, "update-strangers"));
+    click(&mut vcx, "update-now");
+    assert!(vcx.update(|_, cx| all.read(cx).progress().busy()));
+    assert!(!shows(&mut vcx, "update-strangers"));
+}
+
 /// Edge cases: a download that fails while the card is closed waits in it,
 /// and an install that is updated another way only opens the page.
 #[gpui::test]
@@ -196,7 +214,7 @@ fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_about_page_asks_offers_and_says_what_waits(cx: &mut TestAppContext) {
+fn the_about_page_asks_and_offers(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::About);
     assert!(shows(&mut vcx, "about-version"));
@@ -216,13 +234,14 @@ fn the_about_page_asks_offers_and_says_what_waits(cx: &mut TestAppContext) {
     let (host, all) = vcx.update(|_, cx| updates(cx));
     open_tab(&mut vcx, &models, SettingsTab::Logs);
     open_tab(&mut vcx, &models, SettingsTab::About);
-    let waits = Verdict::WaitsForServers {
-        offer: offer(true),
-        servers: vec!["Home".into(), "Club".into()],
-    };
-    found(&host, &all, Ok(waits), &mut vcx);
-    assert!(shows(&mut vcx, "about-update-waits"));
-    assert!(!shows(&mut vcx, "about-update"));
+    found(&host, &all, Ok(Verdict::Offer(offer(true))), &mut vcx);
+    assert!(!shows(&mut vcx, "update-strangers"));
+    let mut leaves = offer(true);
+    leaves.strangers = (0..100).map(|n| format!("Server {n}")).collect();
+    found(&host, &all, Ok(Verdict::Offer(leaves)), &mut vcx);
+    assert!(shows(&mut vcx, "about-update"));
+    let warning = vcx.debug_bounds("update-strangers").unwrap();
+    assert!(warning.size.height < px(200.), "{warning:?}");
     found(&host, &all, Err(UpdateError::Expired), &mut vcx);
     assert!(shows(&mut vcx, "about-update-overdue"));
 

@@ -16,6 +16,12 @@ keys! {
     UpdateLater = "Later";
     /// Installs the new version.
     UpdateNow = "Update now";
+    /// Installs it although a server does not work with it yet.
+    UpdateAnyway = "Update anyway";
+    /// The card and About: the saved server the new version does not work with.
+    UpdateLeaves = "{servers} does not work with it yet. You can't connect there until its owner updates that server.";
+    /// The same for more than one server.
+    UpdateLeavesMany = "These servers do not work with it yet: {servers}. You can't connect there until their owners update them.";
     /// Opens the page to download from.
     UpdateDownload = "Download";
     /// Megabytes so far.
@@ -48,10 +54,6 @@ keys! {
     AboutUpdateDesc = "You have {current}. The app restarts to finish the update.";
     /// About: under it, where the app cannot install it.
     AboutUpdateByHand = "You have {current}. Update it the way you installed it.";
-    /// About: a newer version that has to wait.
-    AboutUpdateWaits = "OwnCord {version} is out, but it would not work with {servers} yet. It is offered once that server is updated or no longer in your list.";
-    /// About: the same for more than one server.
-    AboutUpdateWaitsMany = "OwnCord {version} is out, but it would not work with these servers yet: {servers}. It is offered once they are updated or no longer in your list.";
     /// About: nothing was heard for weeks.
     AboutUpdateOverdue = "OwnCord could not ask for new versions for a long time. Have a look at the releases on GitHub.";
     /// The switch for asking by itself.
