@@ -13,7 +13,7 @@ use owncord_ui::components::{
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
+use owncord_ui::{Button, ChannelIcon, Key, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Right, Silence};
@@ -24,14 +24,17 @@ use super::server_menu::server_items;
 use super::shell::ServerShell;
 use super::voice_rooms;
 
-pub(super) fn glyph(row: &ChannelRow) -> ChannelGlyph {
-    match row.kind {
+pub(super) fn glyph(row: &ChannelRow) -> ChannelIcon {
+    let glyph = match row.kind {
         ChannelKind::Voice if row.voice.afk => ChannelGlyph::Afk,
         ChannelKind::Voice => ChannelGlyph::Voice,
         ChannelKind::Announcement => ChannelGlyph::Announcement,
         ChannelKind::Forum => ChannelGlyph::Forum,
-        _ if row.private => ChannelGlyph::Private,
         _ => ChannelGlyph::Text,
+    };
+    ChannelIcon {
+        glyph,
+        private: row.private,
     }
 }
 

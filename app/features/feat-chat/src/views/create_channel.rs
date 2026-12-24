@@ -277,7 +277,7 @@ impl CreateChannel {
                         .justify_center()
                         .text_size(t.text.lg)
                         .text_color(if on { c.accent } else { c.text_muted })
-                        .child(glyph.mark()),
+                        .child(glyph.mark(16.)),
                 )
                 .child(
                     div()
@@ -317,7 +317,8 @@ impl CreateChannel {
                 .map(|c| {
                     let id = ("preview-channel", c.id.get().unsigned_abs());
                     let name = UserText::new(c.name.to_string());
-                    ChannelRowView::new(id, name, glyph(c)).into_any_element()
+                    (ChannelRowView::new(id, name, glyph(c)).ground(t.colors.bg_primary))
+                        .into_any_element()
                 })
                 .collect();
             if g == own {
@@ -467,7 +468,13 @@ fn draft_row(draft: &ChannelDraft, cx: &App) -> AnyElement {
         .text_size(t.text.lg)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.header_primary)
-        .child(div().w(px(20.)).flex().justify_center().child(mark.mark()))
+        .child(
+            div()
+                .w(px(20.))
+                .flex()
+                .justify_center()
+                .child(mark.mark(16.)),
+        )
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(
             div()

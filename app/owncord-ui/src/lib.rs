@@ -12,6 +12,7 @@
 pub mod avatar;
 pub mod backdrop;
 pub mod certificate;
+mod channel_icon;
 pub mod chrome;
 pub mod color_field;
 pub mod components;
@@ -51,6 +52,7 @@ pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
 pub use certificate::{CertPrompt, CertificateCard};
+pub use channel_icon::ChannelIcon;
 pub use components::{OnPerson, file_icon, opens_person};
 pub use confirm::{ConfirmDialog, OnChoice};
 pub use crop::{CropFrame, CropView};

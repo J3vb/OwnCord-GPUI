@@ -14,16 +14,16 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{
-    Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
-    SessionId, UserId,
+    Byline, ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
+    UserId,
 };
 use owncord_services::{Person, Spot, open_profile, opens_profile};
-use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
+use owncord_ui::components::{AuthorTag, ChannelGlyph, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{
-    JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
-    time_text,
+    ChannelIcon, Ground, JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme,
+    UserText, is_jumbo, time_text,
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
@@ -34,6 +34,7 @@ use owncord_viewmodel::{
 use super::blocked_run::blocked_line;
 use super::chat_bar::Place;
 use super::memo::Memo;
+use super::panels::glyph;
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
@@ -1267,22 +1268,15 @@ pub(crate) fn start_view(
 fn channel_heading(
     name: SharedString,
     topic: Option<SharedString>,
-    (kind, locked): (ChannelKind, bool),
+    (icon, locked): (ChannelIcon, bool),
     cx: &App,
 ) -> Vec<AnyElement> {
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut parts = vec![
-        div()
-            .flex_none()
+        icon.draw(20., &Ground::new(c.bg_primary), cx)
             .text_color(c.channel_icon)
             .text_size(t.text.xl)
-            .child(match kind {
-                ChannelKind::Text => "#".into_any_element(),
-                _ => owncord_ui::kit::icon(super::autocomplete::kind_label(kind).0)
-                    .size(px(20.))
-                    .into_any_element(),
-            })
             .into_any_element(),
         div()
             .id("main-title")
@@ -1361,8 +1355,8 @@ pub fn main_pane(
     let dm = shell
         .dm_heading(cx)
         .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
-    let kind = channel.as_ref().map_or(ChannelKind::Text, |c| c.kind);
     let locked = channel.as_ref().is_some_and(|c| c.voice.locked);
+    let mark = (channel.as_ref()).map_or_else(|| ChannelGlyph::Text.into(), |c| glyph(c));
     let (name, topic): (SharedString, Option<SharedString>) =
         channel.map_or_else(Default::default, |ch| {
             (
@@ -1425,7 +1419,7 @@ pub fn main_pane(
                 .border_color(c.border)
                 .map(|d| match dm {
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
-                    None => d.children(channel_heading(name, topic, (kind, locked), cx)),
+                    None => d.children(channel_heading(name, topic, (mark, locked), cx)),
                 })
                 .children(call_button)
         }))

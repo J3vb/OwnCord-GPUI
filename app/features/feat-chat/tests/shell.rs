@@ -1431,6 +1431,8 @@ mod polls;
 mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
+#[path = "shell/private_channels.rs"]
+mod private_channels;
 #[path = "shell/recording.rs"]
 mod recording;
 #[path = "shell/refused.rs"]

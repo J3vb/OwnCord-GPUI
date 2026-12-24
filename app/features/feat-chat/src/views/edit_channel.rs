@@ -21,7 +21,7 @@ use owncord_client::types::{
 use owncord_ui::dialog::{buttons, close_later, error_line};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem, Toggle, icon};
 use owncord_ui::overlay::OnDismiss;
-use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::{FieldEvent, Ground, Key, Text, TextField, Theme};
 use owncord_viewmodel::Right;
 
 use super::channel_fields::{MAX_NAME_CHARS, MAX_USERS, label, limit};
@@ -816,7 +816,7 @@ impl Render for EditChannel {
                     .border_color(c.border)
                     .text_size(t.text.xl)
                     .text_color(c.text_muted)
-                    .child(glyph(&self.row).mark())
+                    .child(glyph(&self.row).draw(16., &Ground::new(c.bg_primary), cx))
                     .child(
                         div()
                             .flex_1()

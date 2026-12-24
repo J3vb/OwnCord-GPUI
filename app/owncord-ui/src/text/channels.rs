@@ -3,6 +3,8 @@
 keys! {
     /// "Voice" (voice channels without a category).
     VoiceCategory = "Voice";
+    /// On the lock of a channel that not everyone sees (UI-174).
+    ChannelPrivate = "Private channel";
     /// The top bar's pin button (UI-29).
     PinsToggle = "Pinned messages";
     /// The pins panel's title.

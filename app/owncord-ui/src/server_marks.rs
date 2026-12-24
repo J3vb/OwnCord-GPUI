@@ -100,7 +100,8 @@ impl Ground {
         self
     }
 
-    fn under(&self, mark: Div) -> Div {
+    /// `mark` in the colour of the ground.
+    pub(crate) fn under(&self, mark: Div) -> Div {
         mark.bg(self.color)
             .when_some(self.hover.clone(), |d, (group, color)| {
                 d.group_hover(group, move |s| s.bg(color))

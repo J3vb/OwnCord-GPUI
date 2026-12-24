@@ -22,9 +22,11 @@ use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
 
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
+use crate::channel_icon::ChannelIcon;
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
 use crate::row_focus::{RowHandle, pressable_if, stops};
+use crate::server_marks::Ground;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme, ThemeTokens};
 
@@ -224,8 +226,6 @@ pub enum ChannelGlyph {
     Announcement,
     /// A speech bubble: a forum.
     Forum,
-    /// A lock: a text channel not everyone sees.
-    Private,
     /// A speaker.
     Voice,
     /// A moon: the server moves idle people here.
@@ -236,16 +236,15 @@ pub enum ChannelGlyph {
 }
 
 impl ChannelGlyph {
-    /// The icon, in the colour of the text around it.
-    pub fn mark(self) -> AnyElement {
-        let (name, size) = match self {
+    /// The icon `size` wide, in the colour of the text around it.
+    pub fn mark(self, size: f32) -> AnyElement {
+        let name = match self {
             Self::Text => return div().child("#").into_any_element(),
-            Self::Announcement => (IconName::Megaphone, 16.),
-            Self::Forum => (IconName::MessageSquare, 16.),
-            Self::Private => (IconName::Lock, 16.),
-            Self::Voice => (IconName::Volume2, 16.),
-            Self::Afk => (IconName::Moon, 16.),
-            Self::Thread => (IconName::MessagesSquare, 14.),
+            Self::Announcement => IconName::Megaphone,
+            Self::Forum => IconName::MessageSquare,
+            Self::Voice => IconName::Volume2,
+            Self::Afk => IconName::Moon,
+            Self::Thread => IconName::MessagesSquare,
         };
         icon(name).size(px(size)).into_any_element()
     }
@@ -256,7 +255,8 @@ impl ChannelGlyph {
 pub struct ChannelRowView {
     id: ElementId,
     name: SharedString,
-    glyph: ChannelGlyph,
+    icon: ChannelIcon,
+    ground: Option<Hsla>,
     active: bool,
     unread: bool,
     mentions: u32,
@@ -270,11 +270,12 @@ pub struct ChannelRowView {
 
 impl ChannelRowView {
     /// A row for channel `name`.
-    pub fn new(id: impl Into<ElementId>, name: UserText, glyph: ChannelGlyph) -> Self {
+    pub fn new(id: impl Into<ElementId>, name: UserText, icon: impl Into<ChannelIcon>) -> Self {
         Self {
             id: id.into(),
             name: name.0,
-            glyph,
+            icon: icon.into(),
+            ground: None,
             active: false,
             unread: false,
             mentions: 0,
@@ -285,6 +286,13 @@ impl ChannelRowView {
             on_click: None,
             focus: None,
         }
+    }
+
+    /// The colour under the row, when it is not in the sidebar.
+    #[must_use]
+    pub fn ground(mut self, color: Hsla) -> Self {
+        self.ground = Some(color);
+        self
     }
 
     /// Dims the row of a muted channel; a mention still brightens it.
@@ -350,11 +358,16 @@ impl RenderOnce for ChannelRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
         let c = t.colors;
-        let glyph = self.glyph.mark();
-        let thread = self.glyph == ChannelGlyph::Thread;
+        let thread = self.icon.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
         let lit = self.active || self.in_call;
         let bright = self.unread && !lit;
+        let ground = if lit {
+            Ground::new(c.bg_active)
+        } else {
+            Ground::new(self.ground.unwrap_or(c.bg_secondary)).hover("channel-row", c.bg_hover)
+        };
+        let mark = self.icon.draw(if thread { 14. } else { 16. }, &ground, cx);
         let quiet = if self.muted {
             c.text_faint
         } else {
@@ -362,6 +375,7 @@ impl RenderOnce for ChannelRowView {
         };
         div()
             .id(self.id)
+            .group("channel-row")
             .relative()
             .mx(t.space.s2)
             .my(px(1.))
@@ -411,7 +425,7 @@ impl RenderOnce for ChannelRowView {
                     .flex()
                     .justify_center()
                     .text_color(c.channel_icon)
-                    .child(glyph),
+                    .child(mark),
             )
             .when(self.in_call, |d| {
                 d.font_weight(FontWeight::SEMIBOLD).child(

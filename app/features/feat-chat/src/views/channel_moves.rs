@@ -17,9 +17,8 @@ use gpui::{
 use owncord_client::types::{
     CategoryId, ChannelId, ChannelOp, ChannelPlace, ChannelRow, SessionId,
 };
-use owncord_ui::components::ChannelGlyph;
 use owncord_ui::kit::{IconName, MenuItem};
-use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
+use owncord_ui::{ChannelIcon, Ground, Key, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::{ChannelGroup, ChannelSpot, GroupKey, Right};
 
 use super::categories::ask_server;
@@ -38,7 +37,7 @@ enum DraggedRow {
     Channel {
         id: ChannelId,
         name: SharedString,
-        glyph: ChannelGlyph,
+        icon: ChannelIcon,
     },
     Category {
         id: CategoryId,
@@ -59,7 +58,7 @@ impl Render for DragChip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::of(cx);
         let (mark, name) = match &self.0 {
-            DraggedRow::Channel { name, glyph, .. } => (Some(glyph.mark()), name.clone()),
+            DraggedRow::Channel { name, icon, .. } => (Some(*icon), name.clone()),
             DraggedRow::Category { name, .. } => (None, name.clone()),
         };
         div()
@@ -78,7 +77,10 @@ impl Render for DragChip {
             .text_size(t.text.md)
             .font_weight(FontWeight::BOLD)
             .text_color(t.colors.header_primary)
-            .children(mark.map(|m| div().text_color(t.colors.text_muted).child(m)))
+            .children(mark.map(|m| {
+                m.draw(16., &Ground::new(t.colors.bg_active), cx)
+                    .text_color(t.colors.text_muted)
+            }))
             .child(div().min_w_0().truncate().child(name))
     }
 }
@@ -400,7 +402,7 @@ pub(super) fn drag_channel(
     let dragged = DraggedRow::Channel {
         id: ch.id,
         name,
-        glyph: glyph(ch),
+        icon: glyph(ch),
     };
     source(shell, session, dragged, row, me)
 }
