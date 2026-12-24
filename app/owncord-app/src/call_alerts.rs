@@ -379,18 +379,21 @@ impl CallNotices {
                 }
                 Told {
                     flash: false,
-                    toast: Some(missed(&call.username)),
+                    toast: Some(on_server(missed(&call.username), view)),
                 }
             }
             // The newer call's notice is the one to act on.
             CallEvent::Replaced(call) => Told {
                 flash: false,
-                toast: Some(match view.group_name(call.channel) {
-                    Some(name) => {
-                        Text::new(Key::CallMissedGroup).arg("name", UserText::new(name).0)
-                    }
-                    None => missed(&call.username),
-                }),
+                toast: Some(on_server(
+                    match view.group_name(call.channel) {
+                        Some(name) => {
+                            Text::new(Key::CallMissedGroup).arg("name", UserText::new(name).0)
+                        }
+                        None => missed(&call.username),
+                    },
+                    view,
+                )),
             },
         }
     }
@@ -418,6 +421,16 @@ impl Told {
 
 fn missed(name: &str) -> Text {
     Text::new(Key::NoticeMissedCall).arg("name", UserText::new(name.to_owned()).0)
+}
+
+/// `text` with the server's name, once the user is signed in to more than one.
+fn on_server(text: Text, view: &ModelView<'_>) -> Text {
+    match view.server_label() {
+        Some(server) => Text::new(Key::CallOnServer)
+            .arg("text", text.resolve())
+            .arg("server", UserText::new(server).0),
+        None => text,
+    }
 }
 
 fn notice(

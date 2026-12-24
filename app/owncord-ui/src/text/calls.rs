@@ -12,7 +12,7 @@ keys! {
     /// "Calling {name}…".
     CallCalling = "Calling {name}…";
     /// Under the room of a call while another server is on screen.
-    CallOnServer = "on {server}";
+    EndedCallServer = "on {server}";
     /// "Calling…".
     CallCallingShort = "Calling…";
     /// "Ringing stops after 30 seconds".
@@ -175,6 +175,8 @@ keys! {
     CallWindowTitle = "{name} \u{2014} OwnCord";
     /// A call from a group that a newer call replaced: `{name}`.
     CallMissedGroup = "Missed call in {name}";
+    /// What `{text}` says of a call, and the server it is on: `{server}`.
+    CallOnServer = "{text} \u{b7} {server}";
     /// A call before the other person accepted the message request:
     /// `{name}`.
     CallNeedsAcceptance = "Calls work once {name} accepts your message request";

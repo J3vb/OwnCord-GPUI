@@ -277,6 +277,28 @@ fn a_missed_call_is_said_and_a_replaced_one_only_here(cx: &mut TestAppContext) {
     assert_eq!(said(cx), ["Missed call from ann"]);
 }
 
+/// With more servers the toast says which one, but not its address while
+/// streaming.
+#[gpui::test]
+fn a_missed_call_names_its_server_when_there_are_more(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let miss = |cx: &mut TestAppContext| {
+        rig.ring(DM, cx);
+        let missed = vec![CallEvent::Missed(incoming(DM))];
+        rig.turn(CallsView::default(), missed, cx);
+        said(cx)
+    };
+    rig.models.update(cx, |m, cx| {
+        m.servers.update(cx, |s, _| {
+            s.signed_in("club:8443", "Book club", SessionId::new(2).unwrap());
+        });
+    });
+    assert_eq!(miss(cx), ["Missed call from ann \u{b7} chat.example:8443"]);
+    cx.update(|cx| owncord_ui::streamer::set(true, cx));
+    let covered = miss(cx).remove(0);
+    assert!(!covered.contains("chat.example"), "{covered}");
+}
+
 /// The system's notices of a call name nobody while streaming.
 #[gpui::test]
 fn call_notices_name_no_caller_while_streaming(cx: &mut TestAppContext) {
