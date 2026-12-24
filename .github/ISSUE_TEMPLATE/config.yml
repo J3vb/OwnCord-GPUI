@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/J3vb/OwnCord-GPUI/security/advisories/new
+    about: Report it in private, never in an issue.
