@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity,
-    Window, div, img, list, prelude::FluentBuilder as _, px,
+    Window, div, img, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
 use owncord_client::images::ImageState;
@@ -843,11 +843,10 @@ impl Render for MediaWindow {
         }
         let me = cx.entity();
         let rows = (!self.rows.is_empty()).then(|| {
-            list(self.drawn.list(), move |ix, window, cx| {
-                me.update(cx, |this, cx| this.row(ix, window, cx))
-            })
-            .flex_1()
-            .min_h_0()
+            self.drawn
+                .element(move |ix, window, cx| me.update(cx, |this, cx| this.row(ix, window, cx)))
+                .flex_1()
+                .min_h_0()
         });
         div()
             .debug_selector(|| "media-panel".into())
