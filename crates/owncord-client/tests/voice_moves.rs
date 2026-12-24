@@ -1,7 +1,28 @@
 //! The server moves the user to another voice channel: a moderator did, or
-//! they joined a hub that makes a room.
+//! they joined a hub that makes a room. Under paused tokio time (G-120).
 
-use super::*;
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+mod common;
+
+use common::{
+    A, ch, connected, connects, held, notices, params, refused, server, start, uid, until,
+};
+use std::time::Duration;
+
+use owncord_client::{CallStatus, ClientTimings, VoiceNotice};
+use owncord_proto::WsErrorCode;
+use owncord_voice_api::{CallOwnership, test_security};
+use serde_json::json;
 
 /// A server move (a `voice_leave` for the user, then `voice_moved`) rejoins
 /// the new channel with one ordinary `voice_join`.

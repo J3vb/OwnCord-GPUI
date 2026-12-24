@@ -77,7 +77,6 @@
 
 [test-files]
 "app/features/feat-connect/tests/connect.rs" = 2500
-"crates/owncord-client/tests/client.rs" = 4400
 "crates/owncord-voice/src/audio/tests.rs" = 1550
 
 [function-lines]
