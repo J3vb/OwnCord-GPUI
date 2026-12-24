@@ -494,8 +494,8 @@ impl VoiceCall {
         true
     }
 
-    /// Takes `session`'s voice channel names. Returns whether the call's
-    /// channel name changed.
+    /// Takes the names of `session`'s voice channels and conversations.
+    /// Returns whether the call's name changed.
     pub fn set_channel_names(
         &mut self,
         session: SessionId,
@@ -515,7 +515,7 @@ impl VoiceCall {
         self.identity_ask.take_if(|a| a.session == session);
     }
 
-    /// The name of `channel` in `session`, when its tree showed it.
+    /// The name of `channel` in `session`, when that showed it.
     pub fn name_of(&self, session: SessionId, channel: ChannelId) -> Option<Arc<str>> {
         self.names.get(&session)?.get(&channel).cloned()
     }
@@ -596,7 +596,8 @@ impl VoiceCall {
         CallIdentity::of(&self.status, session)
     }
 
-    /// The name of the call's channel, when its session's tree showed it.
+    /// The name of the call's channel or conversation, when its session
+    /// showed it. For words on the screen: `owncord_ui::call_name`.
     pub fn channel_name(&self) -> Option<Arc<str>> {
         let (session, channel) = call_channel(&self.status)?;
         self.name_of(session, channel)

@@ -19,6 +19,7 @@ use gpui::{
 };
 use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::voice::call_name;
 pub use owncord_ui::voice::{PhaseTone, extra_text, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallExtra, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer};
@@ -229,16 +230,8 @@ impl VoicePanelView {
         }));
     }
 
-    /// The call's channel, from its own session's tree, whichever server
-    /// is open.
-    fn channel_name(&self, cx: &App) -> SharedString {
-        self.models
-            .read(cx)
-            .voice
-            .read(cx)
-            .channel_name()
-            .map(|n| SharedString::from(n.to_string()))
-            .unwrap_or_default()
+    fn call_name(&self, cx: &App) -> SharedString {
+        call_name(self.models.read(cx).voice.read(cx))
     }
 
     /// The strip: what the panel says in words is the dot's colour and the
@@ -288,7 +281,7 @@ impl VoicePanelView {
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c.header_primary)
-                            .child(self.channel_name(cx)),
+                            .child(self.call_name(cx)),
                     )
                     .when(panel.secured, |d| {
                         d.child(
@@ -432,7 +425,7 @@ impl Render for VoicePanelView {
         let c = t.colors;
         let (key, tone) = phase_text(panel.phase);
         let tone = tone_color(tone, cx);
-        let name = self.channel_name(cx);
+        let name = self.call_name(cx);
         let mut buttons: Vec<AnyElement> = Vec::new();
         if let Some(CallButtons { camera, arrow, .. }) = &self.calls {
             let press = Rc::clone(camera);

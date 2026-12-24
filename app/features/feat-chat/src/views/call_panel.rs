@@ -26,6 +26,7 @@ use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::play_on_hover;
+use owncord_ui::voice::call_name;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     CallExtra, ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, WhyOff,
@@ -330,14 +331,8 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
     let panel = voice.panel(Instant::now()).filter(|_| mine);
     let leaves = match &view {
         DmCallView::Live {
-            leaves: Some((s, channel)),
-            ..
-        } => Some(
-            (direct.entry(*s, *channel).map(|e| Arc::clone(&e.title)))
-                .or_else(|| voice.channel_name())
-                .map(|n| UserText::new(n.to_string()).0)
-                .unwrap_or_default(),
-        ),
+            leaves: Some(_), ..
+        } => Some(call_name(voice)),
         _ => None,
     };
     let answered = m.calls.read(cx).of(session).and_then(|c| c.answered);

@@ -1,12 +1,22 @@
-//! What every view of a call shows alike: the mic and deafen buttons and the
-//! state line.
+//! What every view of a call shows alike: its name, the mic and deafen buttons
+//! and the state line.
 
-use gpui::{App, Hsla};
+use gpui::{App, Hsla, SharedString};
 use owncord_viewmodel::{CallExtra, CallFailure, OwnMic, PanelPhase, VoiceCall, WhyOff};
 
 use crate::kit::IconName;
-use crate::text::Key;
+use crate::text::{Key, Text};
 use crate::theme::Theme;
+
+/// The name of the call on the screen: its channel's, that of the conversation
+/// for a direct call, or a general word while neither is known, as when the
+/// conversation was closed during its call.
+pub fn call_name(voice: &VoiceCall) -> SharedString {
+    match voice.channel_name() {
+        Some(name) => SharedString::from(name.to_string()),
+        None => Text::new(Key::CallUnnamed).resolve(),
+    }
+}
 
 /// One of the two voice buttons as drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

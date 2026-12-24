@@ -115,6 +115,8 @@ keys! {
     CallPeople = "People";
     /// "Leave" under its button.
     CallLeaveShort = "Leave";
+    /// The call, while its channel or conversation has no name here.
+    CallUnnamed = "Voice Channel";
     /// The call bar's middle: channel and people.
     CallLine = "{channel} \u{00b7} {count} in call";
     /// A shared screen that is not watched.
