@@ -383,7 +383,7 @@ Neutral, factual wording only: this repository is public.
 - Fix: the session takes the DM close count before it calls the route and applies the reply through `DomainState::apply_dm_reply`, which merges it like a `GET /dms` read: a DM closed since stays closed (D-130). The test `a_member_removed_while_their_route_is_in_flight_never_sees_the_group_again` holds a reply on the fake server (`hold_group_replies`) and removes the member meanwhile; `a_group_route_reply_after_a_close_does_not_bring_the_group_back` covers the state.
 - Also: a `ready` holds the whole list, so it counts as a close of every DM; a reply or a `GET /dms` read begun before a reconnect's `ready` cannot bring back a group that `ready` left out (`a_group_route_reply_from_before_a_ready_does_not_bring_the_group_back`).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-core/src/state/dms.rs` (`apply_dm_reply`), `crates/owncord-core/src/session.rs` (`start_group_dm`).
+- Refs: `crates/owncord-core/src/state/dms.rs` (`apply_dm_reply`), `crates/owncord-core/src/session/dms.rs` (`start_group_dm`).
 
 ### G-408 A route's reply could undo a newer `dm_channel_open`
 - Symptom: none seen in a shipped build; found while writing the group routes. Two members renamed a group one after the other; the first one's reply arrived after the second one's `dm_channel_open`, so the list showed the older name until the next frame.
@@ -439,7 +439,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `dm_request` is unsequenced and its state is not in `ready` (protocol.md), so the inbox route is the only way to recover it, and a replay-resume skips `ready`.
 - Fix: the session reads the inbox at every `ready` and at every `auth_ok` that is a resume. A full resync reads once (at its `ready`), not twice. The tests `a_resumed_reconnect_reads_the_inbox_again` and `a_full_resync_reads_the_inbox_again` cover both; the first fails without the read in `on_auth_ok`.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-core/src/session.rs` (`on_auth_ok`, the `Ready` arm), `crates/owncord-core/src/session/dm_requests.rs`.
+- Refs: `crates/owncord-core/src/session/dispatch.rs` (`on_auth_ok`, the `Ready` arm), `crates/owncord-core/src/session/dm_requests.rs`.
 
 ### G-416 An older inbox read could undo a newer state
 - Symptom: none seen in a shipped build; found while writing the inbox state. A read taken before a reconnect and answered after the reconnect's own read, a frame that removed a request, or a decision's answer would bring a decided request back (or drop a new one).
@@ -1123,14 +1123,14 @@ Neutral, factual wording only: this repository is public.
 - Cause: the attempt's reader and writer used a child of the session's stop token. Teardown step 1 cancels that token, so the writer ended before step 2 queued the final `voice_leave` and step 3 the close frame.
 - Fix: attempt tokens are children of the client's root token; the session cancels the attempt token itself once the close frame is written, then joins both tasks. Covered by `teardown_with_a_held_call_leaves_first`.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
-- Refs: `crates/owncord-core/src/session.rs`, architecture section 3.5.
+- Refs: `crates/owncord-core/src/session/connection/teardown.rs`, architecture section 3.5.
 
 ### G-123 Under paused tokio time a task that never waits hangs the test instead of failing it
 - Symptom: run against a build without the change it covers, a session test under `#[tokio::test(start_paused = true)]` never finished and the test binary used a full core; no assertion fired.
 - Cause: paused time advances only when every task waits. A `select!` arm that is ready at once on every turn (as `watch::Receiver::changed` is once its sender is gone) keeps the task runnable, so the test's own `sleep` and deadlines never come due.
 - Fix: the session switches that arm off once the sender is gone (`panes_open`). When checking that such a test fails without its change, run the suite under an outer `timeout`; a hang there is the failure.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
-- Refs: `crates/owncord-core/src/session.rs`, `a_closed_panes_watch_does_not_stop_the_session` in `crates/owncord-testserver/tests/session.rs`.
+- Refs: `crates/owncord-core/src/session/panes.rs`, `a_closed_panes_watch_does_not_stop_the_session` in `crates/owncord-testserver/tests/session.rs`.
 
 ### G-124 Aborting a task that owns a JoinSet looks like a join on a current-thread runtime
 - Symptom: a test meant to show that `ServerSession::finish` joins the session's reader and writer at its deadline also passed when the session task was only aborted.

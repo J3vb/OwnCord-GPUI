@@ -55,7 +55,7 @@ impl DomainState {
         self.read.seen(channel, id)
     }
 
-    /// The viewer marks `channel` as read (see [`crate::read_state`]).
+    /// The viewer marks `channel` as read (see [`crate::state::ReadTracker`]).
     pub fn mark_read(&mut self, channel: ChannelId) -> Option<DeltaKind> {
         self.read.mark(channel)
     }

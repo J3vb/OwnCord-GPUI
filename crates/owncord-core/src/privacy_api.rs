@@ -2,7 +2,7 @@
 //! "GET /api/v1/blocks", "PUT/DELETE /api/v1/blocks/{userId}"). The session asks a
 //! [`PrivacySource`]; production calls the server over the pinned transport,
 //! tests use the fake server's store. The server owns the values; the
-//! session keeps only the block list ([`crate::blocks`]).
+//! session keeps only the block list ([`crate::state::BlockState`]).
 
 use std::sync::Arc;
 
