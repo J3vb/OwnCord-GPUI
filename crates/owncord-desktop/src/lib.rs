@@ -1,9 +1,8 @@
 //! `owncord-desktop` (L2).
 //!
-//! Owns: Safe logic over the platform adapters: activity detection rules, push-
-//! to-talk state machine, tray menu model, unread badge model, autostart entry
-//! content, window preferences, notification text building and escaping, crash
-//! log formatting, external-open URL policy.
+//! Owns: Safe logic over the platform adapters: the tray menu, the unread
+//! badge, notification text, game detection, idle time, what the last run left
+//! behind and the desktop events.
 //!
 //! Never: No `unsafe`, no OS API crates, no network.
 //!

@@ -13,7 +13,6 @@ mod common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use feat_chat::ServerShell;
 use gpui::{

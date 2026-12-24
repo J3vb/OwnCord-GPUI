@@ -17,8 +17,7 @@ The script downloads the libwebrtc build that voice and video need and checks it
 
 ## Docs
 
-- [docs/architecture.md](docs/architecture.md): how the client is designed.
-- [docs/parity.md](docs/parity.md): what is built compared with the current client.
+- [docs/README.md](docs/README.md): where the documents start.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to change something.
 
 ## Licence
