@@ -64,21 +64,32 @@ pub fn parse_cut(text: &str, max_chars: usize) -> RichText {
     let bounded = bound_inbound(text);
     let parsed = parse_bounded(&bounded, true).filter(|rich| !rest_can_change(&bounded, rich));
     match (parsed, bounded.split_once("||")) {
-        (Some(rich), _) => rich,
+        (Some(rich), _) => open_above(&bounded).unwrap_or(rich),
         // Whatever its first `||` is, nothing after it is taken in.
         (None, Some((before, _))) => parse(&format!("{before}||\u{2026}||")),
         (None, None) => parse(text),
     }
 }
 
+/// The last line of a cut `text` may turn out to be no quote, heading or list
+/// (`rest_can_change`): then it goes on with the paragraph above it. When that
+/// one leaves a `||` open, the parse up to there.
+fn open_above(text: &str) -> Option<RichText> {
+    let (above, last) = text.rsplit_once('\n')?;
+    let above = blocks::starts_block(last).then(|| build(above, true))?;
+    if above.cut_off { above.finish() } else { None }
+}
+
 /// Whether what follows a cut `text`, parsed as `rich`, can change what its
-/// `||` mean: a backtick can turn out to start or end code, and a line with a
-/// character that JavaScript's `.` does not match is no quote, heading or list.
+/// `||` mean: a backtick can turn out to start or end code, a `<` can turn out
+/// to start a link, and a line with a character that JavaScript's `.` does not
+/// match is no quote, heading or list.
 fn rest_can_change(text: &str, rich: &RichText) -> bool {
     let open_code =
         |run: &Run| !run.style.contains(Style::CODE) && rich.run_text(run).contains('`');
     text.ends_with('`')
         || !text.matches("```").count().is_multiple_of(2)
+        || scan::angle_url_open(text)
         || rich.runs().iter().any(open_code)
         || rich.links().iter().any(|l| l.target.contains('`'))
         || !js::dot_matches_all(&text.replace('\n', ""))
@@ -93,6 +104,10 @@ pub fn try_parse(bounded: &str) -> Option<RichText> {
 
 /// The parse of bounded text, which may go on when it is `cut`.
 fn parse_bounded(bounded: &str, cut: bool) -> Option<RichText> {
+    build(bounded, cut).finish()
+}
+
+fn build(bounded: &str, cut: bool) -> Builder {
     let mut b = Builder::default();
     let mut segments = blocks::segments(bounded).into_iter().peekable();
     while let Some(segment) = segments.next() {
@@ -109,7 +124,7 @@ fn parse_bounded(bounded: &str, cut: bool) -> Option<RichText> {
             Segment::Prose(prose) => b.prose(&prose, 0, cut && segments.peek().is_none()),
         }
     }
-    b.finish()
+    b
 }
 
 /// `boundInboundText`: the first [`MAX_INBOUND_UNITS`] units plus an
@@ -603,6 +618,10 @@ mod tests {
             "\n- ",
             "\n1. ",
             "\n-# ",
+            "\"",
+            "'",
+            "\r",
+            "\u{2028}",
         ];
         prop::collection::vec(prop::sample::select(MARKS), 1..24).prop_map(|marks| {
             let letters = ('\u{4E00}'..'\u{9FFF}').map(String::from);
@@ -650,10 +669,19 @@ mod tests {
             ("||a\r\n> b", "(-)"),
             ("> a ||b\n>", "a (-)"),
             ("a ||b\n1.", "a (-)"),
+            // Nor whether the last line stays one.
+            ("a ||b\n> c", "a (-)"),
+            ("a ||b\n\n# c", "a (-)"),
+            ("||x|| a ||b\n- c", "(-) a (-)"),
+            (">>> a ||b\n1. c", "a (-)"),
+            ("||a|| b\n> c", "(-) b c"),
+            // A link that goes on can take in the `||` that is in it.
+            ("||a <https://b.example/?c=||\"d", "(-)"),
+            ("||a <https://b.example/?c=||\"d> e", "(-)"),
             // What the cut cannot change shows as in the whole message.
             ("`a || b` c", "a || b c"),
             ("```a || b``` c", "a || b c"),
-            ("||a\n\n# b", "||a b"),
+            ("||a\n\n# b\nc", "||a b c"),
             ("a \\|| b", "a || b"),
             // A bold text that closes in it, a longer mark that may not.
             ("***a||b**c", "*a(-)"),
