@@ -466,7 +466,7 @@ fn the_badge_switch_clears_the_tray_too(cx: &mut TestAppContext) {
     use owncord_client::{SettingValue, SettingsStore};
 
     let store = std::sync::Arc::new(SettingsStore::new());
-    cx.update(|cx| owncord_app::notifications::follow(std::sync::Arc::clone(&store), cx));
+    cx.update(|cx| owncord_app::follow::notifications::follow(std::sync::Arc::clone(&store), cx));
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
     let _watch = cx.update(|cx| watch_unread(&models, tray_text(), cx));
     cx.update(|cx| {
@@ -492,7 +492,7 @@ fn the_badge_switch_clears_the_tray_too(cx: &mut TestAppContext) {
 /// server's tab, which feeds the tray and the taskbar, follows at once.
 #[gpui::test]
 fn the_level_for_every_server_counts_again(cx: &mut TestAppContext) {
-    use owncord_app::notifications;
+    use owncord_app::follow::notifications;
     use owncord_client::settings::registry;
     use owncord_client::{SettingValue, SettingsStore};
     use owncord_viewmodel::{NotifyLevels, fixtures};

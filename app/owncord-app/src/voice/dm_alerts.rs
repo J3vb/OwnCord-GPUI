@@ -23,7 +23,7 @@ use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::{DmCallView, ViewModels, call_channel, title_of};
 
 use crate::alerts::ModelView;
-use crate::sounds;
+use crate::alerts::sounds;
 
 /// How long the user reads how their call ended.
 const OUTCOME_TIME: Duration = Duration::from_secs(6);

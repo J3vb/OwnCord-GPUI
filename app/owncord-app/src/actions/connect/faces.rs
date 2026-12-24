@@ -11,7 +11,7 @@ use owncord_client::platform::server_key_of;
 use owncord_client::types::ServerInfo;
 use owncord_ui::ServerPictures;
 
-use crate::connect_backend::ClientConnect;
+use crate::actions::connect::ClientConnect;
 
 fn image(icon: DecodedImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![icon.into_frame()]))

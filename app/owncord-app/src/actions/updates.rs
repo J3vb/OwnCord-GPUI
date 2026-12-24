@@ -58,7 +58,7 @@ impl UpdateHost for Host {
         // The Windows installer waits for the end of this process and starts
         // the new version itself.
         if !cfg!(windows) {
-            crate::restart::after_quit();
+            crate::process::restart::after_quit();
         }
         crate::platform::quit(cx);
     }

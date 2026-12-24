@@ -32,7 +32,7 @@ const WEB_VIEW_PATHS: &[(&str, &str)] = &[
         "webview2_com_sys",
         "crates/owncord-platform/src/shell/player/",
     ),
-    ("player::open", "app/owncord-app/src/youtube.rs"),
+    ("player::open", "app/owncord-app/src/desktop/youtube.rs"),
 ];
 
 /// Paths that open connections, matched on whole contiguous segments.
@@ -291,7 +291,14 @@ mod tests {
         let open = r#"async fn f() { let _ = player::open(w, d, v).await; }"#;
         let player = "crates/owncord-platform/src/shell/player/windows.rs";
         assert!(check("owncord-platform", player, host).is_empty());
-        assert!(check("owncord-app", "app/owncord-app/src/youtube.rs", open).is_empty());
+        assert!(
+            check(
+                "owncord-app",
+                "app/owncord-app/src/desktop/youtube.rs",
+                open
+            )
+            .is_empty()
+        );
         let other = "crates/owncord-platform/src/shell/tray.rs";
         assert_eq!(check("owncord-platform", other, host).len(), 2);
         let feature = "app/features/feat-chat/src/a.rs";

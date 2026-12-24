@@ -66,8 +66,8 @@ pub fn install_with(
 pub fn pick(command: TrayCommand, cx: &mut App) {
     match command {
         TrayCommand::Status(status) => set_status(status, cx),
-        TrayCommand::Mute => crate::voice_keys::toggle_mute(cx),
-        TrayCommand::Deafen => crate::voice_keys::toggle_deafen(cx),
+        TrayCommand::Mute => crate::voice::shortcuts::toggle_mute(cx),
+        TrayCommand::Deafen => crate::voice::shortcuts::toggle_deafen(cx),
         TrayCommand::LogFolder => open_log_folder(cx),
         // Window rules, see `platform::apply`.
         _ => {}

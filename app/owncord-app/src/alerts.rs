@@ -11,6 +11,8 @@
 //! The member list belongs to one session at a time, so in another one the
 //! user's roles and the authors of activity entries are unknown.
 
+pub mod sounds;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -29,7 +31,7 @@ use owncord_client::types::{
 use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::{ViewModels, title_of};
 
-use crate::call_alerts::CallNotices;
+use crate::voice::dm_alerts::CallNotices;
 
 /// The notification state of the app: one policy per signed-in session, the
 /// words, the notifier and the timer for pending mention rises.
@@ -185,7 +187,7 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
             Chime::Mention => AppSound::Mention,
             Chime::Message => AppSound::Message,
         };
-        crate::sounds::chime(sound, models.read(cx), cx);
+        crate::alerts::sounds::chime(sound, models.read(cx), cx);
     }
     if alert.flash {
         crate::platform::flash(cx);
@@ -248,7 +250,7 @@ impl Alerts {
                 return;
             }
             LiveAlert::VoiceRoomWarning(w) => {
-                crate::call_alerts::room_warning(session, w, models, cx);
+                crate::voice::dm_alerts::room_warning(session, w, models, cx);
                 return;
             }
         };
@@ -407,11 +409,11 @@ impl AlertView for ModelView<'_> {
     }
 
     fn prefs(&self) -> AlertPrefs {
-        crate::notifications::prefs(self.cx)
+        crate::follow::notifications::prefs(self.cx)
     }
 
     fn dnd(&self) -> bool {
-        crate::sounds::dnd_at(self.models, self.session, self.cx)
+        crate::alerts::sounds::dnd_at(self.models, self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {

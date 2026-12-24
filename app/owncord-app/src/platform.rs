@@ -79,7 +79,10 @@ struct FocusLost(Instant);
 impl gpui::Global for FocusLost {}
 
 /// Notes when `window`, the main one, loses the focus.
-pub fn watch_focus(window: &mut gpui::Window, cx: &mut gpui::Context<crate::shell::AppShell>) {
+pub fn watch_focus(
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<crate::window::shell::AppShell>,
+) {
     owncord_services::set_pictures_in_view(window.is_visible(), cx);
     cx.observe_window_visibility(window, |_, visibility, _, cx| {
         owncord_services::set_pictures_in_view(visibility.is_visible(), cx);
@@ -198,7 +201,7 @@ pub fn recount(cx: &mut App) {
     else {
         return;
     };
-    let count = if crate::notifications::badge_on(cx) {
+    let count = if crate::follow::notifications::badge_on(cx) {
         unread_badge(servers.read(cx))
     } else {
         0
@@ -444,7 +447,7 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
             if !stays_in_tray(cx) {
                 quit(cx);
             } else if main && gone && !hidden_to_tray(cx) {
-                crate::tray::tell_once(cx);
+                crate::desktop::tray_words::tell_once(cx);
             }
         });
     }
@@ -582,7 +585,7 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
             return;
         }
         PlatformEvent::Tray(command) => {
-            crate::tray::pick(command, cx);
+            crate::desktop::tray_words::pick(command, cx);
             return;
         }
         _ => {}

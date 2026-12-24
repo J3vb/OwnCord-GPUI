@@ -18,7 +18,7 @@ use feat_forums::ForumActions;
 use gpui::{
     App, AppContext as _, Modifiers, MouseButton, Task, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_client::SettingsStore;
 use owncord_client::forums::{ForumSettings, ForumSettingsError};
 use owncord_client::types::{
@@ -137,7 +137,7 @@ fn edit_channel_holds_the_settings_of_a_forum(cx: &mut TestAppContext) {
     });
     let mut registry = DestinationRegistry::new();
     cx.update(|cx| {
-        let parts = owncord_app::forums::parts(&models, Rc::new(forums), cx);
+        let parts = owncord_app::actions::forums::parts(&models, Rc::new(forums), cx);
         let chat = Rc::new(common::Chat::default());
         feat_chat::register_with_content(&mut registry, models.clone(), chat, None, parts, cx);
     });

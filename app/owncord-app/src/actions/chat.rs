@@ -26,7 +26,7 @@ use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
-use crate::connect_backend::ClientConnect;
+use crate::actions::connect::ClientConnect;
 
 /// The production chat actions: commands go to the client; Log out goes
 /// through the sign-in backend, which owns the saved sign-ins. The view
@@ -94,7 +94,7 @@ fn ring_refused(
 ) {
     if code == Some(WsErrorCode::CallRequiresAcceptance) {
         if let Some(models) = models.upgrade() {
-            crate::call_alerts::needs_acceptance(&models, session, dm, cx);
+            crate::voice::dm_alerts::needs_acceptance(&models, session, dm, cx);
         }
     } else if let Some(key) = action_error(Some(ActionOutcome::Refused(code))) {
         failed(key, cx);
@@ -133,11 +133,11 @@ fn rang(
     let newest = calls.update(cx, |c, _| c.end_try(number));
     match outcome {
         DmCallOutcome::NotRung if newest => {
-            crate::call_alerts::not_rung(&entity, session, dm, true, cx);
+            crate::voice::dm_alerts::not_rung(&entity, session, dm, true, cx);
         }
         DmCallOutcome::Refused { code, left } => {
             if newest && !left {
-                crate::call_alerts::not_rung(&entity, session, dm, false, cx);
+                crate::voice::dm_alerts::not_rung(&entity, session, dm, false, cx);
             }
             ring_refused(models, session, dm, code, cx);
         }
@@ -280,7 +280,7 @@ impl ChatActions for ClientChat {
         window: &mut gpui::Window,
         cx: &mut App,
     ) {
-        crate::moderation::report_message(
+        crate::actions::moderation::report_message(
             &self.0,
             self.2.clone(),
             overlay,
@@ -305,7 +305,7 @@ impl ChatActions for ClientChat {
             channel,
             name,
         };
-        crate::moderation::purge(&self.0, self.2.clone(), overlay, of, window, cx);
+        crate::actions::moderation::purge(&self.0, self.2.clone(), overlay, of, window, cx);
     }
 
     fn developer_mode(&self) -> bool {
@@ -322,7 +322,7 @@ impl ChatActions for ClientChat {
         text: String,
         cx: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         // The local echo and its fate arrive through the deltas; the ticket
         // only says whether the outbox took the message.
         answer(self.0.send_message(session, channel, text), cx)
@@ -336,7 +336,7 @@ impl ChatActions for ClientChat {
         to: ReplyTo,
         cx: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         answer(self.0.send_reply(session, channel, text, to), cx)
     }
 
@@ -348,19 +348,19 @@ impl ChatActions for ClientChat {
         to: Option<ReplyTo>,
         cx: &mut App,
     ) -> Result<SendAnswer, SendRejected> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         answer(self.0.send_sticker(session, channel, sticker, to), cx)
     }
 
     fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.retry_message(session, id) {
             not_queued("retry", e, cx);
         }
     }
 
     fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.discard_message(session, id) {
             not_queued("delete of a failed message", e, cx);
         }
@@ -386,7 +386,7 @@ impl ChatActions for ClientChat {
     }
 
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.mark_read(session, channels) {
             not_queued("mark as read", e, cx);
         }
@@ -400,7 +400,7 @@ impl ChatActions for ClientChat {
         action: MessageAction,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         match self.0.message_action(session, channel, message, action) {
             Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
             Err(e) => {
@@ -538,7 +538,7 @@ impl ChatActions for ClientChat {
         action: owncord_client::types::ThreadAction,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let rx = match self.0.thread_action(session, action) {
             Ok(rx) => rx,
             Err(e) => {
@@ -558,7 +558,7 @@ impl ChatActions for ClientChat {
         Result<Vec<owncord_client::invites::Invite>, owncord_client::moderation::ModerationError>,
     > {
         use owncord_client::moderation::ModerationError;
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let Some(invites) = self.0.invites(session) else {
             return gpui::Task::ready(Err(ModerationError::Failed));
         };
@@ -578,7 +578,7 @@ impl ChatActions for ClientChat {
         action: owncord_client::types::PollAction,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let rx = match self.0.poll_action(session, action) {
             Ok(rx) => rx,
             Err(e) => {
@@ -595,7 +595,7 @@ impl ChatActions for ClientChat {
         action: owncord_client::types::ForwardAction,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let rx = match self.0.forward(session, action) {
             Ok(rx) => rx,
             Err(e) => {
@@ -625,7 +625,7 @@ impl ChatActions for ClientChat {
         pinned: bool,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
             Ok(rx) => rx,
             Err(e) => {
@@ -643,7 +643,7 @@ impl ChatActions for ClientChat {
         agreed: bool,
         cx: &mut App,
     ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         let answer = spawn_tokio(cx, async move {
             client.set_age_consent(session, channel, agreed).await
@@ -665,7 +665,7 @@ impl ChatActions for ClientChat {
         op: owncord_client::types::ChannelOp,
         cx: &mut App,
     ) -> gpui::Task<Result<(), owncord_client::ChannelError>> {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         let answer = spawn_tokio(cx, async move { client.manage_channels(session, op).await });
         cx.background_executor().spawn(async move {
@@ -991,7 +991,7 @@ impl ChatActions for ClientChat {
     }
 
     fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
             let task = cx.update(|cx| {
@@ -1032,7 +1032,7 @@ impl ChatActions for ClientChat {
         done: GroupCreated,
         cx: &mut App,
     ) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
             let task = cx.update(|cx| {
@@ -1059,7 +1059,7 @@ impl ChatActions for ClientChat {
         done: RequestAccepted,
         cx: &mut App,
     ) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
             let task = cx.update(|cx| {
@@ -1087,7 +1087,7 @@ impl ChatActions for ClientChat {
         done: DmDone,
         cx: &mut App,
     ) {
-        crate::idle::note_activity(&self.0, cx);
+        crate::desktop::idle::note_activity(&self.0, cx);
         let client = self.0.clone();
         cx.spawn(async move |cx| {
             let task = cx.update(|cx| {

@@ -29,7 +29,8 @@ use gpui::{
     AnyWindowHandle, App, AsyncApp, Entity, FrameEvent, FrameTimingCollector, Keystroke,
     PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, point, px, size,
 };
-use owncord_app::{RunConfig, Started, metrics};
+use owncord_app::process::metrics;
+use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
 use owncord_client::ConnectParams;
 use owncord_client::images::{BoxFuture, MediaFetch, MediaReply, TransportError};

@@ -18,7 +18,7 @@ use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, point, px, size,
 };
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::{CallAction, ChannelId, ConnectionState, SessionId, UserId};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};

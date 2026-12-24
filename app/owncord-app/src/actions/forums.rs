@@ -15,7 +15,7 @@ use owncord_client::{ClientHandle, SettingsStore};
 use owncord_viewmodel::{MainContent, ViewModels};
 use tokio::sync::mpsc;
 
-use crate::chat::ClientChat;
+use crate::actions::chat::ClientChat;
 
 struct ClientForums(ClientHandle, ClientChat);
 

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::{CallStatus, SessionId, VoiceQuality};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{CallQuality, StreamKind, TimeZone, ViewModels, fixtures};

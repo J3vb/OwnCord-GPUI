@@ -7,7 +7,7 @@ use owncord_client::layout::{MAX_WINDOW_SIDE, WindowPlace};
 
 use owncord_viewmodel::ViewModels;
 
-use crate::shell::AppShell;
+use crate::window::shell::AppShell;
 
 /// How much of the title bar must be on a screen for the user to reach it.
 const REACH: Size<Pixels> = Size {

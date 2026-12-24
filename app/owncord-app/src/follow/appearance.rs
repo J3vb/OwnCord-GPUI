@@ -20,7 +20,7 @@ impl Global for ThemeSetting {}
 /// theme the user made goes before it.
 pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
     let mut rx = store.subscribe(SettingGroup::Appearance);
-    crate::zoom::init(&store, cx);
+    crate::window::zoom::init(&store, cx);
     cx.set_global(ThemeSetting(store));
     if let Some(desk) = ThemeDesk::get(cx) {
         cx.observe(&desk, |_, cx| apply(cx)).detach();
@@ -41,7 +41,7 @@ pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
 pub fn follow_os<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     if let Some(ThemeSetting(store)) = cx.try_global::<ThemeSetting>() {
         let store = Arc::clone(store);
-        crate::zoom::apply(&store, window, cx);
+        crate::window::zoom::apply(&store, window, cx);
     }
     window.observe_window_appearance(|_, cx| apply(cx)).detach();
     cx.observe_window_activation(window, |_, window, cx| {
@@ -69,7 +69,7 @@ fn apply(cx: &mut App) {
         // A window that is being drawn now has its level already.
         window
             .update(cx, |_, window, cx| {
-                crate::zoom::apply(&store, window, cx);
+                crate::window::zoom::apply(&store, window, cx);
             })
             .ok();
     }
@@ -181,7 +181,7 @@ mod tests {
         let store = Arc::new(SettingsStore::new());
         cx.update(|cx| {
             owncord_services::init_themes(Arc::clone(&themes), cx);
-            crate::theme_keep::init(cx);
+            crate::follow::theme_keep::init(cx);
             follow(Arc::clone(&store), cx);
         });
         let id = themes
@@ -195,7 +195,7 @@ mod tests {
         store
             .set(registry::LARGE_FONT, SettingValue::Bool(true))
             .unwrap();
-        let (_, vcx) = cx.add_window_view(|_, cx| crate::theme_keep::KeepTheme::view(cx));
+        let (_, vcx) = cx.add_window_view(|_, cx| crate::follow::theme_keep::KeepTheme::view(cx));
         vcx.update(|_, cx| {
             let desk = ThemeDesk::get(cx).unwrap();
             desk.update(cx, |d, cx| d.start(&id, cx));

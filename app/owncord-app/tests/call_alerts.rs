@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
-use owncord_app::{alerts, call_alerts, notifications, sounds};
+use owncord_app::alerts::{self, sounds};
+use owncord_app::follow::notifications;
+use owncord_app::voice::dm_alerts;
 use owncord_client::platform::{Notice, NoticeTag, Notifier};
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut};
@@ -137,7 +139,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
             &m,
             cx,
         )];
-        follows.push(call_alerts::install(&store, &m, cx));
+        follows.push(dm_alerts::install(&store, &m, cx));
         (m, follows)
     });
     cx.run_until_parked();
@@ -346,7 +348,7 @@ fn do_not_disturb_counts_where_the_call_is(cx: &mut TestAppContext) {
 fn a_ring_that_never_went_out_is_said_away_from_its_panel(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let fail = |dm, cx: &mut TestAppContext| {
-        cx.update(|cx| call_alerts::not_rung(&rig.models, session(), channel(dm), true, cx));
+        cx.update(|cx| dm_alerts::not_rung(&rig.models, session(), channel(dm), true, cx));
         said(cx)
     };
     let people = |dm, users: &[i64], cx: &mut TestAppContext| {
@@ -476,7 +478,7 @@ fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let refused = |dm, cx: &mut TestAppContext| {
         cx.update(|cx| {
-            call_alerts::needs_acceptance(&rig.models, session(), channel(dm), cx);
+            dm_alerts::needs_acceptance(&rig.models, session(), channel(dm), cx);
         });
         said(cx)
     };

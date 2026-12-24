@@ -22,13 +22,13 @@ use owncord_ui::DestinationRegistry;
 use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::{Layout, MainContent, NotifyLevels, TimeZone, ViewModels, start_pump};
 
+use crate::actions::chat::ClientChat;
+use crate::actions::connect::ClientConnect;
+use crate::actions::settings::ClientSettings;
 use crate::alerts;
-use crate::chat::ClientChat;
-use crate::connect_backend::ClientConnect;
-use crate::logging::Logs;
 use crate::platform::{InstanceListener, JumpTo, MainWindow, ReopenMain};
-use crate::settings::ClientSettings;
-use crate::shell::AppShell;
+use crate::process::logging::Logs;
+use crate::window::shell::AppShell;
 use feat_chat::CallCard;
 
 /// Called once the main window is open.
@@ -159,7 +159,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
     let serving = instance.map(|(lock, _)| lock).zip(slot.handle());
-    let card = crate::graphics::pick(&handle.settings(), &persistence);
+    let card = crate::window::graphics::pick(&handle.settings(), &persistence);
     // The tray belongs to a real run, not to tests or measurements.
     let with_tray = serving.is_some();
     let hidden = with_tray && crate::platform::starts_hidden(config.at_login, &handle.settings());
@@ -170,18 +170,22 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_ui::init(cx);
         cx.set_global(card);
         owncord_services::init_themes(Arc::clone(&persistence.themes), cx);
-        crate::theme_keep::init(cx);
-        crate::appearance::follow(handle.settings(), cx);
-        crate::notifications::follow(handle.settings(), cx);
+        crate::follow::theme_keep::init(cx);
+        crate::follow::appearance::follow(handle.settings(), cx);
+        crate::follow::notifications::follow(handle.settings(), cx);
         crate::platform::follow_settings(handle.settings(), cx);
-        crate::logging::follow(logs.clone(), &handle.settings(), cx);
+        crate::process::logging::follow(logs.clone(), &handle.settings(), cx);
         follow_event_switch(&handle.settings(), Arc::clone(&history), cx);
         history.record(Event::Started {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
         });
-        let health =
-            crate::health::start(Arc::clone(&history), logs.errors.clone(), run.clone(), cx);
+        let health = crate::process::health::start(
+            Arc::clone(&history),
+            logs.errors.clone(),
+            run.clone(),
+            cx,
+        );
         Tokio::init(cx, slot);
         owncord_services::init_pictures(handle.media_fetch(), cx);
         owncord_services::init_downloads(handle.file_saver(), cx);
@@ -207,19 +211,21 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_services::init_recording(std::sync::Arc::new(microphone), cx);
         #[cfg(windows)]
         if let Some((paths, _)) = persistence.disk() {
-            crate::youtube::start(paths.cache_dir().join("player"), cx);
+            crate::desktop::youtube::start(paths.cache_dir().join("player"), cx);
         }
         let models = build_models(&handle, cx);
         owncord_services::follow_reconnects(&models, cx);
         owncord_services::forget_left_pictures(&models, cx);
         owncord_services::gifs::follow_sessions(&models, cx);
         let times = models.read(cx).times.clone();
-        crate::time_format::follow(&times, handle.settings(), os::region(), cx);
-        crate::text_images::follow(handle.settings(), models.downgrade(), cx);
-        crate::streamer::start(handle.settings(), &models, cx);
+        crate::follow::time_format::follow(&times, handle.settings(), os::region(), cx);
+        crate::follow::text_images::follow(handle.settings(), models.downgrade(), cx);
+        crate::follow::streamer::start(handle.settings(), &models, cx);
         let about = (handle.clone(), logs.dir.clone());
         owncord_services::init_support(
-            Rc::new(move |tests| crate::settings::report_parts(&about.0, about.1.clone(), tests)),
+            Rc::new(move |tests| {
+                crate::actions::settings::report_parts(&about.0, about.1.clone(), tests)
+            }),
             left.flatten(),
             cx,
         );
@@ -247,14 +253,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             *l = Layout::new(file, sink);
             cx.notify();
         });
-        watchers.push(crate::notifications::end_mutes(&levels, cx));
+        watchers.push(crate::follow::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
         watchers.push(ViewModels::follow_layout(&models, cx));
         watch_call(&handle, &models, cx);
-        crate::voice_notices::follow(&handle, &models, cx);
+        crate::voice::notices::follow(&handle, &models, cx);
         // Before any call: the first join starts with them.
         let voice_client = handle.clone();
-        watchers.push(crate::self_voice::keep(
+        watchers.push(crate::voice::saved_controls::keep(
             handle.settings(),
             &models,
             move |control| match control {
@@ -263,7 +269,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             },
             cx,
         ));
-        watchers.push(crate::sounds::install(
+        watchers.push(crate::alerts::sounds::install(
             Arc::new(crate::voice::SoundDevice::default()),
             handle.settings(),
             {
@@ -273,10 +279,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             &models,
             cx,
         ));
-        watchers.push(crate::call_alerts::install(&handle.settings(), &models, cx));
+        watchers.push(crate::voice::dm_alerts::install(
+            &handle.settings(),
+            &models,
+            cx,
+        ));
         let save_notice = persistence
             .disk()
-            .map(|(_, writer)| crate::save_notice::follow(writer.unsaved(), cx));
+            .map(|(_, writer)| crate::follow::save_notice::follow(writer.unsaved(), cx));
         let connect = ClientConnect::new(handle.clone(), &persistence);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
@@ -291,13 +301,13 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         ));
         let profiles = feat_profiles::start(models.clone(), Rc::clone(&chat) as _, cx);
         let call_card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
-        watchers.push(crate::call_keys::start(
+        watchers.push(crate::voice::ring_keys::start(
             call_card.clone(),
             models.clone(),
             cx,
         ));
-        crate::moderation::start_notices(&handle, &models, cx);
-        let updating = crate::updates::start(
+        crate::actions::moderation::start_notices(&handle, &models, cx);
+        let updating = crate::actions::updates::start(
             persistence.disk().map(|(paths, _)| paths),
             Arc::clone(&persistence.profiles),
             handle.settings(),
@@ -319,7 +329,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             .into(),
             KeptSecret::install(cx).into(),
             BadEnding::start(models.clone(), cx).into(),
-            crate::theme_keep::KeepTheme::new(cx).into(),
+            crate::follow::theme_keep::KeepTheme::new(cx).into(),
         ];
         let quitting = connect.clone();
         if hidden {
@@ -338,9 +348,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
                 run.ended();
             }
             history.record(Event::Quit);
-            history.flush(crate::logging::FLUSH);
+            history.flush(crate::process::logging::FLUSH);
         });
-        let (key_changes, key_calls) = crate::voice_keys::start(handle.clone(), &models, cx);
+        let (key_changes, key_calls) = crate::voice::shortcuts::start(handle.clone(), &models, cx);
         watchers.push(key_calls);
         let mut tasks = vec![pump, key_changes, health];
         tasks.extend(save_notice);
@@ -354,20 +364,25 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
             // Other apps' key presses belong to a real run only.
-            tasks.push(crate::voice_keys::start_global(cx));
+            tasks.push(crate::voice::shortcuts::start_global(cx));
         }
         let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
         watchers.push(pending);
         if with_tray {
-            crate::tray::install(handle.clone(), models.downgrade(), logs.dir.clone(), cx);
+            crate::desktop::tray_words::install(
+                handle.clone(),
+                models.downgrade(),
+                logs.dir.clone(),
+                cx,
+            );
             // Before the tray starts: its icon shows the count this keeps.
             watchers.push(crate::platform::watch_unread(
                 &models,
-                crate::tray::text(),
+                crate::desktop::tray_words::text(),
                 cx,
             ));
         }
-        let ([idle_poll, idle_voice], idle_keys) = crate::idle::start(handle.clone(), cx);
+        let ([idle_poll, idle_voice], idle_keys) = crate::desktop::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
         tasks.extend([dispatch, idle_poll, idle_voice]);
         keep_for_app_lifetime(tasks, watchers, cx);
@@ -443,17 +458,17 @@ fn destinations(
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     let chat = ClientChat(client.clone(), connect.clone(), models.downgrade());
-    let content = crate::forums::content(models, client, chat.clone(), cx)
+    let content = crate::actions::forums::content(models, client, chat.clone(), cx)
         .with(
             MainContent::Moderation,
-            crate::moderation::center(client, models),
+            crate::actions::moderation::center(client, models),
         )
-        .under_members(crate::moderation::banned(client, models));
+        .under_members(crate::actions::moderation::banned(client, models));
     feat_chat::register_with_content(
         &mut registry,
         models.clone(),
         Rc::new(chat.clone()),
-        Some(crate::call::parts(models, client, chat, cx)),
+        Some(crate::voice::actions::parts(models, client, chat, cx)),
         content,
         cx,
     );
@@ -712,7 +727,7 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
 fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
     // The log has its own writer thread.
-    std::thread::park_timeout(crate::logging::FLUSH);
+    std::thread::park_timeout(crate::process::logging::FLUSH);
     std::process::exit(1);
 }
 
@@ -780,7 +795,7 @@ fn keep_reopening(
             return;
         }
         MainWindow::opening(cx);
-        crate::graphics::try_card(cx);
+        crate::window::graphics::try_card(cx);
         let opened = open_shell(&m, &r, &n, size, cx);
         cx.spawn(async move |cx| {
             let opened = opened.await;
@@ -799,7 +814,7 @@ fn keep_reopening(
                 MainWindow::opened(window, cx);
                 if let Some(w) = window {
                     w.update(cx, |_, window, cx| {
-                        crate::graphics::watch_first_frame(window, cx);
+                        crate::window::graphics::watch_first_frame(window, cx);
                     })
                     .ok();
                 }
@@ -830,7 +845,7 @@ fn open_main_window(
                 let reason = Text::new(Key::StartNoWindow).resolve();
                 // It waits for the user, so not on the UI thread.
                 cx.background_executor()
-                    .spawn(async move { crate::failure::show(&reason, logs.as_deref()) })
+                    .spawn(async move { crate::process::failure::show(&reason, logs.as_deref()) })
                     .await;
                 cx.update(Quit::request);
                 return;
@@ -839,7 +854,7 @@ fn open_main_window(
         cx.update(|cx| MainWindow::opened(Some(window), cx));
         window
             .update(cx, |_, window, cx| {
-                crate::graphics::watch_first_frame(window, cx);
+                crate::window::graphics::watch_first_frame(window, cx);
             })
             .ok();
         if let Some(f) = on_started {
@@ -857,7 +872,7 @@ fn open_shell(
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
     let saved = models.read(cx).layout.read(cx).window();
-    let place = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
+    let place = crate::window::place::opening(saved, size, MIN_WINDOW, cx);
     let options = WindowOptions {
         window_bounds: Some(place),
         window_min_size: Some(MIN_WINDOW),
@@ -869,9 +884,9 @@ fn open_shell(
         owncord_ui::chrome::request_client_decorations(window);
         window.set_window_title(&Text::new(Key::TrayTooltip).resolve());
         cx.new(|cx| {
-            crate::appearance::follow_os(window, cx);
-            crate::health::follow_window(window, cx);
-            crate::window_place::follow(&m, window, cx);
+            crate::follow::appearance::follow_os(window, cx);
+            crate::process::health::follow_window(window, cx);
+            crate::window::place::follow(&m, window, cx);
             crate::platform::watch_focus(window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)
         })
@@ -881,7 +896,7 @@ fn open_shell(
 /// Shows the tray icon once the runtime runs (design note section 4). The
 /// app keeps running without one.
 fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
-    let menu = os::TrayModel::default().menu(&crate::tray::text());
+    let menu = os::TrayModel::default().menu(&crate::desktop::tray_words::text());
     let icon = os::TrayIcon {
         width: 32,
         height: 32,

@@ -351,7 +351,7 @@ fn toggle(what: Toggle, cx: &mut App) {
     };
     if what == Toggle::Streamer {
         if !keys.picking {
-            crate::streamer::toggle(cx);
+            crate::follow::streamer::toggle(cx);
         }
         return;
     }

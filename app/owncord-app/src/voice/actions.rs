@@ -17,7 +17,7 @@ use owncord_client::types::{
 use owncord_client::{ClientHandle, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
-use crate::chat::ClientChat;
+use crate::actions::chat::ClientChat;
 use crate::platform::native;
 
 /// Whether this client can share a screen of the system it runs on.
@@ -136,11 +136,11 @@ impl CallActions for ClientCall {
     }
 
     fn key_down(&self, event: &KeyDownEvent, cx: &mut App) -> bool {
-        crate::voice_keys::key_down(event, cx)
+        crate::voice::shortcuts::key_down(event, cx)
     }
 
     fn key_up(&self, key: Option<&str>, cx: &mut App) {
-        crate::voice_keys::key_up(key, cx);
+        crate::voice::shortcuts::key_up(key, cx);
     }
 
     fn leave(&self, session: SessionId, cx: &mut App) {

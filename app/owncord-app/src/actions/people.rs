@@ -7,8 +7,8 @@ use owncord_client::PrivacyError;
 use owncord_services::Person;
 use owncord_ui::{MenuItem, OverlayHost};
 
-use crate::chat::ClientChat;
-use crate::settings::privacy_task;
+use crate::actions::chat::ClientChat;
+use crate::actions::settings::privacy_task;
 
 impl ProfileActions for ClientChat {
     fn note(&self, person: Person, cx: &mut App) -> Task<Result<String, PrivacyError>> {
@@ -56,11 +56,11 @@ impl ProfileActions for ClientChat {
     }
 
     fn moderate(&self, person: Person, overlay: &Entity<OverlayHost>, cx: &App) -> Vec<MenuItem> {
-        crate::moderation::member_items(&self.0, &self.2, overlay, person, cx)
+        crate::actions::moderation::member_items(&self.0, &self.2, overlay, person, cx)
     }
 
     fn roles(&self, person: Person, cx: &App) -> Vec<MenuItem> {
-        crate::moderation::role_items(&self.0, &self.2, person, cx)
+        crate::actions::moderation::role_items(&self.0, &self.2, person, cx)
     }
 
     fn developer_mode(&self) -> bool {

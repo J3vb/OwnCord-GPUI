@@ -15,7 +15,7 @@ use owncord_ui::chrome::window_frame;
 use owncord_ui::toast::{self, Toasts};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
-use crate::metrics;
+use crate::process::metrics;
 
 /// The root view of the main window.
 pub struct AppShell {
@@ -85,8 +85,8 @@ impl AppShell {
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
                 if !active {
-                    crate::voice_keys::key_up(None, cx);
-                    crate::call_keys::key_up(None, cx);
+                    crate::voice::shortcuts::key_up(None, cx);
+                    crate::voice::ring_keys::key_up(None, cx);
                 }
                 if active {
                     crate::platform::push_badge_from(window, cx);
@@ -179,25 +179,25 @@ impl Render for AppShell {
                 .relative()
                 .size_full()
                 .capture_key_down(|event, _, cx| {
-                    if crate::voice_keys::key_down(event, cx) {
+                    if crate::voice::shortcuts::key_down(event, cx) {
                         cx.stop_propagation();
                     }
                 })
                 .capture_key_up(|event, _, cx| {
-                    crate::voice_keys::key_up(Some(&event.keystroke.key), cx);
-                    crate::call_keys::key_up(Some(&event.keystroke.key), cx);
+                    crate::voice::shortcuts::key_up(Some(&event.keystroke.key), cx);
+                    crate::voice::ring_keys::key_up(Some(&event.keystroke.key), cx);
                 })
                 .on_key_down(|event, _, cx| {
-                    if crate::call_keys::key_down(event, cx) {
+                    if crate::voice::ring_keys::key_down(event, cx) {
                         cx.stop_propagation();
                     }
                 })
                 .on_modifiers_changed(|event, _, cx| {
-                    crate::voice_keys::modifiers_changed(event.modifiers, cx);
+                    crate::voice::shortcuts::modifiers_changed(event.modifiers, cx);
                 })
-                .capture_any_mouse_down(|_, _, cx| crate::idle::input(cx))
-                .on_mouse_move(|_, _, cx| crate::idle::input(cx))
-                .on_scroll(|_, _, cx| crate::idle::input(cx))
+                .capture_any_mouse_down(|_, _, cx| crate::desktop::idle::input(cx))
+                .on_mouse_move(|_, _, cx| crate::desktop::idle::input(cx))
+                .on_scroll(|_, _, cx| crate::desktop::idle::input(cx))
                 // Its own element, without a size: focus would follow every
                 // click on the shell itself.
                 .child(div().absolute().track_focus(&self.rest))
@@ -240,7 +240,7 @@ mod tests {
         let (out, field) = (Rc::clone(&sent), cx.update(|cx| cx.focus_handle()));
         let models = cx.update(|cx| {
             let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-            let (task, calls) = crate::voice_keys::start_with(
+            let (task, calls) = crate::voice::shortcuts::start_with(
                 Arc::new(SettingsStore::new()),
                 &models,
                 Box::new(move |c| out.borrow_mut().push(c)),

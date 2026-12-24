@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::{KeyChange, PeerTrust, SessionId, TrustedKey};
 use owncord_ui::toast::shown;
 use owncord_ui::{DestinationRegistry, ToastKind};

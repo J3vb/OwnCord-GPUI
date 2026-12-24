@@ -35,8 +35,8 @@ use owncord_ui::import_card::{ImportDone, ImportServer};
 
 use owncord_viewmodel::ViewModels;
 
-use crate::connect_backend::ClientConnect;
-use crate::logging::Logs;
+use crate::actions::connect::ClientConnect;
+use crate::process::logging::Logs;
 
 /// The production settings actions: values go to the client's store; Log
 /// out goes through the sign-in backend, which owns the saved sign-ins.
@@ -77,20 +77,20 @@ impl SettingsActions for ClientSettings {
     }
 
     fn graphics_cards(&self, cx: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {
-        crate::graphics::choices(cx)
+        crate::window::graphics::choices(cx)
     }
 
     fn can_share_screens(&self) -> bool {
-        crate::call::CAN_SHARE_SCREENS
+        crate::voice::actions::CAN_SHARE_SCREENS
     }
 
     fn reset_external_content(&self, cx: &mut App) {
-        crate::text_images::reset_external_content(&self.2, cx);
+        crate::follow::text_images::reset_external_content(&self.2, cx);
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         if self.1.log_out(session, cx) {
-            crate::chat::leave(&self.2, session, cx);
+            crate::actions::chat::leave(&self.2, session, cx);
         }
     }
 
@@ -182,11 +182,11 @@ impl SettingsActions for ClientSettings {
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
-        crate::sounds::play(sound, cx)
+        crate::alerts::sounds::play(sound, cx)
     }
 
     fn stop_sound(&self, id: u64, cx: &mut App) {
-        crate::sounds::stop(id, cx);
+        crate::alerts::sounds::stop(id, cx);
     }
 
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>> {
@@ -204,7 +204,7 @@ impl SettingsActions for ClientSettings {
     fn clear_logs(&self, cx: &mut App) -> Task<bool> {
         let (logs, events) = (self.3.clone(), self.0.event_log());
         cx.background_executor().spawn(async move {
-            let events = events.clear(crate::logging::FLUSH);
+            let events = events.clear(crate::process::logging::FLUSH);
             logs.clear() && events
         })
     }
@@ -215,7 +215,7 @@ impl SettingsActions for ClientSettings {
             cx.background_executor()
                 .spawn(async move { images.await & logs.await })
         };
-        crate::restart::clear_and_restart(self.store(), clear, cx)
+        crate::process::restart::clear_and_restart(self.store(), clear, cx)
     }
 
     fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
@@ -299,7 +299,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
-        crate::voice_keys::AppVoiceKeys::of(cx)
+        crate::voice::shortcuts::AppVoiceKeys::of(cx)
     }
 
     fn version(&self) -> SharedString {
@@ -328,7 +328,7 @@ pub(crate) fn privacy_task<T: Send + 'static>(
 fn about(client: &ClientHandle, tests: &[StageResult]) -> String {
     let app = AppFacts {
         version: env!("CARGO_PKG_VERSION"),
-        running_s: crate::metrics::since_start().as_secs(),
+        running_s: crate::process::metrics::since_start().as_secs(),
         memory_mib: memory_mib(),
     };
     diagnostics::report(client, app, tests)

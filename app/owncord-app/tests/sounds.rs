@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
-use owncord_app::{alerts, notifications, sounds};
+use owncord_app::alerts::{self, sounds};
+use owncord_app::follow::notifications;
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{

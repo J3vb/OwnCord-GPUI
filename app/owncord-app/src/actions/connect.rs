@@ -4,6 +4,8 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod faces;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -505,7 +507,7 @@ impl ConnectBackend for ClientConnect {
             .clone()?;
         let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
-        crate::notifications::levels_changed(cx);
+        crate::follow::notifications::levels_changed(cx);
         self.client.peer_volumes_imported();
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);

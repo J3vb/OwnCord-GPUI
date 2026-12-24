@@ -8,7 +8,7 @@ use std::thread;
 
 use owncord_client::last_run::RunWatch;
 
-use crate::logging::FLUSH;
+use crate::process::logging::FLUSH;
 
 /// The run in progress, once there is one.
 static RUN: OnceLock<RunWatch> = OnceLock::new();
