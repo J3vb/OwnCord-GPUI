@@ -30,7 +30,7 @@ use owncord_voice_api::{CallSecurity, E2eeFailure, KeyRole, PinBook};
 
 pub use io::{Action, FrameKey, Input, KeySource, SystemKeys};
 use join::{
-    Confirm, Join, Peer, Room, Wait, await_offer, cap_roster, digest, enqueue, lowest_id,
+    Confirm, Join, Peer, Room, Wait, await_offer, cap_roster, digest, enqueue, keep, lowest_id,
     replaced_or_new, retire, stand_down,
 };
 use slots::Slots;
@@ -39,8 +39,8 @@ use slots::Slots;
 pub const MAX_PEERS: usize = 200;
 /// Most retired peer keys remembered against announce replay.
 pub const MAX_RETIRED_KEYS: usize = 1024;
-/// Most room keys of one join kept by digest.
-pub const MAX_MADE_KEYS: usize = 1024;
+/// Most room keys of one join kept by digest, made and received each.
+pub const MAX_KEPT_KEYS: usize = 1024;
 /// Interval between the holder's periodic rotations.
 pub const ROTATION_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// A member that had no new key for this long announces again.
@@ -222,6 +222,7 @@ impl<K: KeySource> E2eeMachine<K> {
             peers: BTreeMap::new(),
             retired: VecDeque::new(),
             made: VecDeque::new(),
+            had: VecDeque::new(),
             room: None,
             serial: 0,
             left: false,
@@ -344,6 +345,8 @@ impl<K: KeySource> E2eeMachine<K> {
         if let Some((ephemeral, announce)) = made {
             (j.ephemeral, j.announce) = (ephemeral, announce);
             j.asked_anew = true;
+            // What opens from here on was sent after this.
+            j.had.drain(..j.had.len().saturating_sub(1));
         }
         let next = if wait.asked {
             if std::mem::take(&mut j.secured) {

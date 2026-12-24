@@ -10,7 +10,7 @@ use owncord_proto::UserId;
 use owncord_voice_api::{KeyRole, OutboundSignal, PeerAnnounce, PeerSecurity};
 
 use super::slots::Slots;
-use super::{MAX_PEERS, MAX_RETIRED_KEYS, RESUME_CONFIRM_WAIT};
+use super::{MAX_KEPT_KEYS, MAX_PEERS, MAX_RETIRED_KEYS, RESUME_CONFIRM_WAIT};
 
 pub(super) struct Peer {
     pub(super) verified: VerifiedPeer,
@@ -60,6 +60,8 @@ pub(super) struct Join {
     pub(super) retired: VecDeque<(UserId, Arc<str>)>,
     /// Digests of the room keys made in this join.
     pub(super) made: VecDeque<String>,
+    /// Digests of the room keys that came for `ephemeral`, the last one last.
+    pub(super) had: VecDeque<String>,
     pub(super) room: Option<Room>,
     pub(super) serial: u64,
     /// Somebody who has the key in `room` left: a holder makes a new one, a
@@ -125,6 +127,14 @@ pub(super) fn await_offer(j: &mut Join, now: Instant) {
 /// What is kept of a key to know it again.
 pub(super) fn digest(key: &RoomKey) -> String {
     owncord_crypto::sha256_hex(&key.frame_key_material())
+}
+
+/// Adds to the digests kept in [`Join::made`] or [`Join::had`].
+pub(super) fn keep(digests: &mut VecDeque<String>, digest: String) {
+    if digests.len() >= MAX_KEPT_KEYS {
+        digests.pop_front();
+    }
+    digests.push_back(digest);
 }
 
 pub(super) fn enqueue(j: &mut Join, target: UserId, staged: bool) {

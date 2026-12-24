@@ -158,7 +158,10 @@ the engine's, as it needs state.
   moved off, or that left with it, is retired against replay.
 - Offers: layout by the peer's capabilities, v3 required from a peer that
   announced `bound_offers`, a per-peer epoch mark (equal allowed, reset by
-  a new ephemeral key). Outgoing offers queue one per peer and are wrapped
+  a new ephemeral key). Of the keys that came for this client's ephemeral
+  key only the last one counts when it comes again, whoever sends it; digests
+  of the others, and of the keys made here, are kept to know them (1,024
+  each). Outgoing offers queue one per peer and are wrapped
   when the pacing budget allows, so a queued offer always carries the
   current key or is dropped. One goes only to somebody the roster shows at
   that moment; who announced earlier gets it when the roster shows them.
