@@ -51,6 +51,11 @@ pub trait VoiceKeysApi: 'static {
     /// press only lights up.
     fn test(&self, on: bool, cx: &mut App);
 
+    /// The level of the microphone shows (`on`) or no longer: with
+    /// push-to-talk its key is watched meanwhile, outside a call too. Each
+    /// place that shows it says so once, and once that it is gone.
+    fn show_level(&self, on: bool, cx: &mut App);
+
     /// While `on`, a key is being picked: no press toggles anything.
     fn picking(&self, on: bool, cx: &mut App);
 

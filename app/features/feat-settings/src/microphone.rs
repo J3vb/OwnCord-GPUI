@@ -176,7 +176,13 @@ impl MicrophoneSettings {
         fn stops<const N: usize>(cx: &App) -> [FocusHandle; N] {
             std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
         }
-        let keys = actions.voice_keys(cx).map(|k| k.now());
+        let keys = actions.voice_keys(cx).map(|keys| {
+            keys.show_level(true, cx);
+            let now = keys.now();
+            cx.on_release(move |_, cx| keys.show_level(false, cx))
+                .detach();
+            now
+        });
         Self {
             _keys: (keys.as_ref()).map(|k| cx.observe(k, |_, _, cx| cx.notify())),
             keys,
