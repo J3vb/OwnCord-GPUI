@@ -175,7 +175,7 @@ pub(super) fn named(line: &str, names: &NameIndex) -> String {
 
 /// The colour of the author's name: the member's role colour, an imported
 /// author's own, none for a webhook.
-fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
+pub(super) fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
     let raw = match row.byline {
         Byline::Imported { color } => color.map(|c| gpui::rgb(c).into()),
         Byline::Webhook { .. } => None,
@@ -206,9 +206,9 @@ fn live_quote(
 }
 
 /// The quote above a reply: the original's author (a member's name of now)
-/// and its text on one line, or "deleted" when it is gone or not loaded. A
-/// reply that came without the server's snippet (a local echo, a replayed
-/// frame) quotes the original from the open window when it is loaded there.
+/// and its text on one line, or "deleted" when it is gone. A reply that came
+/// without the server's snippet (a local echo, a replayed frame) quotes the
+/// original from the open window when it is loaded there.
 fn reply_quote(
     row: &MessageRow,
     window: &MessageWindow,
@@ -241,18 +241,21 @@ fn reply_quote(
             }
         }
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
-        None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
-            let p = &p.row;
-            let picture = names.author_picture(p, spot);
-            live_quote(
-                &p.author_name,
-                &p.byline,
-                picture,
-                &p.content,
-                names,
-                quotes,
-            )
-        }),
+        None if window.was_deleted(reply.id) => ReplyQuote::Deleted,
+        None => window
+            .row_by_id(reply.id)
+            .map_or(ReplyQuote::Unloaded, |p| {
+                let p = &p.row;
+                let picture = names.author_picture(p, spot);
+                live_quote(
+                    &p.author_name,
+                    &p.byline,
+                    picture,
+                    &p.content,
+                    names,
+                    quotes,
+                )
+            }),
     })
 }
 
@@ -1523,6 +1526,7 @@ mod tests {
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Blocked) => Some("blocked".into()),
+            Some(ReplyQuote::Unloaded) => Some("unloaded".into()),
             Some(ReplyQuote::Deleted) => Some("deleted".into()),
             None => None,
         };
@@ -1532,12 +1536,12 @@ mod tests {
             snippet: None,
         }));
         assert_eq!(quote(&reply).as_deref(), Some(&*rows[0].author_name));
-        // An original that is not loaded reads as deleted.
+        // An original that is not loaded is not called deleted.
         reply.reply = Some(Arc::new(ReplyRef {
             id: owncord_client::types::MessageId::new(999_999).unwrap(),
             snippet: None,
         }));
-        assert_eq!(quote(&reply).as_deref(), Some("deleted"));
+        assert_eq!(quote(&reply).as_deref(), Some("unloaded"));
         // The words of someone the viewer blocked are not quoted.
         reply.reply = Some(Arc::new(ReplyRef {
             id: rows[0].server_id().unwrap(),

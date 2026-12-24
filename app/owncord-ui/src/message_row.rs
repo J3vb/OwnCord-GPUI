@@ -623,7 +623,9 @@ pub enum ReplyQuote {
     },
     /// The original's author is blocked: its words are not shown.
     Blocked,
-    /// The original is deleted or not loaded.
+    /// The original is not loaded; a click goes to it.
+    Unloaded,
+    /// The original is deleted.
     Deleted,
 }
 
@@ -706,6 +708,10 @@ impl RenderOnce for ReplyLine {
                     .border_l_2()
                     .border_color(c.border_strong)
             });
+        let words = |key: Key| {
+            let words = Text::new(key).resolve();
+            div().min_w_0().truncate().italic().child(words)
+        };
         let line = match self.quote {
             ReplyQuote::Live {
                 author,
@@ -730,14 +736,9 @@ impl RenderOnce for ReplyLine {
                     .children(AuthorTag::of(&byline, "reply-author-tag"))
                     .child(text.min_w_0())
             }
-            ReplyQuote::Blocked => line.child(
-                div()
-                    .italic()
-                    .child(Text::new(Key::BlockedMessage).resolve()),
-            ),
-            ReplyQuote::Deleted => {
-                line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
-            }
+            ReplyQuote::Blocked => line.child(words(Key::BlockedMessage)),
+            ReplyQuote::Unloaded => line.child(words(Key::ReplyUnloaded)),
+            ReplyQuote::Deleted => line.child(words(Key::ReplyDeleted)),
         };
         match self.on_click {
             Some((id, f)) => line

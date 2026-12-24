@@ -17,23 +17,26 @@ use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
 use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
-use owncord_ui::kit::IconName;
-use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
+use owncord_ui::kit::{IconName, spinner};
+use owncord_ui::{Button, ButtonKind, Key, RichAction, RichTextView, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
 
-use super::messages::EMOJI_DECODE;
+use super::messages::{EMOJI_DECODE, Revealed, follow};
 use super::popout::{Frame, popout};
 use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
 
 /// A list of pinned messages being shown.
 pub(crate) struct PinsList {
+    slot: Slot,
     session: SessionId,
     channel: ChannelId,
     /// `None` until the first read lands.
     rows: Option<Vec<Arc<MessageRow>>>,
     /// The last read failed.
     failed: bool,
+    /// Spoilers opened in the list.
+    revealed: Revealed,
     /// The channel's pin change count the last read started at.
     seen: u64,
     /// The session was connected at the last look.
@@ -122,6 +125,16 @@ impl ServerShell {
         }
     }
 
+    /// Reads a list whose read failed again (its Retry).
+    fn retry_pins(&mut self, slot: Slot, cx: &mut Context<Self>) {
+        let Some(p) = self.slot(slot).as_ref().filter(|p| p.failed) else {
+            return;
+        };
+        let (session, channel, seen, connected) = (p.session, p.channel, p.seen, p.connected);
+        self.read_pins(slot, session, channel, seen, connected, cx);
+        cx.notify();
+    }
+
     /// Follows the navigator, the pin changes and the connection: reads
     /// the pins when their list opens, when its channel's pins changed and
     /// when the session connects again.
@@ -192,15 +205,18 @@ impl ServerShell {
             .ok();
         });
         let list = self.slot(slot);
-        let rows = list
+        let (rows, revealed) = list
             .take()
             .filter(|p| p.session == session && p.channel == channel)
-            .and_then(|p| p.rows);
+            .map(|p| (p.rows, p.revealed))
+            .unwrap_or_default();
         *list = Some(PinsList {
+            slot,
             session,
             channel,
             rows,
             failed: false,
+            revealed,
             seen,
             connected,
             ticket,
@@ -253,17 +269,45 @@ fn cards(
             .text_size(t.text.sm)
             .text_color(c.text_muted)
             .child(Text::new(key).resolve())
-            .into_any_element()
     };
     match &list.rows {
         Some(rows) if !rows.is_empty() => rows
             .iter()
             .enumerate()
-            .map(|(ix, row)| card(shell, row, ix, scale, cx))
+            .map(|(ix, row)| card(shell, list, row, ix, scale, cx))
             .collect(),
-        Some(_) => vec![note(Key::PinsEmpty, "pins-empty")],
-        None if list.failed => vec![note(Key::PinsLoadFailed, "pins-failed")],
-        None => Vec::new(),
+        Some(_) => vec![note(Key::PinsEmpty, "pins-empty").into_any_element()],
+        None if list.failed => {
+            let (me, slot) = (cx.entity().downgrade(), list.slot);
+            let retry = Button::new(
+                "pins-retry",
+                ButtonKind::Secondary,
+                Text::new(Key::ThreadsRetry),
+            )
+            .small()
+            .on_click(move |_, cx| {
+                drop(me.update(cx, |s, cx| s.retry_pins(slot, cx)));
+            });
+            vec![
+                note(Key::PinsLoadFailed, "pins-failed").into_any_element(),
+                div()
+                    .debug_selector(|| "pins-retry".into())
+                    .flex()
+                    .justify_center()
+                    .pb(t.space.s2)
+                    .child(retry)
+                    .into_any_element(),
+            ]
+        }
+        None => vec![
+            div()
+                .debug_selector(|| "pins-loading".into())
+                .flex()
+                .justify_center()
+                .p(t.space.s4)
+                .child(spinner())
+                .into_any_element(),
+        ],
     }
 }
 
@@ -332,6 +376,7 @@ pub(crate) fn thread_pins(
 
 fn card(
     shell: &ServerShell,
+    list: &PinsList,
     row: &Arc<MessageRow>,
     ix: usize,
     scale: f32,
@@ -361,6 +406,28 @@ fn card(
         &row.mentions,
         &resolve,
     );
+    let open = (list.revealed.borrow().get(&row.key).cloned()).unwrap_or_default();
+    let (key, revealed, rich) = (row.key, Rc::clone(&list.revealed), Arc::clone(&row.rich));
+    let (me, models) = (cx.entity().downgrade(), shell.models.clone());
+    let text = text
+        .revealed(open)
+        .on_action(move |action, window, cx| match action {
+            RichAction::Spoiler(id) => {
+                let mut all = revealed.borrow_mut();
+                Rc::make_mut(all.entry(key).or_default()).insert(id);
+                window.refresh();
+            }
+            action => {
+                // The lists lie over the place it leads to.
+                if matches!(action, RichAction::Message { .. } | RichAction::Channel(_)) {
+                    drop(me.update(cx, |s, cx| {
+                        s.close_popout(cx);
+                        s.close_thread_pins(cx);
+                    }));
+                }
+                follow(&me, &models, &rich, action, window, cx);
+            }
+        });
     let jump = row.server_id().map(|message| {
         let (me, channel) = (cx.entity().downgrade(), row.channel);
         div()

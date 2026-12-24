@@ -22,19 +22,22 @@ use owncord_client::types::{
 };
 use owncord_services::Spot;
 use owncord_ui::Avatar;
+use owncord_ui::components::AuthorTag;
 use owncord_ui::forum_tag::tag_mark;
-use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
+use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    RichAction, RichTextView, Text, Theme, UserText, relative_text,
+    RichAction, RichTextView, Text, Theme, UserText, relative_text, time_text,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, DraftKey, ViewModels, local_time, now_unix, parse_rfc3339};
 
 use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine, Places};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
+use super::messages::{
+    EMOJI_DECODE, Names, Revealed, RowContext, author_color, follow, row_renderer,
+};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::{ChatResolve, physical};
@@ -43,7 +46,8 @@ use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
-/// The most height the starter's text takes above the replies.
+/// The most height the starter's text takes above the replies; a longer one
+/// scrolls.
 const STARTER_HEIGHT: gpui::Pixels = px(120.);
 
 /// The thread shown.
@@ -766,15 +770,14 @@ impl ThreadPanel {
     }
 }
 
-/// The reply count: "1 reply", "12 replies".
+/// The reply count: "No replies yet", "1 reply", "12 replies".
 pub(super) fn replies(n: u32) -> SharedString {
-    if n == 1 {
-        Text::new(Key::ThreadReplyOne).resolve()
-    } else {
-        Text::new(Key::ThreadReplies)
-            .arg("n", n.to_string())
-            .resolve()
+    match n {
+        0 => Text::new(Key::ForumNoReplies),
+        1 => Text::new(Key::ThreadReplyOne),
+        n => Text::new(Key::ThreadReplies).arg("n", n.to_string()),
     }
+    .resolve()
 }
 
 /// The starter message above the replies, then their count.
@@ -864,6 +867,20 @@ fn starter_view(
                 }
                 other => follow(&shell, &models, &rich, other, window, cx),
             });
+            let sent = parse_rfc3339(&row.timestamp).and_then(|unix| local_time(unix, m.tz()));
+            let time = sent.map(|local| {
+                let label = resolve.times.time_label(local, panel.today.get());
+                let full = resolve.times.full_date_time(local);
+                div()
+                    .id("thread-starter-time")
+                    .debug_selector(|| "thread-starter-time".into())
+                    .flex_none()
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .tooltip(tooltip(full.into()))
+                    .child(time_text(label))
+            });
+            let color = author_color(&row, &index, cx).unwrap_or(c.header_primary);
             let files = row.attachments.iter().map(|a| {
                 div()
                     .truncate()
@@ -891,16 +908,31 @@ fn starter_view(
                             .flex_col()
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(UserText::new(row.author_name.to_string()).0),
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(t.space.s2)
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(color)
+                                            .child(UserText::new(row.author_name.to_string()).0),
+                                    )
+                                    .children(AuthorTag::of(&row.byline, "thread-starter-tag"))
+                                    .children(time),
                             )
                             .child(
                                 div()
+                                    .id("thread-starter-scroll")
                                     .debug_selector(|| "thread-starter-text".into())
                                     .max_h(STARTER_HEIGHT)
-                                    .overflow_hidden()
-                                    .child(text),
+                                    .overflow_y_scroll()
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "thread-starter-words".into())
+                                            .child(text),
+                                    ),
                             )
                             .children(files),
                     ),
@@ -1168,6 +1200,20 @@ pub(crate) fn thread_chip(
                     .text_color(c.text_muted)
                     .child(detail),
             )
+            .when(thread.archived, |d| {
+                d.child(
+                    div()
+                        .id(("thread-chip-archived", ix))
+                        .debug_selector(move || format!("thread-chip-archived-{ix}"))
+                        .flex_none()
+                        .tooltip(tooltip(Text::new(Key::ThreadArchived).resolve()))
+                        .child(
+                            icon(IconName::Archive)
+                                .size(px(14.))
+                                .text_color(c.text_muted),
+                        ),
+                )
+            })
             .child(
                 icon(IconName::ChevronRight)
                     .flex_none()

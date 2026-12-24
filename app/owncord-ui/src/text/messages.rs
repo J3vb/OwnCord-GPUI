@@ -103,8 +103,10 @@ keys! {
     RelYear = "1 year";
     /// "{n} years" (`<t:..:R>`).
     RelYears = "{n} years";
-    /// A reply whose original is gone or not loaded (UI-26).
+    /// A reply whose original is gone (UI-26).
     ReplyDeleted = "Original message was deleted";
+    /// A reply whose original is not loaded; a click goes to it.
+    ReplyUnloaded = "Go to the original message";
     /// The line of one blocked person's message (UI-85).
     BlockedRunOne = "1 blocked message";
     /// The line of several in a row: "{count} blocked messages".

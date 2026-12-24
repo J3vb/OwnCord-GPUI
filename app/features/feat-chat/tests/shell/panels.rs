@@ -195,6 +195,23 @@ fn a_pin_row_says_who_pinned_and_opens_the_pins(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("pins-panel").is_some());
 }
 
+/// The quote of an original that is not loaded says so and still jumps to it.
+#[gpui::test]
+fn an_unloaded_originals_quote_jumps(cx: &mut TestAppContext) {
+    use owncord_client::types::ReplyRef;
+
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut reply = (*fixtures::messages(fixtures::GENERAL, 13)[12]).clone();
+    let original = MessageId::new(999_999).unwrap();
+    reply.reply = Some(Arc::new(ReplyRef {
+        id: original,
+        snippet: None,
+    }));
+    append(&models, &mut vcx, 2, Arc::new(reply));
+    click(&mut vcx, "reply-line");
+    assert_eq!(jumps(&sent), [(ch(fixtures::GENERAL), original)]);
+}
+
 /// The quote of a deleted original is not a link: there is nothing to show.
 #[gpui::test]
 fn a_deleted_originals_quote_does_not_jump(cx: &mut TestAppContext) {

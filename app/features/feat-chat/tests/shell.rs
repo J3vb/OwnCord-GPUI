@@ -66,6 +66,9 @@ struct Sent {
     /// The pins the server has, and how many times they were read.
     pins: RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
     pin_reads: Cell<usize>,
+    /// Reads of the pins that are to fail, and how long each read takes.
+    pin_failures: Cell<usize>,
+    pin_wait: Cell<Duration>,
     /// The media window's reads.
     media: media::Asked,
     /// Thread list pages asked, in order, and the answers to come: how long
@@ -409,10 +412,21 @@ impl ChatActions for Chat {
         &self,
         _: SessionId,
         _: ChannelId,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         self.0.pin_reads.set(self.0.pin_reads.get() + 1);
-        gpui::Task::ready(Some(self.0.pins.borrow().clone()))
+        let failures = self.0.pin_failures.get();
+        self.0.pin_failures.set(failures.saturating_sub(1));
+        let pins = (failures == 0).then(|| self.0.pins.borrow().clone());
+        let wait = self.0.pin_wait.get();
+        if wait.is_zero() {
+            return gpui::Task::ready(pins);
+        }
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            pins
+        })
     }
     fn read_requests(&self, _: SessionId, _: &mut App) {}
     fn message_action(
@@ -1288,8 +1302,12 @@ mod update_needed;
 #[path = "shell/outcomes.rs"]
 mod outcomes;
 
+#[path = "shell/pin_cards.rs"]
+mod pin_cards;
 #[path = "shell/pins.rs"]
 mod pins;
+#[path = "shell/thread_starter.rs"]
+mod thread_starter;
 
 #[path = "shell/rows.rs"]
 mod rows;
