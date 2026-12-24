@@ -6,14 +6,15 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use gpui::{AppContext as _, Entity, TestAppContext};
+use gpui::{AppContext as _, Entity, TestAppContext, px};
+use owncord_app::platform::MainWindow;
 use owncord_app::voice_notices::show;
 use owncord_client::types::{
     CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
     SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
-use owncord_ui::toast::shown;
+use owncord_ui::toast::{Toasts, shown};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 const LOUNGE: i64 = fixtures::LOUNGE;
@@ -273,4 +274,38 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     // Its window goes too, and that is said.
     let gone = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone);
     assert_eq!(said(&gone, &models, cx), None);
+}
+
+/// A camera or share that stops says why in the call's own window; the end of
+/// the call, which closes that window, is said in the main one.
+#[gpui::test]
+fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let call = cx.update(|cx| Toasts::of_call(px(0.), cx));
+    let here = [
+        VoiceNotice::Camera(CameraProblem::Stopped),
+        VoiceNotice::ScreenShare(ScreenShareProblem::Gone),
+        VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::AppGone),
+    ];
+    for (n, notice) in here.iter().enumerate() {
+        assert_eq!(said(notice, &models, cx), None, "{notice:?}");
+        assert_eq!(call.read_with(cx, |t, _| t.shown().len()), n + 1);
+    }
+    let over = VoiceNotice::Disconnected {
+        session: session(1),
+        channel: channel(LOUNGE),
+        moved_to_other_device: false,
+    };
+    assert!(said(&over, &models, cx).is_some());
+    assert_eq!(call.read_with(cx, |t, _| t.shown().len()), here.len());
+
+    // The user is in the main window: its panel has the same buttons.
+    let main = cx.add_window(|_, _| gpui::Empty);
+    main.update(cx, |_, window, cx| {
+        window.activate_window();
+        MainWindow::opened(Some(window.window_handle()), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(said(&here[0], &models, cx).is_some());
 }

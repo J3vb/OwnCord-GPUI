@@ -1,14 +1,17 @@
 //! What the share button shows while a screen is shared (UI-157): what the
 //! others see, how it is sent, another source, and Stop.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ScreenSource, SoundShareState, VideoKind, VideoSource};
+use owncord_client::types::{
+    ScreenShareState, ScreenSource, SoundShareState, VideoKind, VideoSource,
+};
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, Theme, Toggle};
@@ -28,6 +31,8 @@ pub struct ShareCard {
     shares: WeakEntity<ScreenShares>,
     /// What the others see, unless it is hidden.
     picture: Option<(Entity<Surface>, Subscription)>,
+    /// Where it ends in the window: it has the room above that.
+    bottom: Rc<Cell<Option<Pixels>>>,
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<Back>,
@@ -58,6 +63,7 @@ impl ShareCard {
             actions,
             shares,
             picture: None,
+            bottom: Rc::default(),
             back: Some(Back::take(&focus, window, cx)),
             focus,
             _subscriptions: subs,
@@ -110,10 +116,8 @@ impl ShareCard {
         } else {
             Key::ShareShowPreview
         };
-        let button = div()
-            .id("share-preview-toggle")
+        let button = owncord_ui::pressable(div().id("share-preview-toggle"), cx)
             .debug_selector(|| "share-preview-toggle".into())
-            .tab_index(0)
             .px(t.space.s2)
             .py(px(3.))
             .rounded(t.radius.sm)
@@ -137,6 +141,8 @@ impl ShareCard {
             .relative()
             .w_full()
             .h(px(172.))
+            // In a low window it gives way before the rest has to scroll.
+            .min_h(px(96.))
             .rounded(t.radius.md)
             .overflow_hidden()
             .bg(c.bg_tertiary)
@@ -156,6 +162,53 @@ impl ShareCard {
             )
             .child(div().absolute().bottom(px(6.)).right(px(6.)).child(button))
             .into_any_element()
+    }
+
+    /// Another source, and Stop.
+    fn buttons(&self, cx: &App) -> gpui::Div {
+        let t = Theme::of(cx);
+        div()
+            .flex_none()
+            .mt(t.space.s1)
+            .flex()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .debug_selector(|| "share-change".into())
+                    .flex_1()
+                    .child(
+                        Button::new(
+                            "share-change",
+                            ButtonKind::Secondary,
+                            owncord_ui::Text::new(Key::ShareChange),
+                        )
+                        .leading_icon(IconName::Monitor)
+                        .full_width()
+                        .on_click({
+                            let shares = self.shares.clone();
+                            move |window, cx| {
+                                shares.update(cx, |s, cx| s.pick(true, window, cx)).ok();
+                            }
+                        }),
+                    ),
+            )
+            .child(
+                div().debug_selector(|| "share-stop".into()).flex_1().child(
+                    Button::new(
+                        "share-stop",
+                        ButtonKind::Danger,
+                        owncord_ui::Text::new(Key::ShareStop),
+                    )
+                    .leading_icon(IconName::Square)
+                    .full_width()
+                    .on_click({
+                        let shares = self.shares.clone();
+                        move |_, cx| {
+                            shares.update(cx, |s, cx| s.stop(cx)).ok();
+                        }
+                    }),
+                ),
+            )
     }
 }
 
@@ -187,10 +240,53 @@ fn heading(key: Key, cx: &App) -> gpui::Div {
         .child(words(key))
 }
 
+/// What is shared, and whether it is on its way or the desktop still asks what
+/// to share.
+fn title(source: ScreenSource, live: bool, cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    let what = match source {
+        ScreenSource::Screen { .. } => Key::ShareCardScreen,
+        ScreenSource::Desktop { .. } => Key::ShareCardAny,
+        _ => Key::ShareCardWindow,
+    };
+    div()
+        .debug_selector(|| "share-card-title".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .child(if live {
+            div()
+                .debug_selector(|| "share-card-live".into())
+                .child(live_badge(cx))
+        } else {
+            pill(words(Key::ShareStarting), false, cx)
+                .debug_selector(|| "share-card-starting".into())
+        })
+        .child(
+            div()
+                .text_size(t.text.md)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.colors.header_primary)
+                .child(words(what)),
+        )
+}
+
 impl Render for ShareCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let (me, bottom) = (cx.entity().downgrade(), Rc::clone(&self.bottom));
+        let measured = move |bounds: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
+            let now = bounds.first().map(Bounds::bottom);
+            if bottom.replace(now) != now {
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    me.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        };
+        let slot = div().on_children_prepainted(measured);
         let body = div().id("share-card").track_focus(&self.focus).occlude();
         let shared = self
             .shares
@@ -198,17 +294,17 @@ impl Render for ShareCard {
             .ok()
             .flatten();
         let Some(shared) = shared else {
-            return body;
+            return slot.child(body);
         };
         let choice = shared.choice;
-        let (sound, sound_on) = {
+        let (live, sound) = {
             let voice = self.models.read(cx).voice.read(cx);
-            (choice.sound, voice.share_sound() == SoundShareState::On)
+            (voice.screen() == ScreenShareState::On, voice.share_sound())
         };
-        let what = match shared.share.source {
-            ScreenSource::Screen { .. } => Key::ShareCardScreen,
-            ScreenSource::Desktop { .. } => Key::ShareCardAny,
-            _ => Key::ShareCardWindow,
+        let (sound_key, sound_name) = match sound {
+            SoundShareState::On => (Key::ShareSoundOn, "share-card-sound-on"),
+            SoundShareState::Starting => (Key::ShareSoundStarting, "share-card-sound-starting"),
+            _ => (Key::ShareSoundOff, "share-card-sound-off"),
         };
         let shares = self.shares.clone();
         let set = move |choice: ShareChoice, cx: &mut App| {
@@ -220,7 +316,7 @@ impl Render for ShareCard {
             choice.mode,
             {
                 let set = set.clone();
-                move |mode, cx| set(choice.with_mode(mode), cx)
+                move |mode, cx| set(choice.running_in(mode), cx)
             },
             cx,
         );
@@ -234,44 +330,20 @@ impl Render for ShareCard {
             },
             cx,
         );
-        body.debug_selector(|| "share-card".into())
-            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.with(cx, ScreenShares::close_card);
-                    cx.stop_propagation();
-                }
-            }))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.with(cx, ScreenShares::clicked_outside);
-            }))
-            .w(px(330.))
-            .p(t.space.s3)
+        // In a low window this scrolls between the title and the buttons.
+        let rest = div()
+            .id("share-card-rest")
+            .debug_selector(|| "share-card-rest".into())
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(t.space.s2)
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border_strong)
-            .shadow_lg()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s2)
-                    .child(live_badge(cx))
-                    .child(
-                        div()
-                            .text_size(t.text.md)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(words(what)),
-                    ),
-            )
             .when(!shared.name.is_empty(), |d| {
                 d.child(
                     div()
                         .debug_selector(|| "share-card-name".into())
+                        .flex_none()
                         .truncate()
                         .text_size(t.text.sm)
                         .text_color(c.text_muted)
@@ -285,14 +357,10 @@ impl Render for ShareCard {
                     .gap(px(6.))
                     .child(pill(size_text(choice.quality), false, cx))
                     .child(pill(rate_text(choice.rate(choice.fps)), false, cx))
-                    .when(sound, |d| {
-                        let key = if sound_on {
-                            Key::ShareSoundOn
-                        } else {
-                            Key::ShareSoundOff
-                        };
-                        d.child(pill(words(key), sound_on, cx))
-                    }),
+                    .child(
+                        pill(words(sound_key), sound == SoundShareState::On, cx)
+                            .debug_selector(move || sound_name.into()),
+                    ),
             )
             .when(
                 matches!(shared.share.source, ScreenSource::Desktop { .. }),
@@ -315,51 +383,35 @@ impl Render for ShareCard {
                 },
             )
             .child(heading(Key::ShareModeHeading, cx))
-            .child(mode)
+            .child(mode.flex_none())
             .child(heading(Key::ShareQualityHeading, cx))
-            .child(quality)
-            .child(
-                div()
-                    .mt(t.space.s1)
-                    .flex()
-                    .gap(t.space.s2)
-                    .child(
-                        div()
-                            .debug_selector(|| "share-change".into())
-                            .flex_1()
-                            .child(
-                                Button::new(
-                                    "share-change",
-                                    ButtonKind::Secondary,
-                                    owncord_ui::Text::new(Key::ShareChange),
-                                )
-                                .leading_icon(IconName::Monitor)
-                                .full_width()
-                                .on_click({
-                                    let shares = self.shares.clone();
-                                    move |window, cx| {
-                                        shares.update(cx, |s, cx| s.pick(true, window, cx)).ok();
-                                    }
-                                }),
-                            ),
-                    )
-                    .child(
-                        div().debug_selector(|| "share-stop".into()).flex_1().child(
-                            Button::new(
-                                "share-stop",
-                                ButtonKind::Danger,
-                                owncord_ui::Text::new(Key::ShareStop),
-                            )
-                            .leading_icon(IconName::Square)
-                            .full_width()
-                            .on_click({
-                                let shares = self.shares.clone();
-                                move |_, cx| {
-                                    shares.update(cx, |s, cx| s.stop(cx)).ok();
-                                }
-                            }),
-                        ),
-                    ),
-            )
+            .child(quality.flex_none());
+        let body = body
+            .debug_selector(|| "share-card".into())
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.with(cx, ScreenShares::close_card);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.with(cx, ScreenShares::clicked_outside);
+            }))
+            .w(px(330.))
+            .when_some(self.bottom.get(), |d, bottom| d.max_h(bottom - t.space.s2))
+            .overflow_y_scroll()
+            .p(t.space.s3)
+            .flex()
+            .flex_col()
+            .gap(t.space.s2)
+            .rounded(t.radius.lg)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border_strong)
+            .shadow_lg()
+            .child(title(shared.share.source, live, cx))
+            .child(rest)
+            .child(self.buttons(cx));
+        slot.child(body)
     }
 }

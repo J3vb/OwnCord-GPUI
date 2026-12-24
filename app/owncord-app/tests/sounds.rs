@@ -20,7 +20,7 @@ use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{
     AlertSink as _, CallStatus, CallsView, DeltaGroup, DeltaKind, LiveAlert, PresenceRow, Rev,
-    SessionId, UserId, UserStatus,
+    SessionId, SoundShareState, UserId, UserStatus, VoiceWatching,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
@@ -224,6 +224,42 @@ fn the_call_is_heard_and_a_switch_silences_its_part(cx: &mut TestAppContext) {
     rig.join(cx);
     rig.hang_up(cx);
     assert!(rig.heard().is_empty());
+}
+
+#[gpui::test]
+fn a_shared_screen_is_heard_and_its_viewers_are_known(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let share = |screens: &[i64], cx: &mut TestAppContext| {
+        cx.update(|cx| fixtures::lounge(&rig.models, session(), 3, &[], screens, cx));
+        cx.run_until_parked();
+        rig.heard()
+    };
+    // Shared before the join: no news.
+    share(&[2], cx);
+    rig.join(cx);
+    assert_eq!(rig.heard(), [AppSound::Join]);
+    assert_eq!(share(&[], cx), [AppSound::StreamEnd]);
+    assert_eq!(share(&[1], cx), [AppSound::StreamStart]);
+
+    let viewers = |cx: &mut TestAppContext| {
+        let viewers = rig
+            .models
+            .read_with(cx, |m, cx| m.voice.read(cx).view().viewers);
+        viewers.map(|v| v.into_iter().map(UserId::get).collect::<Vec<_>>())
+    };
+    assert_eq!(viewers(cx), Some(vec![]));
+    let watches = |user: i64, whom: i64| VoiceWatching {
+        user_id: UserId::new(user).unwrap(),
+        user_ids: vec![UserId::new(whom).unwrap()],
+        music_id: None,
+    };
+    let others = [watches(2, 1), watches(3, 2)];
+    cx.update(|cx| fixtures::music(&rig.models, SoundShareState::Off, &[], &others, cx));
+    assert_eq!(viewers(cx), Some(vec![2]));
+
+    rig.set(registry::SOUND_STREAM, SettingValue::Bool(false));
+    assert!(share(&[], cx).is_empty());
+    assert_eq!(viewers(cx), None);
 }
 
 /// Edge case: Do Not Disturb and a deafen in a call silence every sound,

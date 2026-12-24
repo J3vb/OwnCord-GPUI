@@ -66,8 +66,31 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
         return;
     }
     if let Some((kind, text)) = message(notice, models, cx) {
-        Toast::new(kind, text).show(cx);
+        let toast = Toast::new(kind, text);
+        let main = crate::platform::main_window(cx);
+        // A call that goes on says it in its own window, unless the user is
+        // in the main one: the camera and the share have buttons there too.
+        if goes_on(notice) && (main.is_none() || cx.active_window() != main) {
+            toast.show_in_call(cx);
+        } else {
+            toast.show(cx);
+        }
     }
+}
+
+/// Whether `notice` is about what the user sends or hears in a call that goes
+/// on.
+fn goes_on(notice: &VoiceNotice) -> bool {
+    matches!(
+        notice,
+        VoiceNotice::Device(_)
+            | VoiceNotice::MicrophoneNotSent
+            | VoiceNotice::Camera(_)
+            | VoiceNotice::CameraRefused { .. }
+            | VoiceNotice::ScreenShare(_)
+            | VoiceNotice::ScreenShareRefused { .. }
+            | VoiceNotice::SoundShare(..)
+    )
 }
 
 fn message(

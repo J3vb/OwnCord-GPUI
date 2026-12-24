@@ -8,6 +8,12 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "call/camera_key.rs"]
+mod camera_key;
+#[path = "call/ended.rs"]
+mod ended;
+#[path = "call/keyboard.rs"]
+mod keyboard;
 #[path = "call/mini.rs"]
 mod mini;
 #[path = "call/music.rs"]
@@ -18,6 +24,10 @@ mod people;
 mod popout;
 #[path = "call/share.rs"]
 mod share;
+#[path = "call/small.rs"]
+mod small;
+#[path = "call/unseen.rs"]
+mod unseen;
 #[path = "call/watching.rs"]
 mod watching;
 
@@ -61,6 +71,7 @@ enum Asked {
     Leave(SessionId),
     Dm(UserId),
     Control(VoiceControl),
+    MainWindow,
     KeepAbove(bool),
     Move,
 }
@@ -151,6 +162,9 @@ impl CallActions for Fake {
     }
     fn open_dm(&self, _: SessionId, user: UserId, _: &mut App) {
         self.asked.borrow_mut().push(Asked::Dm(user));
+    }
+    fn show_main_window(&self, _: &mut App) {
+        self.asked.borrow_mut().push(Asked::MainWindow);
     }
     fn can_keep_above(&self, _: &Window) -> bool {
         true
@@ -301,6 +315,31 @@ impl Call {
         };
         call.frames(3);
         call
+    }
+
+    /// The connection of the call is lost for a moment.
+    fn reconnects(&mut self) {
+        let owner = VoiceOwner {
+            session_id: session(),
+            channel: ChannelId::new(fixtures::LOUNGE).unwrap(),
+            join_attempt: JoinAttempt(1),
+            request_id: RequestId::from_random_bytes([1; 16]),
+        };
+        let status = CallStatus::Held {
+            owner,
+            media: CallMedia {
+                state: Some(EngineState::Reconnecting),
+                was_connected: true,
+                ..CallMedia::default()
+            },
+            moved: false,
+        };
+        self.vcx.update(|_, cx| {
+            self.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        self.vcx.run_until_parked();
     }
 
     fn standard(cx: &mut TestAppContext) -> Self {
@@ -493,8 +532,9 @@ fn f_and_escape_and_a_double_click_switch_the_full_screen(cx: &mut TestAppContex
     assert!(!c.vcx.update(|w, _| w.is_fullscreen()));
     assert_eq!(c.grid(CallGrid::stage), Some(camera(4)), "as it was");
 
+    // A third quick click does not end it again.
     let at = c.center("tile-camera-4");
-    for clicks in [1, 2] {
+    for clicks in [1, 2, 3] {
         c.vcx.simulate_event(gpui::MouseDownEvent {
             position: at,
             button: MouseButton::Left,
@@ -806,26 +846,6 @@ fn the_call_buttons_work_in_a_narrow_window_too(cx: &mut TestAppContext) {
 fn a_call_that_reconnects_says_so(cx: &mut TestAppContext) {
     let mut c = Call::standard(cx);
     assert!(!c.shown("call-phase"));
-    let owner = VoiceOwner {
-        session_id: session(),
-        channel: ChannelId::new(5).unwrap(),
-        join_attempt: JoinAttempt(1),
-        request_id: RequestId::from_random_bytes([1; 16]),
-    };
-    let status = CallStatus::Held {
-        owner,
-        media: CallMedia {
-            state: Some(EngineState::Reconnecting),
-            was_connected: true,
-            ..CallMedia::default()
-        },
-        moved: false,
-    };
-    c.vcx.update(|_, cx| {
-        c.models.update(cx, |m, cx| {
-            m.set_call_status(status, std::time::Instant::now(), cx);
-        });
-    });
-    c.vcx.run_until_parked();
+    c.reconnects();
     assert!(c.shown("call-phase"));
 }

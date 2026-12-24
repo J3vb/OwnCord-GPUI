@@ -163,6 +163,51 @@ fn a_screen_is_zoomed_and_moved_and_shown_whole_again(cx: &mut TestAppContext) {
     assert_eq!(c.grid(CallGrid::stage), Some(screen(3)));
 }
 
+/// "Reset" goes with its own press; the keyboard stays with the picture over
+/// the whole screen.
+#[gpui::test]
+fn the_zoom_is_reset_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut c = Call::watch(cx);
+    c.click(TILE);
+    c.type_keys("f");
+    c.frames(2);
+    let (at, whole) = (c.center("call-full-screen"), c.wanted_width());
+    let mut w = c.vcx.clone();
+    ctrl_wheel(&mut w, at, 6.);
+    assert!(c.shown("zoom-map"));
+    for _ in 0..12 {
+        c.type_keys("tab enter");
+        if !c.shown("zoom-map") {
+            break;
+        }
+    }
+    assert!(!c.shown("zoom-map") && c.shown("call-full-screen"));
+    assert_eq!(c.wanted_width(), whole);
+    c.type_keys("tab");
+    assert!(c.shown("call-full-screen") && c.shown("tile-buttons"));
+}
+
+/// What arrives and who watches is said in the video's own window too.
+#[gpui::test]
+fn a_pop_out_says_what_arrives_and_who_watches(cx: &mut TestAppContext) {
+    let mut c = Call::watch(cx);
+    let at = c.center(TILE);
+    c.hover(at);
+    c.click("tile-pop-out");
+    let mut out = c.out().expect("a window");
+    for _ in 0..30 {
+        c.frames(1);
+        c.pass(Duration::from_millis(100));
+    }
+    let chips = ["tile-quality", "tile-viewers"];
+    let shown = |w: &mut VisualTestContext| chips.map(|name| w.debug_bounds(name).is_some());
+    assert_eq!(shown(&mut out), [false, false]);
+    let at = out.debug_bounds("pop-out").unwrap().center();
+    out.simulate_mouse_move(at, None, Modifiers::none());
+    out.run_until_parked();
+    assert_eq!(shown(&mut out), [true, true]);
+}
+
 /// The zoom ends with the pictures: the next share is shown whole.
 #[gpui::test]
 fn a_share_that_stops_is_whole_when_it_is_back(cx: &mut TestAppContext) {

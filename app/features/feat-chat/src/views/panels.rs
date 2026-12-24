@@ -272,15 +272,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
-        .children(shell.call_preview().map(|p| {
+        .children((shell.call_preview(&t)).map(|p| {
             // Above the panel, over the channels.
-            div().relative().flex_none().child(
-                div()
-                    .absolute()
-                    .left(t.space.s2)
-                    .bottom(t.space.s2)
-                    .child(gpui::deferred(p)),
-            )
+            div().relative().flex_none().child(p)
         }))
         .child(shell.voice_panel.clone())
 }

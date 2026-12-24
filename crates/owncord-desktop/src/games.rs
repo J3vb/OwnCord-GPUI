@@ -405,7 +405,7 @@ struct ListEntry {
     os: Vec<String>,
 }
 
-const GAMES_JSON: &str = include_str!("games.json");
+const GAMES_JSON: &str = include_str!("games/games.json");
 
 /// Parse a games list. Entries are lower-cased here so matching compares like
 /// with like; a malformed file yields no entries rather than a panic.

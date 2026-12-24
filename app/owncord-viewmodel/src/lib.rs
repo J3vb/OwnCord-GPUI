@@ -78,7 +78,9 @@ pub use owncord_text::slash;
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocked_runs::Fold;
 pub use blocks::Blocks;
-pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
+pub use call_grid::{
+    CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, StreamEnded, TileKey,
+};
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
@@ -108,7 +110,7 @@ pub use pins::PinChanges;
 pub use requests::DmRequests;
 pub use rights::{Right, Rights};
 pub use room_info::{RoomInfo, StreamKind};
-pub use router::{Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
+pub use router::{Applied, ENDED_COVER, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,

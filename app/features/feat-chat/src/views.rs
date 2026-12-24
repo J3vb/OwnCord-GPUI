@@ -80,6 +80,7 @@ mod poll_card;
 mod popout;
 mod post_tags;
 pub(crate) mod posting;
+mod press_bar;
 pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rename_thread;

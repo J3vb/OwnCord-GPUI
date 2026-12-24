@@ -500,20 +500,33 @@ impl DirectDock {
         self.close_tab(channel, cx);
     }
 
-    /// Escape: closes the "+N" menu, else the Direct panel, else minimises
-    /// the popup when focus is in it. Returns whether it took the key.
-    pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    /// Escape: closes the "+N" menu, else the Direct panel. Returns whether
+    /// it took the key.
+    pub(super) fn escape_panels(&mut self, cx: &mut Context<Self>) -> bool {
         if self.more_open {
             self.more_open = false;
             cx.notify();
             return true;
         }
-        let nav = self.models.read(cx).navigator.read(cx);
-        if nav.direct_open() {
+        let open = self.models.read(cx).navigator.read(cx).direct_open();
+        if open {
             self.toggle_direct(cx);
+        }
+        open
+    }
+
+    /// Whether the keyboard is in the popup.
+    pub(super) fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.popup.is_some() && self.popup_focus.contains_focused(window, cx)
+    }
+
+    /// Escape: closes a panel, else minimises the popup when focus is in it.
+    /// Returns whether it took the key.
+    pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.escape_panels(cx) {
             return true;
         }
-        if self.popup.is_some() && self.popup_focus.contains_focused(window, cx) {
+        if self.holds_focus(window, cx) {
             self.minimise(cx);
             return true;
         }

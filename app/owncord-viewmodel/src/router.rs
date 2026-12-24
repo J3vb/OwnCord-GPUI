@@ -2,6 +2,10 @@
 //! and notifies only the entities that changed (section 4.7: chatty data
 //! never wakes the message list).
 
+mod ended;
+
+pub use ended::ENDED_COVER;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1244,18 +1248,19 @@ impl ViewModels {
     /// the call, from the call's session roster.
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
-        let (others, resyncs) = self
-            .voice
-            .read(cx)
-            .view()
-            .place
+        let place = self.voice.read(cx).view().place;
+        let (me, (others, resyncs), sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
-                Some(self.rosters.get(&session)?.others(channel, me))
+                let roster = self.rosters.get(&session)?;
+                Some((me, roster.others(channel, me), roster.sharing(channel)))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
+            if v.set_moderation(moderation)
+                | v.set_others(others, resyncs)
+                | v.set_sharing(sharing, me)
+            {
                 cx.notify();
             }
         });
@@ -1373,11 +1378,16 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
-        self.call_grid.update(cx, |g, cx| {
+        let ended = self.call_grid.update(cx, |g, cx| {
+            let before = g.endings();
             if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
+            before + 1..=g.endings()
         });
+        for number in ended {
+            ended::let_go(self.call_grid.downgrade(), number, cx);
+        }
         if was != place {
             self.follow_call(was, place, cx);
         }

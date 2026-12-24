@@ -196,6 +196,24 @@ fn the_tile_and_the_bar_say_whose_music_plays(cx: &mut TestAppContext) {
     assert!(!c.shown("music-volume"));
 }
 
+/// The tile takes the arrows like the videos (D-510).
+#[gpui::test]
+fn the_keyboard_listens_to_the_music(cx: &mut TestAppContext) {
+    let mut c = Call::quiet(cx);
+    c.plays(SoundShareState::Off, &[4, 5], &[]);
+    // Tab reaches the first of the two tiles and then its button, the
+    // arrow the other tile.
+    for _ in 0..12 {
+        c.type_keys("tab enter");
+        if c.asked().contains(&Asked::Listen(Some(user(4)))) {
+            break;
+        }
+    }
+    assert!(c.shown("listening-bar"));
+    c.type_keys("shift-tab end tab enter");
+    assert_eq!(c.asked(), [Asked::Listen(Some(user(5)))]);
+}
+
 #[gpui::test]
 fn the_volume_is_kept_for_each_person(cx: &mut TestAppContext) {
     let mut c = Call::quiet(cx);

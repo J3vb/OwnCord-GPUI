@@ -2,6 +2,11 @@
 //! models' `CallGrid` says what is popped out; [`init`] opens and closes the
 //! windows for it. A window the user closes brings its video or call back.
 
+mod keys;
+
+pub(crate) use keys::on_tab;
+use keys::{let_keys_go, voice_keys};
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -11,23 +16,25 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, WindowBounds,
-    WindowId, WindowOptions, black, div, linear_color_stop, linear_gradient,
+    WindowId, WindowOptions, black, div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _, px, size,
 };
 use owncord_client::types::{VideoKind, VideoSource, VideoState};
 use owncord_ui::chrome::{TopBarControl as _, request_client_decorations, window_frame};
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::IconName;
+use owncord_ui::toast::Toasts;
 use owncord_ui::{Button, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{StreamEnded, ViewModels};
 
+use crate::bar::DOCK;
 use crate::call_view::{CONTROLS_IDLE, CallView};
 use crate::music::Music;
 use crate::preview::PreviewPlace;
 use crate::surface::{Shape, Surface, open, open_own};
 use crate::tile::shown_name;
 use crate::volume::Volume;
-use crate::watching::{stream, volume_strip};
+use crate::watching::{chips, ended_cover, say_ended, stream, volume_strip};
 use crate::{CallActions, Own, Pickers, ToggleFullScreen};
 
 /// The key context of a video's own window.
@@ -39,6 +46,8 @@ const WIDTH: f32 = 720.;
 const MIN: (f32, f32) = (240., 135.);
 /// The size of the call's window at first, and the least one.
 const CALL: ((f32, f32), (f32, f32)) = ((960., 620.), (420., 320.));
+/// How far a window opens from one that stands in its place.
+const CASCADE: f32 = 25.;
 /// How far the pointer goes before a press moves the window.
 const DRAG: f32 = 4.;
 
@@ -73,10 +82,20 @@ pub(crate) fn movable(
     .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
 }
 
-/// The options of a window without a title bar.
-fn options(at: Size<Pixels>, least: (f32, f32), cx: &App) -> WindowOptions {
+/// The options of a window without a title bar, `at` large. It opens in the
+/// middle of the screen the user works on, and beside the `open` ones.
+fn options(at: Size<Pixels>, least: (f32, f32), open: &[Point<Pixels>], cx: &App) -> WindowOptions {
+    let screen = cx.active_display().map(|d| d.id());
+    let mut bounds = Bounds::centered(screen, at, cx);
+    let covers = |o: &Point<Pixels>, by: Point<Pixels>| {
+        (o.x - by.x).abs() < px(CASCADE) && (o.y - by.y).abs() < px(CASCADE)
+    };
+    while open.iter().any(|o| covers(o, bounds.origin)) {
+        bounds.origin += point(px(CASCADE), px(CASCADE));
+    }
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, at, cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: screen,
         window_min_size: Some(size(px(least.0), px(least.1))),
         ..owncord_ui::chrome::window_options()
     }
@@ -116,7 +135,14 @@ pub(crate) fn init(
         own: own.clone(),
         windows: HashMap::new(),
         raised: 0,
-        _subscriptions: vec![cx.observe(&grid, |this: &mut PopOuts, _, cx| this.sync(cx))],
+        _subscriptions: vec![
+            cx.observe(&grid, |this: &mut PopOuts, _, cx| this.sync(cx)),
+            cx.subscribe(&grid, |_, _, over: &StreamEnded, cx| {
+                if over.popped {
+                    say_ended(over, cx);
+                }
+            }),
+        ],
     });
     cx.on_window_closed(move |cx, id| {
         outs.update(cx, |o, cx| o.closed(id, cx));
@@ -162,6 +188,12 @@ impl PopOuts {
     fn open(&self, of: Of, cx: &mut Context<Self>) {
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         let own = self.own.clone();
+        let open: Vec<_> = (self.windows.values().flatten())
+            .filter_map(|w| {
+                w.update(cx, |_, w, _| w.window_bounds().get_bounds().origin)
+                    .ok()
+            })
+            .collect();
         let opened = match of {
             Of::Video(source) => {
                 let shape = models.read(cx).call_grid.read(cx).shape(source);
@@ -169,17 +201,15 @@ impl PopOuts {
                 let build = move |window: &mut Window, cx: &mut App| {
                     cx.new(|cx| PopOut::new(models, actions, source, own.music, window, cx))
                 };
-                handle(
-                    owncord_ui::kit::open_window(options(at, MIN, cx), cx, build),
-                    cx,
-                )
+                let options = options(at, MIN, &open, cx);
+                handle(owncord_ui::kit::open_window(options, cx, build), cx)
             }
             Of::Call => {
                 let ((w, h), least) = CALL;
                 let build = move |window: &mut Window, cx: &mut App| {
                     cx.new(|cx| CallWindow::new(models, actions, own, window, cx))
                 };
-                let options = options(size(px(w), px(h)), least, cx);
+                let options = options(size(px(w), px(h)), least, &open, cx);
                 handle(owncord_ui::kit::open_window(options, cx, build), cx)
             }
         };
@@ -254,39 +284,8 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     });
 }
 
-/// The voice shortcuts work in the call's own windows as in the main one.
-fn voice_keys(content: gpui::Div, actions: &Rc<dyn CallActions>) -> gpui::Div {
-    let (down, up, held) = (Rc::clone(actions), Rc::clone(actions), Rc::clone(actions));
-    content
-        .capture_key_down(move |event, _, cx| {
-            if down.key_down(event, cx) {
-                cx.stop_propagation();
-            }
-        })
-        .capture_key_up(move |event, _, cx| up.key_up(Some(&event.keystroke.key), cx))
-        .on_modifiers_changed(move |event, _, cx| {
-            if !event.modifiers.control {
-                held.key_up(None, cx);
-            }
-        })
-}
-
-/// Keys held when the window loses the focus go up unseen.
-fn let_keys_go<V: 'static>(
-    actions: &Rc<dyn CallActions>,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Subscription {
-    let actions = Rc::clone(actions);
-    cx.observe_window_activation(window, move |_, window, cx| {
-        if !window.is_window_active() {
-            actions.key_up(None, cx);
-        }
-    })
-}
-
 /// One video in a window of its own: only the picture, and its buttons while
-/// the pointer moves on it.
+/// the pointer moves on it or the keyboard is on them.
 pub struct PopOut {
     models: Entity<ViewModels>,
     actions: Rc<dyn CallActions>,
@@ -294,6 +293,8 @@ pub struct PopOut {
     surface: Entity<Surface>,
     title: gpui::SharedString,
     controls: bool,
+    /// The keyboard is on one of the buttons.
+    keyed: bool,
     idle: Option<Task<()>>,
     press: Press,
     music: Entity<Music>,
@@ -333,13 +334,19 @@ impl PopOut {
         let shapes = grid.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        surface.update(cx, |s, cx| s.allow_zoom(screen, focus.clone(), cx));
+        surface.update(cx, |s, cx| {
+            s.allow_zoom(screen, focus.clone(), cx);
+            if screen {
+                s.count(cx);
+            }
+        });
         let volume = (screen && !own).then(|| Volume::new(&music, stream(source.user), window, cx));
         let above = actions.can_keep_above(window).then_some(false);
         let keys = let_keys_go(&actions, window, cx);
         let mut this = Self {
             _subscriptions: vec![
                 keys,
+                on_tab(window, cx, |this, cx| this.pointer_moved(cx)),
                 cx.observe_in(&music, window, |this, music, window, cx| {
                     if let Some(volume) = &this.volume {
                         volume.follow(&music, window, cx);
@@ -365,6 +372,7 @@ impl PopOut {
             surface,
             title: Default::default(),
             controls: false,
+            keyed: false,
             idle: None,
             press: Press::default(),
             music,
@@ -379,7 +387,10 @@ impl PopOut {
     fn name_window(&mut self, window: &mut Window, cx: &App) {
         let grid = self.models.read(cx).call_grid.read(cx);
         let title = Text::new(Key::CallWindowTitle)
-            .arg("name", shown_name(grid.person(self.source.user)))
+            .arg(
+                "name",
+                shown_name(grid.person(self.source.user).or(grid.ended(self.source))),
+            )
             .resolve();
         if title != self.title {
             window.set_window_title(&title);
@@ -426,7 +437,9 @@ impl PopOut {
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let grid = self.models.read(cx).call_grid.read(cx);
-        let name = shown_name(grid.person(self.source.user));
+        let ended = grid.ended(self.source);
+        let name = shown_name(grid.person(self.source.user).or(ended));
+        let live = self.source.kind == VideoKind::Screen && ended.is_none();
         let full = window.is_fullscreen();
         let (glyph, label) = if full {
             (IconName::Minimize, Key::CallExitFullScreen)
@@ -464,8 +477,9 @@ impl PopOut {
                     .gap(px(6.))
                     .h(px(24.))
                     .child(div().min_w_0().truncate().child(name))
-                    .when(self.source.kind == VideoKind::Screen, |d| {
-                        d.child(live_badge(cx))
+                    .when(live, |d| {
+                        let chips = chips(grid, self.source, Some(&self.surface), cx);
+                        d.child(live_badge(cx)).child(chips)
                     }),
             )
             .when_some(self.above.filter(|_| !full), |d, above| {
@@ -517,8 +531,14 @@ fn button(
 impl Render for PopOut {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let header = self.controls.then(|| self.header(window, cx));
-        let volume = (self.volume.as_ref().filter(|_| self.controls))
+        // They would go from under the keyboard with the pointer.
+        self.keyed = (self.keyed || window.last_input_was_keyboard())
+            && !self.focus.is_focused(window)
+            && self.focus.contains_focused(window, cx);
+        let controls = self.controls || self.keyed;
+        let header = controls.then(|| self.header(window, cx));
+        let ended = ended_cover(self.models.read(cx).call_grid.read(cx), self.source, cx);
+        let volume = (self.volume.as_ref().filter(|_| controls && ended.is_none()))
             .map(|v| volume_strip(v.line(&self.music, cx), cx));
         let refused = self.surface.read(cx).state() == VideoState::Refused;
         let picture = div()
@@ -539,8 +559,9 @@ impl Render for PopOut {
                 }
             }))
             .on_mouse_move(cx.listener(|this, _, _, cx| this.pointer_moved(cx)))
-            .on_hover(cx.listener(|this, on: &bool, _, cx| {
-                if !*on {
+            .on_hover(cx.listener(|this, on: &bool, window, cx| {
+                // A key ends a hover too.
+                if !*on && !window.last_input_was_keyboard() {
                     this.pointer_left(cx);
                 }
             }))
@@ -563,6 +584,7 @@ impl Render for PopOut {
                         .child(Text::new(Key::CallRefused).resolve()),
                 )
             })
+            .children(ended)
             .children(header)
             .children(volume);
         // A zoomed picture moves in its window.
@@ -581,6 +603,8 @@ struct CallWindow {
     view: Entity<CallView>,
     pickers: Entity<Pickers>,
     actions: Rc<dyn CallActions>,
+    /// What is said about the call while it is here.
+    toasts: Entity<Toasts>,
     title: gpui::SharedString,
     _subscriptions: [Subscription; 3],
 }
@@ -613,6 +637,7 @@ impl CallWindow {
             actions,
             pickers,
             view,
+            toasts: Toasts::of_call(px(DOCK), cx),
             title: Default::default(),
         };
         let name = voice.read(cx).channel_name();
@@ -638,7 +663,8 @@ impl Render for CallWindow {
             .size_full()
             .bg(Theme::of(cx).colors.bg_primary)
             .child(self.view.clone())
-            .child(self.pickers.clone());
+            .child(self.pickers.clone())
+            .child(self.toasts.clone());
         window_frame().child(voice_keys(content, &self.actions))
     }
 }
