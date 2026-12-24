@@ -9,8 +9,8 @@ use owncord_crypto::{OfferVersion, Placement, WrappedOffer};
 use owncord_voice_api::{E2eeFailure, KeyRole, OutboundSignal, PeerOffer};
 
 use super::{
-    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Wait, digest,
-    keep, lowest_id, stand_down,
+    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, REPLACED_KEY_WAIT,
+    RETRY_OFFER_WAIT, Wait, await_offer, digest, keep, lowest_id, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
@@ -53,15 +53,16 @@ impl<K: KeySource> E2eeMachine<K> {
         };
         let key = digest(&opened.room_key);
         let has_it = j.room.as_ref().is_some_and(|room| digest(&room.key) == key);
-        // Every new key is one that nobody had: no holder goes back to one.
-        if peer.high_water.is_some_and(|hw| opened.epoch < hw)
-            || j.made.contains(&key)
-            || (!has_it && j.had.contains(&key))
-        {
+        // No holder goes back in its own keys, nor gives out one made here.
+        let old = peer.high_water.is_some_and(|hw| opened.epoch < hw) || j.made.contains(&key);
+        if old || (!has_it && j.had.contains(&key)) {
             out.push(Action::Refused {
                 from,
                 why: E2eeFailure::EpochRollback,
             });
+            if !old {
+                self.ask_after_replaced(now, out);
+            }
             return;
         }
         peer.high_water = Some(opened.epoch);
@@ -85,6 +86,20 @@ impl<K: KeySource> E2eeMachine<K> {
             stand_down(j, now);
         }
         self.install(now, opened.room_key, placement, out);
+    }
+
+    /// Somebody offers a key that another one came after here. That is an
+    /// offer from before, or a holder that was away for a moment and goes on
+    /// with its key: only the answer to a new ephemeral key tells. Whoever
+    /// sent it is asked, not only the lowest id, which may be away itself.
+    fn ask_after_replaced(&mut self, now: Instant, out: &mut Vec<Action>) {
+        let asked = self.join.as_ref().and_then(|j| j.asked_at);
+        if asked.is_none_or(|at| now >= at + REPLACED_KEY_WAIT) {
+            self.renew_ephemeral();
+            self.send_announce(out);
+            self.with_join(|j| j.asked_at = Some(now));
+        }
+        self.with_join(|j| await_offer(j, now, REPLACED_KEY_WAIT));
     }
 
     /// A failed offer from the holder while waiting for the first key ends

@@ -7,7 +7,8 @@ use owncord_proto::UserId;
 use owncord_voice_api::KeyRole;
 
 use super::{
-    Action, E2eeMachine, KeySource, MAX_PEERS, await_offer, list, lowest_id, retire, stand_down,
+    Action, E2eeMachine, KeySource, MAX_PEERS, RESUME_CONFIRM_WAIT, await_offer, list, lowest_id,
+    retire, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
@@ -87,7 +88,7 @@ impl<K: KeySource> E2eeMachine<K> {
                 stand_down(j, now);
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
-            KeyRole::Member if keyed_peer_left => await_offer(j, now),
+            KeyRole::Member if keyed_peer_left => await_offer(j, now, RESUME_CONFIRM_WAIT),
             KeyRole::Member | KeyRole::Holder => {}
         }
     }
