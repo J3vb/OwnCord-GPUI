@@ -10,8 +10,8 @@ use owncord_voice_api::{
     CameraProblem, CameraQuality, DeviceId, VideoFormat, VideoSettings, VideoView,
 };
 
-use super::super::format::DOWN_AFTER;
 use super::super::task::OPEN_LIMIT;
+use super::super::video_format::DOWN_AFTER;
 use super::*;
 use crate::camera::CameraError;
 

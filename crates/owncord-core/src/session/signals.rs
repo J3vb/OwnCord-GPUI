@@ -1,9 +1,7 @@
 //! What a session tells the app and voice: connection state, voice signals and
 //! frames, counters and the exit.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
+use crate::error::TerminalReason;
 use owncord_proto::payloads::{
     VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
     VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
@@ -12,8 +10,8 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::{PendingCert, Unreached};
 use secrecy::SecretString;
-
-use crate::error::TerminalReason;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One connection attempt within a session (section 3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

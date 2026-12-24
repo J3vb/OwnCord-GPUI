@@ -9,7 +9,7 @@ use owncord_proto::payloads::UploadReply;
 use owncord_transport::{PicturePlace, Transport, UploadBody, UploadError};
 use secrecy::SecretString;
 
-use crate::connection::BoxFuture;
+use crate::api::BoxFuture;
 use crate::error::ApiError;
 
 /// The upload routes.
