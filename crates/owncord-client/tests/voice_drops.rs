@@ -538,3 +538,34 @@ async fn the_reason_a_call_ended_is_told() {
     assert_eq!(s.notices(), [ended(s.sid, full)]);
     s.h.shutdown().await;
 }
+
+/// The user joins a call on another server, and before that answers, the
+/// server of the call they are leaving loses or moves it: they go where they
+/// clicked.
+#[tokio::test(start_paused = true)]
+async fn a_lost_or_moved_call_does_not_undo_a_join_elsewhere() {
+    for moved in [false, true] {
+        let s = Setup::held().await;
+        let other = FakeServer::new();
+        other.add_account(A, 7, "me");
+        other.script(|x| x.hold_voice_joins = true);
+        let conn = MemConnector::new(other.clone());
+        let second = sign_in(&s.h, "two", &other, &conn, &s.clock).await;
+        s.h.join_voice(second, ch(10)).unwrap();
+        if moved {
+            let to = json!({"type": "voice_moved", "payload": {"to_channel_id": 11}});
+            s.server.inject_to(A, &to.to_string());
+        } else {
+            s.server.script(|x| x.force_full = true);
+            s.server.cut_token(A);
+        }
+        until("over here", || s.held_in().is_none()).await;
+        other.release_voice_joins();
+        let there = |o| matches!(o, CallOwnership::HeldHere(o) if o.channel == ch(10));
+        until("held there", || there(s.h.ownership(second))).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(s.sent("voice_join"), 1);
+        assert_eq!(s.notices(), []);
+        s.h.shutdown().await;
+    }
+}
