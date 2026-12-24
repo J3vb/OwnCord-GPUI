@@ -65,7 +65,8 @@ pub(super) fn shield_mark(
         .child(icon(glyph).size(px(size)))
         .tooltip(tooltip(text))
         .when(shield.kind.opens().is_some(), |d| {
-            d.cursor_pointer()
+            owncord_ui::pressable(d, cx)
+                .cursor_pointer()
                 // Not a click on, or a drag of, the row it is in.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {

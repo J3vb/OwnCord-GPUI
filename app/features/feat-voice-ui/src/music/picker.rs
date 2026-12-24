@@ -225,10 +225,8 @@ impl MusicPicker {
         } else {
             (Key::MusicQuiet, c.text_muted)
         };
-        div()
-            .id(ElementId::from(("music-app", at)))
+        owncord_ui::pressable(div().id(ElementId::from(("music-app", at))), cx)
             .debug_selector(move || format!("music-app-{at}"))
-            .tab_index(0)
             .flex_none()
             .p(px(8.))
             .flex()
@@ -245,7 +243,6 @@ impl MusicPicker {
                 d.debug_selector(|| "music-picked".into()).bg(c.bg_active)
             })
             .hover(move |s| s.bg(c.bg_active))
-            .focus_visible(move |s| s.bg(c.bg_active))
             .cursor_pointer()
             .child(
                 div()
