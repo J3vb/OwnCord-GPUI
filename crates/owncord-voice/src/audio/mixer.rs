@@ -18,6 +18,7 @@ use owncord_voice_api::SharedSound;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::frames::{MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
+use super::loudness::{Limiter, gain};
 
 /// The most remote audio tracks mixed at once (the E2EE machine's peer
 /// bound). A track past it is not played.
@@ -169,8 +170,16 @@ impl Lane {
         }
     }
 
-    /// Adds up to `frames` of this lane into `out` (`channels` wide).
-    fn pull(&mut self, out: &mut [f32], channels: usize, frames: usize, deafened: bool) {
+    /// Adds up to `frames` of this lane into `out` (`channels` wide), at the
+    /// output volume `master`.
+    fn pull(
+        &mut self,
+        out: &mut [f32],
+        channels: usize,
+        frames: usize,
+        master: f32,
+        deafened: bool,
+    ) {
         let queued = self.queued();
         if deafened {
             self.discard(queued);
@@ -191,7 +200,7 @@ impl Lane {
         let n = frames.min(queued);
         let stereo = self.sound.channels() == 2;
         if let Ok(chunk) = self.ring.read_chunk(n * self.sound.channels()) {
-            let gain = self.gain / 32768.0;
+            let gain = gain(self.sound, self.gain, master) / 32768.0;
             if gain > 0.0 {
                 let (a, b) = chunk.as_slices();
                 let mut samples = a.iter().chain(b).map(|s| f32::from(*s) * gain);
@@ -238,6 +247,7 @@ pub(crate) struct Mixer {
     spent: Producer<Consumer<i16>>,
     lanes: Vec<Option<Lane>>,
     master: f32,
+    limiter: Limiter,
     deafened: bool,
     /// Where what is played goes, for the echo canceller.
     played: Producer<i16>,
@@ -256,6 +266,7 @@ impl Mixer {
             spent,
             lanes,
             master: 1.0,
+            limiter: Limiter::new(),
             deafened: false,
             played,
         }
@@ -321,13 +332,11 @@ impl Mixer {
         out.fill(0.0);
         let channels = channels.max(1);
         let frames = out.len() / channels;
-        let deafened = self.deafened;
+        let (master, deafened) = (self.master, self.deafened);
         for lane in self.lanes.iter_mut().flatten() {
-            lane.pull(out, channels, frames, deafened);
+            lane.pull(out, channels, frames, master, deafened);
         }
-        let master = self.master;
-        out.iter_mut()
-            .for_each(|o| *o = (*o * master).clamp(-1.0, 1.0));
+        self.limiter.apply(out, channels);
         self.note_played(out, channels, frames);
     }
 

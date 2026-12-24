@@ -19,6 +19,7 @@ mod clip;
 mod frames;
 mod gate;
 mod host;
+mod loudness;
 mod mixer;
 mod noise_floor;
 mod probe;

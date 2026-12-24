@@ -451,7 +451,12 @@ the engine's, as it needs state.
   thread. While no device plays nothing drains the command ring; commands
   it has no room for wait on the control side (each track once, each
   gain and deafen at its latest value, an add and its remove cancel out)
-  and go first when room appears, so no add, remove or gain is lost. Everything plays on the front pair, mono on both; a mono device
+  and go first when room appears, so no add, remove or gain is lost. A
+  person's volume and the output volume together play a voice twice as loud
+  at most, and a shared sound never louder than it is
+  (`audio/loudness.rs`); a mix that still goes over full scale is turned
+  down for that moment by a limiter, without added delay, and not cut off.
+  Everything plays on the front pair, mono on both; a mono device
   gets the mix as is. The output callback takes the mixer with `try_lock`:
   during a device switch the new stream can run next to the old one for a
   moment and plays silence for that period.
