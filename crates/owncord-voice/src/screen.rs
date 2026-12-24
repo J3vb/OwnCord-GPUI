@@ -549,20 +549,11 @@ fn i420(picture: &Picture<'_>) -> Option<I420Buffer> {
                 return None;
             }
             let bgra = whole(bgra, stride, row, even.height)?;
-            let brightness = even.width as usize * even.height as usize;
-            let mut both = vec![0; brightness + brightness / 2];
-            let (y, uv) = both.split_at_mut(brightness);
-            yuv_helper::argb_to_nv12(
-                &bgra,
-                u32::try_from(stride).ok()?,
-                y,
-                even.width,
-                uv,
-                even.width,
-                w,
-                h,
-            );
-            let mut whole = nv12(y, uv, even.width as usize, even)?;
+            let from = u32::try_from(stride).ok()?;
+            let mut whole = I420Buffer::new(even.width, even.height);
+            let (y_to, u_to, v_to) = whole.strides();
+            let (y, u, v) = whole.data_mut();
+            yuv_helper::argb_to_i420(&bgra, from, y, y_to, u, u_to, v, v_to, w, h);
             let (left, top, part) = picture.place();
             if part != even {
                 let (w, h) = (i32::try_from(part.width), i32::try_from(part.height));
