@@ -1,10 +1,9 @@
 # OwnCord-GPUI
 
-A native OwnCord desktop client in Rust + GPUI for Windows and Linux. It began
-as a spike (`docs/spike-plan.md`); the full build is under way. Every change
-follows the design in `docs/architecture.md` (decisions in section 15 and, one
-file each, in `docs/decisions/`). That
-file is large: list its headings and read the sections your change touches.
+A native OwnCord desktop client in Rust + GPUI for Windows and Linux. Every
+change follows the design in `docs/architecture.md` (decisions in section 15
+and, one file each, in `docs/decisions/`). That file is large: list its
+headings and read the sections your change touches.
 The supported client is the Tauri app in J3vb/OwnCord; this repo never changes
 it.
 
@@ -37,6 +36,11 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - Pin `gpui` and `livekit` versions exactly (`=x.y.z`).
 - Keep UI code in `app/` and everything else in `crates/`; crates never
   depend on GPUI.
+- A production file has at most 500 lines, a test file 1,500, a function 100
+  lines and 20 branches (`cargo xtask check-limits`, D-550). Older code over a
+  limit is listed in `xtask/limits.toml`, which only shrinks. Leave the list
+  alone unless the check fails on a file you renamed; `cargo xtask
+  update-lists` then writes it.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test`
   must pass on Windows and Linux.
 

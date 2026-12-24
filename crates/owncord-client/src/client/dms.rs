@@ -144,9 +144,10 @@ impl ClientHandle {
     /// # Errors
     ///
     /// [`DmError::Stale`] when the request is no longer waiting (the list
-    /// is read again); otherwise as [`Client::open_dm`], including when the
-    /// accept went through but the DM list could not be read after it (the
-    /// request has left; the DM arrives with its frame or the next `ready`).
+    /// is read again); [`DmError::NotOpenYet`] when the accept went through
+    /// but the DM list could not be read after it (the request has left; the
+    /// DM arrives with its frame or the next `ready`); otherwise as
+    /// [`Client::open_dm`].
     pub async fn accept_dm_request(
         &self,
         session: SessionId,
@@ -154,7 +155,7 @@ impl ClientHandle {
     ) -> Result<ChannelId, DmError> {
         self.decide_dm_request(session, request, RequestDecision::Accept)
             .await?
-            .ok_or(DmError::Failed)
+            .ok_or(DmError::NotOpenYet)
     }
 
     /// Ignores a waiting message request: it leaves the inbox and nothing

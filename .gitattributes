@@ -1,3 +1,10 @@
+# LF in the index and in every checkout.
+* text=auto eol=lf
+# The patched upstream crates stay byte for byte.
+patches/** -text
+*.png binary
+# Entries added by two pull requests are both kept.
+CHANGELOG.md merge=union
 patches/*/** linguist-vendored
 # Byte-exact test stores (a LevelDB CURRENT file must keep its LF on Windows).
 crates/owncord-persist/tests/fixtures/** -text

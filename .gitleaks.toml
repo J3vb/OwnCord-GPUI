@@ -8,6 +8,7 @@ title = "OwnCord-GPUI gitleaks config"
 [extend]
 useDefault = true
 
+# The probe itself is deleted. The scan reads the whole history, so this stays.
 [[allowlists]]
 description = "E2EE probe test vectors: keys generated for the test, used nowhere else"
 targetRules = ["generic-api-key"]

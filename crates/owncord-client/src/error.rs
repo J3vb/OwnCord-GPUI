@@ -88,6 +88,10 @@ pub enum DmError {
     /// the row leaves by itself (D-135).
     #[error("the request is no longer waiting")]
     Stale,
+    /// A message request was accepted, but the conversation could not be
+    /// read: it joins the list on a later read.
+    #[error("the request was accepted, its conversation is not open yet")]
+    NotOpenYet,
     /// The connection failed or the reply was unusable.
     #[error("the request failed")]
     Failed,

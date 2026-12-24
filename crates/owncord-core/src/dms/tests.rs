@@ -32,9 +32,9 @@ fn ids(s: &DmState) -> Vec<i64> {
 }
 
 #[test]
-fn the_list_is_most_recent_first_and_an_empty_dm_sorts_by_channel() {
+fn the_list_is_most_recent_first() {
     let mut s = DmState::new();
-    let diff = s.replace(&[summary(1, 50, "a"), summary(2, 0, ""), summary(3, 90, "c")]);
+    let diff = s.replace(&[summary(3, 90, "c"), summary(1, 50, "a"), summary(2, 0, "")]);
     assert_eq!(diff.added.len(), 3);
     assert!(diff.changed);
     assert_eq!(ids(&s), vec![3, 1, 2]);
@@ -42,6 +42,46 @@ fn the_list_is_most_recent_first_and_an_empty_dm_sorts_by_channel() {
     assert!(s.message(&message(2, 120, "hello")));
     assert_eq!(ids(&s), vec![2, 3, 1]);
     assert_eq!(s.get(c(2)).unwrap().preview.text(), "hello");
+}
+
+/// The server orders a DM without a message by when it was opened: a new
+/// group stands on top, and keeps the place the server's list gives it.
+#[test]
+fn a_dm_without_a_message_stands_where_it_was_opened() {
+    let mut s = DmState::new();
+    s.replace(&[summary(3, 90, "c"), summary(1, 50, "a")]);
+    s.open(&summary(7, 0, ""));
+    assert_eq!(ids(&s), vec![7, 3, 1]);
+    // Another is opened later, and somebody writes in an old one.
+    s.open(&summary(6, 0, ""));
+    s.message(&message(1, 95, "back"));
+    assert_eq!(ids(&s), vec![1, 6, 7, 3]);
+
+    let list = [
+        summary(8, 99, "d"),
+        summary(7, 0, ""),
+        summary(3, 90, "c"),
+        summary(6, 0, ""),
+    ];
+    assert!(s.replace(&list).changed);
+    assert_eq!(ids(&s), vec![8, 7, 3, 6]);
+    assert!(!s.replace(&list).changed);
+}
+
+/// Only a message that arrives while connected says who wrote it.
+#[test]
+fn the_author_of_the_last_line_is_kept_while_it_is_the_last() {
+    let mut s = DmState::new();
+    s.replace(&[summary(1, 50, "a")]);
+    let author = |s: &DmState| s.get(c(1)).unwrap().last_author.map(UserId::get);
+    assert_eq!(author(&s), None);
+    s.message(&message(1, 60, "b"));
+    assert_eq!(author(&s), Some(7));
+    s.replace(&[summary(1, 60, "b")]);
+    s.open(&summary(1, 60, "b"));
+    assert_eq!(author(&s), Some(7));
+    s.replace(&[summary(1, 61, "c")]);
+    assert_eq!(author(&s), None);
 }
 
 #[test]

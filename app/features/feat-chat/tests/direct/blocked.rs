@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gpui::{TestAppContext, px, size};
 use owncord_client::types::{
-    ClientMessageId, DeltaKind, FailReason, MessageKey, MessageRow, RowState, UserId, WindowKey,
-    WsErrorCode,
+    ClientMessageId, DeltaKind, DmRow, FailReason, MessageKey, MessageRow, Rev, RowState, UserId,
+    WindowKey, WsErrorCode,
 };
 use owncord_viewmodel::fixtures;
 
@@ -80,14 +80,55 @@ fn a_refused_dm_locks_the_box_until_they_write(cx: &mut TestAppContext) {
     assert_eq!(placeholder(&mut r), free);
 }
 
+/// A read of the conversation puts the unsent messages below everything the
+/// server has: what they wrote since still ends the refusal.
+#[gpui::test]
+fn a_refused_dm_below_a_newer_message_locks_nothing(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let free = placeholder(&mut r);
+    let window = WindowKey(ch(DM));
+    let base = (*fixtures::messages(DM, 1)[0]).clone();
+    let refused = MessageRow {
+        key: MessageKey::Local(ClientMessageId::new(1_800_000_000_000, [7; 16]).unwrap()),
+        state: RowState::Failed(FailReason::Refused(Some(WsErrorCode::Forbidden))),
+        timestamp: "2026-12-24T10:00:00.5Z".into(),
+        ..base.clone()
+    };
+    let mut rev = 1;
+    for (theirs, locked) in [
+        ("2026-12-24T10:00:00Z", true),
+        ("2026-12-24T10:00:01Z", false),
+    ] {
+        rev += 1;
+        let theirs = MessageRow {
+            author: UserId::new(ANN).unwrap(),
+            timestamp: theirs.into(),
+            ..base.clone()
+        };
+        let snapshot = DeltaKind::WindowSnapshot {
+            window,
+            rev: Rev(rev),
+            rows: Arc::from([Arc::new(theirs), Arc::new(refused.clone())]),
+            stale: false,
+        };
+        apply(&mut r, rev, vec![snapshot]);
+        assert_eq!(placeholder(&mut r) != free, locked);
+    }
+}
+
 /// The list names no author, so a preview goes when everybody else in the
-/// conversation is blocked.
+/// conversation is blocked, or when it arrived live from somebody who is.
 #[gpui::test]
 fn the_preview_of_a_blocked_person_is_not_shown(cx: &mut TestAppContext) {
     let rows = vec![
         fixtures::dm(DM, "ann", ANN, "hello"),
         fixtures::group(200, "Trip", Some(1), &[ANN, 3], "tickets"),
         fixtures::dm(DM + 1, "bo", 40, ""),
+        Arc::new(DmRow {
+            last_author: UserId::new(ANN),
+            ..(*fixtures::group(201, "Lunch", Some(1), &[ANN, 3], "pizza")).clone()
+        }),
     ];
     let mut r = open_rows(cx, size(px(1280.), px(720.)), rows);
     r.click("direct-button");
@@ -99,4 +140,5 @@ fn the_preview_of_a_blocked_person_is_not_shown(cx: &mut TestAppContext) {
     let after = previews(&r);
     assert_eq!(after[..2], ["Blocked message", "tickets"]);
     assert_eq!(after[2], before[2], "nothing to hide");
+    assert_eq!((&*before[3], &*after[3]), ("pizza", "Blocked message"));
 }

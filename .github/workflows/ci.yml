@@ -191,10 +191,12 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
@@ -202,6 +204,22 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask all
+      # The shrink-only lists against main's (HEAD^1 of the merge). The label is
+      # read now and not from the event, so adding it and running this job again
+      # is enough.
+      - name: No list got looser
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+        run: |
+          if cargo xtask compare-lists HEAD^1; then exit 0; fi
+          if gh api "$LABELS" --jq '.[].name' | grep -qx raise-baseline; then
+            echo "::warning::This pull request loosens a list (raise-baseline)."
+            exit 0
+          fi
+          echo "::error::A shrink-only list got looser. Split the code, or say why in the description and add the label raise-baseline."
+          exit 1
       - name: Protocol copy matches the pinned OwnCord commit
         run: scripts/update-protocol.sh --check
       - name: Patched crates match upstream + patch
