@@ -15,7 +15,7 @@ const SMALLEST: Size<Pixels> = size(px(640.), px(480.));
 const ZOOMED: Size<Pixels> = size(px(320.), px(240.));
 
 /// All that the keyboard goes to from the list to the links.
-const STOPS: [&str; 9] = [
+const STOPS: [&str; 10] = [
     "server-fold",
     "logo",
     "host",
@@ -23,6 +23,7 @@ const STOPS: [&str; 9] = [
     "password",
     "choices",
     "sign-in",
+    "qr",
     "links",
     "add-server",
 ];

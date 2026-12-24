@@ -9,6 +9,7 @@
 //! asked (the window closes, the server changes, the session ends), the
 //! secret goes to [`KeptSecret`](crate::KeptSecret).
 
+mod add_phone;
 mod view;
 
 use std::cell::Cell;
@@ -32,6 +33,7 @@ use owncord_ui::qr::QrCode;
 use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
+use self::add_phone::{AddPhoneApi, AddPhoneForm};
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
 use crate::pages::Setting;
 use crate::privacy::Load;
@@ -58,6 +60,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new("", Key::AccountSignedInTitle),
     Setting::new("", Key::AccountSignedInAll),
     Setting::new("", Key::AccountTokensTitle),
+    Setting::new("", Key::AddPhone),
     Setting::new("", Key::StatusShowMeAs),
     Setting::new("", Key::AccountDeleteTitle),
 ];
@@ -75,11 +78,13 @@ pub enum Row {
     Password,
     /// Signed-in devices and API tokens.
     Devices,
+    /// Signing a phone in.
+    Phone,
     /// Deleting the account.
     Delete,
 }
 
-const ROWS: usize = 6;
+const ROWS: usize = 7;
 
 /// A two-factor setup waiting for its first code.
 struct Setup {
@@ -114,6 +119,7 @@ enum Form {
     Devices {
         end_all: bool,
     },
+    AddPhone(Entity<AddPhoneForm>),
     Delete,
 }
 
@@ -130,6 +136,7 @@ impl Form {
             Self::KitStart | Self::KitSecret(_) => Row::Kit,
             Self::Password => Row::Password,
             Self::Devices { .. } => Row::Devices,
+            Self::AddPhone(_) => Row::Phone,
             Self::Delete => Row::Delete,
         }
     }
@@ -174,6 +181,8 @@ pub struct AccountPage {
     /// Counts visits: an answer to an earlier one is dropped.
     visit: u64,
     api: Option<Arc<dyn AccountApi>>,
+    /// Set when the server can sign a phone in.
+    phones: Option<Arc<dyn AddPhoneApi>>,
     two_factor: Load<bool>,
     kit: Load<RecoveryKitStatus>,
     devices: Load<Vec<SignedInDevice>>,
@@ -253,6 +262,7 @@ impl AccountPage {
             session: None,
             visit: 0,
             api: None,
+            phones: None,
             two_factor: Load::Idle,
             kit: Load::Idle,
             devices: Load::Idle,
@@ -310,6 +320,7 @@ impl AccountPage {
         for part in [Part::TwoFactor, Part::Kit, Part::Devices, Part::Tokens] {
             self.load(part, window, cx);
         }
+        self.find_phones(window, cx);
         cx.notify();
     }
 
@@ -562,6 +573,7 @@ impl AccountPage {
                 self.name.focus(window, cx);
             }
             Form::TotpSetup(_) => self.code.focus(window, cx),
+            Form::AddPhone(form) => form.read(cx).password_field().focus(window, cx),
             Form::TotpStart
             | Form::TotpOff
             | Form::NewCodes
@@ -590,13 +602,14 @@ impl AccountPage {
     }
 
     fn row_handle(&self, row: Row) -> &FocusHandle {
-        let [name, two_factor, kit, password, devices, delete] = &self.row_focus;
+        let [name, two_factor, kit, password, devices, phone, delete] = &self.row_focus;
         match row {
             Row::Name => name,
             Row::TwoFactor => two_factor,
             Row::Kit => kit,
             Row::Password => password,
             Row::Devices => devices,
+            Row::Phone => phone,
             Row::Delete => delete,
         }
     }
@@ -623,6 +636,7 @@ impl AccountPage {
             },
             Row::Password => Form::Password,
             Row::Devices => Form::Devices { end_all: false },
+            Row::Phone => return self.open_add_phone(window, cx),
             Row::Delete => Form::Delete,
         };
         self.open(form, window, cx);
@@ -692,6 +706,7 @@ impl AccountPage {
                 Form::TotpManage
                 | Form::Codes(_)
                 | Form::KitSecret(_)
+                | Form::AddPhone(_)
                 | Form::Devices { end_all: false },
             )
             | None => {}

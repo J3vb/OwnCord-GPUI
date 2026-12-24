@@ -8,7 +8,7 @@ use owncord_client::RefusalText;
 use owncord_client::types::{FailureKind, Unreached};
 use owncord_ui::{CertPrompt, Key, Text};
 
-use crate::backend::{BackendStep, Registrations, SignedInfo, StepFailure};
+use crate::backend::{BackendStep, PhoneStep, Registrations, SignedInfo, StepFailure};
 
 /// What the running step is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,6 +23,8 @@ pub enum Job {
     /// Asking about the certificate of the form's server before a password
     /// is typed.
     Check,
+    /// Signing in by a phone that scans a code.
+    Phone,
 }
 
 /// What the screen shows.
@@ -67,6 +69,8 @@ pub enum Next {
     SignInInstead,
     /// The launch opened the saved server with this key: show it.
     Open(SharedString),
+    /// Show this step of a phone's sign-in.
+    Phone(PhoneStep),
     /// The session started.
     Connected(SignedInfo),
 }
@@ -178,6 +182,9 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
             return Key::ErrorRegistrationFailed;
         }
         (FailureKind::InvalidInput, Job::Recover) => return Key::RecoverFailed,
+        (FailureKind::InvalidCredentials | FailureKind::InvalidInput, Job::Phone) => {
+            return Key::ErrorNotApproved;
+        }
         _ => {}
     }
     match kind {
@@ -200,6 +207,8 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
         FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
         FailureKind::SignInAgain => Key::ErrorSignInAgain,
         FailureKind::Keychain => Key::ErrorKeychain,
+        FailureKind::NoPhoneSignIn => Key::ErrorNoPhoneSignIn,
+        FailureKind::NotApproved => Key::ErrorNotApproved,
         _ => Key::ErrorServer,
     }
 }
@@ -379,7 +388,8 @@ impl ConnectFlow {
     /// the wait for a busy server. An account that is being made or
     /// recovered cannot be taken back.
     pub fn can_cancel(&self) -> bool {
-        self.stage == Stage::Busy || (self.is_busy() && self.job == Job::SignIn)
+        self.stage == Stage::Busy
+            || (self.is_busy() && matches!(self.job, Job::SignIn | Job::Phone))
     }
 
     /// The user gave up on the running sign-in: back to the form. Returns
@@ -453,6 +463,10 @@ impl ConnectFlow {
                 *self = Self::default();
                 Next::Open(key)
             }
+            Ok(BackendStep::Phone(step)) => {
+                self.stage = Stage::SigningIn;
+                Next::Phone(step)
+            }
             Ok(BackendStep::NeedsTotp) => {
                 self.stage = Stage::Totp;
                 self.set_error(None);
@@ -492,7 +506,7 @@ impl ConnectFlow {
             Ok(BackendStep::NotConnected(kind)) => {
                 self.stage = Stage::Form;
                 self.set_error(Some(self.no_session_text(kind)));
-                if self.job == Job::SignIn {
+                if matches!(self.job, Job::SignIn | Job::Phone) {
                     Next::Show
                 } else {
                     Next::SignInInstead
@@ -522,7 +536,7 @@ impl ConnectFlow {
     /// The error when the account was accepted but no session started.
     fn no_session_text(&self, kind: FailureKind) -> Key {
         match self.job {
-            Job::SignIn | Job::Check => failure_text(kind, Job::SignIn, false),
+            Job::SignIn | Job::Check | Job::Phone => failure_text(kind, Job::SignIn, false),
             Job::Register => Key::ErrorRegisteredSignInFailed,
             Job::Recover => Key::ErrorRecoveredSignInFailed,
         }

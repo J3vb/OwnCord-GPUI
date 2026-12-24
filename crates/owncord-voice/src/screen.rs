@@ -181,7 +181,7 @@ pub(crate) fn problem(problem: ScreenProblem) -> ScreenShareProblem {
 /// The most pictures a second a share is sent with.
 const MOST_FPS: u32 = 60;
 
-/// The box a share fits in.
+/// The size whose pixels a share may have.
 fn largest(quality: ShareQuality) -> Size {
     let (width, height) = match quality {
         ShareQuality::Low | ShareQuality::Medium => (1280, 720),

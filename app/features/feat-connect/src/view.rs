@@ -43,6 +43,7 @@ use crate::backend::{
     RegisterForm, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
+use crate::qr_sign_in::QrSignIn;
 use crate::recover::RecoverDialog;
 use crate::register::RegisterDialog;
 use crate::servers::ServerDialog;
@@ -81,8 +82,8 @@ enum Dialog {
 
 /// The sign-in screen.
 pub struct ConnectView {
-    flow: ConnectFlow,
-    host: TextField,
+    pub(crate) flow: ConnectFlow,
+    pub(crate) host: TextField,
     username: TextField,
     password: TextField,
     code: TextField,
@@ -91,6 +92,8 @@ pub struct ConnectView {
     overlay: Entity<OverlayHost>,
     cert: Option<Entity<CertificateCard>>,
     dialog: Option<Dialog>,
+    /// A phone's code in place of the form.
+    pub(crate) qr: Option<Entity<QrSignIn>>,
     /// The address and username a registration or recovery was sent with; the
     /// dialog's fields may have changed since.
     sent: (SharedString, SharedString),
@@ -129,7 +132,7 @@ pub struct ConnectView {
     import_offer: Vec<ImportServer>,
     import_card: ImportCard,
     /// Whether the sign-in screen was the route at the last change.
-    shown: bool,
+    pub(crate) shown: bool,
     _import_read: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -221,6 +224,7 @@ impl ConnectView {
             overlay: cx.new(OverlayHost::new),
             cert: None,
             dialog: None,
+            qr: None,
             sent: Default::default(),
             looked_up: String::new(),
             servers,
@@ -403,7 +407,7 @@ impl ConnectView {
     }
 
     /// The first field left to fill in takes the keyboard.
-    fn focus_form(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_form(&self, window: &mut Window, cx: &mut Context<Self>) {
         let field = if self.host.value(cx).is_empty() {
             &self.host
         } else if self.username.value(cx).is_empty() {
@@ -633,7 +637,7 @@ impl ConnectView {
 
     /// Closes the dialog and shows the server at `address` when it is signed
     /// in to already: a server has one session.
-    fn leaves_for_open_server(&mut self, address: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn leaves_for_open_server(&mut self, address: &str, cx: &mut Context<Self>) -> bool {
         let key = server_key_of(address);
         if !self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
             return false;
@@ -647,7 +651,7 @@ impl ConnectView {
 
     /// The user does something here: no server of the launch takes this
     /// screen's place.
-    fn in_use(&self, cx: &mut Context<Self>) {
+    pub(crate) fn in_use(&self, cx: &mut Context<Self>) {
         let navigator = self.models.read(cx).navigator.clone();
         // Nothing draws by it: no notify.
         navigator.update(cx, |n, _| n.use_connect());
@@ -899,7 +903,7 @@ impl ConnectView {
     }
 
     /// Whether a saved file that did not load keeps sign-in off.
-    fn sign_in_blocked(&self) -> bool {
+    pub(crate) fn sign_in_blocked(&self) -> bool {
         self.notices.iter().any(SavedFileNotice::blocks_sign_in)
     }
 
@@ -1222,6 +1226,7 @@ impl ConnectView {
             return false;
         }
         self.flow.cancel();
+        self.qr = None;
         self.step = None;
         // An answer still on its way finds another job and is dropped.
         self.job += 1;
@@ -1281,7 +1286,7 @@ impl ConnectView {
         }
     }
 
-    fn run(&mut self, task: StepTask, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn run(&mut self, task: StepTask, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_step(cx);
         cx.notify();
         self.step = None;
@@ -1338,6 +1343,7 @@ impl ConnectView {
             }
             Next::RetryAfter(wait) => self.retry_after(wait, window, cx),
             Next::Connected(info) => self.connected(info, window, cx),
+            Next::Phone(step) => self.phone_step(step, window, cx),
             Next::Open(key) => {
                 self.dialog = None;
                 self.close_prompts(cx);
@@ -1377,6 +1383,7 @@ impl ConnectView {
                 self.show_stage(window, cx);
             }
         }
+        self.close_qr(window, cx);
         self.follow_step(cx);
         self.follow_route(window, cx);
         cx.notify();
@@ -1912,6 +1919,7 @@ impl ConnectView {
             .child(part("host", host).mb(gap))
             .child(part("username", username).mb(gap))
             .child(part("password", password))
+            .child(part("qr", div().child(self.qr_button(busy, cx))))
             .child(part("links", links))
             .into_any_element()
     }
@@ -2385,6 +2393,7 @@ impl Render for ConnectView {
         let room = Room::of(window);
         let content = match self.flow.stage() {
             Stage::Totp | Stage::Verifying => self.totp_form(cx),
+            _ if let Some(qr) = &self.qr => qr.clone().into_any_element(),
             _ => self.sign_in_form(room, cx),
         };
         let page = if room == Room::Wide {

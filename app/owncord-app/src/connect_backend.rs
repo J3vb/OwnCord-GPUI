@@ -254,6 +254,7 @@ fn backend_step(step: Step) -> BackendStep {
         Step::Registrations(r) => BackendStep::Registrations(r),
         Step::PendingApproval => BackendStep::PendingApproval,
         Step::OpenAlready(key) => BackendStep::OpenAlready(key.into()),
+        Step::Phone(step) => BackendStep::Phone(step),
         Step::NotConnected(kind) => BackendStep::NotConnected(kind),
     }
 }
@@ -389,6 +390,17 @@ impl ConnectBackend for ClientConnect {
                 Err(_) => Err(FailureKind::Certificate.into()),
             }
         })
+    }
+
+    fn phone_code(&self, address: &str, cx: &mut App) -> StepTask {
+        if self.blocked() {
+            return refused();
+        }
+        self.spawn(cx, self.sign_ins.phone_code(address.to_owned()))
+    }
+
+    fn wait_for_phone(&self, cx: &mut App) -> StepTask {
+        self.spawn(cx, self.sign_ins.wait_for_phone())
     }
 
     fn retry_connect(&self, cx: &mut App) -> StepTask {

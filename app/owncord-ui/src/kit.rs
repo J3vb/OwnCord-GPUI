@@ -143,7 +143,6 @@ gpui_kit::assets::icon_assets!(
         CheckCheck,
         BellOff,
         Bell,
-        Link,
         Circle,
         CircleDot,
         ChevronUp,
@@ -159,7 +158,9 @@ gpui_kit::assets::icon_assets!(
         SquareCheck,
         ChartBar,
         Forward,
-        Mic
+        Mic,
+        QrCode,
+        Smartphone
     ]
 );
 
