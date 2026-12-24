@@ -1,4 +1,4 @@
-//! What one server has: policies, emoji, stickers, invites, direct messages, and
+//! What one server has: its key, emoji, stickers, invites, direct messages, and
 //! leaving or closing it.
 
 use std::sync::Arc;
@@ -6,46 +6,22 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
-use owncord_client::types::{ChannelId, EmojiRow, ServerPolicies, SessionId, StickerRow};
+use owncord_client::types::{ChannelId, EmojiRow, SessionId, StickerRow};
 
 use super::{InviteOutcome, ViewModels};
 use crate::navigator::OnConnect;
 
 impl ViewModels {
-    /// `session`'s server policies; the defaults until its `auth_ok`.
-    pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
-        self.policies.get(&session).cloned().unwrap_or_default()
-    }
-
-    /// The welcome message of `session`'s server, until the user closed it.
-    pub fn welcome(&self, session: SessionId, cx: &App) -> Option<Arc<str>> {
-        let text = self.policies.get(&session)?.welcome.clone()?;
-        let server = self.server_key(session, cx)?;
-        let closed = self.layout.read(cx).welcome_closed(server, &text);
-        (!closed).then_some(text)
-    }
-
     /// The server key of `session`: what saved choices are kept under.
     pub fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
         self.servers.read(cx).entry(session).map(|e| &e.key)
     }
 
-    /// Whether `session`'s server has threads (a message may start one).
-    pub fn threads_enabled(&self, session: SessionId) -> bool {
-        self.policies.get(&session).is_some_and(|p| p.threads)
-    }
-
-    /// Whether `session`'s server scales big pictures. Until its policies are
-    /// known it counts as one that does, so a warm start finds the previews
-    /// it kept on disk.
-    pub fn picture_previews(&self, session: SessionId) -> bool {
-        (self.policies.get(&session)).is_none_or(|p| p.upload.thumbnails)
-    }
-
-    /// Whether `session`'s server builds link cards (read per drawn row,
-    /// so no allocation).
-    pub fn link_cards(&self, session: SessionId) -> bool {
-        self.policies.get(&session).is_some_and(|p| p.link_cards)
+    /// The live session of the server `key`.
+    pub fn session_of(&self, key: &str, cx: &App) -> Option<SessionId> {
+        let servers = self.servers.read(cx);
+        let entry = servers.entries().iter().find(|e| *e.key == *key)?;
+        entry.session
     }
 
     /// The custom emoji of `session`'s server; empty until they are read.

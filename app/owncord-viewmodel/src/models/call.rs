@@ -1,5 +1,5 @@
-//! The held call: its panel, its grid, its window, the ringing of direct-message
-//! calls, and mute and deafen.
+//! The held call: its panel, its grid, its window, whose music is heard, the
+//! ringing of direct-message calls, and mute and deafen.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -113,6 +113,20 @@ impl ViewModels {
             playing.extend(self.me(session, cx));
         }
         playing
+    }
+
+    /// Listens to the music of `user` in the held call, or to nobody's.
+    pub fn listen(&mut self, user: Option<UserId>, cx: &mut App) {
+        let changed = self.call_grid.update(cx, |g, cx| {
+            let changed = g.listen(user);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        if changed && self.refresh_voice(cx) {
+            self.shown_tree.update(cx, |_, cx| cx.notify());
+        }
     }
 
     /// Whether the call of `channel` on `session` has a text chat: a DM's

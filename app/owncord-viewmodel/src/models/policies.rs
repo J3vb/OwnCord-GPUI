@@ -1,4 +1,4 @@
-//! What follows a change of a server's policies.
+//! A server's policies: what they allow, and what follows a change of them.
 
 use std::sync::Arc;
 
@@ -18,6 +18,37 @@ pub(super) struct Moved {
 }
 
 impl ViewModels {
+    /// `session`'s server policies; the defaults until its `auth_ok`.
+    pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
+        self.policies.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// The welcome message of `session`'s server, until the user closed it.
+    pub fn welcome(&self, session: SessionId, cx: &App) -> Option<Arc<str>> {
+        let text = self.policies.get(&session)?.welcome.clone()?;
+        let server = self.server_key(session, cx)?;
+        let closed = self.layout.read(cx).welcome_closed(server, &text);
+        (!closed).then_some(text)
+    }
+
+    /// Whether `session`'s server has threads (a message may start one).
+    pub fn threads_enabled(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.threads)
+    }
+
+    /// Whether `session`'s server scales big pictures. Until its policies are
+    /// known it counts as one that does, so a warm start finds the previews
+    /// it kept on disk.
+    pub fn picture_previews(&self, session: SessionId) -> bool {
+        (self.policies.get(&session)).is_none_or(|p| p.upload.thumbnails)
+    }
+
+    /// Whether `session`'s server builds link cards (read per drawn row,
+    /// so no allocation).
+    pub fn link_cards(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.link_cards)
+    }
+
     /// Keeps the policies of `session` and tells the lists that follow them.
     pub(super) fn policies_changed(
         &mut self,

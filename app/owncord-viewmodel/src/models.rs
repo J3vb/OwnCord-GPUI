@@ -42,12 +42,13 @@ mod audience;
 mod call;
 mod ended;
 mod levels;
-mod music;
 mod participants;
+mod people;
 mod policies;
 mod pump;
 mod servers;
 mod shown;
+mod windows;
 
 pub use audience::Audience;
 pub use ended::ENDED_COVER;

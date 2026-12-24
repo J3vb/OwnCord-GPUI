@@ -1,15 +1,11 @@
-//! The shown server's channel tree and member list, the message windows and the
-//! folds of blocked runs.
+//! Each server's channel tree and member list: the entities have those of the
+//! one on screen, the others keep theirs aside.
 
-use std::sync::Arc;
-
-use gpui::{App, AppContext as _, Context, Entity};
-use owncord_client::types::{ChannelId, ChannelPlace, SessionId, UserId, WindowKey};
+use gpui::{App, Context, Entity};
+use owncord_client::types::{ChannelId, ChannelPlace, SessionId};
 
 use super::ViewModels;
-use super::apply::Changed;
 use crate::channels::tree::{ChannelGroup, ChannelTree};
-use crate::conversation::window::MessageWindow;
 use crate::people::members::MemberList;
 use crate::people::rights::Right;
 
@@ -109,92 +105,5 @@ impl ViewModels {
         } else {
             self.rest.get(&session).map(|r| &r.members)
         }
-    }
-
-    /// The picture of the member `user` of `session`, as the server names
-    /// it; `None` without one.
-    pub fn avatar_of(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
-        let member = self.members_of(session, cx)?.member(user)?;
-        member.row.avatar.clone().filter(|a| !a.is_empty())
-    }
-
-    /// The live session of the server `key`.
-    pub fn session_of(&self, key: &str, cx: &App) -> Option<SessionId> {
-        let servers = self.servers.read(cx);
-        let entry = servers.entries().iter().find(|e| *e.key == *key)?;
-        entry.session
-    }
-
-    /// Tells the open windows whose messages fold away.
-    pub(super) fn fold_blocked(&self, session: SessionId, changed: &mut Changed, cx: &mut App) {
-        let users = self.blocks.read(cx).users(session).to_vec();
-        for (key, w) in &self.windows {
-            if w.update(cx, |w, _| w.set_blocked(&users)) {
-                changed.window(*key);
-            }
-        }
-    }
-
-    /// Every open window measures its rows again: something every row
-    /// draws by changed outside the deltas (the choice for content from
-    /// other sites, UI-21).
-    pub fn redraw_windows(&self, cx: &mut App) {
-        for w in self.windows.values() {
-            w.update(cx, |w, cx| {
-                w.redraw_all();
-                cx.notify();
-            });
-        }
-    }
-
-    /// The window entity for `key` if one exists; never creates one.
-    pub fn open_window(&self, key: WindowKey) -> Option<&Entity<MessageWindow>> {
-        self.windows.get(&key)
-    }
-
-    /// The window entity for `key`, created empty on first use.
-    pub fn window(&mut self, key: WindowKey, cx: &mut App) -> Entity<MessageWindow> {
-        let tz = self.tz.clone();
-        let blocked = self
-            .held
-            .map_or_else(Vec::new, |s| self.blocks.read(cx).users(s).to_vec());
-        self.windows
-            .entry(key)
-            .or_insert_with(|| {
-                cx.new(|_| {
-                    let mut w = MessageWindow::new(key, tz);
-                    w.set_blocked(&blocked);
-                    w
-                })
-            })
-            .clone()
-    }
-
-    /// The user signed in on `session`.
-    pub fn me(&self, session: SessionId, cx: &App) -> Option<UserId> {
-        self.servers
-            .read(cx)
-            .entries()
-            .iter()
-            .find(|e| e.session == Some(session))
-            .and_then(|e| e.user)
-    }
-
-    /// The username of `user` on `session`'s server: unique there, unlike
-    /// a nickname, which can be anybody's.
-    pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
-        let member = self
-            .members_of(session, cx)
-            .and_then(|l| l.member(user))
-            .map(|m| Arc::clone(&m.row.username));
-        member.or_else(|| {
-            self.direct
-                .read(cx)
-                .entries(session)
-                .iter()
-                .flat_map(|e| e.row.peers.iter())
-                .find(|p| p.id == user)
-                .map(|p| Arc::clone(&p.username))
-        })
     }
 }
