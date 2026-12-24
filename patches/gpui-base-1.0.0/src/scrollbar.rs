@@ -1427,7 +1427,8 @@ impl Element for Scrollbar {
             window.request_animation_frame();
         }
 
-        if !is_hovered && !is_dragging {
+        // OwnCord patch: a bar that is always there has nothing to hide later.
+        if !is_hovered && !is_dragging && !mode.is_always() {
             if let Some(last_time) = inner.last_scroll_time {
                 let elapsed = now.saturating_duration_since(last_time);
                 if elapsed < motion.idle() && !inner.idle_timer_scheduled {

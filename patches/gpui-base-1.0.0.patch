@@ -124,3 +124,16 @@ diff -ruN a/gpui-base-1.0.0/src/reveal_tab_focus.rs b/gpui-base-1.0.0/src/reveal
  /// A native ScrollHandle can report overflow even along a locked axis.
  /// Lists scroll vertically. VirtualList owns its own axis and listener.
  pub(crate) fn scroll_axes(child: &mut gpui::AnyElement) -> Option<ScrollbarAxis> {
+diff -ruN a/gpui-base-1.0.0/src/scrollbar.rs b/gpui-base-1.0.0/src/scrollbar.rs
+--- a/gpui-base-1.0.0/src/scrollbar.rs
++++ b/gpui-base-1.0.0/src/scrollbar.rs
+@@ -1427,7 +1427,8 @@
+             window.request_animation_frame();
+         }
+ 
+-        if !is_hovered && !is_dragging {
++        // OwnCord patch: a bar that is always there has nothing to hide later.
++        if !is_hovered && !is_dragging && !mode.is_always() {
+             if let Some(last_time) = inner.last_scroll_time {
+                 let elapsed = now.saturating_duration_since(last_time);
+                 if elapsed < motion.idle() && !inner.idle_timer_scheduled {
