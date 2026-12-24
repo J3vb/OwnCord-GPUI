@@ -177,7 +177,6 @@ pub fn clip_time(d: std::time::Duration) -> String {
 /// (powers of 1024, one decimal).
 pub fn size_text(bytes: u64) -> String {
     const K: u64 = 1024;
-    #[allow(clippy::cast_precision_loss)]
     let tenths = |div: u64| (bytes as f64) / (div as f64);
     if bytes < K {
         format!("{bytes} B")

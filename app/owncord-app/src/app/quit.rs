@@ -39,6 +39,7 @@ pub(super) fn serve_later_launches(
 }
 
 /// The watchdog's action (section 3.6 step 6).
+#[expect(clippy::exit, reason = "the orderly way out hangs")]
 pub(super) fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
     // The log has its own writer thread.

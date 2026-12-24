@@ -221,7 +221,6 @@ fn cell(
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let side = (PICTURE * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let source = ImageSource::sticker(sticker.id);
     let playable = Pictures::animation(session, source, (side, side), cx);

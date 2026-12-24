@@ -37,6 +37,14 @@ const SURE: Duration = Duration::from_secs(4);
 /// The end of a code that a row shows.
 const SHORT_CODE: usize = 8;
 
+/// `code` as a row shows it: its last characters.
+fn short_code(code: &str) -> String {
+    match code.char_indices().nth_back(SHORT_CODE - 1) {
+        Some((cut, _)) if cut > 0 => format!("\u{2026}{}", code.split_at(cut).1),
+        _ => code.to_owned(),
+    }
+}
+
 impl MenuSource {
     /// "Invite People", for those who may.
     pub(super) fn invite_item(&self, cx: &App) -> Option<MenuItem> {
@@ -476,10 +484,7 @@ impl Invites {
         let key = id.unsigned_abs();
         let state = InviteState::of(invite, now);
         let code = invite.code.as_str();
-        let short = match code.len().checked_sub(SHORT_CODE) {
-            Some(cut) if cut > 0 => format!("\u{2026}{}", &code[cut..]),
-            _ => code.to_owned(),
-        };
+        let short = short_code(code);
         let mark = match state {
             InviteState::UsedUp => Some(Key::InviteUsedUp),
             InviteState::Expired => Some(Key::InviteExpired),
@@ -665,5 +670,20 @@ impl Render for Invites {
                     ),
             )
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_code;
+
+    // Edge case: the code is the server's text, so its last eight bytes may
+    // start in the middle of a character.
+    #[test]
+    fn a_row_shows_the_end_of_a_code() {
+        assert_eq!(short_code("abcd1234"), "abcd1234");
+        assert_eq!(short_code("xyabcd1234"), "\u{2026}abcd1234");
+        assert_eq!(short_code("aaaa\u{e9}bcd1234"), "\u{2026}\u{e9}bcd1234");
+        assert_eq!(short_code(""), "");
     }
 }

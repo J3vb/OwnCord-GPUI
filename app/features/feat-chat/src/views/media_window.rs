@@ -832,7 +832,6 @@ fn size_in((w, h): (f32, f32)) -> (f32, f32) {
 /// Pictures in a row of a window of `width`, and the size of one.
 fn grid_in(width: f32) -> (usize, f32, f32) {
     let room = width - SIDE_WIDTH - 2. * PAD;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let columns = (((room + GAP) / (TILE_LEAST + GAP)) as usize).clamp(1, 5);
     let tile = (room + GAP) / columns as f32 - GAP;
     (columns, tile, tile * 0.765)

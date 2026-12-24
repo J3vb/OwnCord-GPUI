@@ -33,7 +33,7 @@ pub struct ConfirmDialog {
 
 impl ConfirmDialog {
     /// A dialog with element ids under `id` (`{id}-cancel`, `{id}-confirm`).
-    #[allow(clippy::too_many_arguments, reason = "a plain constructor")]
+    #[expect(clippy::too_many_arguments, reason = "a plain constructor")]
     pub fn new(
         id: &'static str,
         title: Text,
@@ -61,7 +61,7 @@ impl ConfirmDialog {
     /// a click outside close it; the confirm button closes it and then
     /// calls `on_confirm`. Each way out gives the focus back to what had it
     /// before, so the screen's own keys work again.
-    #[allow(clippy::too_many_arguments, reason = "a plain constructor")]
+    #[expect(clippy::too_many_arguments, reason = "a plain constructor")]
     pub fn ask(
         host: &Entity<crate::OverlayHost>,
         id: &'static str,

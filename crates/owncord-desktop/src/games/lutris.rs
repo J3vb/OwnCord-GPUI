@@ -155,7 +155,7 @@ pub(super) fn is_launcher_name(name: &str) -> bool {
 /// The folder part of a path in either separator style.
 fn parent_of(path: &str) -> Option<&str> {
     let trimmed = path.trim_end_matches(['/', '\\']);
-    trimmed.rfind(['/', '\\']).map(|at| &trimmed[..at])
+    trimmed.rsplit_once(['/', '\\']).map(|(folder, _)| folder)
 }
 
 /// The last segment of a path in either separator style.

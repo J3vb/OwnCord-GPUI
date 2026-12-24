@@ -14,7 +14,6 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code, reason = "used on Windows"))]
 mod rules;
 #[cfg(windows)]
 mod windows;
@@ -174,7 +173,7 @@ impl Stop {
     }
 
     /// Waits `most`, or until told to stop.
-    #[cfg_attr(windows, allow(dead_code, reason = "used on Linux"))]
+    #[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "used on Linux"))]
     fn wait(&self, most: Duration) {
         let stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
         drop(

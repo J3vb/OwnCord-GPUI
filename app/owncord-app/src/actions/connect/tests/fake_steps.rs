@@ -116,7 +116,8 @@ impl FakeSteps {
 impl FakeSteps {
     fn account(&self, call: &'static str) -> Result<(), FlowError> {
         self.asked.lock().unwrap().push(call);
-        match self.account.lock().unwrap().pop_front() {
+        let next = self.account.lock().unwrap().pop_front();
+        match next {
             Some(Account::Ok | Account::SignedIn) => Ok(()),
             Some(Account::Cert(fp)) => Err(FlowError::Certificate(pending_cert(
                 "chat.example:443",
@@ -130,7 +131,7 @@ impl FakeSteps {
     pub(super) async fn signed() -> SignedIn {
         match FakeSignIn::password_step(false).await.unwrap() {
             SignInStep::SignedIn(signed) => signed,
-            SignInStep::NeedsTotp(_) => unreachable!("no code was asked for"),
+            SignInStep::NeedsTotp(_) => panic!("no code was asked for"),
         }
     }
 }

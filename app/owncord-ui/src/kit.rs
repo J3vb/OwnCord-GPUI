@@ -708,7 +708,7 @@ impl ComposerEditor {
             let Some(w) = owncord_text::format::wrap(&value, s.selected_range(), marker) else {
                 return;
             };
-            let units = |to: usize| value[..to].encode_utf16().count();
+            let units = |to: usize| value.get(..to).unwrap_or(&value).encode_utf16().count();
             let range = units(w.range.start)..units(w.range.end);
             gpui::EntityInputHandler::replace_text_in_range(s, Some(range), &w.with, window, cx);
             s.set_selected_range(w.select, cx);
@@ -1901,7 +1901,7 @@ fn utf16_prefix(s: &str, end: usize) -> &str {
     let mut units = 0;
     for (at, c) in s.char_indices() {
         if units >= end {
-            return &s[..at];
+            return s.split_at(at).0;
         }
         units += c.len_utf16();
     }
