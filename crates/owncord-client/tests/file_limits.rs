@@ -122,6 +122,14 @@ fn a_webm_opens_whatever_the_order_of_its_parts() {
     assert_eq!(no_tracks.map(|_| ()), Err(ClipError::Unsupported));
 }
 
+/// The most memory this process has used so far, in kB.
+#[cfg(target_os = "linux")]
+fn most_used() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
 /// Edge case: a small file whose tags name the same track over and over, and
 /// one whose index names the same tags over and over.
 #[test]
@@ -153,12 +161,6 @@ fn the_tags_of_a_webm_take_no_memory() {
         .iter()
         .sum();
 
-    // The most memory this process has used so far, in kB.
-    let most_used = || {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
-        line.split_whitespace().nth(1).unwrap().parse::<u64>()
-    };
     let used = most_used().unwrap();
     for bytes in [
         file(&[info.clone(), tracks.clone(), targets, cluster.clone()]),
@@ -172,36 +174,83 @@ fn the_tags_of_a_webm_take_no_memory() {
     }
 }
 
+/// A page of an Ogg file with its checksum.
+fn summed(mut page: Vec<u8>) -> Vec<u8> {
+    page[22..26].fill(0);
+    let sum = page.iter().fold(0_u32, |sum, byte| {
+        (0..8).fold(sum ^ (u32::from(*byte) << 24), |sum, _| {
+            (sum << 1) ^ if sum >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
+        })
+    });
+    page[22..26].copy_from_slice(&sum.to_le_bytes());
+    page
+}
+
+/// A page of the Ogg stream `serial`: the marks of the page, its number, the
+/// frames up to its end, and the one packet in it.
+fn page(serial: u32, kind: u8, number: u32, frames: u64, packet: &[u8]) -> Vec<u8> {
+    let mut lacing = vec![255; packet.len() / 255];
+    lacing.push((packet.len() % 255) as u8);
+    let mut page = b"OggS\0".to_vec();
+    page.push(kind);
+    page.extend(frames.to_le_bytes());
+    page.extend(serial.to_le_bytes());
+    page.extend(number.to_le_bytes());
+    page.extend([0; 4]); // checksum
+    page.push(lacing.len() as u8);
+    page.extend(lacing);
+    page.extend(packet);
+    summed(page)
+}
+
 /// An Ogg file with a page for each of `packets`, the headers first.
 fn ogg(packets: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (number, packet) in packets.iter().enumerate() {
+    for (number, packet) in (0..).zip(packets) {
         let kind = match number {
             0 => 2,
-            _ if number + 1 == packets.len() => 4,
+            _ if number as usize + 1 == packets.len() => 4,
             _ => 0,
         };
-        let frames = number.saturating_sub(2) as u64 * 128;
-        let mut lacing = vec![255; packet.len() / 255];
-        lacing.push((packet.len() % 255) as u8);
-        let mut page = b"OggS\0".to_vec();
-        page.push(kind);
-        page.extend(frames.to_le_bytes());
-        page.extend(7_u32.to_le_bytes()); // serial number
-        page.extend((number as u32).to_le_bytes());
-        page.extend([0; 4]); // checksum
-        page.push(lacing.len() as u8);
-        page.extend(lacing);
-        page.extend(*packet);
-        let sum = page.iter().fold(0_u32, |sum, byte| {
-            (0..8).fold(sum ^ (u32::from(*byte) << 24), |sum, _| {
-                (sum << 1) ^ if sum >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
-            })
-        });
-        page[22..26].copy_from_slice(&sum.to_le_bytes());
+        let frames = u64::from(number).saturating_sub(2) * 128;
+        out.extend(page(7, kind, number, frames, packet));
+    }
+    out
+}
+
+/// The pages of an Opus stream with packets of 20 ms that hold no sound: its
+/// first page, its tags, and `packets` pages of sound.
+fn opus(tags: &[u8], packets: u32) -> [Vec<u8>; 3] {
+    let head = b"OpusHead\x01\x01\0\0\x80\xBB\0\0\0\0\0";
+    let sound = (0..packets).flat_map(|n| {
+        let kind = if n + 1 == packets { 4 } else { 0 };
+        page(7, kind, n + 9, u64::from(n + 1) * 960, &[0x78])
+    });
+    let sound = sound.collect();
+    [page(7, 2, 0, 0, head), tag_pages(tags), sound]
+}
+
+/// The tags of an Opus stream, over as many pages as they need.
+fn tag_pages(tags: &[u8]) -> Vec<u8> {
+    let packet = [b"OpusTags\0\0\0\0", tags].concat();
+    let mut out = Vec::new();
+    for (number, part) in (1..).zip(packet.chunks(255 * 200)) {
+        let kind = u8::from(number > 1);
+        let mut page = page(7, kind, number, 0, part);
+        if part.len() == 255 * 200 {
+            // The packet goes on in the next page.
+            page = unfinished(page);
+        }
         out.extend(page);
     }
     out
+}
+
+/// `page` without the size that ends its packet.
+fn unfinished(mut page: Vec<u8>) -> Vec<u8> {
+    page[26] -= 1;
+    page.remove(27 + usize::from(page[26]));
+    summed(page)
 }
 
 /// Values of so many bits each, the lowest bit first.
@@ -253,6 +302,117 @@ fn vorbis_headers(codebooks: u32, bits: u32, dimensions: u32) -> [Vec<u8>; 2] {
     setup.put(0, 6).put(0, 1).put(0, 16).put(0, 16).put(0, 8); // a mode
     setup.put(1, 1);
     [first, [b"\x05vorbis", setup.bytes.as_slice()].concat()]
+}
+
+/// The length of an Ogg clip of `parts`, in ms.
+fn ogg_ms(parts: &[&[u8]]) -> Result<u128, ClipError> {
+    open(parts.concat(), "ogg", MAX_CLIP_SAMPLES).map(|s| s.duration().as_millis())
+}
+
+/// The sound of an Ogg file plays whatever is between its pages.
+#[test]
+fn an_ogg_plays_its_first_sound() {
+    let [first, tags, sound] = opus(&[0; 4], 5);
+    assert_eq!(ogg_ms(&[&first, &tags, &sound]), Ok(100));
+
+    let other = page(8, 2, 0, 0, b"another stream");
+    let more = page(8, 0, 1, 960, b"of something else");
+    let long = [
+        &1_u32.to_le_bytes()[..],
+        &70_000_u32.to_le_bytes(),
+        &[b'='; 70_000],
+    ]
+    .concat();
+    let long = tag_pages(&long);
+    let junk = b"OggS and nothing";
+    assert_eq!(
+        ogg_ms(&[&other, &first, &more, &long, junk, &sound, &more]),
+        Ok(100)
+    );
+    // A second stream after the first one is another recording.
+    let again = [&first, &tags, &sound].map(Vec::as_slice).concat();
+    assert_eq!(ogg_ms(&[&again, &again]), Ok(100));
+    for no_sound in [&[&other[..], &more][..], &[&first, &other], &[&first]] {
+        assert_eq!(ogg_ms(no_sound), Err(ClipError::Unsupported));
+    }
+}
+
+/// Edge case: heads that promise a long page, one right after the other. Each
+/// looks like a page until all of it was read.
+#[test]
+fn an_ogg_ends_where_most_of_it_is_no_page() {
+    let [first, tags, sound] = opus(&[0; 4], 5);
+    let mut fake = b"OggS\0\0".to_vec();
+    fake.resize(27, 0xFF);
+    let (before, after) = sound.split_at(sound.len() / 5 * 2);
+    let few = fake.repeat(1);
+    assert_eq!(ogg_ms(&[&first, &tags, before, &few, after]), Ok(100));
+    let many = [fake.repeat(4_000), vec![0; 70_000]].concat();
+    assert_eq!(ogg_ms(&[&first, &tags, before, &many, after]), Ok(40));
+}
+
+/// The sound of a WAV plays without what else the file says.
+#[test]
+fn a_wav_plays_without_its_notes() {
+    let format = b"fmt \x10\0\0\0\x01\0\x01\0\x40\x1F\0\0\x80\x3E\0\0\x02\0\x10\0";
+    let data = [b"data\0\x7D\0\0", [0; 32_000].as_slice()].concat();
+    let notes = b"LIST\x0D\0\0\0INFOINAM\x01\0\0\0a\0";
+    let ms = |parts: &[&[u8]]| {
+        let chunks = parts.concat();
+        let size = (chunks.len() as u32 + 4).to_le_bytes();
+        let wav = [b"RIFF", &size[..], b"WAVE", &chunks].concat();
+        open(wav, "wav", MAX_CLIP_SAMPLES).map(|s| s.duration().as_millis())
+    };
+    assert_eq!(ms(&[format, &data]), Ok(2_000));
+    assert_eq!(
+        ms(&[notes, format, b"junk\0\0\0\0", &data, notes]),
+        Ok(2_000)
+    );
+    for broken in [
+        &[format.as_slice()][..],
+        &[&data],
+        &[b"junk\xFF\xFF\xFF\xFF", format, &data],
+    ] {
+        assert_eq!(ms(broken), Err(ClipError::Unsupported));
+    }
+}
+
+/// Edge case: tags, notes and streams that hold almost nothing, by the
+/// hundred thousand.
+#[test]
+#[cfg(target_os = "linux")]
+fn what_is_no_sound_takes_no_memory() {
+    let [first, tags, sound] = opus(&[0; 4], 5);
+    let streams: Vec<u8> = (100..100_100).flat_map(|n| page(n, 2, 0, 0, &[])).collect();
+    let count = 500_000_u32;
+    let notes = [
+        &count.to_le_bytes()[..],
+        &b"\x02\0\0\0a=".repeat(count as usize),
+    ]
+    .concat();
+    let ogg = |parts: &[&[u8]]| (parts.concat(), "ogg");
+    let format = b"fmt \x10\0\0\0\x01\0\x01\0\x40\x1F\0\0\x80\x3E\0\0\x02\0\x10\0";
+    let list = [b"INFO".to_vec(), b"INAM\0\0\0\0".repeat(count as usize)].concat();
+    let wav = [
+        b"RIFF\xFF\xFF\xFF\xFFWAVE",
+        format.as_slice(),
+        b"LIST",
+        &(list.len() as u32).to_le_bytes(),
+        &list,
+        b"data\x04\0\0\0\0\0\0\0",
+    ];
+    let files = [
+        ogg(&[&streams, &first, &tags, &sound]),
+        ogg(&[&first, &tag_pages(&notes), &sound]),
+        (wav.concat(), "wav"),
+    ];
+    for (bytes, kind) in files {
+        let used = most_used().unwrap();
+        let size = bytes.len() as u64 / 1024;
+        assert!(open(bytes, kind, MAX_CLIP_SAMPLES).is_ok(), "{kind}");
+        let more = most_used().unwrap() - used;
+        assert!(more < size + 4_000, "{kind}: {more} kB for {size}");
+    }
 }
 
 /// A tone of 0.1 seconds by libvorbis, in stereo.

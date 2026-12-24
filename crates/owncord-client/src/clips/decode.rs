@@ -21,7 +21,7 @@ use symphonia::core::packet::Packet;
 use symphonia::core::units::TimeBase;
 use symphonia::default::formats::{MkvReader, MpaReader, OggReader, WavReader};
 
-use super::{vorbis, webm};
+use super::{ogg, vorbis, wav, webm};
 
 /// The most samples (all channels) a decoded clip may hold: 32 MiB of
 /// 16-bit samples, almost 3 minutes of 48 kHz stereo. The buffer grows in
@@ -96,16 +96,22 @@ pub enum ClipError {
     Cancelled,
 }
 
-/// A file's bytes, read from several places at once; of a WebM only what its
-/// sound needs.
+/// A file's bytes, read from several places at once: only what its sound
+/// needs, whatever else the file holds.
 #[derive(Clone)]
 pub(super) struct SharedBytes(Arc<Vec<u8>>);
 
 impl SharedBytes {
-    pub(super) fn new(mut bytes: Vec<u8>) -> Result<Self, ClipError> {
-        if webm::is_webm(&bytes) {
-            bytes = webm::sound_only(bytes)?;
-        }
+    pub(super) fn new(bytes: Vec<u8>) -> Result<Self, ClipError> {
+        let bytes = if webm::is_webm(&bytes) {
+            webm::sound_only(bytes)?
+        } else if ogg::is_ogg(&bytes) {
+            ogg::sound_only(bytes)?
+        } else if wav::is_wav(&bytes) {
+            wav::sound_only(bytes)?
+        } else {
+            bytes
+        };
         Ok(Self(Arc::new(bytes)))
     }
 }
@@ -182,14 +188,17 @@ pub(super) struct Reader {
 
 impl Reader {
     pub(super) fn open(bytes: SharedBytes, extension: Option<&str>) -> Result<Self, ClipError> {
-        // A WebM is one from its first byte, or else it kept what it had.
+        // One kind of reader: a file that is another kind further on kept
+        // what it had.
         let mut probe = Probe::default();
         if webm::is_webm(bytes.as_ref()) {
             probe.register_format::<MkvReader<'_>>();
+        } else if ogg::is_ogg(bytes.as_ref()) {
+            probe.register_format::<OggReader<'_>>();
+        } else if wav::is_wav(bytes.as_ref()) {
+            probe.register_format::<WavReader<'_>>();
         } else {
             probe.register_format::<MpaReader<'_>>();
-            probe.register_format::<WavReader<'_>>();
-            probe.register_format::<OggReader<'_>>();
         }
         let stream = MediaSourceStream::new(
             Box::new(Cursor::new(bytes)),

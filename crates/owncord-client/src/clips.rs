@@ -6,10 +6,12 @@
 
 mod decode;
 mod long;
+mod ogg;
 mod play;
 mod speed;
 mod voice;
 mod vorbis;
+mod wav;
 mod webm;
 
 pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
