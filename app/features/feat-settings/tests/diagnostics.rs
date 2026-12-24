@@ -120,14 +120,15 @@ fn a_test_ends_when_cancelled_when_the_page_goes_and_by_itself(cx: &mut TestAppC
 fn the_log_follows_new_lines_and_its_filter(cx: &mut TestAppContext) {
     let (fake, mut vcx, _) = page(cx);
     fake.log.push(line(LogLevel::Info, "connected"));
-    fake.log.push(line(LogLevel::Warn, "slow reply"));
+    fake.log
+        .push(line(LogLevel::Warn, "slow reply of 203.0.113.7"));
     assert!(!shows(&mut vcx, "logs-view"));
     click(&mut vcx, "logs-client");
     assert!(shows(&mut vcx, "logs-view"));
     click(&mut vcx, "logs-copy");
     assert_eq!(
         copied(&mut vcx),
-        "12:22:11.204 INFO  [net] connected\n12:22:11.204 WARN  [net] slow reply"
+        "12:22:11.204 INFO  [net] connected\n12:22:11.204 WARN  [net] slow reply of [ip]"
     );
     // A line that comes while the page shows is there at the next look.
     fake.log.push(line(LogLevel::Warn, "later"));
