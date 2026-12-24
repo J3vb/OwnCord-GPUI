@@ -75,7 +75,7 @@ keys! {
     /// Appearance settings.
     AccessTextSize = "Text size";
     /// Appearance settings.
-    AccessTextSizeDesc = "Set in Appearance";
+    AccessTextSizeDesc = "Change it in Settings > Appearance";
     /// Appearance settings.
     SettingPixels = "{value} px";
     /// Accessibility settings.
@@ -92,13 +92,13 @@ keys! {
     ImagesLinkPreview = "Link preview";
     /// Text & images settings.
     ImagesLinkPreviewDesc =
-        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site.";
+        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your PC does not contact the site.";
     /// Text & images settings.
-    ImagesEmbeds = "Show embeds";
+    ImagesEmbeds = "Show video cards";
     /// Text & images settings.
     ImagesEmbedsDesc = "Shows a video card for YouTube links";
     /// Text & images settings.
-    ImagesInline = "Inline attachment preview";
+    ImagesInline = "Show linked pictures";
     /// Text & images settings.
     ImagesInlineDesc = "Shows linked pictures and GIFs in the chat";
     /// Text & images settings.
@@ -133,8 +133,7 @@ keys! {
     /// Text & images settings.
     ImagesReset = "Reset external content consent";
     /// Text & images settings.
-    ImagesResetDesc =
-        "Asks again before your computer loads link previews and pictures from other sites";
+    ImagesResetDesc = "Asks again before your PC loads link previews and pictures from other sites";
     /// Text & images settings.
     ImagesResetButton = "Reset";
     /// Text & images settings.
@@ -406,8 +405,8 @@ keys! {
     ThemeGunmetal = "Gunmetal";
     /// "Light".
     ThemeLight = "Light";
-    /// "Match my computer".
-    ThemeSystem = "Match my computer";
+    /// "Match my PC".
+    ThemeSystem = "Match my PC";
     /// "Input device".
     SettingsInputDevice = "Input device";
     /// "Output device".
@@ -430,7 +429,7 @@ keys! {
     /// Row label.
     LaunchAtLogin = "Launch on login";
     /// What Launch on login does.
-    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your computer";
+    LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your PC";
     /// In its place when the change did not work.
     LaunchAtLoginFailed = "Could not change launch on login. Your system refused the change.";
     /// Row label.

@@ -294,7 +294,7 @@ mod tests {
             can_retry_now: true,
         };
         for (why, words) in [
-            (Unreached::Offline, "This computer looks offline."),
+            (Unreached::Offline, "This PC looks offline."),
             (Unreached::Down, "Can't reach Friends."),
             (Unreached::Slow, "Friends does not answer."),
             (

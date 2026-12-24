@@ -114,7 +114,7 @@ keys! {
     VoiceKeyUsedBy = "That key is already used by {action}.";
     /// Keybinds: voice keys.
     VoiceKeyTalkOff =
-        "Push to talk is off, so its key does nothing. Turn it on in Voice & video under Input mode.";
+        "Push to talk is off, so its key does nothing. Turn it on in Settings > Voice & video, under Input mode.";
     /// Keybinds: voice keys.
     VoiceKeyRelease = "Keep talking after release";
     /// Keybinds: voice keys.
@@ -122,7 +122,7 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeyMs = "{ms} ms";
     /// Keybinds: voice keys.
-    VoiceKeyDisconnect = "Disconnect from voice";
+    VoiceKeyDisconnect = "Leave call";
     /// Keybinds: voice keys.
     VoiceKeyDisconnectDesc = "Ctrl+Shift with this key, while OwnCord is in front.";
     /// Keybinds: voice keys.

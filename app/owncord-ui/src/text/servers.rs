@@ -96,7 +96,7 @@ keys! {
     /// The + button after the server tabs (UI-47).
     AddMenu = "Add or join a server";
     /// Its row for a new server.
-    AddMenuAdd = "Add a server";
+    AddMenuAdd = "Add server";
     /// Its row for an invite, and that dialog's title.
     AddMenuJoin = "Join with an invite link";
     /// The join dialog's field.
@@ -107,8 +107,6 @@ keys! {
     JoinContinue = "Continue";
     /// What was pasted is no invite.
     JoinInvalid = "That isn't a valid invite link.";
-    /// A pasted invite whose server is not known.
-    InviteJoin = "Join with an invite";
     /// A pasted invite: "Join {server}".
     InviteJoinServer = "Join {server}";
     /// A pasted invite for a server the user is signed in to.
@@ -125,7 +123,7 @@ keys! {
     /// Server menu: leaves muted channels out of the sidebar.
     ServerHideMuted = "Hide muted channels";
     /// Server menu: opens the admin panel in the browser.
-    ServerSettings = "Server settings";
+    ServerSettings = "Admin panel";
     /// The button under the server's name that opens the audit log (UI-150).
     ServerAuditLog = "Audit log";
     /// The button under the server's name that opens the Moderation centre.
@@ -193,7 +191,7 @@ keys! {
     /// "Remove server" (row menu).
     ServersRemove = "Remove server";
     /// The remove confirmation's title.
-    ServersRemoveTitle = "Remove saved server?";
+    ServersRemoveTitle = "Remove server?";
     /// The remove confirmation; `{name}` is the server.
     ServersRemoveBody =
         "Remove {name} from this app? Your account on the server is not touched. You can add it again, but the saved sign-in is deleted.";
@@ -226,10 +224,6 @@ keys! {
     ServersAddNameLabel = "Server name";
     /// "My server".
     ServersAddNamePlaceholder = "My server";
-    /// "Host address".
-    ServersAddHostLabel = "Host address";
-    /// The typed address does not parse.
-    ServersAddInvalidHost = "Invalid server address (expected host or host:port)";
     /// The typed name of a server does not fit in the list.
     ServersAddLongName = "This name is too long. Use a shorter one.";
     /// The server being edited was removed in the meantime.

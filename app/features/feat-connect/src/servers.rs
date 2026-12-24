@@ -104,7 +104,7 @@ pub fn add_error_text(e: ProfileError) -> Key {
         ProfileError::Duplicate => Key::ServersAddDuplicate,
         ProfileError::Full => Key::ServersAddFull,
         ProfileError::Invalid => Key::ServersAddLongName,
-        _ => Key::ServersAddInvalidHost,
+        _ => Key::HostInvalid,
     }
 }
 
@@ -232,7 +232,7 @@ impl Render for ServerDialog {
             .child(title(&t, Text::new(heading)))
             .child(label(Key::ServersAddNameLabel, cx))
             .child(self.name.render("add-server-name".into()))
-            .child(label(Key::ServersAddHostLabel, cx))
+            .child(label(Key::HostLabel, cx))
             .child(self.address.render("add-server-address".into()))
             .when(self.moves(cx), |d| {
                 d.child(

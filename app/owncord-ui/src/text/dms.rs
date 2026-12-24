@@ -48,8 +48,6 @@ keys! {
     DmRecent = "Recent";
     /// The tooltip of the mark on a conversation that has a tab.
     DmHasTab = "Has a tab";
-    /// The x on a group's row.
-    DmLeaveShort = "Leave group";
     /// The DM menu's entry that pins a conversation.
     DmPin = "Pin conversation";
     /// The DM menu's entry that unpins it.
@@ -61,11 +59,11 @@ keys! {
     /// The pin list is full.
     DmPinFull = "You can't pin more conversations. Unpin one first.";
     /// The Direct panel's list heading.
-    DmChats = "Chats";
+    DmChats = "DMs";
     /// The preview of a DM nobody wrote in.
     DmNoMessages = "No messages yet";
     /// The tooltip of a DM tab's x.
-    DmCloseTab = "Close chat";
+    DmCloseTab = "Close tab";
     /// The popup button that moves a DM to the main pane.
     DmOpenMain = "Open in the main chat";
     /// The popup button that folds it to its tab.
@@ -73,7 +71,7 @@ keys! {
     /// The "+N" menu entry that closes every hidden tab.
     DmCloseThese = "Close these tabs";
     /// The tooltip of the "+N" button.
-    DmHiddenTabs = "More chats";
+    DmHiddenTabs = "More tabs";
     /// What an empty DM shows.
     DmStart = "This is the start of your conversation with {name}.";
     /// A DM's last line is under a minute old.
@@ -128,8 +126,6 @@ keys! {
     GroupIconRemoved = "{author} removed the group icon";
     /// Above a group's messages, "{n} members: {names}".
     DmHeadingMembers = "{n} members: {names}";
-    /// The member panel's accessible name: "Group members".
-    GroupPanelLabel = "Group members";
     /// The member panel's heading, "Members: {count}".
     GroupMembersHeading = "Members: {count}";
     /// The member panel's "Add people" button.
@@ -218,7 +214,7 @@ keys! {
     /// The Direct panel's "+" button (tooltip): "New DM".
     DmNew = "New DM";
     /// The new message picker's title.
-    PickerTitle = "New direct message";
+    PickerTitle = "New DM";
     /// The new message picker's line, "Select one member for a DM, or up to {max} for a group".
     PickerGroupHint = "Select one member for a DM, or up to {max} for a group";
     /// The new message picker's group name field, shown with two picks.

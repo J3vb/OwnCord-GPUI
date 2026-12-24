@@ -58,6 +58,7 @@ const NAMES: &[&str] = &[
     "Studio",
     "Streamlabs",
     "XSplit",
+    "PCs",
     "WebSocket",
     "WebP",
     "GIFs",
@@ -83,7 +84,10 @@ const LONG_NAMES: &[&str] = &[
 /// button, a switch) and what they name. The name is written as it stands
 /// there, so a new name there has to come here too.
 const SAYS: &[(Key, &[Key])] = &[
-    (Key::AccessTextSizeDesc, &[Key::TabAppearance]),
+    (
+        Key::AccessTextSizeDesc,
+        &[Key::Settings, Key::TabAppearance],
+    ),
     (Key::AccountSecurityOthersStay, &[Key::AccountSignedInTitle]),
     (Key::CallStageHint, &[Key::CallStage]),
     (
@@ -95,15 +99,21 @@ const SAYS: &[(Key, &[Key])] = &[
         Key::DeveloperModeDesc,
         &[Key::MenuCopyId, Key::CopyUserId, Key::MenuCopyChannelId],
     ),
-    (Key::DiagMicrophoneFailed, &[Key::TabVoiceVideo]),
-    (Key::DiagMicrophoneSilent, &[Key::TabVoiceVideo]),
+    (
+        Key::DiagMicrophoneFailed,
+        &[Key::Settings, Key::TabVoiceVideo],
+    ),
+    (
+        Key::DiagMicrophoneSilent,
+        &[Key::Settings, Key::TabVoiceVideo],
+    ),
     (Key::EventLogDesc, &[Key::HelpCopy]),
     (Key::ForumEmptyHint, &[Key::ForumNewPost]),
     (Key::GraphicsCardFailed, &[Key::GraphicsCardAuto]),
     (Key::GraphicsCardMissing, &[Key::GraphicsCardAuto]),
     (Key::LogOutForgets, &[Key::AutoConnect]),
-    (Key::MicModeNoKey, &[Key::TabKeybinds]),
-    (Key::MicModeUnseen, &[Key::TabKeybinds]),
+    (Key::MicModeNoKey, &[Key::Settings, Key::TabKeybinds]),
+    (Key::MicModeUnseen, &[Key::Settings, Key::TabKeybinds]),
     (Key::MicSensitivityDesc, &[Key::MicManual]),
     (Key::ModNicknameBody, &[Key::ModNicknameReset]),
     (Key::PrivacyRequestsDesc, &[Key::DmRequestsTab]),
@@ -124,11 +134,11 @@ const SAYS: &[(Key, &[Key])] = &[
         &[Key::ShareMedium, Key::ShareHigh, Key::ShareSource],
     ),
     (Key::StickerNoneHint, &[Key::PickerStickers]),
-    (Key::TalkNotWorking, &[Key::TabKeybinds]),
+    (Key::TalkNotWorking, &[Key::Settings, Key::TabKeybinds]),
     (Key::ThemePictureDesc, &[Key::ThemeCopy]),
     (
         Key::VoiceKeyTalkOff,
-        &[Key::TabVoiceVideo, Key::MicInputMode],
+        &[Key::Settings, Key::TabVoiceVideo, Key::MicInputMode],
     ),
     (Key::YourGamesDesc, &[Key::GameShow]),
 ];
@@ -302,6 +312,28 @@ fn the_spelling_is_british_and_a_percent_sign_stands_at_its_number() {
     let wrong = breaking(|key, text| {
         let text = plain(key, text).to_lowercase();
         AMERICAN.iter().any(|word| text.contains(word)) || text.contains(" %")
+    });
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// Words that were dropped for the one that D-548 names, so that a thing does
+/// not get a second name again.
+#[test]
+fn one_thing_has_one_name() {
+    let dropped = [
+        "backup code",
+        "keychain",
+        "keyring",
+        "computer",
+        "unknown member",
+        "unknown account",
+        "in settings, ",
+        "server settings",
+    ];
+    let wrong = breaking(|_, text| {
+        let text = text.to_lowercase();
+        // A label that only says this is the Retry button.
+        text == "try again" || dropped.iter().any(|name| text.contains(name))
     });
     assert_eq!(wrong, Vec::<String>::new());
 }

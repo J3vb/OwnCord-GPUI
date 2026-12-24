@@ -80,7 +80,7 @@ pub trait Resolve {
             Some(host) => Text::new(Key::InviteJoinServer)
                 .arg("server", host.as_str().to_owned())
                 .resolve(),
-            None => Text::new(Key::InviteJoin).resolve(),
+            None => Text::new(Key::AddMenuJoin).resolve(),
         }
     }
     /// The server emoji `:shortcode:` names; `None` when it names none, or
@@ -1493,7 +1493,10 @@ mod tests {
             panic!("{action:?}");
         };
         assert_eq!(invite.code.as_str(), "abc123");
-        assert_eq!(shown("owncord://invite/abc123").0, "Join with an invite");
+        assert_eq!(
+            shown("owncord://invite/abc123").0,
+            "Join with an invite link"
+        );
         let odd = format!("owncord://invite/abc123?host={}", "a".repeat(600));
         assert!(matches!(shown(&odd), (text, None) if text == odd));
     }

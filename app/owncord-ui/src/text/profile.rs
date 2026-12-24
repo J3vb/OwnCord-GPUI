@@ -145,8 +145,6 @@ keys! {
     AccountSecurityLoadFailed = "Could not load this. Try again.";
     /// "Enter your password".
     AccountSecurityOwnPassword = "Enter your password";
-    /// "Submit".
-    AccountSecuritySubmit = "Submit";
     /// "Close".
     AccountSecurityClose = "Close";
     /// "Done".
@@ -167,8 +165,7 @@ keys! {
              working, use the new one.";
     /// Turning two-factor on got no answer.
     AccountTwoFactorOnUnconfirmed =
-        "The server did not confirm. Two-factor may be on now: keep your backup codes and \
-             check the status here.";
+        "The server did not confirm. Two-factor may be on now: keep your recovery codes and check the status here.";
     /// Turning two-factor off got no answer.
     AccountTwoFactorOffUnconfirmed =
         "The server did not confirm. Check the status here before you try again.";
@@ -221,8 +218,8 @@ keys! {
     AccountTwoFactorCopyKey = "Copy key";
     /// "Show setup link".
     AccountTwoFactorShowLink = "Show setup link";
-    /// "Save these backup codes now. You won't see them again:".
-    AccountTwoFactorBackup = "Save these backup codes now. You won't see them again:";
+    /// "Save these recovery codes now. You won't see them again:".
+    AccountTwoFactorBackup = "Save these recovery codes now. You won't see them again:";
     /// "Copy codes".
     AccountTwoFactorCopyCodes = "Copy codes";
     /// "6-digit code".
@@ -251,7 +248,7 @@ keys! {
     AccountTwoFactorNowOff = "Two-factor authentication disabled.";
     /// Settings > Account text.
     AccountCodesAbout =
-        "Emergency recovery codes let you sign in without your authenticator app. Making new ones ends the old ones.";
+        "Recovery codes let you sign in without your authenticator app. Making new ones ends the old ones.";
     /// "Make new recovery codes".
     AccountCodesNew = "Make new recovery codes";
     /// "Recovery codes": the title over codes that still have to be saved.
@@ -372,8 +369,8 @@ keys! {
     /// Settings > Account text.
     AccountDeleteWarning =
         "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out. If one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
-    /// "Confirm delete".
-    AccountDeleteConfirm = "Confirm delete";
+    /// "Delete account".
+    AccountDeleteConfirm = "Delete account";
     /// Settings > Account text.
     AccountDeleteLastAdmin =
         "You are the last admin of this server, so this account cannot be deleted.";

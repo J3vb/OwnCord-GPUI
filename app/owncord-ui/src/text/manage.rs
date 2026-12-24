@@ -110,7 +110,8 @@ keys! {
     /// A setting, and what it does.
     ChannelSlowMode = "Slow mode";
     /// Slow mode.
-    ChannelSlowModeHint = "How long people wait between messages. Who manages messages does not wait.";
+    ChannelSlowModeHint =
+        "How long people wait between messages. People who can manage messages don't wait.";
     /// A choice of it.
     ChannelSlowOff = "Off";
     /// A choice: `{count}`.
@@ -142,7 +143,7 @@ keys! {
     /// Its choice.
     ChannelTextChatHint = "Off hides the chat. Old messages are kept.";
     /// A choice of it.
-    ChannelTextChatFollow = "As the server";
+    ChannelTextChatFollow = "Same as the server";
     /// A choice of it.
     ChannelTextChatOn = "On";
     /// A choice of it.
@@ -154,7 +155,8 @@ keys! {
     /// It has one.
     ChannelPasswordIsSet = "Password is set";
     /// While one is typed.
-    ChannelPasswordTyping = "People enter it the first time they join, then not again until it changes. Who manages channels is never asked.";
+    ChannelPasswordTyping =
+        "People enter it the first time they join, then not again until it changes. People who can manage channels are never asked.";
     /// It goes with the next save.
     ChannelPasswordGone = "The password will be removed when you save";
     /// A button: type the first one.
@@ -184,7 +186,7 @@ keys! {
     /// The menu entry that changes the user's own room.
     RoomEdit = "Edit room";
     /// Its dialog.
-    RoomEditTitle = "Edit your room";
+    RoomEditTitle = "Edit room";
     /// The server did not take the change.
     RoomUpdateFailed = "Could not update the room";
     /// The menu entry, the question's title and its button.

@@ -23,7 +23,7 @@ keys! {
     /// The reports did not come.
     StandReportsFailed = "Your reports couldn't be loaded.";
     /// Asks again.
-    StandRetry = "Try again";
+    StandRetry = "Retry";
     /// No rows.
     StandHistoryNone = "Nothing to show.";
     /// A row's reason.
@@ -173,13 +173,14 @@ keys! {
     /// Sends it.
     ReportSend = "Send report";
     /// It arrived.
-    ReportSent = "Report sent. You can follow it in Settings, Privacy & safety.";
+    ReportSent = "Report sent. You can follow it in Settings > Privacy & safety.";
     /// No reason picked.
     ReportNoReason = "Choose a reason.";
     /// The details are too long.
     ReportTooLong = "Details can be at most {max} characters.";
     /// There is one already.
-    ReportTwice = "You already have an open report about this. You can follow it in Settings, Privacy & safety.";
+    ReportTwice =
+        "You already have an open report about this. You can follow it in Settings > Privacy & safety.";
     /// Too many.
     ReportLimit = "You've sent too many reports. Try again in a few minutes.";
     /// It is gone.
@@ -187,7 +188,8 @@ keys! {
     /// Refused.
     ReportInvalid = "The server refused this report. Check the details and try again.";
     /// It may have arrived.
-    ReportUnconfirmed = "The connection dropped, so your report may have been sent. Check My reports in Settings, Privacy & safety before you try again.";
+    ReportUnconfirmed =
+        "The connection dropped, so your report may have been sent. Check My reports in Settings > Privacy & safety before you try again.";
     /// It did not work.
     ReportFailed = "Couldn't send the report. Check your connection and try again.";
 }

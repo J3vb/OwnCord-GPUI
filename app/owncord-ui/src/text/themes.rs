@@ -98,7 +98,7 @@ keys! {
     /// Asks first (`{name}`).
     ThemeDeleteTitle = "Delete {name}?";
     /// What deleting does.
-    ThemeDeleteBody = "The theme is removed from this device. Export it first to keep a copy.";
+    ThemeDeleteBody = "The theme is removed from this PC. Export it first to keep a copy.";
     /// The name of an imported file without one.
     ThemeUntitled = "Untitled theme";
     /// After an import (`{name}`).

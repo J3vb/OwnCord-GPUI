@@ -11,7 +11,7 @@ keys! {
     /// The picker's title.
     ShareTitle = "Choose what to share";
     /// Who will see it.
-    ShareTo = "to {channel} \u{b7} {count} in the room";
+    ShareTo = "to {channel} \u{b7} {count} in call";
     /// A tab of the picker.
     ShareScreens = "Screens ({count})";
     /// A tab of the picker.
@@ -77,7 +77,7 @@ keys! {
     /// It does not.
     ShareSoundOff = "Sound off";
     /// Switch on the card, where only the sound of everything can go along.
-    ShareAllSound = "Share this computer's sound";
+    ShareAllSound = "Share this PC's sound";
     /// Above the ways to share.
     ShareModeHeading = "Mode";
     /// Above the qualities.

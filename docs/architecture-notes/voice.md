@@ -649,7 +649,7 @@ the engine's, as it needs state.
   `voice_roster` or `ready` changes it. The view model (`VoiceRoster`)
   lists participants under their channel in arrival order (people who
   arrive together by user id), named from the member list; an unknown
-  member shows as "Unknown member". The member list's speaker icon reads
+  member shows as "Unknown user". The member list's speaker icon reads
   the same tree.
 - Rosters are kept per session in the view model: the tree lists the
   roster of the session it shows (none: nobody), and the call's moderation

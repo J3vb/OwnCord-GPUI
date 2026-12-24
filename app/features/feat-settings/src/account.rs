@@ -318,7 +318,7 @@ impl AccountPage {
     pub fn hold(&self) -> Hold {
         match &self.form {
             _ if self.awaits_secret => Hold::Waiting,
-            // The backup codes are on screen while the server turns
+            // The recovery codes are on screen while the server turns
             // two-factor on.
             Some(Form::TotpSetup(_)) if self.busy => Hold::Waiting,
             Some(Form::TotpSetup(setup)) if setup.unconfirmed => Hold::Secret,

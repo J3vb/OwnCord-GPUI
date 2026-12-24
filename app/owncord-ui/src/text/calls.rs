@@ -97,8 +97,6 @@ keys! {
     CallSharingMe = "You are sharing your screen";
     /// Who shares a screen.
     CallSharingMore = "{name} and {count} more are sharing";
-    /// "Deafen" under its button.
-    CallDeafen = "Deafen";
     /// "Camera" under its button.
     CallCamera = "Camera";
     /// The camera button while it is on.

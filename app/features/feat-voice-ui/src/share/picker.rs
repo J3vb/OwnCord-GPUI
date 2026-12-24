@@ -367,7 +367,7 @@ impl SharePicker {
         cx.stop_propagation();
     }
 
-    /// "to Lounge · 4 in the room".
+    /// "to Lounge · 4 in call".
     fn room(&self, cx: &App) -> SharedString {
         let m = self.models.read(cx);
         let channel = m.voice.read(cx).channel_name();

@@ -224,7 +224,7 @@ keys! {
     /// A mute length: `{count}` hours.
     MenuMuteHours = "For {count} hours";
     /// A mute without an end.
-    MenuMuteForever = "Until I turn it back on";
+    MenuMuteForever = "Until I turn it off";
     /// The channel menu's entry that opens its notification levels.
     MenuNotifySettings = "Notification settings";
     /// The channel follows the server; `{level}` is what that gives.

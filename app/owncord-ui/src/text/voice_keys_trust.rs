@@ -59,12 +59,12 @@ keys! {
     IdentityTitle = "Identity not verified";
     /// What it means.
     IdentityHelp =
-        "This participant is blocked from the encrypted call: they use a key you haven't seen before, and there is no room for another. This can be a new device, but it can also mean that someone changed their key. Compare the number with them, in person or by phone, before you trust it.";
+        "This person is blocked from the encrypted call: they use a key you haven't seen before, and there is no room for another. This can be a new device, but it can also mean that someone changed their key. Compare the number with them, in person or by phone, before you trust it.";
     /// What trusting does.
     IdentityNote =
         "Trusting adds this key and forgets an old one, an unconfirmed one first. You can forget other keys from their shield.";
     /// The person's row.
-    IdentityPerson = "Participant";
+    IdentityPerson = "Person";
     /// The new key's row.
     IdentityNewKey = "New key";
     /// Trusts the key.

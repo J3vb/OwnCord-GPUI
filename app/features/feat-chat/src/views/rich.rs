@@ -539,7 +539,7 @@ mod tests {
         };
         assert_eq!(cx.update(|cx| reads(cx)), "Join chat.example");
         cx.update(|cx| owncord_ui::streamer::set(true, cx));
-        assert_eq!(cx.update(|cx| reads(cx)), "Join with an invite");
+        assert_eq!(cx.update(|cx| reads(cx)), "Join with an invite link");
     }
 
     #[test]

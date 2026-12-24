@@ -10,7 +10,7 @@ keys! {
     /// "PLAYING".
     PersonPlaying = "PLAYING";
     /// The voice row of somebody in no voice channel.
-    PersonNoVoice = "Not in a room";
+    PersonNoVoice = "Not in a voice channel";
     /// The playing row without a game.
     PersonNoGame = "Nothing right now";
     /// Closes the profile beside a direct message.

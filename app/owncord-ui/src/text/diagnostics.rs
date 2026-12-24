@@ -50,7 +50,7 @@ keys! {
     DiagLimits = "What this test does not check";
     /// The test's limits.
     DiagLimitsText =
-        "Results describe this device and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently.";
+        "Results describe this PC and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently.";
     /// The first step.
     DiagStepServer = "Server";
     /// The second.
@@ -98,12 +98,12 @@ keys! {
         "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio. Nothing was recorded or sent.";
     /// It sent nothing.
     DiagMicrophoneSilent =
-        "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings.";
+        "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Settings > Voice & video.";
     /// There is no microphone.
     DiagMicrophoneMissing = "No input device was found. Plug one in and run the test again.";
     /// It did not open.
     DiagMicrophoneFailed =
-        "The microphone could not open. Allow it in your system's privacy settings, check Voice & video settings and reconnect your device.";
+        "The microphone could not open. Allow it in your system's privacy settings, check Settings > Voice & video and reconnect your device.";
     /// It took too long.
     DiagMicrophoneTimeout = "The microphone did not open in time. Reconnect it, then retry.";
     /// A call uses it.
@@ -154,7 +154,7 @@ keys! {
     /// The last run was ended while its window hung.
     LastRunFroze = "OwnCord stopped responding";
     /// The system ended the last run to get memory back.
-    LastRunMemory = "Your computer ran out of memory and closed OwnCord";
+    LastRunMemory = "Your PC ran out of memory and closed OwnCord";
     /// When that was, and what the user can do.
     LastRunNotice =
         "{time}. A report can help find out why. It stays on your PC until you share it.";
@@ -168,7 +168,7 @@ keys! {
     EventLogLabel = "Keep a diagnostic event log";
     /// What the event log holds.
     EventLogDesc =
-        "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this device and is part of Copy diagnostics. Turning it off deletes it.";
+        "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this PC and is part of Copy diagnostics. Turning it off deletes it.";
     /// The heading over the folded parts.
     LogsTechnical = "Technical details";
     /// Unfolds the log's lines.

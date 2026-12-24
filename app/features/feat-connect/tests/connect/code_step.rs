@@ -94,7 +94,7 @@ fn a_dialog_gives_the_keyboard_back_to_the_code(cx: &mut TestAppContext) {
     assert!(fake.calls.borrow().contains(&"abandon".to_owned()));
 }
 
-/// "Add a server" from another tab does not wait behind the code form of the
+/// "Add server" from another tab does not wait behind the code form of the
 /// server before; asking for that same server does not start over.
 #[gpui::test]
 fn a_new_wish_ends_the_code_step(cx: &mut TestAppContext) {

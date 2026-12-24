@@ -191,7 +191,7 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 minimise and close. One popup expanded at a time.
 
 Status: built as drawn: tabs, "+N" menu, Direct button, the panel with its
-Chats and People tabs (People: the server's members but you; "Online", "All",
+DMs and People tabs (People: the server's members but you; "Online", "All",
 "In voice" and "Playing" chips with counts; a search by name or username; the
 voice channel a person is in, in green, with a "Join" button unless you are in
 it; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
@@ -211,7 +211,7 @@ the DM in the main chat.
 Groups (D-133, also a port of the current client): a group's events are one-line
 rows (icon, sentence, time); with a group in the main pane the right panel lists
 its people (you first, a crown on the owner, Add people, the owner's "…" menu
-per member); a right click on a tab or a Chats row offers Rename group and Leave
+per member); a right click on a tab or a DMs row offers Rename group and Leave
 group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
 Direct panel's header opens the new message picker (D-134): search, the
 server's members but you, one pick opens the DM, two to nine create a group (UI-55)

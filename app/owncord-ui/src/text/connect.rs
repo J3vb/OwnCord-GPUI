@@ -3,8 +3,6 @@
 keys! {
     /// "Sign in" (title and button).
     SignInTitle = "Sign in";
-    /// "Connect to your server".
-    SignInSubtitle = "Connect to your server";
     /// "Server address".
     HostLabel = "Server address";
     /// "e.g. chat.example.com:8443".
@@ -15,13 +13,13 @@ keys! {
     PasswordLabel = "Password";
     /// "Signing in…".
     SigningIn = "Signing in…";
-    /// "Signing out…": `connect` waits for a sign-out of the same profile.
-    SigningOut = "Signing out…";
+    /// "Logging out…": `connect` waits for a sign-out of the same profile.
+    SigningOut = "Logging out…";
     /// "Two-factor authentication".
     TotpTitle = "Two-factor authentication";
     /// The TOTP explanation; `{server}` asks for the code.
     TotpDescription =
-        "Enter the 6-digit code for {server} from your authenticator app, or an emergency recovery code.";
+        "Enter the 6-digit code for {server} from your authenticator app, or a recovery code.";
     /// Under the code field.
     TotpHint = "Signs in by itself after the sixth digit.";
     /// "Authentication or recovery code".
@@ -36,8 +34,6 @@ keys! {
     TotpFailed = "Verification failed.";
     /// "Cancel".
     Cancel = "Cancel";
-    /// "New server certificate".
-    CertFirstUseTitle = "New server certificate";
     /// "Confirm the certificate fingerprint".
     CertFirstUseHeading = "Confirm the certificate fingerprint";
     /// First-use explanation.
@@ -71,7 +67,7 @@ keys! {
     /// The server took too long.
     ErrorNoAnswer = "The server did not answer in time. Try again in a moment.";
     /// This computer has no network.
-    ErrorOffline = "This computer looks offline. Check its network connection.";
+    ErrorOffline = "This PC looks offline. Check its network connection.";
     /// A security filter in front of the server answers instead of it.
     FilterBlocks =
         "The server's security filter is blocking the app. It wants a check that the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter.";
@@ -91,7 +87,7 @@ keys! {
     ErrorSavedPasswordGone = "The saved password no longer works. Type your password.";
     /// The system keyring did not answer.
     ErrorKeychain =
-        "The system keyring did not answer. Unlock it and try again, or type your password.";
+        "Your system's password store did not answer. Unlock it and try again, or type your password.";
     /// A session to come back to is over and no password is saved.
     ErrorSignInAgain = "Your sign-in here has ended. Type your password to sign in again.";
     /// The form names a server that is open with another account.
@@ -148,7 +144,7 @@ keys! {
     /// Signs in again.
     EndedSignInAgain = "Sign in again";
     /// Tries the server again.
-    EndedTryAgain = "Try again";
+    EndedTryAgain = "Retry";
     /// "Too many requests. Try again later.".
     ErrorRateLimited = "Too many requests. Try again later.";
     /// The server address is empty.
@@ -300,7 +296,7 @@ keys! {
     /// The code step took too long, or had too many wrong codes.
     ErrorTotpExpired = "This sign-in took too long or had too many wrong codes. Sign in again.";
     /// Remember password is ticked and there is no keychain (UI-153).
-    NoStoreTitle = "No password store on this computer.";
+    NoStoreTitle = "No password store on this PC.";
     /// What can be done about it, and what that means.
     NoStoreHint =
         "OwnCord can keep your sign-in in a locked file instead. Anyone who can open your files could then open it.";
@@ -311,7 +307,7 @@ keys! {
     /// The file could not be made.
     NoStoreFailed = "The file could not be made, so nothing is remembered.";
     /// Under the tick boxes once the file was chosen.
-    StoredInFile = "Kept in a file on this computer: there is no password store.";
+    StoredInFile = "Kept in a file on this PC: there is no password store.";
     /// Remember password was ticked and nothing could be saved.
     PasswordNotSaved =
         "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
@@ -320,7 +316,7 @@ keys! {
         "This PC could not keep you signed in to {server}. You will need your password at the next start.";
     /// The system keychain did not open.
     NoKeychain =
-        "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
+        "Your system's password store is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
     /// A log out left something behind on this PC.
     LogOutNotRemoved =
         "You are logged out of {server}, but what this PC saved for the account could not all be removed. OwnCord tries again at the next start.";

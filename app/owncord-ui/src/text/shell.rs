@@ -8,7 +8,7 @@ keys! {
     /// "The server is restarting. Retrying in {seconds} s.".
     OfflineRestart = "The server is restarting. Retrying in {seconds} s.";
     /// Offline banner after a failed try: no network on this computer.
-    LostOffline = "This computer looks offline.";
+    LostOffline = "This PC looks offline.";
     /// The same when nothing answers at the address. Argument: server.
     LostDown = "Can't reach {server}.";
     /// The same when the server took too long. Argument: server.

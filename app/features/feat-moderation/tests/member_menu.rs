@@ -144,7 +144,7 @@ fn each_right_adds_its_own_entries(cx: &mut TestAppContext) {
             "Change nickname",
             "Warn",
             "Time out",
-            "Log out everywhere",
+            "Sign out everywhere",
             "Ban"
         ]
     );

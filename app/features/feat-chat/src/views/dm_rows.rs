@@ -293,7 +293,7 @@ impl DirectDock {
         let c = t.colors;
         let id = line.id;
         let words = if line.members.is_some() {
-            Key::DmLeaveShort
+            Key::DmLeaveGroup
         } else {
             Key::DmCloseDm
         };

@@ -62,7 +62,7 @@ keys! {
     /// Row.
     VideoFormat = "Video format";
     /// Its note.
-    VideoFormatDesc = "How your video is packed for the call. Automatic suits most computers.";
+    VideoFormatDesc = "How your video is packed for the call. Automatic suits most PCs.";
     /// Row.
     GraphicsCard = "Graphics card for video";
     /// Its note.

@@ -23,7 +23,7 @@ keys! {
     /// A filter: decided appeals.
     ModFilterDecided = "Decided";
     /// Asks again.
-    ModRetry = "Try again";
+    ModRetry = "Retry";
     /// A list or an item on its way.
     ModLoading = "Loading…";
     /// The user may not moderate any more.
@@ -73,17 +73,17 @@ keys! {
     ModReasonOther = "Other";
 
     /// Signs them out.
-    ModKick = "Log out everywhere";
+    ModKick = "Sign out everywhere";
     /// Ends it.
     ModLiftTimeout = "End the timeout";
     /// The window that signs out: its title.
-    ModKickTitle = "Log {name} out everywhere?";
+    ModKickTitle = "Sign {name} out everywhere?";
     /// What it does.
     ModKickBody = "Every device they are signed in on is disconnected now. They can sign in again.";
     /// Its button.
-    ModKickSend = "Log out";
+    ModKickSend = "Sign out";
     /// It worked: signed out.
-    ModDoneKick = "Logged out everywhere. They can sign in again.";
+    ModDoneKick = "Signed out everywhere. They can sign in again.";
     /// It worked: the timeout ended.
     ModDoneLift = "The timeout is over: they can send messages again.";
     /// Refused: rank or right.
@@ -135,7 +135,7 @@ keys! {
     /// Under a report's title in the list.
     ModReportWho = "About {subject}, reported by {reporter}";
     /// An account that is not in the member list.
-    ModUnknownAccount = "Unknown account";
+    ModUnknownAccount = "Unknown user";
     /// An account that was deleted.
     ModErasedAccount = "A deleted account";
     /// The user.
@@ -290,7 +290,7 @@ keys! {
     /// A removed message.
     ModKindRemoval = "Message removed";
     /// Signed out.
-    ModKindKick = "Logged out everywhere";
+    ModKindKick = "Signed out everywhere";
     /// A ban.
     ModKindBan = "Ban";
     /// A newer action.

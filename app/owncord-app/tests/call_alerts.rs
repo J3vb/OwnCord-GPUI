@@ -518,7 +518,7 @@ fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
         ),
         (
             room(999, 0),
-            "A voice room has 45 people in voice. Rooms above 40 were not tested on a small server.",
+            "A voice channel has 45 people in voice. Voice channels with more than 40 were not tested on a small server.",
         ),
     ] {
         rig.queue

@@ -96,7 +96,7 @@ fn the_error_of_a_server_dialog_goes_with_the_next_letter(cx: &mut TestAppContex
 fn each_refusal_of_the_list_has_its_text() {
     use feat_connect::servers::add_error_text;
     for (why, text) in [
-        (ProfileError::Address, Key::ServersAddInvalidHost),
+        (ProfileError::Address, Key::HostInvalid),
         (ProfileError::Invalid, Key::ServersAddLongName),
         (ProfileError::Duplicate, Key::ServersAddDuplicate),
         (ProfileError::Full, Key::ServersAddFull),

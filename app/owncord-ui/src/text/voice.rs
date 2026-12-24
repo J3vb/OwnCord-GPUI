@@ -19,7 +19,7 @@ keys! {
     MicWaitsForKey = "Push to talk: hold your key to talk";
     /// The toast in a call whose push-to-talk has no key that can be seen.
     TalkNotWorking =
-        "Push to talk is not working, so your microphone opens when you speak. Look under Keybinds.";
+        "Push to talk is not working, so your microphone opens when you speak. Look in Settings > Keybinds.";
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator = "You were deafened by a moderator";
     /// What opens the microphone: speaking or a key.
@@ -30,10 +30,10 @@ keys! {
     MicModeVoice = "Voice activity";
     /// Push-to-talk is on without a key.
     MicModeNoKey =
-        "Push to talk has no key yet, so your microphone still opens when you speak. Pick a key under Keybinds.";
+        "Push to talk has no key yet, so your microphone still opens when you speak. Pick a key in Settings > Keybinds.";
     /// Push-to-talk is on where no key can be seen.
     MicModeUnseen =
-        "Push to talk cannot see your key on this desktop now, so your microphone still opens when you speak. Look under Keybinds.";
+        "Push to talk cannot see your key on this desktop now, so your microphone still opens when you speak. Look in Settings > Keybinds.";
     /// The microphone settings' first heading (UI-60).
     MicSensitivityHeading = "Input sensitivity";
     /// When the microphone opens.
@@ -52,7 +52,7 @@ keys! {
     VoiceJoinRefused = "Could not join voice. Try again.";
     /// A join refused because the keyring did not give the identity key.
     VoiceIdentityUnavailable =
-        "Couldn't get your voice key from the system keyring. Unlock it, then join again.";
+        "Couldn't get your voice key from your system's password store. Unlock it, then join again.";
     /// A join refused because the saved identity key does not parse.
     VoiceIdentityDamaged =
         "Your saved voice key is damaged. Remove this server and add it again to get a new one.";
@@ -233,10 +233,10 @@ keys! {
     VoicePing = "{ms} ms";
     /// "Camera".
     VoiceCamera = "Camera";
-    /// "Disconnect" (the panel's leave button).
-    VoiceLeave = "Disconnect";
-    /// "Unknown member": a voice participant the member list lacks.
-    VoiceUnknownMember = "Unknown member";
+    /// "Leave call" (the panel's leave button).
+    VoiceLeave = "Leave call";
+    /// "Unknown user": a voice participant the member list lacks.
+    VoiceUnknownMember = "Unknown user";
     /// A voice room is close to the server's limit: `{name}`, `{users}`,
     /// `{limit}`.
     VoiceRoomNearLimit =
@@ -244,9 +244,9 @@ keys! {
     /// A voice room is large and the server has no limit: `{name}`,
     /// `{users}`, `{measured}`.
     VoiceRoomNoLimit =
-        "{name} has {users} people in voice. Rooms above {measured} were not tested on a small server.";
-    /// A voice room whose name is unknown.
-    VoiceRoomUnnamed = "A voice room";
+        "{name} has {users} people in voice. Voice channels with more than {measured} were not tested on a small server.";
+    /// A voice channel whose name is unknown.
+    VoiceRoomUnnamed = "A voice channel";
     /// A moderator's action or a status line the server refused.
     VoiceActionForbidden = "You don't have permission to do that.";
     /// A moderator's action or a status line that did not go through.

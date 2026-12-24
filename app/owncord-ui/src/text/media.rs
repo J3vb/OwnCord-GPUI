@@ -165,7 +165,7 @@ keys! {
     ExternalConsentTitle = "Load external content on this server?";
     /// The consent dialog's line about the IP address.
     ExternalConsentBody =
-        "This content is fetched from your computer, so the site it comes from can see your IP address. Link previews built by your server never need this.";
+        "This content is fetched from your PC, so the site it comes from can see your IP address. Link previews built by your server never need this.";
     /// "Load automatically on this server".
     ExternalConsentAuto = "Load automatically on this server";
     /// "Ask each time".
