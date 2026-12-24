@@ -310,22 +310,25 @@ pub fn breaks_line(c: char) -> bool {
     )
 }
 
-/// [`plain_line`] with the line breaks kept.
+/// [`plain_line`] with the line breaks kept, and one between a heading, a
+/// list item, a quote and what follows it.
 pub fn plain_lines(content: &str, spoiler: &str) -> String {
     let rich = owncord_text::parse(content);
     let mut shown = String::new();
-    let mut at = 0;
     let mut last = None;
-    for run in rich.runs().iter().filter(|r| r.spoiler.is_some()) {
-        let range = run.range.start as usize..run.range.end as usize;
-        if last != run.spoiler {
-            shown.push_str(rich.text().get(at..range.start).unwrap_or(""));
-            shown.push_str(spoiler);
-            last = run.spoiler;
+    for block in rich.blocks() {
+        if !shown.is_empty() && !shown.ends_with('\n') {
+            shown.push('\n');
         }
-        at = range.end;
+        for run in rich.block_runs(block) {
+            match run.spoiler {
+                None => shown.push_str(rich.run_text(run)),
+                Some(_) if last == run.spoiler => {}
+                Some(_) => shown.push_str(spoiler),
+            }
+            last = run.spoiler.or(last);
+        }
     }
-    shown.push_str(rich.text().get(at..).unwrap_or(""));
     shown
 }
 
@@ -600,6 +603,19 @@ mod tests {
         );
         assert_eq!(p.text, "one two  lobby end");
         assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
+    }
+
+    #[test]
+    fn a_heading_and_a_list_do_not_run_into_what_follows() {
+        let text = "# Release plan\n**Bold** and _more_\n- one\n- ||two||\nend";
+        assert_eq!(
+            plain_line(text, "Spoiler"),
+            "Release plan Bold and more one Spoiler end"
+        );
+        assert_eq!(
+            plain_lines("# Plan\nToday", "").lines().next(),
+            Some("Plan")
+        );
     }
 
     #[test]
