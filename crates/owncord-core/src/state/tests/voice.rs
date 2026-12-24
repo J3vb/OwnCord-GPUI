@@ -81,6 +81,23 @@ fn joins_in_many_channels_hide_none() {
     }
 }
 
+/// Nor do joins in other channels, however many, move the count of the
+/// channel the user is in, whether anybody came into it before or not.
+#[test]
+fn joins_elsewhere_do_not_count_in_the_users_channel() {
+    let mut counts = RosterCounts::default();
+    let ch = |id| ChannelId::new(id).unwrap();
+    counts.joined(ch(1));
+    for mine in [1, 500, 1] {
+        counts.entered(ch(mine));
+        let before = counts.joins_in(ch(mine));
+        (2..=70).for_each(|id| counts.joined(ch(id)));
+        assert_eq!(counts.joins_in(ch(mine)), before, "{mine}");
+        counts.joined(ch(mine));
+        assert!(counts.joins_in(ch(mine)) > before, "{mine}");
+    }
+}
+
 /// The roster delta goes out for a change only: a new or changed row,
 /// the leave of a user from the channel they are in, a `ready` with
 /// another roster; never for the same row again or a leave of another

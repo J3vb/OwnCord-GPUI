@@ -109,12 +109,15 @@ impl DomainState {
         true
     }
 
-    /// Before `row` is applied: counts it when it brings somebody else into
-    /// a channel.
+    /// Before `row` is applied: counts it when it brings somebody into a
+    /// channel.
     pub(super) fn note_voice_join(&mut self, row: &VoiceStateRow) {
-        if self.voice_channel_of(row.user_id) != Some(row.channel_id)
-            && self.me.as_ref().is_none_or(|me| me.id != row.user_id)
-        {
+        if self.voice_channel_of(row.user_id) == Some(row.channel_id) {
+            return;
+        }
+        if self.me.as_ref().is_some_and(|me| me.id == row.user_id) {
+            self.voice_counts.entered(row.channel_id);
+        } else {
             self.voice_counts.joined(row.channel_id);
         }
     }

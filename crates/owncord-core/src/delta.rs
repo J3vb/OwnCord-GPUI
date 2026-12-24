@@ -4,7 +4,6 @@
 //! `rev`, and rows as `Arc`s. Deltas produced by one source event form a
 //! [`DeltaGroup`]; groups are applied in source order and never split.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use owncord_proto::payloads::VoiceStateRow;
@@ -14,6 +13,10 @@ use crate::rows::{
     CategoryRow, ChannelRow, DmRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
     PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
 };
+
+mod counts;
+
+pub use counts::RosterCounts;
 
 /// A per-session state revision. Strictly increasing within a session: one
 /// step per source event.
@@ -57,44 +60,6 @@ pub enum JumpLanding {
     Gone,
     /// The history around it could not be read.
     Failed,
-}
-
-/// Voice channels whose joins [`RosterCounts`] tells apart.
-const COUNTED_CHANNELS: usize = 64;
-
-/// What a voice roster went through, for the sounds of a join and a leave.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RosterCounts {
-    /// How often the server sent the roster again as a whole: when it moved,
-    /// who is missing from it did not leave just now.
-    pub resyncs: u64,
-    joins: u64,
-    /// The number of the last join into each channel.
-    last: BTreeMap<ChannelId, u64>,
-    /// The newest of those no longer in `last`.
-    earlier: u64,
-}
-
-impl RosterCounts {
-    /// Rises whenever somebody else comes into `channel`, also for one who
-    /// is gone again before the roster is looked at. Who was there when the
-    /// user joined does not count.
-    pub fn joins_in(&self, channel: ChannelId) -> u64 {
-        self.last.get(&channel).copied().unwrap_or(self.earlier)
-    }
-
-    pub(crate) fn joined(&mut self, channel: ChannelId) {
-        self.joins += 1;
-        self.last.insert(channel, self.joins);
-        if self.last.len() > COUNTED_CHANNELS
-            && let Some((oldest, at)) = (self.last.iter())
-                .min_by_key(|(_, at)| **at)
-                .map(|(c, at)| (*c, *at))
-        {
-            self.last.remove(&oldest);
-            self.earlier = at;
-        }
-    }
 }
 
 /// What changed.
