@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -20,7 +20,7 @@ use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout, ViewModels, local_time, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, Popout};
 
 use super::messages::{Revealed, author_names};
 use super::popout::{Body, Frame, most_height, popout};
@@ -381,13 +381,6 @@ pub(crate) fn thread_pins(
     )
 }
 
-fn written_at(row: &MessageRow, m: &ViewModels, cx: &App) -> String {
-    parse_rfc3339(&row.timestamp)
-        .and_then(|unix| local_time(unix, m.tz()))
-        .map(|local| m.times.read(cx).full_date_time(local))
-        .unwrap_or_default()
-}
-
 fn card(
     shell: &ServerShell,
     list: &PinsList,
@@ -399,7 +392,7 @@ fn card(
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let date = written_at(row, m, cx);
+    let date = card_text::written_at(row, m, cx);
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
     let author = author_names(row, &index).0;

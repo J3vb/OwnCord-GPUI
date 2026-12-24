@@ -1,8 +1,17 @@
 //! The status chosen on this computer, for every server, as this one has it.
 
 use super::*;
+use crate::warm::WarmStart;
 
 impl PresenceOut {
+    /// The sender of a session that starts from what the last run left.
+    #[must_use]
+    pub(crate) fn resumed(seed: Option<&WarmStart>) -> Self {
+        seed.map_or_else(Self::default, |s| {
+            Self::new(s.idle_chosen, s.status_timer).told_before(s.status_told)
+        })
+    }
+
     /// The last run left the server with the choice `told`.
     #[must_use]
     pub fn told_before(self, told: Option<i64>) -> Self {

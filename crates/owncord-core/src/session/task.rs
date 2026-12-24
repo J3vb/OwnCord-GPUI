@@ -33,10 +33,7 @@ impl Task {
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = actions::call_limits();
         let now = Instant::now();
-        let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
-        let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
-        let status_timer = seed.and_then(|s| s.status_timer);
-        let status_told = seed.and_then(|s| s.status_told);
+        let seed = p.warm.as_ref().and_then(|w| w.seed.clone());
         let mut domain = DomainState::new();
         if let Some(unsent) = p.unsent {
             domain.outbox_mut().restore(unsent);
@@ -63,7 +60,8 @@ impl Task {
             assets: p.assets,
             lists_tx,
             lists_rx,
-            warm_seed: p.warm.as_ref().and_then(|w| w.seed.clone()),
+            presence: crate::session::PresenceOut::resumed(seed.as_ref()),
+            warm_seed: seed,
             warm_sink: p.warm.map(|w| w.sink),
             warm_saved: None,
             warm_next: None,
@@ -120,8 +118,6 @@ impl Task {
             video_frames: Vec::new(),
             video_cap: 0,
             watching: Arc::default(),
-            presence: crate::session::PresenceOut::new(idle_chosen, status_timer)
-                .told_before(status_told),
             game: crate::session::GameOut::default(),
             typing_out: crate::session::TypingOut::default(),
             pings: Vec::new(),

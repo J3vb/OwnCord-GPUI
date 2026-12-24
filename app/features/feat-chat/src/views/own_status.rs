@@ -23,13 +23,15 @@ use owncord_ui::dialog::popup;
 use owncord_ui::kit::{self, Button, ButtonKind, IconName, MenuItem, MenuSide, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, TextField, Theme};
-use owncord_viewmodel::{TimeZone, ViewModels, now_unix_ms, until_tomorrow};
+use owncord_viewmodel::{TimeZone, now_unix_ms, until_tomorrow};
 
 use super::channel_menu::until;
 use super::chat_bar::{Place, note_place};
 use super::shell::ServerShell;
+use ends::{clears_line, when};
 use times::status_times;
 
+mod ends;
 mod times;
 use super::status_menu::{CUSTOM_STATUS_MAX, OwnPresence, one_line, status_name};
 
@@ -277,30 +279,6 @@ impl ServerShell {
             self.own_status.shut_at = Some(ev.position);
             self.shut_status_menu(cx);
         }
-    }
-}
-
-/// "Clears at 15:30", with the date when that is not today.
-fn clears_line(models: &ViewModels, at: i64, midnight: i64, cx: &App) -> Option<SharedString> {
-    if is_midnight(at, midnight) {
-        return Some(Text::new(Key::StatusClearsToday).resolve());
-    }
-    let (time, date) = models.times.read(cx).time_and_day(at, models.tz())?;
-    Some(match date {
-        None => Text::new(Key::StatusClearsAt).arg("time", time).resolve(),
-        Some(date) => Text::new(Key::StatusClearsOn)
-            .arg("date", date)
-            .arg("time", time)
-            .resolve(),
-    })
-}
-
-/// The time an end is at, with the date when that is not today.
-fn when(models: &ViewModels, at: i64, cx: &App) -> String {
-    match models.times.read(cx).time_and_day(at, models.tz()) {
-        Some((time, None)) => time,
-        Some((time, Some(date))) => format!("{date} {time}"),
-        None => String::new(),
     }
 }
 

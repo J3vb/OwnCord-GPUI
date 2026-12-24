@@ -510,6 +510,25 @@ fn row(
         .into_any_element()
 }
 
+/// `row` in a wash of `color`, with a line of it down its left edge.
+fn tinted<E: gpui::Styled + ParentElement>(
+    row: E,
+    color: gpui::Hsla,
+    wash: f32,
+    line: &'static str,
+) -> E {
+    row.relative().bg(color.opacity(wash)).child(
+        div()
+            .debug_selector(move || line.into())
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(2.))
+            .bg(color),
+    )
+}
+
 /// The message of row `ix`, or its line when the server wrote it, under its
 /// `day` and the NEW line.
 fn message(
@@ -854,29 +873,9 @@ fn message(
         )
         // The message being replied to, marked like the flash.
         .when(replied_to && !flash, |d| {
-            d.relative().bg(accent.opacity(0.1)).child(
-                div()
-                    .debug_selector(|| "reply-target".into())
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(2.))
-                    .bg(accent),
-            )
+            tinted(d, accent, 0.1, "reply-target")
         })
-        .when(flash, |d| {
-            d.relative().bg(yellow.opacity(0.12)).child(
-                div()
-                    .debug_selector(|| "jump-flash".into())
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(2.))
-                    .bg(yellow),
-            )
-        })
+        .when(flash, |d| tinted(d, yellow, 0.12, "jump-flash"))
         .child(
             MessageRowView::new(UserText::new(author), body, time, starts_group)
                 .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
