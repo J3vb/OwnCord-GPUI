@@ -7,6 +7,8 @@
 //! a view of it is open, in the size the largest one needs, and each view
 //! holds the newest picture until it is taken.
 
+mod info;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::Thread;
@@ -14,6 +16,8 @@ use std::thread::Thread;
 use owncord_proto::{SessionId, UserId};
 use tokio::sync::Notify;
 
+use self::info::Infos;
+pub use self::info::{InfoWatch, StreamInfo, StreamLimit};
 use crate::types::CameraProblem;
 
 /// Which picture of a participant.
@@ -129,6 +133,7 @@ struct State {
     preview_problem: Option<CameraProblem>,
     /// The thread that makes pictures.
     painter: Option<Thread>,
+    infos: Infos,
 }
 
 impl State {

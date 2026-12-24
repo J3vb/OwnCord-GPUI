@@ -529,7 +529,7 @@ fn size_text(quality: ShareQuality) -> SharedString {
 }
 
 /// "60 fps".
-fn rate_text(fps: u32) -> SharedString {
+pub(crate) fn rate_text(fps: u32) -> SharedString {
     Text::new(Key::ShareFps)
         .arg("fps", fps.to_string())
         .resolve()

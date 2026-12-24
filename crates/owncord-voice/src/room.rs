@@ -6,6 +6,7 @@ mod publish;
 mod sound;
 mod stats;
 mod stereo;
+mod stream_stats;
 mod url;
 mod video;
 
@@ -29,6 +30,9 @@ pub(crate) use self::livekit::LiveKitConnector;
 pub(crate) use self::publish::VideoSpec;
 pub(crate) use self::sound::WantedSounds;
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
+pub(crate) use self::stream_stats::{Allowed, StreamCounters, StreamMeter};
+#[cfg(test)]
+pub(crate) use self::stream_stats::{Layer, Sending};
 pub(crate) use self::url::signal_url;
 pub(crate) use self::video::{FrameStream, VideoSignal, WantedVideo};
 
@@ -143,6 +147,8 @@ pub(crate) trait LocalVideo: Send + Sync + 'static {
     /// Sends it as `spec` from now on, which fits what it was published with
     /// ([`VideoSpec::fits`]). Whether that worked.
     fn follow(&self, spec: &VideoSpec) -> bool;
+    /// How it goes now; `None` when that could not be read. Bounded in time.
+    fn counters(&self) -> BoxFuture<Option<StreamCounters>>;
     /// Whether the room still holds its publication (see
     /// [`LocalMic::is_published`]).
     fn is_published(&self) -> bool;
@@ -290,6 +296,10 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// The room's traffic counters now; `None` when they could not be read.
     /// Bounded in time.
     fn counters(&self) -> BoxFuture<Option<RoomCounters>>;
+
+    /// How a camera or screen goes that this client receives; `None` when
+    /// that could not be read. Bounded in time.
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>>;
 
     /// Leaves the room and ends its tasks. Bounded in time. The room stays
     /// with its owner meanwhile, so a close that is dropped half-way can be

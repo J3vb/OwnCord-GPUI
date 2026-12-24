@@ -135,7 +135,8 @@ impl CallView {
             None if grid.popped(source) => self.popped(source, low, cx),
             None => self.poster(source, person.as_ref(), low, cx),
         };
-        let shown = self.controls_shown(key) && !ended;
+        let info = (self.surface(source)).is_some_and(|s| s.read(cx).info_open(cx));
+        let shown = (info || self.controls_shown(key)) && !ended;
         let controls = shown.then(|| {
             div()
                 .absolute()

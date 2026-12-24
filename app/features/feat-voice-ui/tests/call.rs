@@ -26,6 +26,8 @@ mod popout;
 mod share;
 #[path = "call/small.rs"]
 mod small;
+#[path = "call/stream_info.rs"]
+mod stream_info;
 #[path = "call/unseen.rs"]
 mod unseen;
 #[path = "call/watching.rs"]

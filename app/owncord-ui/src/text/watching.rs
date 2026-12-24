@@ -8,6 +8,18 @@ keys! {
     WatchHeight = "{height}p";
     /// The size and the pictures a second of what is sent.
     WatchQuality = "{height}p \u{b7} {fps} fps";
+    /// In the list of how a watched screen arrives: its size.
+    StreamSize = "Resolution";
+    /// In it: its pictures a second.
+    StreamRate = "Frame rate";
+    /// In it: its bits a second.
+    StreamBitrate = "Bitrate";
+    /// In it: the video format it is sent in.
+    StreamCodec = "Codec";
+    /// In it: what gets lost on the way.
+    StreamLoss = "Packet loss";
+    /// A bit rate from one Mbps up.
+    StreamMbps = "{mbps} Mbps";
     /// Who watches.
     WatchViewers = "Watching: {names}";
     /// Who watches, when there are many.

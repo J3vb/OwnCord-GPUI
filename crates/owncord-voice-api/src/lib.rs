@@ -53,6 +53,6 @@ pub use types::{
     VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
 };
 pub use video::{
-    Arrived, Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,
-    VideoView, VideoViews, video_channel,
+    Arrived, Draw, InfoWatch, Picture, PictureSize, StreamInfo, StreamLimit, VideoFeed, VideoKind,
+    VideoSource, VideoStage, VideoState, VideoView, VideoViews, video_channel,
 };

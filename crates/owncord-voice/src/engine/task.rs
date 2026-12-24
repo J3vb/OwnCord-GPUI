@@ -5,8 +5,11 @@ mod publish_video;
 mod share_screen;
 mod share_sound;
 mod sounds;
+mod stream_info;
 #[cfg(test)]
 pub(super) use camera::OPEN_LIMIT;
+#[cfg(test)]
+pub(super) use stream_info::READ_EVERY;
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -33,6 +36,7 @@ use self::publish_video::{CallVideo, RoomVideos};
 use self::share_screen::{CallScreen, LocalScreen};
 use self::share_sound::{CallShares, RoomShares, Sounds};
 use self::sounds::CallSounds;
+use self::stream_info::StreamInfos;
 use super::ring::RingAnnouncer;
 use super::speakers::Speakers;
 use super::video::{LiveVideo, Own, Video};
@@ -42,7 +46,8 @@ use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PcmStream,
     PublishFailed, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    SlotKey, StatsMeter, VideoSignal, VideoSpec, WantedSounds, WantedVideo, signal_url,
+    SlotKey, StatsMeter, StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
+    signal_url,
 };
 
 /// Joins of a call that may fail in a row before it ends, when no room was
@@ -254,6 +259,10 @@ impl LiveRoom {
         self.0.as_ref().map(|r| r.counters())
     }
 
+    fn video_counters(&self, source: VideoSource) -> Option<BoxFuture<Option<StreamCounters>>> {
+        self.0.as_ref().map(|r| r.video_counters(source))
+    }
+
     /// Closes the room; the room stays inside until the close has finished.
     async fn close(mut self) {
         if let Some(room) = &self.0 {
@@ -416,6 +425,12 @@ enum Done {
         id: u64,
         counters: Option<RoomCounters>,
     },
+    /// A reading of a camera or screen in room `id` ended.
+    StreamRead {
+        id: u64,
+        source: VideoSource,
+        counters: Option<StreamCounters>,
+    },
     Closed,
 }
 
@@ -435,6 +450,7 @@ pub(super) struct EngineTask {
     closing: usize,
     next_room: u64,
     video: Video,
+    infos: StreamInfos,
     camera: LocalCamera,
     screen: LocalScreen,
     sounds: Sounds,
@@ -478,6 +494,7 @@ impl EngineTask {
             closing: 0,
             next_room: 0,
             video: Video::new(stage),
+            infos: StreamInfos::default(),
             camera: LocalCamera::new(cameras),
             screen: LocalScreen::new(screens),
             sounds: Sounds::new(sounds),
@@ -519,6 +536,7 @@ impl EngineTask {
             self.share_screen().await;
             self.camera().await;
             self.share_sounds().await;
+            self.read_streams();
         }
         inbox.close();
         self.shutdown().await;
@@ -1014,6 +1032,11 @@ impl EngineTask {
             Done::SharePublished { id, sound, result } => self.share_published(id, sound, result),
             Done::ShareWithdrawn { id, sound } => self.share_withdrawn(id, sound),
             Done::Counted { id, counters } => self.counted(id, counters).await,
+            Done::StreamRead {
+                id,
+                source,
+                counters,
+            } => self.stream_read(id, source, counters),
             Done::Joined { id, result } => {
                 let current = self
                     .call
@@ -1720,6 +1743,7 @@ impl EngineTask {
             .chain(call.screen_deadline())
             .chain(self.screen_look())
             .chain(call.share_deadline())
+            .chain(self.infos.deadline())
             .chain(live.into_iter().flatten())
             .min()
     }

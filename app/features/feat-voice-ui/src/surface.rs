@@ -17,6 +17,7 @@ use owncord_client::images::picture_frame;
 use owncord_client::types::{Arrived, PictureSize, VideoState, VideoView};
 use owncord_viewmodel::{CallGrid, ViewModels};
 
+use crate::stream_info::StreamChip;
 use crate::zoom::{Zoom, Zooming};
 
 /// The most pictures' pixels per point of the screen: more is not seen.
@@ -72,6 +73,8 @@ pub struct Surface {
     /// How it is zoomed; `None` where that is not possible.
     pub(crate) zooming: Option<Zooming>,
     quality: Option<Quality>,
+    /// Says that over the picture (UI-183).
+    chip: Option<Entity<StreamChip>>,
     _counting: Option<Task<()>>,
     _pictures: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -121,6 +124,7 @@ impl Surface {
             corners: px(0.),
             zooming: None,
             quality: None,
+            chip: None,
             _counting: None,
             _pictures: pictures,
             _subscriptions: subs,
@@ -144,6 +148,9 @@ impl Surface {
         }
         if hidden {
             self.view.show(None);
+            if let Some(chip) = &self.chip {
+                chip.update(cx, |c, cx| c.set_open(false, cx));
+            }
         }
         cx.notify();
     }
@@ -159,7 +166,7 @@ impl Surface {
         self.zooming = Some(Zooming::new(map, keys, cx));
     }
 
-    /// Counts what arrives, for [`Self::quality`].
+    /// Counts what arrives, for [`Self::chip`].
     pub fn count(&mut self, cx: &mut Context<Self>) {
         self._counting = Some(cx.spawn(async move |this, cx| {
             let mut last: Option<(Instant, Arrived)> = None;
@@ -174,7 +181,7 @@ impl Surface {
                     });
                     last = newest.map(|n| (now, n));
                     if std::mem::replace(&mut this.quality, quality) != quality {
-                        cx.notify();
+                        this.say_quality(cx);
                     }
                 });
                 if counted.is_err() {
@@ -184,9 +191,28 @@ impl Surface {
         }));
     }
 
+    fn say_quality(&mut self, cx: &mut Context<Self>) {
+        self.chip = self.quality.map(|quality| match self.chip.take() {
+            Some(chip) => {
+                chip.update(cx, |c, cx| c.set_quality(quality, cx));
+                chip
+            }
+            None => {
+                let view = Rc::clone(&self.view);
+                cx.new(|_| StreamChip::new(view, quality))
+            }
+        });
+        cx.notify();
+    }
+
     /// What arrives now, while it is counted.
-    pub fn quality(&self) -> Option<Quality> {
-        self.quality
+    pub(crate) fn chip(&self) -> Option<&Entity<StreamChip>> {
+        self.chip.as_ref()
+    }
+
+    /// Whether the list under that is open: what is over the picture stays.
+    pub(crate) fn info_open(&self, cx: &App) -> bool {
+        self.chip.as_ref().is_some_and(|c| c.read(cx).is_open())
     }
 
     /// Shows the user's own camera as in a mirror while the settings say so.

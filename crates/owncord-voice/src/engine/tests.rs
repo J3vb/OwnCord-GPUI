@@ -6,6 +6,7 @@ mod share_pointer;
 mod share_screen;
 mod share_sound;
 mod sounds;
+mod stream_info;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -43,7 +44,7 @@ use crate::outlets::PictureSink;
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedSounds, WantedVideo,
+    StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
 use crate::video::Encoders;
 
@@ -198,6 +199,12 @@ struct Script {
     refused_video: Mutex<Vec<VideoSource>>,
     /// What the next readings of a room's counters answer.
     counters: Mutex<VecDeque<RoomCounters>>,
+    /// What each reading of a camera or screen answers, and how often one was
+    /// read.
+    streams: Mutex<HashMap<VideoSource, StreamCounters>>,
+    /// The same of this client's own.
+    own_stream: Mutex<Option<StreamCounters>>,
+    stream_reads: AtomicU64,
 }
 
 impl Script {
@@ -430,6 +437,12 @@ impl MediaRoom for FakeRoom {
         Box::pin(async move { next })
     }
 
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        self.script.stream_reads.fetch_add(1, Ordering::SeqCst);
+        let now = self.script.streams.lock().unwrap().get(&source).cloned();
+        Box::pin(async move { now })
+    }
+
     fn close(&self) -> BoxFuture<()> {
         let gate = self.script.closes.lock().unwrap().pop_front();
         let (script, room) = (self.script.clone(), self.room);
@@ -490,6 +503,12 @@ impl LocalVideo for FakeVideo {
         let (room, spec) = (self.room, *spec);
         self.script.push(Log::ChangeVideo { room, spec });
         !self.script.video_stuck.swap(false, Ordering::SeqCst)
+    }
+
+    fn counters(&self) -> BoxFuture<Option<StreamCounters>> {
+        self.script.stream_reads.fetch_add(1, Ordering::SeqCst);
+        let now = self.script.own_stream.lock().unwrap().clone();
+        Box::pin(async move { now })
     }
 
     fn is_published(&self) -> bool {

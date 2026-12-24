@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
+    StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
     publish::LiveKitVideo,
     sound::{self, SoundReceiver},
     stats, stereo,
@@ -810,6 +810,10 @@ impl MediaRoom for LiveKitRoom {
             all.extend(reports.subscriber_stats);
             Some(stats::read(&all))
         })
+    }
+
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        self.receivers.video.counters(source)
     }
 
     fn close(&self) -> BoxFuture<()> {

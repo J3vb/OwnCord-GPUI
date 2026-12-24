@@ -157,7 +157,7 @@ impl LocalScreen {
 /// The shared screen in one call, over its rooms.
 #[derive(Default)]
 pub(super) struct CallScreen {
-    share: Option<ScreenShare>,
+    pub(super) share: Option<ScreenShare>,
     pick: FormatPick,
     /// The format was picked in the last step: only then can a planned
     /// change of it be made.
@@ -171,6 +171,10 @@ pub(super) struct CallScreen {
 impl CallScreen {
     pub(super) fn on(&self) -> bool {
         self.share.is_some()
+    }
+
+    pub(super) fn unwatched(&self) -> bool {
+        self.unwatched.is_some()
     }
 
     /// When it rests, unless somebody watches before.
@@ -361,7 +365,7 @@ impl EngineTask {
             capture.send_to(call.and_then(|c| c.own_video(Own::Screen)));
             capture.show_on(self.screen.own.iter().cloned().collect());
         }
-        let sent = call.and_then(|c| c.own_video_size(Own::Screen));
+        let sent = call.and_then(|c| c.own_video_spec(Own::Screen).map(|s| s.size));
         self.screen.cover(sent, now);
     }
 }
