@@ -254,6 +254,31 @@ fn the_volume_menu_fits_a_low_window(cx: &mut TestAppContext) {
     assert!(after.bottom() <= menu.bottom(), "{after:?} in {menu:?}");
 }
 
+/// The user's own picture has a ring while they are heard.
+#[gpui::test]
+fn the_user_bar_shows_that_the_user_is_heard(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(vcx.debug_bounds("own-speaking").is_none());
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
+    });
+    vcx.run_until_parked();
+    let ring = bounds(&mut vcx, "own-speaking");
+    let bar = bounds(&mut vcx, "user-bar");
+    assert!(bar.contains(&ring.center()), "{ring:?} in {bar:?}");
+    vcx.update(|_, cx| {
+        let mut status = models.read(cx).voice.read(cx).status().clone();
+        if let CallStatus::Held { media, .. } = &mut status {
+            media.own_speaking = false;
+        }
+        models.update(cx, |m, cx| {
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("own-speaking").is_none());
+}
+
 /// UI-59: a refused join asks for the channel's password; a wrong one is
 /// said in the dialog, the right one closes it, and so does Escape.
 #[gpui::test]

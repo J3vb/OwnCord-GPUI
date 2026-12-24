@@ -13,8 +13,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
-use owncord_services::{Spot, member_picture};
-use owncord_ui::Avatar;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
@@ -23,6 +21,7 @@ use owncord_ui::{Button, ButtonKind, Key, MenuItem, ServerIcon, Text, Theme, Use
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
 use super::dm_bar::probe;
+use super::own_face::{own_name, own_picture};
 use super::own_status::status_menu;
 use super::server_folders::{
     FolderLook, folder_extra, folder_name, folder_tab, movable, server_rows, tab_slots,
@@ -547,27 +546,11 @@ pub fn bottom_bar(
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let servers = shell.models.read(cx).servers.read(cx).clone();
-    let user: SharedString = servers
-        .active()
-        .and_then(|e| e.user_name.as_ref())
-        .map(|n| SharedString::from(n.to_string()))
-        .unwrap_or_default();
+    let models = shell.models.read(cx);
+    let (user, picture) = (own_name(models, cx), own_picture(models, cx));
     let me = cx.entity().downgrade();
     let (mute, deafen, settings) = (me.clone(), me.clone(), me);
     let buttons = shell.voice_buttons(cx);
-    let picture = servers
-        .active()
-        .and_then(|e| e.session.zip(e.user))
-        .and_then(|(session, user)| {
-            member_picture(
-                shell.models.read(cx),
-                session,
-                user,
-                Spot("user-bar", 0),
-                cx,
-            )
-        });
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
         || status_name(own.status),
@@ -620,11 +603,7 @@ pub fn bottom_bar(
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_status_menu(window, cx);
                     }))
-                    .child(
-                        Avatar::new(user.clone(), px(32.))
-                            .picture(picture)
-                            .status(own.status, c.bg_secondary),
-                    )
+                    .child(shell.own_face.clone())
                     .child(
                         div()
                             .flex_1()
