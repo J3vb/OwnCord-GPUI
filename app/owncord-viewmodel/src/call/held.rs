@@ -15,7 +15,7 @@ use owncord_client::types::{
 
 use super::controls::{Moderation, OwnMic, SelfVoice, TOGGLE_WINDOW, TOGGLES_PER_WINDOW, Talk};
 use super::panel::{CallPing, PanelPhase, VoicePanel, failure, quality};
-use crate::call::chimes::CallView;
+use crate::call::chimes::CallHeard;
 use crate::call::dm_calls::call_channel;
 use crate::call::identity::CallIdentity;
 use crate::call::link::{CallLink, Pings};
@@ -210,8 +210,8 @@ impl VoiceCall {
     }
 
     /// The call as its sounds follow it.
-    pub fn view(&self) -> CallView {
-        CallView {
+    pub fn view(&self) -> CallHeard {
+        CallHeard {
             place: call_channel(&self.status),
             moved: matches!(
                 self.status,

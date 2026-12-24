@@ -1,6 +1,6 @@
 //! When the call makes a sound (D-231): your own join, move and leave,
 //! someone else's, your mute and deafen, and the connection dropping and
-//! coming back. Pure: a [`CallView`] and the time go in, sounds come out.
+//! coming back. Pure: a [`CallHeard`] and the time go in, sounds come out.
 //!
 //! The rules follow J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
@@ -31,7 +31,7 @@ type Place = (SessionId, ChannelId);
 
 /// The parts of the call an edge is measured on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CallView {
+pub struct CallHeard {
     /// The call's session and channel; `None` without a call.
     pub place: Option<Place>,
     /// The user is there because a moderator moved them.
@@ -57,7 +57,7 @@ pub struct CallView {
 /// whether it was heard.
 #[derive(Debug, Default)]
 pub struct VoiceSounds {
-    last: CallView,
+    last: CallHeard,
     /// The channel whose join was announced: the one the user is in for
     /// real. A failed join never sets it, so its end is no leave.
     announced: Option<Place>,
@@ -76,7 +76,7 @@ pub struct VoiceSounds {
 impl VoiceSounds {
     /// Starts from `now_in`, silently.
     #[must_use]
-    pub fn new(now_in: CallView) -> Self {
+    pub fn new(now_in: CallHeard) -> Self {
         Self {
             announced: now_in.place.filter(|_| now_in.connected),
             last: now_in,
@@ -95,7 +95,12 @@ impl VoiceSounds {
     }
 
     /// The call changed to `next` at `now`.
-    pub fn update(&mut self, next: CallView, now: Instant, play: &mut dyn FnMut(AppSound) -> bool) {
+    pub fn update(
+        &mut self,
+        next: CallHeard,
+        now: Instant,
+        play: &mut dyn FnMut(AppSound) -> bool,
+    ) {
         let prev = std::mem::replace(&mut self.last, next.clone());
         let own = self.own_edge(&next, now);
         let back = self.link(&prev, &next, now);
@@ -153,7 +158,7 @@ impl VoiceSounds {
 
     /// The user's own join or move, if `next` is one. A leave is only
     /// scheduled.
-    fn own_edge(&mut self, next: &CallView, now: Instant) -> Option<AppSound> {
+    fn own_edge(&mut self, next: &CallHeard, now: Instant) -> Option<AppSound> {
         let Some(place) = next.place else {
             self.moving = None;
             if let Some((session, _)) = self.announced.take() {
@@ -186,7 +191,7 @@ impl VoiceSounds {
     /// Push-to-talk opened or closed the microphone in the call. A press
     /// that opens nothing (muted, the AFK channel) has no tick, nor has the
     /// microphone closing as the call or push-to-talk starts.
-    fn tick(&mut self, prev: &CallView, next: &CallView) -> Option<AppSound> {
+    fn tick(&mut self, prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
         let live = prev.connected && next.connected && prev.place == next.place;
         if !live || !next.can_talk || next.talk == Talk::Off {
             self.talking = false;
@@ -206,7 +211,7 @@ impl VoiceSounds {
 
     /// Follows the connection of the call the user is in. Returns whether
     /// it is back after a drop that was heard.
-    fn link(&mut self, prev: &CallView, next: &CallView, now: Instant) -> bool {
+    fn link(&mut self, prev: &CallHeard, next: &CallHeard, now: Instant) -> bool {
         if next.place.is_none() || next.place != prev.place {
             self.lost = None;
             self.lost_heard = false;
@@ -224,7 +229,7 @@ impl VoiceSounds {
 }
 
 /// Someone else joined or left the channel the user stayed in.
-fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
+fn others_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
     if next.place.is_none() || next.resyncs != prev.resyncs {
         return None;
     }

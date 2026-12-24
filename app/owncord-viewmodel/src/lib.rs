@@ -46,7 +46,7 @@ pub use people::profile;
 pub use search::suggest as search_suggest;
 pub use servers::invites;
 
-pub use call::chimes::{CallView, VoiceSounds};
+pub use call::chimes::{CallHeard, VoiceSounds};
 pub use call::controls::{Moderation, OwnMic, SelfVoice, Talk, VoiceControl};
 pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use call::grid::{CallGrid, CallPerson, CallViewChoices};

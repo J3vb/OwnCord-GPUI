@@ -6,15 +6,15 @@ fn place(channel: i64) -> Option<Place> {
     Some((SessionId::new(1).unwrap(), ChannelId::new(channel).unwrap()))
 }
 
-fn joining(channel: i64) -> CallView {
-    CallView {
+fn joining(channel: i64) -> CallHeard {
+    CallHeard {
         place: place(channel),
-        ..CallView::default()
+        ..CallHeard::default()
     }
 }
 
-fn within(channel: i64, others: &[i64]) -> CallView {
-    CallView {
+fn within(channel: i64, others: &[i64]) -> CallHeard {
+    CallHeard {
         connected: true,
         others: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
         ..joining(channel)
@@ -32,7 +32,7 @@ struct Call {
 }
 
 impl Call {
-    fn new(view: CallView) -> Self {
+    fn new(view: CallHeard) -> Self {
         Self {
             rules: VoiceSounds::new(view),
             now: Instant::now(),
@@ -42,7 +42,7 @@ impl Call {
         }
     }
 
-    fn to(&mut self, view: CallView) -> Vec<AppSound> {
+    fn to(&mut self, view: CallHeard) -> Vec<AppSound> {
         let (heard, off) = (&mut self.heard, self.off);
         self.rules.update(view, self.now, &mut |s| {
             if !off {
@@ -68,24 +68,24 @@ impl Call {
 
 #[test]
 fn your_join_sounds_when_it_connects_and_your_leave_after_it() {
-    let mut c = Call::new(CallView::default());
+    let mut c = Call::new(CallHeard::default());
     assert!(c.to(joining(7)).is_empty(), "not on the click");
     assert_eq!(c.to(within(7, &[2])), [AppSound::Join]);
     // A switch: only the join of the new channel.
     assert!(c.to(joining(8)).is_empty());
     assert_eq!(c.to(within(8, &[])), [AppSound::Join]);
-    assert!(c.to(CallView::default()).is_empty());
+    assert!(c.to(CallHeard::default()).is_empty());
     assert_eq!(c.wait(LEAVE_GRACE), [AppSound::Leave]);
     assert_eq!(c.rules.due(), None);
     // A join that never connects makes no sound, nor does its end.
     assert!(c.to(joining(7)).is_empty());
-    assert!(c.to(CallView::default()).is_empty());
+    assert!(c.to(CallHeard::default()).is_empty());
     assert_eq!(c.rules.due(), None);
 }
 
 #[test]
 fn push_to_talk_ticks_for_the_users_own_presses_only() {
-    let with = |talk, can_talk| CallView {
+    let with = |talk, can_talk| CallHeard {
         talk,
         can_talk,
         ..within(7, &[])
@@ -110,8 +110,8 @@ fn push_to_talk_ticks_for_the_users_own_presses_only() {
 #[test]
 fn a_move_has_its_own_sound_and_a_sign_out_has_none() {
     let mut c = Call::new(within(7, &[]));
-    assert!(c.to(CallView::default()).is_empty());
-    let moved = CallView {
+    assert!(c.to(CallHeard::default()).is_empty());
+    let moved = CallHeard {
         moved: true,
         ..joining(8)
     };
@@ -119,7 +119,7 @@ fn a_move_has_its_own_sound_and_a_sign_out_has_none() {
     assert!(c.wait(LEAVE_GRACE).is_empty());
     assert_eq!(c.to(within(8, &[])), [AppSound::Moved]);
     c.signed_in = false;
-    assert!(c.to(CallView::default()).is_empty());
+    assert!(c.to(CallHeard::default()).is_empty());
     assert!(c.wait(LEAVE_GRACE).is_empty());
 }
 
@@ -127,18 +127,18 @@ fn a_move_has_its_own_sound_and_a_sign_out_has_none() {
 /// move may never show. And a move given up for another channel is over.
 #[test]
 fn a_move_is_heard_without_its_join_and_only_there() {
-    let moved = |view: CallView| CallView {
+    let moved = |view: CallHeard| CallHeard {
         moved: true,
         ..view
     };
     let mut c = Call::new(within(7, &[]));
-    assert!(c.to(CallView::default()).is_empty());
+    assert!(c.to(CallHeard::default()).is_empty());
     assert!(c.to(moved(joining(8))).is_empty());
     assert_eq!(c.to(moved(within(8, &[]))), [AppSound::Moved]);
     assert_eq!(c.rules.due(), None);
     assert_eq!(c.to(moved(within(8, &[2]))), [AppSound::Join], "them");
 
-    assert!(c.to(CallView::default()).is_empty());
+    assert!(c.to(CallHeard::default()).is_empty());
     assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
     assert!(c.wait(LEAVE_GRACE).is_empty(), "one sound per switch");
 
@@ -152,21 +152,21 @@ fn others_are_heard_but_not_a_roster_sent_again() {
     let mut c = Call::new(within(7, &[2]));
     assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
     assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
-    let again = CallView {
+    let again = CallHeard {
         resyncs: 1,
         ..within(7, &[2, 3, 4])
     };
     assert!(c.to(again.clone()).is_empty());
     assert!(c.to(again).is_empty());
     // Nobody else is heard without a call.
-    let mut c = Call::new(CallView::default());
-    assert!(c.to(CallView::default()).is_empty());
+    let mut c = Call::new(CallHeard::default());
+    assert!(c.to(CallHeard::default()).is_empty());
 }
 
 #[test]
 fn a_deafen_owns_its_moment_and_silences_the_rest() {
     let mut c = Call::new(within(7, &[]));
-    let set = |muted, deafened, others: &[i64]| CallView {
+    let set = |muted, deafened, others: &[i64]| CallHeard {
         muted,
         deafened,
         ..within(7, others)
@@ -199,6 +199,6 @@ fn a_dropped_connection_is_heard_only_when_it_lasts() {
 
     // Leaving while it is away: the leave, not the drop.
     c.to(joining(7));
-    c.to(CallView::default());
+    c.to(CallHeard::default());
     assert_eq!(c.wait(LOST_GRACE), [AppSound::Leave]);
 }
