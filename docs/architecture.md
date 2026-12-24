@@ -1702,7 +1702,7 @@ first-run import.
 | Window place and layout (D-233) | `<config>/layout.json` | versioned JSON | owner-only |
 | Notification levels and mutes per server | `<config>/notifications.json` | versioned JSON | owner-only |
 | Sites whose links open without asking | `<config>/trusted_sites.json` | versioned JSON | owner-only |
-| Whether the one-time import was answered | `<config>/import.json` | versioned JSON | owner-only |
+| Whether the one-time import was answered, and which servers' unsent text still waits | `<config>/import.json` | versioned JSON | owner-only |
 | The mark of a start on a picked graphics card | `<data>/graphics-card.try` | one file | owner-only |
 | Downloads of an update | `<cache>/updates/` | files | checked before use (section 13) |
 | The user's own themes, and which one is on | `<config>/themes.json` | versioned JSON | owner-only; colours only (D-352) |
@@ -1767,7 +1767,9 @@ The sign-in screen offers it once (UI-34, D-182). Preferences that have a
 setting in the registry (theme, font size, density, time and date format,
 reduced motion, voice volumes, notification switches) come with the same
 import (D-183) and fill only settings the user has not set here; microphone,
-speaker and camera choices stay behind.
+speaker and camera choices stay behind. The servers an import adds keep their
+choice for content from other sites, their place among the tabs with its folder,
+and their folded groups; their unsent text comes at the first sign-in (D-180).
 
 ---
 

@@ -18,6 +18,7 @@ pub mod call_keys;
 mod certificates;
 pub mod chat;
 pub mod connect_backend;
+mod device_names;
 pub mod drawing;
 pub mod failure;
 pub mod forums;

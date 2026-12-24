@@ -185,12 +185,10 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
     }
     let mut servers = Vec::new();
     for e in m.servers.read(cx).entries() {
-        let (Some(session), Some(rank)) = (e.session, rank(&e.name, &query)) else {
+        let session = (e.session).filter(|s| !query.is_empty() || open != Some(*s));
+        let (Some(session), Some(rank)) = (session, rank(&e.name, &query)) else {
             continue;
         };
-        if query.is_empty() && open == Some(session) {
-            continue;
-        }
         let item = JumpItem {
             label: streamer::server_text(&e.key, &e.name, cx),
             detail: None,

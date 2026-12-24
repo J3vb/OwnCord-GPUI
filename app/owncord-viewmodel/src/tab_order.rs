@@ -120,6 +120,31 @@ pub fn arranged(places: &[TabPlace], open: &[&str]) -> Vec<TabSlot> {
     slots
 }
 
+/// `places` of the servers `here`, then the `added` ones in the order and the
+/// folders of `found`.
+pub(crate) fn joined(
+    places: &[TabPlace],
+    here: &[&str],
+    found: &[TabPlace],
+    added: &[&str],
+) -> Vec<TabPlace> {
+    let mut row = reconciled(places, here);
+    let ids = row.iter().filter_map(|p| match p {
+        TabPlace::Folder(f) => Some(f.id),
+        TabPlace::Server(_) => None,
+    });
+    let mut next = ids.max().map_or(1, |id| id.saturating_add(1));
+    let mut come = reconciled(found, added);
+    for place in &mut come {
+        if let TabPlace::Folder(folder) = place {
+            folder.id = next;
+            next = next.saturating_add(1);
+        }
+    }
+    row.append(&mut come);
+    row
+}
+
 /// `places` with exactly the servers `known`: one twice or unknown goes, a
 /// new one stands at the end, an empty folder goes too.
 fn reconciled(places: &[TabPlace], known: &[&str]) -> Vec<TabPlace> {
@@ -378,6 +403,24 @@ mod tests {
         };
         assert_eq!(folder.name, "x".repeat(MAX_FOLDER_NAME_CHARS));
         assert_eq!(folder.color, FOLDER_COLORS - 1);
+    }
+
+    /// Edge case: a folder that comes along has the id of one that is here.
+    #[test]
+    fn an_import_puts_its_tabs_behind_the_ones_here() {
+        let group = |a: &str, b: &str| put(b, server(a), Side::Into);
+        let here = edited(&[], &["a", "b"], &group("a", "b"));
+        let found = edited(&[], &["c", "a", "d", "e"], &group("d", "e"));
+        let row = joined(&here, &["a", "b", "z"], &found, &["c", "d", "e", "f"]);
+        assert_eq!(shown(&row), "[a b] z c [d e] f");
+        let ids: Vec<_> = (row.iter())
+            .filter_map(|p| match p {
+                TabPlace::Folder(f) => Some(f.id),
+                TabPlace::Server(_) => None,
+            })
+            .collect();
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(shown(&joined(&[], &[], &found, &["e", "c"])), "c [e]");
     }
 
     /// Edge cases: a server that is gone, one that is new, one that is not

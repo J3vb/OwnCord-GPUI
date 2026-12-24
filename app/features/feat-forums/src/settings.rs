@@ -19,9 +19,12 @@ use owncord_viewmodel::{ForumEditor, ForumProblem, TagKey, ViewModels};
 
 use crate::ForumActions;
 
-/// The two fields of a tag.
+/// The two fields of a tag, and the focus of the buttons that move it: it
+/// goes along with the tag.
 struct Row {
     key: TagKey,
+    up: FocusHandle,
+    down: FocusHandle,
     emoji: TextField,
     name: TextField,
     _changes: [Subscription; 2],
@@ -180,6 +183,8 @@ impl ForumSettingsView {
         ];
         Row {
             key,
+            up: cx.focus_handle().tab_stop(true),
+            down: cx.focus_handle().tab_stop(true),
             emoji,
             name,
             _changes: changes,
@@ -217,6 +222,27 @@ impl ForumSettingsView {
         f(&mut self.editor);
         self.write_rows(window, cx);
         self.edited(cx);
+    }
+
+    /// Moves a tag. At an end the button that was pressed is greyed out, so
+    /// the keyboard goes to the other one.
+    fn shift(&mut self, key: TagKey, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.change(window, cx, |e| e.shift(key, up));
+        let end = if up {
+            self.rows.first()
+        } else {
+            self.rows.last()
+        };
+        if let Some(row) = end.filter(|r| r.key == key) {
+            let (pressed, other) = if up {
+                (&row.up, &row.down)
+            } else {
+                (&row.down, &row.up)
+            };
+            if pressed.is_focused(window) {
+                window.focus(other, cx);
+            }
+        }
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {

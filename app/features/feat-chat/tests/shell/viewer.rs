@@ -90,6 +90,37 @@ fn a_picture_opens_the_viewer_which_steps_and_closes_on_escape(cx: &mut TestAppC
     assert!(composer_focused(&shell, &mut vcx));
 }
 
+/// Ten thumbnails are wider than a small window: they scroll, and the one of
+/// the picture on show is in view.
+#[gpui::test]
+fn the_thumbnails_follow_the_picture_in_a_small_window(cx: &mut TestAppContext) {
+    let ids = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
+    let (shell, mut vcx, _, _, _) = with_pictures(cx, "trip", &ids, 0);
+    click(&mut vcx, "picture-12-1");
+    vcx.simulate_resize(size(px(320.), px(480.)));
+    vcx.run_until_parked();
+    let in_view = |vcx: &mut VisualTestContext, thumb: &'static str| {
+        let strip = bounds(vcx, "image-viewer-strip");
+        let count = bounds(vcx, "image-viewer-position");
+        assert!(strip.left() >= px(0.) && strip.right() <= count.left());
+        assert!(count.right() <= px(320.), "{count:?}");
+        let thumb = bounds(vcx, thumb);
+        assert_eq!(thumb.size.width, px(48.));
+        thumb.left() >= strip.left() && thumb.right() <= strip.right()
+    };
+    assert!(in_view(&mut vcx, "image-viewer-thumb-1"));
+    assert!(!in_view(&mut vcx, "image-viewer-thumb-9"));
+    vcx.simulate_keystrokes("left left");
+    assert_eq!(viewer(&shell, &mut vcx), Some((9, 10)));
+    vcx.run_until_parked();
+    assert!(in_view(&mut vcx, "image-viewer-thumb-9"));
+    assert!(!in_view(&mut vcx, "image-viewer-thumb-1"));
+
+    let at = bounds(&mut vcx, "image-viewer-strip").center();
+    small_windows::scroll_by(&mut vcx, at, point(px(800.), px(0.)));
+    assert!(in_view(&mut vcx, "image-viewer-thumb-0"));
+}
+
 /// Edge case (a): an edit that drops the picture on show steps to one
 /// that is left; deleting the message closes the viewer, and so does the
 /// end of the session, without a panic and with the focus given back.

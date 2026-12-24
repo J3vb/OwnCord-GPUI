@@ -17,7 +17,9 @@ use crate::center::appeals::{AppealWrite, Standing, standing};
 use crate::center::queue::Load;
 use crate::center::words::{decision_key, overturn_key};
 use crate::center::{Missing, ModerationCenter};
-use crate::parts::{button, choices, facts, heading, hint, hint_key, title, written, wrong};
+use crate::parts::{
+    button, choices, facts, heading, hint, hint_key, title, unsent, written, wrong,
+};
 
 /// The decisions, in the order they are drawn.
 const DECISIONS: [(Decision, Key); 2] = [
@@ -87,6 +89,15 @@ impl ModerationCenter {
             Standing::Withdrawn => hint_key(Key::ModWithdrawn, cx),
             Standing::Unknown => hint_key(Key::ModStateUnknown, cx),
         });
+        let note = &self.decision_note;
+        if stands != Standing::Me && !note.value(cx).trim().is_empty() {
+            out.push(unsent(
+                "mod-decision-note",
+                note,
+                Key::ModUnsentDecision,
+                cx,
+            ));
+        }
         out
     }
 

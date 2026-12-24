@@ -12,10 +12,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{App, Global, Hsla};
+use gpui::{App, Global, Hsla, Pixels};
 
 use super::contrast::{TEXT_MIN, clamp_text, from_rgb8, mix, ratio, reads, rgb8, saturate};
-use super::{OWN_THEME, Theme, ThemeTokens, c, ca};
+use super::{FontSizes, OWN_THEME, Theme, ThemeTokens, c, ca};
 
 /// The text size the type scale is written for.
 pub const BASE_TEXT_PX: i64 = 16;
@@ -112,6 +112,17 @@ impl Fill {
             active: from_rgb8(mix(fill, away, 0.3)),
             text: from_rgb8(text),
         }
+    }
+}
+
+impl FontSizes {
+    /// A size between two steps of the scale: `size` px at the default text
+    /// size. It follows the setting as the steps do.
+    #[must_use]
+    pub fn between(&self, size: f32) -> Pixels {
+        #[expect(clippy::cast_precision_loss, reason = "a small number")]
+        let base = BASE_TEXT_PX as f32;
+        self.lg * (size / base)
     }
 }
 
@@ -312,6 +323,8 @@ mod tests {
         });
         assert_eq!(big.text.lg, px(20.));
         assert_eq!(big.text.xs, px(15.));
+        assert_eq!(base.text.between(18.), px(18.));
+        assert_eq!(big.text.between(18.), px(22.5));
         assert_eq!((big.space, big.layout), (base.space, base.layout));
         // Large font raises, never lowers.
         assert_eq!(Adjust::text_size(14, true), 18);

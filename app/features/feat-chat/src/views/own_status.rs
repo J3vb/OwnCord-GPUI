@@ -22,13 +22,14 @@ use owncord_ui::components::status_color;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{self, Button, ButtonKind, IconName, MenuItem, MenuSide, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::status_end::{is_midnight, midnight, status_clears};
 use owncord_ui::{Key, Text, TextField, Theme};
-use owncord_viewmodel::{TimeZone, now_unix_ms, until_tomorrow};
+use owncord_viewmodel::now_unix_ms;
 
 use super::channel_menu::until;
 use super::chat_bar::{Place, note_place};
 use super::shell::ServerShell;
-use ends::{clears_line, when};
+use ends::when;
 use times::status_times;
 
 mod ends;
@@ -47,10 +48,6 @@ const TIMES: [(&str, Key, Option<i64>); 6] = [
     ("3d", Key::StatusFor3d, Some(72 * HOUR)),
     ("forever", Key::StatusForever, None),
 ];
-
-/// How far from midnight an end may be and still be "Today": the change waits
-/// for its turn before the server counts.
-const MIDNIGHT_SLACK: i64 = 90_000;
 
 /// From how many characters on the counter shows.
 const COUNT_FROM: usize = CUSTOM_STATUS_MAX - 28;
@@ -95,15 +92,6 @@ impl ClearAfter {
             Self::AsSet(at) => Some(at),
         }
     }
-}
-
-fn is_midnight(at: i64, midnight: i64) -> bool {
-    (at - midnight).abs() <= MIDNIGHT_SLACK
-}
-
-/// The coming local midnight, Unix ms.
-fn midnight(now: i64, tz: &TimeZone) -> i64 {
-    now + i64::try_from(until_tomorrow(tz).as_millis()).unwrap_or(24 * HOUR)
 }
 
 /// What the status menu holds while it is open.
@@ -637,9 +625,8 @@ pub(super) fn status_menu(
     let own = shell.own_presence(cx);
     let now = now_unix_ms();
     let midnight = midnight(now, shell.models.read(cx).tz());
-    let clears = (own.custom_until_ms)
-        .filter(|at| own.custom.is_some() && *at > now)
-        .and_then(|at| clears_line(shell.models.read(cx), at, midnight, cx));
+    let until = own.custom_until_ms.filter(|_| own.custom.is_some());
+    let clears = status_clears(shell.models.read(cx), until, now, cx);
     let rows = [
         (UserStatus::Online, None),
         (UserStatus::Idle, None),

@@ -10,7 +10,8 @@ use gpui::{
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_client::types::DeviceKind;
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 
 use crate::SettingsActions;
 use crate::pages;
@@ -74,6 +75,15 @@ fn short_name(key: &'static str) -> &'static str {
 }
 
 impl SettingsWindow {
+    /// The system's own choice for `kind`, with the device it is now.
+    pub(crate) fn default_device(&self, kind: DeviceKind) -> Text {
+        match self.default_of(kind) {
+            Some(d) => Text::new(Key::SettingsDeviceDefaultNamed)
+                .arg("name", UserText::new(d.name.to_string()).0),
+            None => Text::new(Key::SettingsDeviceDefault),
+        }
+    }
+
     /// Sets the on/off setting `key`.
     pub fn set_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
         self.actions.store().set(key, SettingValue::Bool(on)).ok();

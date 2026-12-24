@@ -1,5 +1,5 @@
 //! The window that sends an appeal (UI-117). What was typed stays when the
-//! server refuses it.
+//! server refuses it, and when Escape closes the window.
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -8,9 +8,12 @@ use gpui::{
 };
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::appeal_fits;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present, tell_if_closed};
+use owncord_client::types::SessionId;
+use owncord_ui::dialog::{
+    buttons, close_later, error_line, frame, help, present_form, tell_if_closed,
+};
 use owncord_ui::moderation_words::{appeal_refused, plain_line};
-use owncord_ui::{ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme};
+use owncord_ui::{ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme};
 
 /// Sends the appeal's text.
 pub(crate) type Send = Box<dyn Fn(String, &mut App) -> Task<Result<(), ModerationError>>>;
@@ -25,14 +28,18 @@ pub(crate) struct AppealDialog {
     body: ComposerEditor,
     busy: bool,
     error: Option<Key>,
-    _typing: Subscription,
+    kept: KeptAs,
+    /// Sent or cancelled: nothing is left to keep.
+    done: bool,
+    _subscriptions: [Subscription; 2],
 }
 
 impl AppealDialog {
-    /// Opens the window on `host` for action `action`.
+    /// Opens the window on `host` for the action `action` of the server
+    /// `session`.
     pub(crate) fn open(
         host: &Entity<OverlayHost>,
-        action: i64,
+        (session, action): (Option<SessionId>, i64),
         title: Text,
         reason: SharedString,
         send: Send,
@@ -40,13 +47,25 @@ impl AppealDialog {
         cx: &mut App,
     ) {
         let body = ComposerEditor::area(Text::new(Key::StandAppealBody), 4, 10, window, cx);
+        let kept = KeptAs::new("appeal", (session, action));
+        if let Some(typed) = kept.take(cx) {
+            body.set_value(typed, window, cx);
+        }
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
-            let _typing = body.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
-                if matches!(ev, ComposerEvent::Changed) && this.error.take().is_some() {
-                    cx.notify();
-                }
-            });
+            let _subscriptions = [
+                body.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
+                    if matches!(ev, ComposerEvent::Changed) && this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+                cx.on_release(|this: &mut Self, cx| {
+                    if !this.done {
+                        let typed = this.body.value(cx);
+                        this.kept.keep(&typed, cx);
+                    }
+                }),
+            ];
             Self {
                 host: host.downgrade(),
                 window: handle,
@@ -57,10 +76,12 @@ impl AppealDialog {
                 body,
                 busy: false,
                 error: None,
-                _typing,
+                kept,
+                done: false,
+                _subscriptions,
             }
         });
-        present(host, &dialog, window, cx);
+        present_form(host, &dialog, window, cx);
         dialog.update(cx, |d, cx| d.body.focus(window, cx));
     }
 
@@ -77,6 +98,7 @@ impl AppealDialog {
         self.busy = true;
         self.error = None;
         let answer = (self.send)(text, cx);
+        let kept = self.kept.clone();
         cx.spawn(async move |this, cx| {
             let why = answer.await.err().map(appeal_refused);
             let told = this.update(cx, |this, cx| {
@@ -87,12 +109,19 @@ impl AppealDialog {
                 }
                 cx.notify();
             });
-            cx.update(|cx| tell_if_closed(&told, why.map(Text::new), cx));
+            cx.update(|cx| {
+                if why.is_none() {
+                    kept.take(cx);
+                }
+                tell_if_closed(&told, why.map(Text::new), cx);
+            });
         })
         .detach();
     }
 
-    fn close(&self, cx: &mut Context<Self>) {
+    /// Closes the window for good: what was typed goes with it.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.done = true;
         close_later(&self.host, cx.entity_id(), self.window, cx);
     }
 }

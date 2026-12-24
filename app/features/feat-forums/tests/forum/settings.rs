@@ -93,3 +93,26 @@ fn another_managers_tag_comes_in_beside_ours(cx: &mut TestAppContext) {
         "another change"
     );
 }
+
+/// The keyboard goes along with the tag it moves, and at an end to the
+/// button that moves it back.
+#[gpui::test]
+fn the_keyboard_follows_the_tag_it_moves(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(640.), px(700.)));
+    f.set_forum(ideas(&[1, 2, 3]));
+    f.open_settings();
+    let order = |f: &mut Forum| {
+        f.click("forum-settings-save");
+        let sent = f.saved();
+        let ids = sent[0].tags.iter().map(|t| t.id.unwrap().get());
+        ids.collect::<Vec<_>>()
+    };
+    // The third tag's name, then the button that moves it up.
+    f.click("forum-tag-name-2");
+    f.press("tab enter enter");
+    assert_eq!(order(&mut f), [3, 1, 2]);
+    f.press("enter");
+    assert_eq!(order(&mut f), [1, 3, 2], "Move down has the keyboard");
+    f.press("enter enter");
+    assert_eq!(order(&mut f), [1, 3, 2], "down, then up again from the end");
+}

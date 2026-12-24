@@ -83,6 +83,7 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "global-hotkey" = ["owncord-platform"]
 "ashpd" = ["owncord-platform"]
 "zbus*" = ["owncord-platform"]
+"wayland-*" = ["owncord-platform"]
 "interprocess" = ["owncord-platform"]
 "windows*" = ["owncord-platform"]
 "webview2*" = ["owncord-platform"]

@@ -11,8 +11,10 @@ use gpui::{
 use owncord_client::member_actions::MAX_PURGE;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
-use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind};
+use owncord_ui::dialog::{buttons_of, close_later, error_line, frame, help, present};
+use owncord_ui::{
+    ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
+};
 
 use crate::MemberActions;
 use crate::StandingActions;
@@ -164,10 +166,10 @@ impl Render for PurgeDialog {
                     .child(self.count.render("mod-purge-field".into())),
             )
             .children(error.map(|e| error_line(&t, "mod-purge-error", e)))
-            .child(buttons(
+            .child(buttons_of(
                 &t,
                 "mod-purge",
-                asked.confirm,
+                (ButtonKind::Danger, asked.confirm),
                 true,
                 self.busy,
                 move |_, cx| {
