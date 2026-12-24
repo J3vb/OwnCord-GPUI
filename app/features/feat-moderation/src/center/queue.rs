@@ -13,7 +13,8 @@ use futures_util::FutureExt as _;
 use gpui::{Context, EventEmitter, Task};
 use owncord_client::moderation::{Answer, ModerationApi, ModerationError};
 
-use crate::{ModerationActions, ask};
+use crate::ModerationActions;
+use crate::actions::ask;
 
 /// One tab's items and what a moderator does with them.
 pub trait Source: Sized + 'static {

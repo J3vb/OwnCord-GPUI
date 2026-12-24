@@ -9,8 +9,8 @@ use gpui::{
 use owncord_ui::{ButtonKind, Key, Theme};
 
 use super::{Drafts, ModerationCenter};
+use crate::center::queue::{Load, Queue};
 use crate::parts::{button, hint_key};
-use crate::queue::{Load, Queue};
 
 impl ModerationCenter {
     /// The list of a tab, each row built while it is in view.

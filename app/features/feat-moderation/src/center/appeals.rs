@@ -1,12 +1,18 @@
 //! The appeals tab: which appeals there are, and deciding the open one.
 
+use gpui::{AnyElement, App, Context, Window};
 use owncord_client::moderation::{
     Answer, AppealDetail, AppealFilter, AppealRow, Decision, ModerationApi, ModerationError,
     QueueState,
 };
 use owncord_client::types::UserId;
+use owncord_ui::{Key, Text};
 
-use crate::queue::Source;
+use super::ModerationCenter;
+use super::list::{Drafts, Line};
+use super::queue::Said;
+use super::words::{APPEAL_FILTERS, appeal_done, appeal_refused};
+use crate::center::queue::Source;
 
 /// The appeals.
 pub struct Appeals;
@@ -83,5 +89,64 @@ pub fn standing(appeal: &AppealDetail, me: UserId) -> Standing {
         QueueState::Overturned => Standing::Decided(Decision::Overturn),
         QueueState::Withdrawn => Standing::Withdrawn,
         _ => Standing::Unknown,
+    }
+}
+
+impl Drafts for Appeals {
+    const FILTERS: &'static [(Self::Filter, Key)] = &APPEAL_FILTERS;
+    const LIST_FAILED: Key = Key::ModAppealsFailed;
+    const LIST_EMPTY: Key = Key::ModAppealsNone;
+    const DETAIL_FAILED: Key = Key::ModAppealFailed;
+    const PICK: Key = Key::ModPickAppeal;
+
+    fn line(center: &ModerationCenter, row: &Self::Row, cx: &App) -> Line {
+        let names = center.names();
+        let from =
+            Text::new(Key::ModAppealFrom).arg("name", names.both(row.appellant_id, None, cx));
+        Line {
+            id: row.id.clone(),
+            title: from.resolve(),
+            who: None,
+            state: row.state,
+            time: names.time(&row.created_at.0, cx),
+        }
+    }
+
+    fn say(said: &Said<Self>) -> Option<(Key, bool)> {
+        Some(match said {
+            Said::Done(write, ()) => (appeal_done(write), true),
+            Said::Refused(write, e) => (appeal_refused(write, *e), false),
+            Said::Gone => (Key::ModAppealGone, false),
+            Said::OwnCase => (Key::ModAppealOwn, false),
+        })
+    }
+
+    fn draw(
+        center: &ModerationCenter,
+        window: &Window,
+        cx: &mut Context<ModerationCenter>,
+    ) -> Vec<AnyElement> {
+        center.appeal(window, cx)
+    }
+
+    fn forget(
+        center: &mut ModerationCenter,
+        window: &mut Window,
+        cx: &mut Context<ModerationCenter>,
+    ) {
+        center.decision = None;
+        center.decision_note.set_value("", window, cx);
+        center.missing = None;
+    }
+
+    fn sent(
+        center: &mut ModerationCenter,
+        write: &AppealWrite,
+        window: &mut Window,
+        cx: &mut Context<ModerationCenter>,
+    ) {
+        if matches!(write, AppealWrite::Decide(..)) {
+            Self::forget(center, window, cx);
+        }
     }
 }
