@@ -2,6 +2,7 @@
 //! and notifies only the entities that changed (section 4.7: chatty data
 //! never wakes the message list).
 
+mod channels_of_calls;
 mod ended;
 mod music;
 mod show_person;
@@ -21,9 +22,9 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
-    CallStatus, CameraState, ChannelId, ChannelKind, ChannelPlace, ChannelRow, DeltaGroup,
-    DeltaKind, EmojiRow, ServerPolicies, SessionId, SharedAccumulator, SoundShareState, StickerRow,
-    UserId, VoiceRoom, WindowKey, voice_chat_on,
+    CallStatus, CameraState, ChannelId, ChannelPlace, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
+    ServerPolicies, SessionId, SharedAccumulator, SoundShareState, StickerRow, UserId, VoiceRoom,
+    WindowKey, voice_chat_on,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
@@ -1224,31 +1225,6 @@ impl ViewModels {
         let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
         self.shown_tree
             .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
-    }
-
-    /// Keeps `session`'s voice channel names, AFK channels and video limits
-    /// for the call.
-    fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
-        let Some(tree) = self.tree_of(session, cx) else {
-            return;
-        };
-        let channels = || {
-            let all = tree.groups().iter().flat_map(|g| g.channels.iter());
-            all.filter(|c| c.kind == ChannelKind::Voice)
-        };
-        let names = channels().map(|c| (c.id, Arc::clone(&c.name))).collect();
-        let afk = (channels().filter(|c| c.voice.afk)).map(|c| c.id).collect();
-        let limits = (channels().filter(|c| c.voice.max_video > 0))
-            .map(|c| (c.id, c.voice.max_video))
-            .collect();
-        self.voice.update(cx, |v, cx| {
-            if v.set_channel_names(session, names)
-                | v.set_afk_channels(session, afk)
-                | v.set_video_limits(session, limits)
-            {
-                cx.notify();
-            }
-        });
     }
 
     /// Takes a moderator's mute or deafen of the user, and who else is in
