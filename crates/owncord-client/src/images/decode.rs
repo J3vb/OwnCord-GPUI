@@ -26,6 +26,10 @@ use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, RgbaImage};
 
+mod weight;
+
+pub use weight::decode_weight;
+
 /// Largest input accepted, in bytes (IMG-3).
 pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Largest side, in pixels (IMG-3).

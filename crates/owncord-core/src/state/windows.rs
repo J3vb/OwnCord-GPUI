@@ -242,14 +242,14 @@ impl DomainState {
         self.windows.get(&w).is_some_and(Window::is_stale)
     }
 
-    /// Whether `w` shows rows that may miss messages, at the live tail, and
-    /// nothing is reading them.
+    /// Whether `w` shows rows that may miss messages or changes, at the live
+    /// tail, and nothing is reading them.
     pub fn is_behind(&self, w: WindowKey) -> bool {
         self.windows.get(&w).is_some_and(|win| {
             !win.fetching
                 && !(win.needs_fetch && win.rows.is_empty())
                 && !win.detached()
-                && win.coverage != Coverage::Whole
+                && (win.coverage != Coverage::Whole || win.unseen_changes)
         })
     }
 

@@ -2,7 +2,9 @@
 //! page of a session that ended, and the question about a changed
 //! certificate.
 
-use owncord_client::types::{AttemptId, ConnectionState, TerminalReason, UserId};
+use owncord_client::types::{
+    AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, TerminalReason, UserId,
+};
 use owncord_testserver::pending_cert;
 use owncord_viewmodel::{ComeBack, OnConnect};
 
@@ -271,4 +273,58 @@ fn a_changed_certificate_waits_for_an_answer(cx: &mut TestAppContext) {
         sent.server_calls.borrow().as_slice(),
         ["trust 3 BB", "close 3"]
     );
+}
+
+/// A tab the launch opened with what was kept (UI-151, D-563): the channels
+/// show without a word about the connection until the first dial takes long.
+/// A sign-in the server refuses then changes nothing while another one takes
+/// its place, also after its session is gone: no page, and the bar stays.
+#[gpui::test]
+fn a_launched_server_connects_without_looking_broken(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let online = placeholder(&mut vcx);
+    let list = |vcx: &mut VisualTestContext, change: fn(&mut owncord_viewmodel::ServerList)| {
+        vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                change(s);
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    // The same tab as the launch makes it, with nobody asked yet.
+    list(&mut vcx, |s| {
+        let e = s.entry(session()).unwrap().clone();
+        s.signed_in(&e.key, &e.name, SessionId::new(9).unwrap());
+        s.signed_in(&e.key, &e.name, session());
+        s.wait_for(session());
+    });
+    let attempt = AttemptId(1);
+    set(&models, &mut vcx, &ConnectionState::Connecting { attempt });
+    assert!(vcx.debug_bounds("offline-banner").is_none());
+    assert_eq!(placeholder(&mut vcx), online);
+    list(&mut vcx, |s| assert!(s.waits_long(session())));
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert_ne!(placeholder(&mut vcx), online);
+
+    end(&models, &mut vcx, TerminalReason::AuthFailed);
+    for gone in [false, true] {
+        if gone {
+            vcx.update(|_, cx| {
+                let over = DeltaGroup::new(session(), Rev(99), vec![DeltaKind::SessionEnded]);
+                models.update(cx, |m, cx| m.apply_group(over, cx));
+            });
+            set(&models, &mut vcx, &ConnectionState::Closed);
+        }
+        assert!(vcx.debug_bounds("ended-page").is_none(), "gone: {gone}");
+        bounds(&mut vcx, "offline-banner");
+        bounds(&mut vcx, "toggle-members");
+        let shown = vcx.read_entity(&models, |m, cx| m.navigator.read(cx).session());
+        assert_eq!(shown, Some(session()));
+    }
+    list(&mut vcx, |s| assert!(s.not_replaced(session()).is_some()));
 }

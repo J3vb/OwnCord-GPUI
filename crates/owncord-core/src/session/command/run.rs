@@ -157,11 +157,7 @@ impl Task {
                     }
                 }
             }
-            SessionCommand::FilesHeld { id, failed } => {
-                if self.domain.outbox_mut().set_held(id, failed) {
-                    self.emit_echo(id);
-                }
-            }
+            SessionCommand::FilesHeld { id, failed } => self.files_held(id, failed),
             SessionCommand::Retry { id, reply } => {
                 let result = self.domain.outbox_mut().retry(id);
                 if result.is_ok() {
@@ -373,12 +369,24 @@ impl Task {
                     self.send_marks(l);
                 }
             }
-            SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
+            SessionCommand::NetworkUp
+            | SessionCommand::Woke { .. }
+            | SessionCommand::ResumeAfterCert => {}
             SessionCommand::CertForgotten => self.cert_forgotten = true,
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
                 self.stop.cancel();
             }
+        }
+    }
+
+    fn files_held(
+        &mut self,
+        id: owncord_proto::ClientMessageId,
+        failed: Option<crate::rows::FailReason>,
+    ) {
+        if self.domain.outbox_mut().set_held(id, failed) {
+            self.emit_echo(id);
         }
     }
 }

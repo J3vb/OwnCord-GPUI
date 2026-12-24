@@ -1,5 +1,6 @@
-// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`,
-// and the caller's line in the panic of `update_entity_erased`.
+// Modified for OwnCord-GPUI (see patches/README.md): `App::read_offered_image`,
+// `App::quit_mode`, `App::alive_entities`, and the caller's line in the panic of
+// `update_entity_erased`.
 use gpui_scheduler::Instant;
 use std::{
     any::{TypeId, type_name},
@@ -57,13 +58,13 @@ use crate::{
     BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
     DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
     FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId,
-    Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
-    PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder,
-    PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
-    Reservation, ScreenCaptureSource, SharedString, SubscriberSet, Subscription, SvgRenderer,
-    SystemNotification, SystemNotificationResponse, Task, TextRenderingMode, TextSystem,
-    ThermalState, Window, WindowAppearance, WindowButtonLayout, WindowHandle, WindowId,
-    WindowInvalidator, WindowingRequest,
+    Menu, MenuItem, MissingGlyph, OfferedImage, OwnedMenu, PathPromptOptions, Pixels, Platform,
+    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority,
+    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
+    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
+    Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
+    TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowButtonLayout,
+    WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
@@ -2112,6 +2113,14 @@ impl App {
         &self,
     ) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         self.platform.read_from_clipboard_async()
+    }
+
+    /// The picture another program offers on the clipboard, where
+    /// [`App::read_from_clipboard`] reads text only (Linux). Call it right after
+    /// that one, which finds what is on offer. The picture is being read when
+    /// this returns, until its task is dropped.
+    pub fn read_offered_image(&self) -> Option<OfferedImage> {
+        self.platform.read_offered_image()
     }
 
     /// Sets the text rendering mode for the application.

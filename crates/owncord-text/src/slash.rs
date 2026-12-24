@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use crate::markup::{js, scan};
+use crate::markup::{cut_name, js, scan};
 
 /// A built-in command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +116,8 @@ fn compile(pattern: &str) -> Regex {
 
 static URL: LazyLock<Regex> = LazyLock::new(|| compile(r#"^(?i:https?)://[^\s<>"']+"#));
 
-/// The server's mention rule.
-static MENTION: LazyLock<Regex> = LazyLock::new(|| compile(r"^@[\p{L}\p{N}_.\-]{1,64}"));
+/// The server's mention rule, but for the length ([`cut_name`]).
+static MENTION: LazyLock<Regex> = LazyLock::new(|| compile(r"^@([\p{L}\p{N}_.\-]+)"));
 
 /// What `@` may not stand after to be a mention.
 static NO_MENTION_AFTER: LazyLock<Regex> = LazyLock::new(|| compile(r"^[\p{L}\p{N}_@]"));
@@ -143,7 +143,9 @@ fn kept_end(text: &str, i: usize, mentions: bool) -> Option<usize> {
             Some(i.saturating_add(URL.find(tail)?.end()))
         }
         '@' if mentions && !after_word(text, i) => {
-            Some(i.saturating_add(MENTION.find(tail)?.end()))
+            let name = MENTION.captures(tail)?.get(1)?;
+            let end = name.start().saturating_add(cut_name(name.as_str()).len());
+            Some(i.saturating_add(end))
         }
         _ => None,
     }
@@ -355,6 +357,15 @@ mod tests {
         }
         let shrug = parse(&text("/shrug _x"));
         assert_eq!(shrug.text(), r"_x ¯\_(ツ)_/¯");
+    }
+
+    /// Edge case: a name ends at its 64th character, and the prose after it
+    /// is escaped.
+    #[test]
+    fn a_long_mention_is_kept_as_typed_up_to_its_end() {
+        let name = "a".repeat(64);
+        assert_eq!(text(&format!("/me @{name}_ x")), format!(r"_@{name}\_ x_"));
+        assert_eq!(text("/me @a_b_ x"), "_@a_b_ x_");
     }
 
     #[test]

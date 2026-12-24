@@ -121,6 +121,8 @@ pub struct AdvancedState {
     /// The current client's servers, read each time the window opens.
     offer: Vec<ImportServer>,
     card: ImportCard,
+    /// An import runs: its card waits.
+    importing: bool,
     /// Each clear button, by [`Clear`].
     clear: [ClearState; 3],
     /// Replaced by the next read, so an older one cannot land after it.
@@ -141,6 +143,7 @@ impl AdvancedState {
             },
             offer: Vec::new(),
             card: ImportCard::default(),
+            importing: false,
             clear: [ClearState::default(); 3],
             read: None,
             clearing: [None, None, None],
@@ -263,19 +266,33 @@ impl SettingsWindow {
         }
     }
 
-    /// Imports; the card shows the result.
+    /// Imports; the card's buttons wait, then it shows the result. The import
+    /// goes on when the window closes.
     pub fn import_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.advanced.card = self
-            .actions
-            .import_now(cx)
-            .map_or(ImportCard::Hidden, ImportCard::Done);
-        self.show_saved_values(window, cx);
+        if std::mem::replace(&mut self.advanced.importing, true) {
+            return;
+        }
+        let import = self.actions.import_now(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let done = import.await;
+            this.update_in(cx, |this, window, cx| {
+                // Closed meanwhile: the row is back and stays.
+                if std::mem::take(&mut this.advanced.importing) {
+                    this.advanced.card = done.map_or(ImportCard::Hidden, ImportCard::Done);
+                }
+                this.show_saved_values(window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
     /// Not now, Done, or the window closed: the row is back.
     pub fn close_import(&mut self, cx: &mut Context<Self>) {
         self.advanced.card = ImportCard::Hidden;
+        self.advanced.importing = false;
         cx.notify();
     }
 
@@ -377,7 +394,13 @@ impl SettingsWindow {
                 let import = move |window: &mut Window, cx: &mut App| {
                     me.update(cx, |v, cx| v.import_now(window, cx)).ok();
                 };
-                import_card::offer(&self.advanced.offer, false, close, import, cx)
+                import_card::offer(
+                    &self.advanced.offer,
+                    self.advanced.importing,
+                    close,
+                    import,
+                    cx,
+                )
             }
             ImportCard::Done(done) => import_card::done(done, close, cx),
         };

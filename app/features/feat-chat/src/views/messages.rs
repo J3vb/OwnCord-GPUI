@@ -10,8 +10,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, TimedTransformation, Transformation, WeakEntity,
+    Window, div, point, prelude::FluentBuilder as _, px, svg,
 };
 use owncord_client::types::{
     Byline, ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
@@ -1037,28 +1037,31 @@ pub enum TypingPane {
     Dm,
 }
 
-/// One step of the typing dots, and the steps of a round (1.4 s, as in the
-/// current client).
-const DOT_STEP: std::time::Duration = std::time::Duration::from_millis(100);
-const DOT_STEPS: usize = 14;
+/// A dot of the typing line.
+const DOT: &[u8] =
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4"/></svg>"#;
 
-/// How far up dot `dot` of three is at `step`: up and down again over the
-/// first 60 % of a round, each dot 0.2 s after the one before it.
-fn dot_lift(step: usize, dot: usize) -> f32 {
-    const LIFTS: [f32; 8] = [0., 0.25, 0.5, 0.75, 1., 0.75, 0.5, 0.25];
-    let at = (step + DOT_STEPS - 2 * dot) % DOT_STEPS;
-    LIFTS.get(at).copied().unwrap_or(0.)
+/// How dot `dot` of three moves in a round of 1.4 s, as in the current
+/// client: 3 px up and down again while it lights up, each dot 0.2 s after
+/// the one before it, and a rest. GPUI moves it in the frame that is drawn
+/// already, ten times a second.
+fn dot_motion(dot: u64) -> TimedTransformation {
+    let ms = std::time::Duration::from_millis;
+    TimedTransformation::new(ms(1400))
+        .from(Transformation::alpha(0.3))
+        .to(Transformation::translate(point(px(0.), px(-3.))))
+        .alternate()
+        .with_rest(ms(600))
+        .with_delay(ms(200 * dot))
+        .with_whole_pixels()
+        .with_max_fps(10.)
 }
 
 /// The line above the composer naming who types in the open channel. Its
-/// own view, so its moving dots leave the cached parts alone (G-781).
+/// own view, so who types leaves the cached parts alone (G-781).
 pub struct TypingLine {
     models: Entity<ViewModels>,
     pane: TypingPane,
-    /// Which step of [`DOT_STEPS`] the dots are at.
-    step: usize,
-    /// Moves the dots, while someone types and the window is in use.
-    moving: Option<gpui::Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -1081,50 +1084,8 @@ impl TypingLine {
         Self {
             models,
             pane,
-            step: 0,
-            moving: None,
             _subscriptions: subs,
         }
-    }
-
-    /// The dots move in ten steps a second and not with every frame: each
-    /// step draws the window again.
-    fn keep_moving(&mut self, on: bool, cx: &mut Context<Self>) {
-        if !on {
-            self.moving = None;
-        } else if self.moving.is_none() {
-            self.moving = Some(cx.spawn(async |this, cx| {
-                loop {
-                    cx.background_executor().timer(DOT_STEP).await;
-                    let next = this.update(cx, |line, cx| {
-                        line.step = (line.step + 1) % DOT_STEPS;
-                        cx.notify();
-                    });
-                    if next.is_err() {
-                        return;
-                    }
-                }
-            }));
-        }
-    }
-
-    /// Three dots that rise and light up one after the other.
-    fn dots(&self, still: bool, color: gpui::Hsla) -> impl IntoElement + use<> {
-        let step = self.step;
-        div()
-            .debug_selector(|| "typing-dots".into())
-            .flex()
-            .flex_none()
-            .gap(px(3.))
-            .children((0..3).map(move |dot| {
-                let up = if still { 0. } else { dot_lift(step, dot) };
-                div()
-                    .relative()
-                    .top(px(-3. * up))
-                    .size(px(4.))
-                    .rounded_full()
-                    .bg(color.opacity(if still { 1. } else { 0.3 + 0.7 * up }))
-            }))
     }
 
     /// The text drawn now, `None` when nobody types.
@@ -1148,13 +1109,29 @@ impl TypingLine {
     }
 }
 
+/// Three dots that rise and light up one after the other.
+fn dots(still: bool, color: gpui::Hsla) -> impl IntoElement {
+    div()
+        .debug_selector(|| "typing-dots".into())
+        .flex()
+        .flex_none()
+        .gap(px(3.))
+        .children((0..3).map(move |dot| {
+            let circle = svg().data(DOT).size(px(4.)).text_color(color);
+            if still {
+                circle
+            } else {
+                circle.with_timed_transformation(dot_motion(dot))
+            }
+        }))
+}
+
 impl gpui::Render for TypingLine {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let text = self.text(cx);
         let still = cx.reduce_motion() || !window.is_window_active();
-        self.keep_moving(text.is_some() && !still, cx);
-        let dots = self.dots(still, t.colors.text_muted);
+        let dots = dots(still, t.colors.text_muted);
         div()
             .debug_selector(|| "typing-line".into())
             .flex_none()
@@ -1453,12 +1430,15 @@ mod tests {
 
     #[test]
     fn the_typing_dots_rise_one_after_the_other() {
-        let top = |dot| {
-            (0..super::DOT_STEPS)
-                .max_by(|a, b| super::dot_lift(*a, dot).total_cmp(&super::dot_lift(*b, dot)))
+        let light = |step: u64, dot| {
+            let at = std::time::Duration::from_millis(100 * step);
+            super::dot_motion(dot).at(at).alpha_factor()
         };
+        let top = |dot| (0..14).max_by(|a, b| light(*a, dot).total_cmp(&light(*b, dot)));
         assert_eq!([top(0), top(1), top(2)], [Some(4), Some(6), Some(8)]);
-        assert!(super::dot_lift(10, 0).abs() < f32::EPSILON);
+        let first = [0, 1, 4, 5, 8, 10, 13].map(|step| light(step, 0));
+        let wave = [0.3, 0.475, 1., 0.825, 0.3, 0.3, 0.3];
+        assert!(first.iter().zip(wave).all(|(a, b)| (a - b).abs() < 1e-5));
     }
 
     #[test]

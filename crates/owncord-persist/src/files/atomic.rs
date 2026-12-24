@@ -44,6 +44,12 @@ impl StagedWrite {
     /// [`PersistError::TooLarge`] past [`MAX_DOCUMENT_BYTES`],
     /// [`PersistError::Permissions`], or [`PersistError::Io`].
     pub fn stage(target: &Path, bytes: &[u8]) -> Result<Self, PersistError> {
+        let staged = Self::write(target, bytes)?;
+        staged.temp.as_file().sync_all().map_err(io_err(target))?;
+        Ok(staged)
+    }
+
+    fn write(target: &Path, bytes: &[u8]) -> Result<Self, PersistError> {
         let too_large = u64::try_from(bytes.len()).map_or(true, |n| n > MAX_DOCUMENT_BYTES);
         if too_large {
             return Err(PersistError::TooLarge {
@@ -64,7 +70,6 @@ impl StagedWrite {
             }
         })?;
         temp.write_all(bytes).map_err(io_err(target))?;
-        temp.as_file().sync_all().map_err(io_err(target))?;
         Ok(Self {
             temp,
             target: target.to_path_buf(),
@@ -77,11 +82,16 @@ impl StagedWrite {
     ///
     /// [`PersistError::Io`]; the temp file is removed on failure.
     pub fn commit(self) -> Result<(), PersistError> {
+        let target = self.rename()?;
+        sync_dir(parent_dir(&target)).map_err(io_err(&target))
+    }
+
+    fn rename(self) -> Result<PathBuf, PersistError> {
         let target = self.target;
         self.temp
             .persist(&target)
             .map_err(|e| io_err(&target)(e.error))?;
-        sync_dir(parent_dir(&target)).map_err(io_err(&target))
+        Ok(target)
     }
 
     /// Simulates a crash between write and rename: the temp file stays on
@@ -121,6 +131,17 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 /// As [`StagedWrite::stage`] and [`StagedWrite::commit`].
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), PersistError> {
     StagedWrite::stage(target, bytes)?.commit()
+}
+
+/// As [`write_atomic`], but does not wait for the disk: a crash of the app
+/// leaves the old or the new file whole, a power cut may leave an empty or a
+/// torn one. For what can be had again (D-561).
+///
+/// # Errors
+///
+/// As [`write_atomic`].
+pub fn write_atomic_unsynced(target: &Path, bytes: &[u8]) -> Result<(), PersistError> {
+    StagedWrite::write(target, bytes)?.rename().map(drop)
 }
 
 /// Reads `path` whole, refusing files larger than `cap`. `Ok(None)` when the
@@ -239,13 +260,19 @@ mod tests {
 
     #[test]
     fn write_replaces_atomically_and_owner_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("pins.json");
-        write_atomic(&target, b"one").unwrap();
-        write_atomic(&target, b"two").unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"two");
-        assert!(owncord_platform::is_owner_only(&target).unwrap());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        for write in [write_atomic, write_atomic_unsynced] {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("pins.json");
+            write(&target, b"one").unwrap();
+            write(&target, b"two").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"two");
+            assert!(owncord_platform::is_owner_only(&target).unwrap());
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+            let huge = vec![0; usize::try_from(MAX_DOCUMENT_BYTES).unwrap() + 1];
+            let refused = write(&target, &huge);
+            assert!(matches!(refused, Err(PersistError::TooLarge { .. })));
+            assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        }
     }
 
     #[test]

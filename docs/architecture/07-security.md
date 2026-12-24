@@ -38,8 +38,10 @@ Requirements with stable IDs; PRs and tests cite them.
 - **TLS-10** All transports use one proxy policy: by default no proxy for the
   OwnCord server (`no_proxy()` on every reqwest builder), until a user setting
   applies one to REST, WS and LiveKit alike.
-- **TLS-11** Pinned configs must disable TLS session resumption, or clients are
-  rebuilt when that host's pin changes or is forgotten.
+- **TLS-11** Pinned configs must disable TLS session resumption, and a
+  connection is used again only while the trust it was made under still holds:
+  clients are rebuilt when that host's pin is written or removed, and when any
+  connection to it sees another certificate (D-580).
 - **TLS-12** The pin file is written atomically, owner-only, one writer per
   process; a corrupt file is an error shown to the user, never replaced by an
   empty store; it is this client's own file.

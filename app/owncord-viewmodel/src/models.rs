@@ -44,6 +44,7 @@ mod call;
 mod channels_of_calls;
 mod ended;
 mod levels;
+mod on_screen;
 mod own_name;
 mod participants;
 mod people;

@@ -1,7 +1,7 @@
-//! The running game (UI-128, UI-166): looks for it every 15 seconds while the
-//! user shares it and a server that is connected shows games, and hands it to
-//! every server. The settings page shows what was found and holds the user's
-//! choices.
+//! The running game (UI-128, UI-166): looks for it now and then
+//! ([`crate::programs`]) while the user shares it and a server that is
+//! connected shows games, and hands it to every server. The settings page
+//! shows what was found and holds the user's choices.
 //!
 //! After J3vb/OwnCord (AGPL-3.0) `Client/src/lib/presence/gameActivity.ts`:
 //! off means that nothing is looked at and nothing is sent.
@@ -11,17 +11,18 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use owncord_client::games::{
-    GAME_POLL, GameLook, GameStore, ListedProgram, PlayedGame, RunningGame, SEES_GAMES,
-    programs_to_pick,
+    GameLook, GameStore, ListedProgram, PlayedGame, RunningGame, SEES_GAMES, programs_to_pick,
 };
 use owncord_client::settings::registry;
 use owncord_client::{ClientHandle, SettingGroup, SettingsStore};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
 
+use crate::programs::{ProgramWatch, Seen, watch_programs};
+
 /// The computer and the servers: the real ones, or a fake in tests.
 pub trait Playground: 'static {
-    /// The game that runs now.
-    fn find(&self, games: &GameStore, cx: &App) -> Task<Option<RunningGame>>;
+    /// The game among the programs that a look saw.
+    fn find(&self, seen: Seen, games: &GameStore, cx: &App) -> Task<Option<RunningGame>>;
     /// The programs that run now.
     fn programs(&self, cx: &App) -> Task<Vec<ListedProgram>>;
     /// Tells every server.
@@ -31,10 +32,10 @@ pub trait Playground: 'static {
 struct Computer(ClientHandle, GameLook);
 
 impl Playground for Computer {
-    fn find(&self, games: &GameStore, cx: &App) -> Task<Option<RunningGame>> {
+    fn find(&self, seen: Seen, games: &GameStore, cx: &App) -> Task<Option<RunningGame>> {
         let (look, choices) = (self.1.clone(), games.for_look());
         cx.background_executor()
-            .spawn(async move { look.find(&choices) })
+            .spawn(async move { look.find(&seen?, &choices) })
     }
 
     fn programs(&self, cx: &App) -> Task<Vec<ListedProgram>> {
@@ -66,7 +67,7 @@ pub struct GameDesk {
     models: Entity<ViewModels>,
     playground: Rc<dyn Playground>,
     /// Looks now and then, while the game is shared.
-    looking: Option<Task<()>>,
+    looking: Option<ProgramWatch>,
     /// What the last look found; `None` before the first.
     found: Option<Option<PlayedGame>>,
     _changes: [Task<()>; 2],
@@ -204,22 +205,22 @@ impl GameDesk {
             // new look answers.
             self.looking = Some(Self::keep_looking(cx));
         } else {
-            // Dropping the task drops an answer that is still on its way.
+            // This drops an answer that is still on its way too.
             self.looking = None;
             self.found = None;
             self.playground.share(None);
         }
     }
 
-    fn keep_looking(cx: &Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(look) = this.update(cx, |this, cx| this.playground.find(&this.store, cx))
-                else {
-                    return;
-                };
+    fn keep_looking(cx: &mut Context<Self>) -> ProgramWatch {
+        let this = cx.weak_entity();
+        let answer = move |seen: Seen, cx: &mut App| {
+            let this = this.clone();
+            let look = this.update(cx, |this, cx| this.playground.find(seen, &this.store, cx));
+            cx.spawn(async move |cx| {
+                let Ok(look) = look else { return };
                 let found = look.await;
-                let told = this.update(cx, |this, cx| {
+                this.update(cx, |this, cx| {
                     let game = found.and_then(|found| this.store.to_share(&found));
                     // Every time: a server that refused it for now, or that
                     // just connected, gets it with the next look.
@@ -228,12 +229,10 @@ impl GameDesk {
                         this.found = Some(game);
                         cx.notify();
                     }
-                });
-                if told.is_err() {
-                    return;
-                }
-                cx.background_executor().timer(GAME_POLL).await;
-            }
-        })
+                })
+                .ok();
+            })
+        };
+        watch_programs(answer, cx)
     }
 }

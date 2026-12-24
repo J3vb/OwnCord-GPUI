@@ -268,6 +268,10 @@ struct Task {
     /// Why the last dial failed; `None` once one works.
     unreached: Option<Unreached>,
     wake_next_dial: bool,
+    /// When the computer last woke up.
+    woke_at: Option<Instant>,
+    /// The time of day of the last dial, Unix ms.
+    dialled_ms: u64,
     leave_owed: bool,
     /// The request of the newest `thread_focus`, and when to send it again
     /// after the server had no budget for it.
@@ -336,8 +340,8 @@ struct Task {
     /// The warm start: the seed until `run` shows it, then where it saves.
     warm_seed: Option<crate::warm::WarmStart>,
     warm_sink: Option<Arc<dyn crate::warm::WarmSink>>,
-    /// The last warm start shown or handed to the sink.
-    warm_saved: Option<crate::warm::WarmStart>,
+    /// The last warm start shown or handed to the sink, and when.
+    warm_saved: Option<(crate::warm::WarmStart, Instant)>,
     /// When the next save may run; `None` until the first `ready`.
     warm_next: Option<Instant>,
     /// `mark_read`s wait: this attempt has no `auth_ok` yet, or its `ready`

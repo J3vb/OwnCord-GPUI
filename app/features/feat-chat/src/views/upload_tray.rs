@@ -11,22 +11,24 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+mod paste;
+
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, DragMoveEvent,
-    ElementId, Entity, ExternalPaths, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement as _,
-    IntoElement, MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px, relative,
+    AnyElement, App, AppContext as _, Context, DispatchPhase, DragMoveEvent, ElementId, Entity,
+    ExternalPaths, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseUpEvent, ObjectFit, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
-use owncord_client::types::{MAX_MESSAGE_CHARS, PostingLock, ReplyTo, UploadPolicy};
+use owncord_client::types::{PostingLock, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
-    LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, is_spoiler_name, plain_name, takes_long_text,
+    MAX_ATTACHMENTS, SendRefusal, UploadFailure, UploadFile, UploadId, UploadItem, UploadState,
+    is_spoiler_name, plain_name,
 };
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, Pasting, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
@@ -39,9 +41,7 @@ use super::shell::ServerShell;
 use super::voice_bar::VoiceBar;
 use crate::{SendAnswer, SendRejected};
 use owncord_services::GifDesk;
-use owncord_services::attach::{
-    Pasted, add_files, failure_text, megabytes, pasted, picture_file, too_many,
-};
+use owncord_services::attach::{add_files, failure_text, megabytes, too_many};
 use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
 
 /// A tile's side, and its picture's.
@@ -527,67 +527,6 @@ impl UploadTray {
         }
     }
 
-    /// Takes the files or the picture of a paste; `false` leaves it to the
-    /// message box.
-    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
-        let desk = UploadDesk::get(cx).is_some() && !self.locked();
-        let Some(at) = self.at.filter(|_| desk) else {
-            return false;
-        };
-        match pasted(item) {
-            None => {
-                let text = item.text().filter(|t| !t.trim().is_empty());
-                return text.is_some_and(|t| self.paste_long_text(t, cx));
-            }
-            Some(Pasted::Files(paths)) => take(&self.models, at, files_at(paths), cx),
-            Some(Pasted::Picture(image)) => {
-                take(&self.models, at, vec![picture_file(image)], cx);
-            }
-        }
-        true
-    }
-
-    /// Whether a text of `bytes` may go up as a file here and now.
-    pub(super) fn takes_long_text(&self, bytes: usize, cx: &App) -> bool {
-        let Some((at, desk)) = self.at.zip(UploadDesk::get(cx)) else {
-            return false;
-        };
-        let gate = gate(&self.models, at, cx);
-        gate.refused.is_none()
-            && !self.locked()
-            && takes_long_text(bytes, &gate.policy)
-            && desk.actions.draft(at).len() < MAX_ATTACHMENTS
-    }
-
-    /// Attaches `text` as a file; `false`, and nothing changes, where it
-    /// would not be taken.
-    pub(super) fn attach_text(&mut self, text: String, cx: &mut Context<Self>) -> bool {
-        let Some(at) = self.at.filter(|_| self.takes_long_text(text.len(), cx)) else {
-            return false;
-        };
-        let file = UploadFile {
-            name: LONG_TEXT_FILE.to_owned(),
-            data: UploadData::Bytes(Arc::from(text.into_bytes())),
-        };
-        take(&self.models, at, vec![file], cx);
-        true
-    }
-
-    /// A paste that makes the message too long becomes a file instead of a
-    /// text that can never go. Where no file is taken it stays text.
-    fn paste_long_text(&mut self, text: String, cx: &mut Context<Self>) -> bool {
-        let typed = self.composer.value(cx);
-        let selected = self.composer.selected(cx);
-        let left = [typed.get(..selected.start), typed.get(selected.end..)];
-        let after: usize = left
-            .into_iter()
-            .flatten()
-            .chain([text.as_str()])
-            .map(|t| t.chars().count())
-            .sum();
-        after > MAX_MESSAGE_CHARS && self.attach_text(text, cx)
-    }
-
     /// The id of one of this box's controls.
     pub(super) fn name(&self, part: &str) -> String {
         format!("{}{part}", self.pane.prefix())
@@ -950,8 +889,12 @@ impl Render for UploadTray {
         let start = if plus.is_some() { BUTTON } else { 0. };
         let room = (px(start), px(end));
         let me: WeakEntity<Self> = cx.entity().downgrade();
-        let field = self.composer.render_with(id, room, move |item, _, cx| {
-            me.update(cx, |t, cx| t.paste(item, cx)).unwrap_or(false)
+        let field = self.composer.render_with(id, room, move |pasting, _, cx| {
+            me.update(cx, |t, cx| match pasting {
+                Pasting::Here(item) => t.paste(item, cx),
+                Pasting::Coming(picture) => t.paste_coming(picture, cx),
+            })
+            .unwrap_or(false)
         });
         div()
             .w_full()

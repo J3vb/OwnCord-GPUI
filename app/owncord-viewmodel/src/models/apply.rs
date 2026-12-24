@@ -29,6 +29,7 @@ pub(super) struct Changed {
     members: bool,
     /// Somebody's row came or changed, shown or not.
     people: bool,
+    /// Unread counters or typing, as far as the screen shows them.
     activity: bool,
     dms: bool,
     requests: bool,
@@ -84,7 +85,7 @@ impl ViewModels {
         let changed = &mut round.changed;
         match &delta.kind {
             DeltaKind::VoiceRosterChanged { roster, counts } => {
-                self.apply_roster(roster, counts, round);
+                self.apply_roster(roster, counts, round, cx);
             }
             DeltaKind::VoiceRoomsChanged { rooms } => {
                 self.kept.entry(session).or_default().rooms = Arc::clone(rooms);
@@ -103,11 +104,8 @@ impl ViewModels {
             }
             DeltaKind::CategoriesChanged { .. } => self.apply_tree(delta, round, cx),
             DeltaKind::ThreadsChanged { threads } => {
-                self.threads.update(cx, |t, cx| {
-                    t.set(session, Arc::clone(threads));
-                    cx.notify();
-                });
-                changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                self.set_threads(session, threads, cx);
+                changed.activity |= self.apply_activity(delta, cx);
             }
             DeltaKind::PoliciesChanged { policies } => {
                 self.apply_policies(policies, delta, round, cx);
@@ -144,11 +142,11 @@ impl ViewModels {
             DeltaKind::UnreadChanged { .. }
             | DeltaKind::TypingChanged { .. }
             | DeltaKind::SlowModeStarted { .. } => {
-                changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                changed.activity |= self.apply_activity(delta, cx);
             }
             DeltaKind::DmsChanged { dms } => {
                 self.take_drafts_in(session, dms.iter().map(|dm| dm.id), cx);
-                changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                changed.activity |= self.apply_activity(delta, cx);
                 changed.dms |= self.direct.update(cx, |d, _| d.apply(delta));
             }
             DeltaKind::DmRequestsChanged { .. } | DeltaKind::DmInboxChanged { .. } => {
@@ -169,6 +167,7 @@ impl ViewModels {
         roster: &Arc<[VoiceStateRow]>,
         counts: &RosterCounts,
         round: &mut Round,
+        cx: &App,
     ) {
         let kept = self.kept.entry(round.session).or_default();
         let known = kept.roster.get_or_insert_default();
@@ -176,7 +175,7 @@ impl ViewModels {
         known.set_counts(counts.clone());
         round.changed.voice = true;
         // Who is in a DM's call is part of what the DM shows.
-        round.changed.calls = true;
+        round.changed.calls |= self.on_screen(round.session, cx);
     }
 
     fn apply_tree(&mut self, delta: &Delta, round: &mut Round, cx: &mut App) {
@@ -214,7 +213,7 @@ impl ViewModels {
         }
         self.drafts
             .update(cx, |d, _| d.channel_removed(session, channel));
-        round.changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+        round.changed.activity |= self.apply_activity(delta, cx);
         let gone = match self.direct.read(cx).entry(session, channel) {
             Some(dm) if dm.row.is_group => GonePlace::Group,
             Some(_) => GonePlace::Dm,
@@ -309,7 +308,7 @@ impl ViewModels {
             changed.members |= self.shown_members.update(cx, |m, _| m.apply(delta));
         }
         self.rest.remove(&session);
-        changed.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+        changed.activity |= self.apply_activity(delta, cx);
         changed.dms |= self.direct.update(cx, |d, _| d.apply(delta));
         changed.requests |= self.requests.update(cx, |r, _| r.apply(delta));
         changed.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
@@ -333,20 +332,17 @@ impl ViewModels {
         if changed.people {
             self.follow_own_name(session, cx);
         }
-        if changed.calls {
+        if changed.voice || changed.calls {
             self.check_failed_ring(cx);
+        }
+        if changed.calls {
             self.calls.update(cx, |_, cx| cx.notify());
         }
         if changed.chat {
             self.call_grid.update(cx, |_, cx| cx.notify());
             self.refresh_chat_shown(cx);
         }
-        if changed.pins {
-            self.pins.update(cx, |_, cx| cx.notify());
-        }
-        if changed.sidebar_pins {
-            self.sidebar_pins.update(cx, |_, cx| cx.notify());
-        }
+        self.tell_pins(changed, cx);
         if changed.voice {
             changed.tree |= self.refresh_voice(cx);
             self.refresh_call(cx);
@@ -389,6 +385,15 @@ impl ViewModels {
     }
 
     /// The counters, and the DM tabs and the server tab that show them.
+    fn tell_pins(&self, changed: &Changed, cx: &mut App) {
+        if changed.pins {
+            self.pins.update(cx, |_, cx| cx.notify());
+        }
+        if changed.sidebar_pins {
+            self.sidebar_pins.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     fn finish_unread(&mut self, round: &Round, cx: &mut App) {
         let (session, changed) = (round.session, &round.changed);
         // Typing and read pointers count nothing.
@@ -414,7 +419,9 @@ impl ViewModels {
         }
         self.drafts.update(cx, |d, _| d.session_ended(session));
         self.places.update(cx, |p, _| p.session_ended(session));
-        self.close_tab(session, cx);
+        if !(self.servers).update(cx, |s, _| s.stays_for_the_next(session)) {
+            self.close_tab(session, cx);
+        }
         (self.on_ended)(session);
     }
 }

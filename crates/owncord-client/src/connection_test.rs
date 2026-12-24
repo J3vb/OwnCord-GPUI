@@ -197,7 +197,8 @@ pub trait MicrophoneProbe: Send + Sync + 'static {
     fn probe(&self, chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicrophoneFound;
 }
 
-/// The checks over a session's transport and socket.
+/// The checks over a session's transport and socket. Each connects anew:
+/// the question is whether the server can be reached now.
 pub(crate) struct SessionServer {
     pub(crate) client: ClientHandle,
     pub(crate) session: SessionId,
@@ -215,7 +216,7 @@ fn failed(e: &TransportError) -> CheckFailed {
 impl ServerChecks for SessionServer {
     fn health(&self) -> BoxFuture<'_, Result<(), CheckFailed>> {
         Box::pin(async {
-            match self.transport.get("/api/v1/health", None, None).await {
+            match self.transport.get_alone("/api/v1/health", None, None).await {
                 Ok(_) => Ok(()),
                 Err(e) => Err(failed(&e)),
             }
@@ -225,7 +226,7 @@ impl ServerChecks for SessionServer {
     fn signed_in(&self) -> BoxFuture<'_, Result<(), CheckFailed>> {
         Box::pin(async {
             match (self.transport)
-                .get("/api/v1/auth/me", Some(&self.token), None)
+                .get_alone("/api/v1/auth/me", Some(&self.token), None)
                 .await
             {
                 Ok(_) => Ok(()),

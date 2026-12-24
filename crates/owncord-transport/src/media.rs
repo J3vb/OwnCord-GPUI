@@ -15,8 +15,10 @@ use reqwest::header::{
     ACCEPT, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap, HeaderValue, VARY,
 };
 use secrecy::SecretString;
+use url::Url;
 
 use crate::error::{Phase, TransportError};
+use crate::kept::Reads;
 use crate::transport::Transport;
 use crate::transport::rest::{bearer_value, is_filter_page, is_web_page};
 
@@ -67,7 +69,7 @@ const ANIMATED: &str = "x-image-animated";
 
 /// The longest a media file may take in all; a stalled body fails much
 /// sooner (the request timeout between pieces).
-const DOWNLOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+pub(crate) const DOWNLOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
 /// A download under way ([`Transport::download_media`]).
 pub struct MediaDownload {
@@ -123,6 +125,21 @@ impl MediaDownload {
 struct Failed {
     error: TransportError,
     vary_star: bool,
+}
+
+impl From<TransportError> for Failed {
+    fn from(error: TransportError) -> Self {
+        Self {
+            error,
+            vary_star: false,
+        }
+    }
+}
+
+impl AsRef<TransportError> for Failed {
+    fn as_ref(&self) -> &TransportError {
+        &self.error
+    }
 }
 
 /// The routes that take the bearer and serve media.
@@ -226,16 +243,14 @@ impl Transport {
         &self,
         path: &str,
         bearer: Option<&SecretString>,
-    ) -> Result<reqwest::RequestBuilder, TransportError> {
+    ) -> Result<(Url, HeaderMap), TransportError> {
         let url = self.addr().resolve(path)?;
-        let mut request = self
-            .http()
-            .get(url)
-            .header(ACCEPT, HeaderValue::from_static("*/*"));
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
         if let Some(token) = bearer {
-            request = request.header(AUTHORIZATION, bearer_value(token)?);
+            headers.insert(AUTHORIZATION, bearer_value(token)?);
         }
-        Ok(request)
+        Ok((url, headers))
     }
 
     /// Starts a download the user asked for: `GET` of a media route
@@ -284,7 +299,9 @@ impl Transport {
         path: &str,
         bearer: Option<&SecretString>,
     ) -> Result<reqwest::Response, TransportError> {
-        let request = self.media_request(path, bearer)?.timeout(DOWNLOAD_LIMIT);
+        let (url, headers) = self.media_request(path, bearer)?;
+        let request = self.http().get(url).headers(headers);
+        let request = request.timeout(DOWNLOAD_LIMIT);
         tokio::time::timeout(self.options().request_timeout, request.send())
             .await
             .map_err(|_| TransportError::Timeout(Phase::Request))?
@@ -313,11 +330,19 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: u64,
     ) -> Result<MediaReply, Failed> {
-        let fail = |error| Failed {
-            error,
-            vary_star: false,
-        };
-        let response = self.media_response(path, bearer).await.map_err(fail)?;
+        let (url, headers) = self.media_request(path, bearer)?;
+        self.kept
+            .read(Reads::Media, &url, &headers, |response| {
+                self.media_reply(response, cap)
+            })
+            .await
+    }
+
+    async fn media_reply(
+        &self,
+        response: reqwest::Response,
+        cap: u64,
+    ) -> Result<MediaReply, Failed> {
         let vary_star = response
             .headers()
             .get(VARY)
@@ -325,11 +350,11 @@ impl Transport {
             .is_some_and(|v| v.trim() == "*");
         let status = response.status();
         if status.is_redirection() {
-            return Err(fail(TransportError::Redirect));
+            return Err(TransportError::Redirect.into());
         }
         if !status.is_success() {
             if is_filter_page(status.as_u16(), response.headers()) {
-                return Err(fail(self.media_page(status)));
+                return Err(self.media_page(status).into());
             }
             return Err(Failed {
                 error: TransportError::Http {
@@ -340,7 +365,7 @@ impl Transport {
             });
         }
         if is_foreign_page(response.headers()) {
-            return Err(fail(self.media_page(status)));
+            return Err(self.media_page(status).into());
         }
         let content_type = response
             .headers()
@@ -351,9 +376,9 @@ impl Transport {
             .headers()
             .get(ANIMATED)
             .is_some_and(|v| v.as_bytes() == b"1");
-        let mut body = self.media_body(response, cap).map_err(fail)?;
+        let mut body = self.media_body(response, cap)?;
         let mut bytes = Vec::new();
-        while let Some(piece) = body.chunk().await.map_err(fail)? {
+        while let Some(piece) = body.chunk().await? {
             bytes.extend_from_slice(&piece);
         }
         Ok(MediaReply {

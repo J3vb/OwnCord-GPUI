@@ -6,7 +6,7 @@
 [files]
 "app/features/feat-chat/src/lib.rs" = 700
 "app/features/feat-chat/src/views/autocomplete.rs" = 600
-"app/features/feat-chat/src/views/call_panel.rs" = 1100
+"app/features/feat-chat/src/views/call_panel.rs" = 1000
 "app/features/feat-chat/src/views/chrome.rs" = 700
 "app/features/feat-chat/src/views/create_channel.rs" = 650
 "app/features/feat-chat/src/views/create_poll.rs" = 600
@@ -19,8 +19,8 @@
 "app/features/feat-chat/src/views/group_dm.rs" = 850
 "app/features/feat-chat/src/views/invites.rs" = 650
 "app/features/feat-chat/src/views/links.rs" = 750
-"app/features/feat-chat/src/views/media_window.rs" = 950
-"app/features/feat-chat/src/views/message_actions.rs" = 1350
+"app/features/feat-chat/src/views/media_window.rs" = 900
+"app/features/feat-chat/src/views/message_actions.rs" = 1300
 "app/features/feat-chat/src/views/message_box.rs" = 850
 "app/features/feat-chat/src/views/messages.rs" = 1400
 "app/features/feat-chat/src/views/own_status.rs" = 700
@@ -31,14 +31,14 @@
 "app/features/feat-chat/src/views/server_folders.rs" = 650
 "app/features/feat-chat/src/views/shell.rs" = 1500
 "app/features/feat-chat/src/views/thread_panel.rs" = 1000
-"app/features/feat-chat/src/views/upload_tray.rs" = 1150
+"app/features/feat-chat/src/views/upload_tray.rs" = 1100
 "app/features/feat-chat/src/views/viewer.rs" = 1150
 "app/features/feat-chat/src/views/voice.rs" = 550
 "app/features/feat-chat/src/views/voice_bar.rs" = 550
 "app/features/feat-chat/src/views/voice_rooms.rs" = 550
 "app/features/feat-connect/src/flow.rs" = 550
 "app/features/feat-connect/src/register.rs" = 600
-"app/features/feat-connect/src/view.rs" = 2400
+"app/features/feat-connect/src/view.rs" = 2350
 "app/features/feat-settings/src/account.rs" = 1300
 "app/features/feat-settings/src/account/view.rs" = 1100
 "app/features/feat-settings/src/diagnostics.rs" = 1000
@@ -47,7 +47,7 @@
 "app/features/feat-settings/src/notifications.rs" = 600
 "app/features/feat-settings/src/profile_page.rs" = 600
 "app/features/feat-settings/src/standing.rs" = 750
-"app/features/feat-settings/src/voice_keys.rs" = 850
+"app/features/feat-settings/src/voice_keys.rs" = 800
 "app/features/feat-settings/src/window.rs" = 1450
 "app/owncord-app/src/actions/chat.rs" = 900
 "app/owncord-services/src/clips.rs" = 550
@@ -71,7 +71,7 @@
 "crates/owncord-client/src/settings/registry.rs" = 1100
 "crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
-"crates/owncord-client/src/voice.rs" = 3150
+"crates/owncord-client/src/voice.rs" = 3050
 "crates/owncord-core/src/session/dispatch.rs" = 1000
 "crates/owncord-platform/src/capture/screen.rs" = 550
 
@@ -115,7 +115,7 @@
 "app/features/feat-chat search_field" = 120
 "app/features/feat-chat search_panel" = 260
 "app/features/feat-chat server_tabs" = 200
-"app/features/feat-chat shown" = 120
+"app/features/feat-chat shown" = 110
 "app/features/feat-chat top_bar" = 110
 "app/features/feat-profiles items" = 110
 "app/features/feat-settings BadEnding::render" = 110
@@ -133,7 +133,7 @@
 "app/owncord-ui code_block" = 110
 "app/owncord-ui inline" = 120
 "app/owncord-viewmodel MessageWindow::apply_kind" = 120
-"crates/owncord-client VoiceOrchestrator::apply_signal" = 220
+"crates/owncord-client VoiceOrchestrator::apply_signal" = 190
 "crates/owncord-client VoiceOrchestrator::keep" = 120
 "crates/owncord-client all" = 580
 "crates/owncord-client map_settings" = 230
@@ -144,7 +144,7 @@
 "crates/owncord-core Task::dispatch" = 430
 "crates/owncord-core Task::handle_command" = 370
 "crates/owncord-core Task::new" = 120
-"crates/owncord-core Task::run_attempt" = 230
+"crates/owncord-core Task::run_attempt" = 220
 "crates/owncord-platform Worker::session" = 150
 "crates/owncord-testserver State::auth" = 130
 "crates/owncord-testserver State::chat_send" = 130
@@ -156,7 +156,7 @@
 "app/features/feat-chat ServerShell::close_overlays" = 30
 "app/owncord-ui inline" = 25
 "app/owncord-viewmodel mention_suggestions" = 25
-"crates/owncord-client VoiceOrchestrator::apply_signal" = 45
+"crates/owncord-client VoiceOrchestrator::apply_signal" = 35
 "crates/owncord-core DeltaAccumulator::add" = 35
 "crates/owncord-core DeltaView::apply" = 50
 "crates/owncord-core DomainState::finish_fetch" = 40
@@ -176,7 +176,6 @@
 "crates/owncord-voice forward" = 35
 
 [function-depth]
-"app/features/feat-chat CallPanel::resizer" = 5
 "app/features/feat-chat DirectDock::decide" = 6
 "app/features/feat-chat NewMessageDialog::create" = 5
 "app/features/feat-chat ReactionPicker::render" = 7

@@ -7,22 +7,18 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use owncord_desktop::games::{Choices, GameFinder, game_key, list_programs, path_key};
 use owncord_persist::{
     AddedGame, GamesFile, MAX_ADDED_GAMES, MAX_GAME_CHOICES, MAX_GAME_NAME_CHARS,
     MAX_GAME_PATH_CHARS, MAX_SEEN_GAMES,
 };
-use owncord_platform::programs::running_programs;
+use owncord_platform::programs::{Program, running_programs};
 use serde_json::Value;
 use tokio::sync::watch;
 
 pub use owncord_core::game::PlayedGame;
 pub use owncord_desktop::games::{GameSource, ListedProgram, RunningGame};
-
-/// Between two looks for the running game.
-pub const GAME_POLL: Duration = Duration::from_secs(15);
 
 /// Whether games can be found on this system.
 pub const SEES_GAMES: bool = crate::streamer::SEES_PROGRAMS;
@@ -382,12 +378,12 @@ pub(crate) fn from_current_client(prefs: &BTreeMap<String, Value>) -> GamesFile 
 pub struct GameLook(Arc<Mutex<GameFinder>>);
 
 impl GameLook {
-    /// The game that runs now. Blocking: call it off the UI thread.
+    /// The game among the running `programs`. Reads the launchers' files:
+    /// call it off the UI thread.
     #[must_use]
-    pub fn find(&self, choices: &Choices) -> Option<RunningGame> {
-        let programs = running_programs()?;
+    pub fn find(&self, programs: &[Program], choices: &Choices) -> Option<RunningGame> {
         let mut finder = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        finder.find(&programs, choices)
+        finder.find(programs, choices)
     }
 }
 

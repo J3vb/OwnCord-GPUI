@@ -32,7 +32,7 @@ use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Question, RowFocus,
     SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, retention_text,
 };
-use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
+use owncord_viewmodel::{ServerEntry, SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
 use crate::about::AboutPage;
@@ -798,19 +798,20 @@ impl SettingsWindow {
         &self.notifications
     }
 
-    /// The active server's live session and its name, for a text.
-    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, SharedString)> {
-        let m = self.models.read(cx);
-        let servers = m.servers.read(cx);
-        let e = servers.active()?;
-        let name = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
-        Some((e.session?, name))
+    /// The active server, when it has a session.
+    fn active_server<'a>(&self, cx: &'a App) -> Option<(SessionId, &'a ServerEntry)> {
+        let e = self.models.read(cx).servers.read(cx).active()?;
+        Some((e.session?, e))
     }
 
     fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session, server)) = self.active_session(cx) else {
+        let Some((_, entry)) = self.active_server(cx) else {
             return;
         };
+        let (key, server) = (
+            Arc::clone(&entry.key),
+            owncord_ui::streamer::server_text(&entry.key, &entry.name, cx),
+        );
         let me = cx.entity().downgrade();
         ConfirmDialog::ask(
             &self.overlay,
@@ -819,8 +820,10 @@ impl SettingsWindow {
             ButtonKind::Danger,
             move |_, cx| {
                 me.update(cx, |s, cx| {
-                    // The session may have ended while the dialog was open.
-                    if s.active_session(cx).map(|(id, _)| id) == Some(session) {
+                    // The question names the server: its session may have
+                    // ended meanwhile, or another one took its place (D-563).
+                    let now = s.active_server(cx).filter(|(_, e)| e.key == key);
+                    if let Some((session, _)) = now {
                         s.actions.log_out(session, cx);
                     }
                 })

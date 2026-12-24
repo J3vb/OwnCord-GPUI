@@ -48,15 +48,14 @@ fn a_launch_fills_the_tabs_in_the_saved_order() {
     assert_eq!(l.active().unwrap().session, Some(ids[2]));
 
     l.wait_for(ids[1]);
-    let b = l.entry(ids[1]).unwrap();
-    assert_eq!((b.lost, b.reached), (Some(Lost::Dialling), false));
-    assert_eq!(l.entry(ids[0]).unwrap().lost, None);
     let dialling = ConnectionState::Connecting {
         attempt: owncord_client::types::AttemptId(1),
     };
-    l.set_state(ids[1], &dialling);
+    for id in [ids[0], ids[1]] {
+        l.set_state(id, &dialling);
+        l.waits_long(id);
+    }
     assert_eq!(l.entry(ids[1]).unwrap().lost, Some(Lost::Dialling));
-    l.set_state(ids[0], &dialling);
     assert_eq!(l.entry(ids[0]).unwrap().lost, None, "its first sign-in");
 }
 

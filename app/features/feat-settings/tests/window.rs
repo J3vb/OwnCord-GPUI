@@ -9,6 +9,8 @@
 )]
 
 mod common;
+#[path = "window/log_out.rs"]
+mod log_out;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -128,55 +130,6 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
     });
     assert_eq!(label(&mut vcx), "System default");
-}
-
-#[gpui::test]
-fn log_out_asks_first_and_cancel_keeps_the_session(cx: &mut TestAppContext) {
-    let (_, fake, mut vcx, models) = open(cx);
-    open_tab(&mut vcx, &models, SettingsTab::About);
-
-    click(&mut vcx, "settings-log-out");
-    bounds(&mut vcx, "settings-log-out-confirm");
-    click(&mut vcx, "settings-log-out-cancel");
-    assert!(vcx.debug_bounds("settings-log-out-confirm").is_none());
-    assert!(fake.log_outs.borrow().is_empty());
-    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
-
-    click(&mut vcx, "settings-log-out");
-    click(&mut vcx, "settings-log-out-confirm");
-    assert_eq!(fake.log_outs.borrow().as_slice(), &[session()]);
-}
-
-/// Leaving for the sign-in screen closes the window and its open dialog;
-/// the focus goes back to what had it before the window opened.
-#[gpui::test]
-fn closing_drops_the_dialog_and_gives_the_focus_back(cx: &mut TestAppContext) {
-    let (_, _, mut vcx, models) = open(cx);
-    let before = vcx.update(|w, cx| {
-        let h = cx.focus_handle();
-        w.focus(&h, cx);
-        h
-    });
-    open_tab(&mut vcx, &models, SettingsTab::About);
-    click(&mut vcx, "settings-log-out");
-    bounds(&mut vcx, "settings-log-out-confirm");
-
-    vcx.update(|_, cx| {
-        let navigator = models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.show_connect();
-            cx.notify();
-        });
-    });
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("settings-window").is_none());
-    assert!(vcx.update(|w, _| before.is_focused(w)), "focus came back");
-
-    open_tab(&mut vcx, &models, SettingsTab::About);
-    assert!(
-        vcx.debug_bounds("settings-log-out-confirm").is_none(),
-        "the old dialog is gone"
-    );
 }
 
 #[gpui::test]
@@ -1049,9 +1002,15 @@ fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
     assert_eq!(card(&mut vcx), ImportCard::Offer);
     bounds(&mut vcx, "import-card");
     assert_eq!(fake.imports.get(), 0, "opening the card imports nothing");
-    vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.import_now(window, cx);
+            v.import_now(window, cx);
+        });
+    });
+    assert_eq!(card(&mut vcx), ImportCard::Offer, "the import still runs");
     vcx.run_until_parked();
-    assert_eq!(fake.imports.get(), 1);
+    assert_eq!(fake.imports.get(), 1, "one at a time");
     bounds(&mut vcx, "import-done");
     bounds(&mut vcx, "import-row-home.example");
 
@@ -1060,6 +1019,15 @@ fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
     open_tab(&mut vcx, &models, SettingsTab::Advanced);
     assert_eq!(card(&mut vcx), ImportCard::Hidden);
     bounds(&mut vcx, "settings-import");
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.import_now(window, cx);
+            v.close_import(cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(fake.imports.get(), 2, "closing does not stop it");
+    assert_eq!(card(&mut vcx), ImportCard::Hidden);
 }
 
 #[gpui::test]
@@ -1341,6 +1309,7 @@ fn an_import_from_the_open_window_moves_the_sliders(cx: &mut TestAppContext) {
         .set(registry::SOUND_VOLUME, SettingValue::Int(40))
         .unwrap();
     vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
+    vcx.run_until_parked();
     let shown = vcx.update(|_, cx| view.read(cx).slider_value(registry::FONT_SIZE, cx));
     assert_eq!(shown, Some(18));
     let volume = vcx.update(|_, cx| view.read(cx).notifications().read(cx).volume_shown(cx));

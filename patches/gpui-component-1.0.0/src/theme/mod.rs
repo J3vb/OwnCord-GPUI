@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): the start does not wait for a mono font.
 use crate::{
     highlighter::HighlightTheme, list::ListSettings, notification::NotificationSettings,
     scroll::ScrollbarMode, sheet::SheetSettings,
@@ -350,16 +351,21 @@ impl Theme {
             // Probed once the current update is done, so an app that names its
             // own UI font right after `init` is never probed: GPUI logs a
             // warning resolving `.SystemUIFont` where its platform font is not
-            // installed (#4125).
+            // installed (#4125). The mono font too: on Linux the first probe
+            // waits until the installed fonts are read.
             cx.defer(|cx| {
-                let before = Theme::global(cx).font_family.clone();
+                let families = |cx: &App| {
+                    let theme = Theme::global(cx);
+                    (theme.font_family.clone(), theme.mono_font_family.clone())
+                };
+                let before = families(cx);
                 system_font::resolve_default_font(cx);
-                if Theme::global(cx).font_family != before {
+                mono_font::resolve_default_mono_font(cx);
+                if families(cx) != before {
                     Self::sync_base(cx);
                     cx.refresh_windows();
                 }
             });
-            mono_font::resolve_default_mono_font(cx);
         }
         Self::sync_base(cx);
         cx.refresh_windows();

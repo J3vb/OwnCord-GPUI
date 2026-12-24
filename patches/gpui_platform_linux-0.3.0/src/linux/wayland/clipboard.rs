@@ -1,4 +1,6 @@
-// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
+// Modified for OwnCord-GPUI (see patches/README.md): `read` reads files copied in a
+// file manager, or text; a picture is read beside the UI thread (`offered_picture`).
+
 use std::{
     fs::File,
     io::{ErrorKind, Write},
@@ -6,15 +8,19 @@ use std::{
 };
 
 use calloop::{LoopHandle, PostAction};
-use filedescriptor::Pipe;
+use filedescriptor::{FileDescriptor, Pipe};
 use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{
-    COPIED_FILES_MIME_TYPES, PIPE_READ_TIMEOUT, copied_files, read_fd_with_timeout,
+use crate::linux::{
+    OfferedPicture, PICTURE_LIMIT, PICTURE_PATIENCE,
+    platform::{
+        COPIED_FILES_MIME_TYPES, PIPE_READ_TIMEOUT, copied_files, read_fd_while,
+        read_fd_with_timeout,
+    },
 };
-use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+use gpui::{ClipboardItem, ImageFormat};
 
 /// Text mime types that we'll offer to other programs.
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
@@ -79,17 +85,22 @@ impl<T: ReceiveData> DataOffer<T> {
         self.mime_types.iter().any(|t| t == mime_type)
     }
 
-    fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
-        let pipe = Pipe::new().unwrap();
+    /// Asks for the contents; they come through the pipe that is returned.
+    fn request(&self, connection: &Connection, mime_type: &str) -> gpui::Result<FileDescriptor> {
+        let pipe = Pipe::new()?;
         self.inner.receive_data(mime_type.to_string(), unsafe {
             BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
         });
-        let fd = pipe.read;
         drop(pipe.write);
+        connection.flush()?;
+        Ok(pipe.read)
+    }
 
-        connection.flush().unwrap();
-
-        match read_fd_with_timeout(fd, PIPE_READ_TIMEOUT) {
+    fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
+        let read = self
+            .request(connection, mime_type)
+            .and_then(|fd| read_fd_with_timeout(fd, PIPE_READ_TIMEOUT));
+        match read {
             Ok(bytes) => Some(bytes),
             Err(err) => {
                 log::error!("error reading clipboard pipe: {err:?}");
@@ -127,21 +138,18 @@ impl<T: ReceiveData> DataOffer<T> {
         Some(ClipboardItem::new_string(result))
     }
 
-    fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
-        for format in ImageFormat::iter() {
-            let mime_type = format.mime_type();
-            if !self.has_mime_type(mime_type) {
-                continue;
-            }
-
-            if let Some(bytes) = self.read_bytes(connection, mime_type) {
-                let id = hash(&bytes);
-                return Some(ClipboardItem {
-                    entries: vec![ClipboardEntry::Image(Image { format, bytes, id })],
-                });
-            }
-        }
-        None
+    fn offered_picture(&self, connection: &Connection) -> Option<OfferedPicture> {
+        let format = ImageFormat::iter().find(|f| self.has_mime_type(f.mime_type()))?;
+        let fd = self
+            .request(connection, format.mime_type())
+            .inspect_err(|err| log::error!("error asking for a clipboard picture: {err:?}"))
+            .ok()?;
+        Some(OfferedPicture {
+            format,
+            read: Box::new(move |wanted| {
+                read_fd_while(fd, PICTURE_PATIENCE, PICTURE_LIMIT, wanted)
+            }),
+        })
     }
 }
 
@@ -212,8 +220,7 @@ impl Clipboard {
 
         let item = offer
             .read_files(&self.connection)
-            .or_else(|| offer.read_text(&self.connection))
-            .or_else(|| offer.read_image(&self.connection))?;
+            .or_else(|| offer.read_text(&self.connection))?;
 
         self.cached_read = Some(item.clone());
         Some(item)
@@ -229,12 +236,19 @@ impl Clipboard {
             return self.primary_contents.clone();
         }
 
-        let item = offer
-            .read_text(&self.connection)
-            .or_else(|| offer.read_image(&self.connection))?;
+        let item = offer.read_text(&self.connection)?;
 
         self.cached_primary_read = Some(item.clone());
         Some(item)
+    }
+
+    /// The picture another program offers.
+    pub fn offered_picture(&self) -> Option<OfferedPicture> {
+        let offer = self.current_offer.as_ref()?;
+        if offer.has_mime_type(&self.self_mime) {
+            return None;
+        }
+        offer.offered_picture(&self.connection)
     }
 
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {

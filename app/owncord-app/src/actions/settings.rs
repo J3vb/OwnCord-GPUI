@@ -188,7 +188,7 @@ impl SettingsActions for ClientSettings {
         self.connect.import_offer(cx)
     }
 
-    fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
+    fn import_now(&self, cx: &mut App) -> Task<Option<ImportDone>> {
         self.connect.import_now(cx)
     }
 

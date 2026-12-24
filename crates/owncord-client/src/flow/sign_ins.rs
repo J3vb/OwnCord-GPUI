@@ -23,7 +23,7 @@ use std::time::Duration;
 use owncord_persist::AppPaths;
 use owncord_proto::payloads::ServerInfo;
 use owncord_proto::{SessionId, UserId};
-use owncord_transport::{PendingCert, PinStore, TransportError};
+use owncord_transport::{PendingCert, PinStore};
 use secrecy::SecretString;
 use tokio::sync::{OnceCell, RwLock};
 
@@ -41,13 +41,15 @@ use crate::signin::{RegisterStep, Registration, SignInStep, SignedIn, TotpChalle
 use crate::types::{FailureKind, RegistrationMode};
 use keeping::Keep;
 
+mod renew;
+mod saved_list;
+
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
 pub(crate) const RESUME_RETRY: Duration = Duration::from_millis(100);
 
-/// How long a server may take at launch to say whether the kept session
-/// still runs, before its tab opens without the answer.
-const LAUNCH_PATIENCE: Duration = Duration::from_secs(3);
+/// How long a launch waits for the server's word on a kept session (D-563).
+const LAUNCH_PATIENCE: Duration = Duration::from_millis(250);
 
 /// How often a session of the launch that starts already is looked for.
 const LAUNCH_POLL: Duration = Duration::from_millis(20);
@@ -190,6 +192,10 @@ struct Pending {
     /// The attempt is one of the launch: a server that gives no answer is
     /// waited for by the session.
     launch: bool,
+    /// The session of the launch this attempt takes the place of: its server
+    /// refused the kept sign-in. The user can end it until then, and with it
+    /// this attempt.
+    replaces: Option<SessionId>,
     /// The account whose saved password this attempt sent, so a refusal
     /// forgets it.
     saved_from: Option<UserId>,
@@ -241,6 +247,11 @@ impl Attempt {
             *phase = next;
         }
         allowed
+    }
+
+    /// The user ended the sign-in this attempt was to replace.
+    fn give_up(&self) {
+        *self.phase.lock().unwrap_or_else(PoisonError::into_inner) = Phase::Cancelled;
     }
 
     fn is_cancelled(&self) -> bool {
@@ -468,8 +479,17 @@ impl SignIns {
     /// waits for the server. `None` when the user took over (they sign in to
     /// that server themselves, or removed it).
     pub fn launch(&self, key: &str) -> impl Future<Output = Option<StepResult>> + Send + 'static {
+        self.at_launch(key.to_owned(), None)
+    }
+
+    fn at_launch(
+        &self,
+        key: String,
+        replaces: Option<SessionId>,
+    ) -> impl Future<Output = Option<StepResult>> + Send + 'static {
         let this = self.apart(Arc::default());
-        let (attempt, key) = (Arc::clone(&this.attempt), key.to_owned());
+        let attempt = Arc::clone(&this.attempt);
+        this.with(|s| s.replaces = replaces);
         let taken = {
             let mut launches = self.launches();
             let taken = launches.taken.contains(&key);
@@ -499,6 +519,9 @@ impl SignIns {
                 && let Some(end) = this.clear()
             {
                 end.await;
+            }
+            if let Some(old) = replaces {
+                this.client.drop_place(old);
             }
             drop(under_way);
             (!cancelled).then_some(result)
@@ -798,7 +821,7 @@ impl SignIns {
         (String, String),
         impl Future<Output = Vec<SignInNote>> + Send + 'static,
     )> {
-        let account = self.forget_login(session)?;
+        let (session, account) = self.forget_login(session)?;
         let name = self.server_name(&account.key);
         let this = self.clone();
         Some(((account.key.clone(), name), async move {
@@ -812,16 +835,16 @@ impl SignIns {
             .map_or_else(|| key.to_owned(), |s| s.shown_name().to_owned())
     }
 
-    /// Takes `session` off the live sign-ins, clears its account's saved
-    /// sign-in and notes what is to be removed; `None` when it is not live
-    /// any more.
-    pub(super) fn forget_login(&self, session: SessionId) -> Option<Live> {
-        let account = self.client.take_sign_in(session)?;
+    /// Takes `session`, or the one that took its place, off the live sign-ins,
+    /// clears its account's saved sign-in and notes what is to be removed;
+    /// `None` when it is not live any more.
+    pub(super) fn forget_login(&self, session: SessionId) -> Option<(SessionId, Live)> {
+        let (session, account) = self.client.take_sign_in(session)?;
         // Noted before anything runs, so a quit in between is caught up on.
         if let Some(user) = account.user {
             self.profiles.log_out(&account.key, user);
         }
-        Some(account)
+        Some((session, account))
     }
 
     /// Whether this PC remembers the password of `account`.
@@ -836,6 +859,9 @@ impl SignIns {
     /// session itself kept; what else is left of the account, or of an
     /// earlier run, goes after it.
     pub(super) async fn end_sign_in(&self, session: SessionId, account: &Live) -> Vec<SignInNote> {
+        if !self.client.has_session(session) {
+            return self.end_replaced(session, account).await;
+        }
         let held = async {
             if let Some(user) = account.user {
                 self.flow().await.drop_held(&account.key, user);
@@ -863,7 +889,7 @@ impl SignIns {
     /// Closes `session` and leaves everything saved as it is, its sign-in
     /// included: the server stays in the list and can be opened again.
     pub fn close(&self, session: SessionId) -> Option<impl Future<Output = ()> + Send + 'static> {
-        self.client.take_sign_in(session)?;
+        let (session, _) = self.client.take_sign_in(session)?;
         let client = self.client.clone();
         Some(async move {
             client.teardown(session, TeardownKind::SwitchServer).await;
@@ -1026,18 +1052,6 @@ impl SignIns {
         )
     }
 
-    /// Saves the server that just connected (section 4.9). A list that
-    /// cannot take it is logged, not shown: the session runs either way.
-    fn remember(&self, target: &Target, address: &str, username: &str, user: Option<UserId>) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        let key = target.key().as_str();
-        if let Err(e) = (self.profiles).remember(key, address, username, user, now) {
-            tracing::warn!(error = %e, "the server was not added to the saved list");
-        }
-    }
-
     /// The account of `username` at the saved server `key`, when its
     /// password is remembered.
     fn password_of(&self, key: &str, username: &str) -> Option<UserId> {
@@ -1158,23 +1172,24 @@ impl SignIns {
             saved,
         })?;
         let flow = self.flow().await;
-        let launch = self.with(|s| s.launch);
         let asked = flow.kept_session(&target, user, saved);
-        let asked = if launch {
+        let asked = if self.with(|s| s.launch && s.replaces.is_none()) {
+            // The keychain may take long to open, which is not the server's.
+            flow.ready(&self.client, &target, Some(user)).await;
             let answer = tokio::time::timeout(LAUNCH_PATIENCE, asked).await;
-            answer.unwrap_or(Err(FlowError::Transport(TransportError::Connect)))
+            // Whatever kept the server from answering, the session waits it out.
+            // One it did not ask at all says nothing about the session.
+            if !matches!(answer, Ok(Ok(_) | Err(FlowError::Keychain)))
+                && let Some(signed) = flow.unasked_session(&target, user, username.clone()).await
+            {
+                return self.connect(signed).await;
+            }
+            // Out of time and no session was kept: there was nothing to ask.
+            answer.unwrap_or(Ok(None))
         } else {
             asked.await
         };
-        // Whatever kept the server from answering, the session waits it out.
         let unread = matches!(asked, Err(FlowError::Keychain));
-        if launch
-            && asked.is_err()
-            && !unread
-            && let Some(signed) = flow.unasked_session(&target, user, username.clone()).await
-        {
-            return self.connect(signed).await;
-        }
         match asked {
             Ok(Some(signed)) => return self.connect(signed).await,
             // A remembered password may be read all the same.
@@ -1313,12 +1328,13 @@ impl SignIns {
         };
         let flow = self.flow().await;
         let user = signed.user.as_ref().map(|u| u.id);
+        let signed = self.make_room(signed).await?;
         // Every wait comes first, while a cancel still counts.
         let ready = flow.ready(&self.client, &target, user).await;
         // Until the account is saved, nothing an earlier log out left behind
         // is removed.
         let _saving = self.removals.read().await;
-        let connecting = ready && self.attempt.enter(Phase::Connecting);
+        let connecting = ready && self.is_wanted() && self.attempt.enter(Phase::Connecting);
         if !connecting {
             // Waiting, or cancelled: `run` ends the session then. A kept one
             // stays good for the next time.
@@ -1339,14 +1355,23 @@ impl SignIns {
                     .into_iter()
                     .collect();
                 let Pending {
-                    who, keep, launch, ..
+                    who,
+                    keep,
+                    launch,
+                    replaces,
+                    ..
                 } = self.with(std::mem::take);
                 let session_only = matches!(keep, Keep::Session);
-                // A server that waits is saved in full, and did not connect
-                // yet; one removed during its launch stays away.
+                // A server that waits is saved in full already; one removed
+                // during its launch stays away.
                 let key = target.key().as_str();
                 let listed = || self.profiles.list().iter().any(|s| s.key == key);
-                let who = who.filter(|_| !done.waiting && (!launch || listed()));
+                if done.waiting {
+                    self.remember_answer(done.session, key, done.user);
+                }
+                let who = who.filter(|_| {
+                    !done.waiting && (!launch || listed()) && self.is_left_alone(replaces)
+                });
                 if let Some((address, username)) = who {
                     self.remember(&target, &address, &username, done.user);
                     // A server that is not listed could never be removed:
@@ -1364,13 +1389,11 @@ impl SignIns {
                     notes.push(SignInNote::NoKeychain);
                 }
                 notes.extend(done.unsent_trouble.map(SignInNote::from));
-                self.client.note_sign_in(
-                    done.session,
-                    Live {
-                        key: target.key().as_str().to_owned(),
-                        user: done.user,
-                    },
-                );
+                let live = Live {
+                    key: key.to_owned(),
+                    user: done.user,
+                };
+                self.note_started(done.session, live, replaces).await?;
                 // Behind `_saving`: what this sign-in replaced goes, and what
                 // an earlier removal could not take.
                 self.catch_up();

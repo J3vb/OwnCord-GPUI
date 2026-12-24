@@ -200,6 +200,51 @@ fn what_they_show_draws_the_ones_that_show_it(cx: &mut TestAppContext) {
     assert_eq!(threads, [true, false, true], "a thread");
 }
 
+/// A reply in a thread shows under the message the thread began with, and
+/// only there; the sidebar has the names of those the viewer follows.
+#[gpui::test]
+fn a_reply_in_a_thread_draws_the_messages_of_its_channel(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let threads = |here: u32, elsewhere: u32| {
+        let (mut a, mut b) = (map_vote(true), map_vote(true));
+        a.message_count = here;
+        (b.id, b.parent, b.starter) = (ch(51), ch(2), None);
+        b.message_count = elsewhere;
+        b.last_message_at = Some(format!("2026-12-20T10:00:{elsewhere:02}Z").into());
+        DeltaKind::ThreadsChanged {
+            threads: [a, b].map(Arc::new).into(),
+        }
+    };
+    thread_delta(&p.models, &mut p.vcx, 91, vec![map_vote(true)]);
+    p.apply(session(), threads(12, 1));
+    let elsewhere = p.changed(|p| p.apply(session(), threads(12, 2)));
+    assert_eq!(elsewhere, NONE, "in another channel");
+    let here = p.changed(|p| p.apply(session(), threads(13, 2)));
+    assert_eq!(here, MESSAGES, "in the open one");
+}
+
+/// A drag over a text draws the list the text stands in, at each move.
+#[gpui::test]
+fn selecting_text_draws_the_messages(cx: &mut TestAppContext) {
+    let (left, none) = (gpui::MouseButton::Left, Modifiers::default());
+    let mut p = Parts::open(cx);
+    let [first, last] = ["message-body-9", "message-body-10"].map(|m| bounds(&mut p.vcx, m));
+    let from = gpui::point(first.left() + px(1.), first.center().y);
+    let to = gpui::point(last.right() - px(2.), last.center().y);
+    p.vcx.simulate_mouse_move(from, None, none);
+    p.vcx.simulate_mouse_down(from, left, none);
+    for x in [px(-20.), px(0.)] {
+        let to = gpui::point(to.x + x, to.y);
+        let drag = p.changed(|p| p.vcx.simulate_mouse_move(to, left, none));
+        assert_eq!(drag, MESSAGES);
+    }
+    p.vcx.simulate_mouse_up(to, left, none);
+    p.vcx.simulate_keystrokes("ctrl-c");
+    let copied = p.vcx.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|c| c.text()).unwrap_or_default();
+    assert_eq!(copied.lines().count(), 2, "{copied}");
+}
+
 /// What the user does with a message, in the shell's keeping.
 #[gpui::test]
 fn what_is_done_to_a_message_draws_the_messages(cx: &mut TestAppContext) {

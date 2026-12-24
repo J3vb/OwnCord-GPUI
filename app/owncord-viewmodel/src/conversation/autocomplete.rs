@@ -81,7 +81,7 @@ impl MentionSuggestion {
 #[derive(Debug, Clone, Copy)]
 pub struct MentionSource<'a> {
     /// The server's members.
-    pub members: &'a [Arc<MemberRow>],
+    pub members: &'a [crate::people::members::Member],
     /// The server's roles.
     pub roles: &'a [Arc<RoleRow>],
     /// The viewer's role ids.
@@ -107,7 +107,7 @@ fn label_order(a: &str, b: &str) -> Ordering {
 }
 
 /// A matching member: its rank among recent authors, lower-case label and row.
-type Candidate<'a> = (Option<usize>, String, &'a Arc<MemberRow>);
+type Candidate<'a> = (Option<usize>, String, &'a MemberRow);
 
 fn by_rank(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
     match (a.0, b.0) {
@@ -136,8 +136,7 @@ pub fn mention_matches(query: &str, src: &MentionSource<'_>) -> bool {
     let q = query.to_lowercase();
     let hit = |name: &str| name.to_lowercase().contains(&q);
     let ping_any = src.may(Right::MENTION_EVERYONE);
-    src.members
-        .iter()
+    (src.members.iter().map(|m| &m.row))
         .any(|m| hit(&m.username) || m.display_name.as_deref().is_some_and(hit))
         || src.roles.iter().any(|r| {
             let lower = r.name.to_lowercase();
@@ -173,7 +172,7 @@ pub fn mention_suggestions(query: &str, src: &MentionSource<'_>) -> Vec<MentionS
     let rank = |id: UserId| ranks.get(&id).copied();
     let mut prefix = Vec::new();
     let mut substring = Vec::new();
-    for m in src.members {
+    for m in src.members.iter().map(|m| &*m.row) {
         let user = m.username.to_lowercase();
         let display = m.display_name.as_deref().unwrap_or("").to_lowercase();
         if !q.is_empty() && !user.contains(&q) && !display.contains(&q) {
@@ -392,5 +391,6 @@ pub fn emoji_suggestions(
     out
 }
 
+pub mod nobody;
 #[cfg(test)]
 mod tests;

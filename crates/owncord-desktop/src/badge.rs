@@ -173,6 +173,16 @@ impl TaskbarBadge {
         }
     }
 
+    /// Whether the taskbar shows `a` and `b` in another way: Windows draws
+    /// "9+" for all the large counts, and drawing it waits for Explorer.
+    pub fn differs(a: u32, b: u32) -> bool {
+        if cfg!(windows) {
+            badge_label(a) != badge_label(b)
+        } else {
+            a != b
+        }
+    }
+
     /// Shows `count` on the taskbar. `window` is the main window (Windows
     /// draws on its button; with none there is nothing to draw on), and
     /// `description` the overlay's text for assistive tools. Call on the UI

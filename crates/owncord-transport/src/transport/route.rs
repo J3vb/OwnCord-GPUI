@@ -1,8 +1,9 @@
 //! The log line of a request that failed: which route, what came of it and
 //! how long it took (LOG-1, LOG-2).
 
-use reqwest::{Method, Request};
+use reqwest::Method;
 use tokio::time::Instant;
+use url::Url;
 
 use crate::error::TransportError;
 
@@ -110,11 +111,11 @@ pub(super) struct Asked {
 }
 
 impl Asked {
-    /// `request`, sent now.
-    pub(super) fn now(request: &Request) -> Self {
+    /// A `method` request of `url`, sent now.
+    pub(super) fn now(method: &Method, url: &Url) -> Self {
         Self {
-            method: request.method().clone(),
-            route: route(request.url().path()),
+            method: method.clone(),
+            route: route(url.path()),
             since: Instant::now(),
         }
     }

@@ -21,8 +21,15 @@ use crate::theme::{Theme, avatar_color, avatar_initial};
 pub trait AvatarImages {
     /// The picture for a box of `size` (width, height) physical pixels;
     /// `None` while it loads and when there is none to show. `view` draws
-    /// it, and is drawn again when that changes.
-    fn image(&self, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>>;
+    /// it, and is drawn again when that changes. One that moves stands still
+    /// while the window is not in use (`active`).
+    fn image(
+        &self,
+        size: (u32, u32),
+        active: bool,
+        view: EntityId,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>>;
 
     /// The pointer came onto the row it is in, or left it: a picture that
     /// moves plays meanwhile.
@@ -157,9 +164,9 @@ impl RenderOnce for Banner {
             physical(self.size.height, window),
         );
         let view = window.current_view();
-        let picture = self
-            .picture
-            .and_then(|AvatarPicture(p)| Some((p.image(size, view, cx)?, p)));
+        let picture = self.picture.and_then(|AvatarPicture(p)| {
+            Some((p.image(size, window.is_window_active(), view, cx)?, p))
+        });
         div()
             .flex_none()
             .w(self.size.width)
@@ -211,9 +218,12 @@ impl RenderOnce for Avatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let side = physical(self.size, window);
         let view = window.current_view();
-        let picture = self
-            .picture
-            .and_then(|AvatarPicture(p)| Some((p.image((side, side), view, cx)?, p)));
+        let picture = self.picture.and_then(|AvatarPicture(p)| {
+            Some((
+                p.image((side, side), window.is_window_active(), view, cx)?,
+                p,
+            ))
+        });
         let t = Theme::of(cx);
         div()
             .flex_none()

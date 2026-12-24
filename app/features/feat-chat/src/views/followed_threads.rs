@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, ThreadAction, ThreadRow};
+use owncord_client::types::{ChannelId, ChannelRow, SessionId, ThreadAction, ThreadRow};
 use owncord_ui::components::{ChannelGlyph, ChannelRowView};
 use owncord_ui::kit::{IconName, MenuItem, context_menu};
 use owncord_ui::streamer;
@@ -25,19 +25,19 @@ use super::shell::ServerShell;
 /// Threads shown under a channel before the rest folds into "N more".
 pub(super) const MAX_ROWS: usize = 5;
 
-/// The threads under `parent`, none while it waits for the viewer's consent.
-fn followed(
-    shell: &ServerShell,
+/// The threads under `channel`, none while it waits for the viewer's consent.
+fn followed<'a>(
+    shell: &'a ServerShell,
     session: SessionId,
-    parent: ChannelId,
-    cx: &App,
-) -> Vec<Arc<ThreadRow>> {
-    let m = shell.models.read(cx);
+    channel: &ChannelRow,
+    cx: &'a App,
+) -> &'a [Arc<ThreadRow>] {
     // A thread's name tells what its channel hides.
-    if (m.channel(session, parent)).is_some_and(|c| c.needs_age_consent()) {
-        return Vec::new();
+    if channel.needs_age_consent() {
+        return &[];
     }
-    m.threads.read(cx).followed(session, parent)
+    let threads = &shell.models.read(cx).threads;
+    threads.read(cx).followed(session, channel.id)
 }
 
 fn thread_key(thread: ChannelId) -> (&'static str, u64) {
@@ -52,10 +52,10 @@ fn more_key(parent: ChannelId) -> (&'static str, u64) {
 pub(super) fn keys(
     shell: &ServerShell,
     session: SessionId,
-    parent: ChannelId,
+    channel: &ChannelRow,
     cx: &App,
 ) -> Vec<ElementId> {
-    let threads = followed(shell, session, parent, cx);
+    let (parent, threads) = (channel.id, followed(shell, session, channel, cx));
     let all = shell.all_threads.contains(&(session, parent));
     let shown = if all { threads.len() } else { MAX_ROWS };
     let ids = threads.iter().take(shown).map(|t| thread_key(t.id).into());
@@ -63,18 +63,18 @@ pub(super) fn keys(
     ids.chain(more).collect()
 }
 
-/// The rows under `parent`, in row `ix` of the list; a muted channel's
+/// The rows under `channel`, in row `ix` of the list; a muted channel's
 /// threads look as quiet as it.
 pub(super) fn rows(
     shell: &ServerShell,
     ix: usize,
     session: SessionId,
-    parent: ChannelId,
+    channel: &ChannelRow,
     muted: bool,
     cx: &Context<ServerShell>,
 ) -> Vec<AnyElement> {
     let m = shell.models.read(cx);
-    let threads = followed(shell, session, parent, cx);
+    let (parent, threads) = (channel.id, followed(shell, session, channel, cx));
     let (activity, open) = (m.activity.read(cx), m.navigator.read(cx).thread_panel());
     let list = (session, parent);
     let all = shell.all_threads.contains(&list);

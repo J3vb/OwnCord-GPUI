@@ -14,7 +14,7 @@ use gpui::{
     ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
-use owncord_client::types::{ChannelKind, ChannelRow, MemberRow, UserId, WindowKey};
+use owncord_client::types::{ChannelKind, ChannelRow, UserId, WindowKey};
 use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::components::emoji_or_text;
@@ -22,9 +22,10 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::EmojiCatalog;
+use owncord_viewmodel::autocomplete::nobody::Nobody;
 use owncord_viewmodel::autocomplete::{
     EmojiSuggestion, MentionSource, MentionSuggestion, PickedMention, Token, Trigger, active_token,
-    channel_suggestions, command_token, emoji_suggestions, mention_matches, mention_suggestions,
+    channel_suggestions, command_token, emoji_suggestions, mention_suggestions,
 };
 use owncord_viewmodel::slash::SlashCommand;
 
@@ -83,6 +84,7 @@ pub(super) struct Autocomplete {
     /// The token the list stays closed over: its start, and what must
     /// still stand there (nothing after Escape, the text a pick put in).
     dismissed: Option<(usize, String)>,
+    nobody: Nobody,
     /// The mentions picked in the composer's text.
     pub(super) picks: Vec<PickedMention>,
 }
@@ -181,15 +183,6 @@ impl MessageBox {
         }
         let m = self.models.read(cx);
         let members = m.shown_members().read(cx);
-        let rows: Vec<Arc<MemberRow>> = if before.contains('@') {
-            members
-                .members()
-                .iter()
-                .map(|x| Arc::clone(&x.row))
-                .collect()
-        } else {
-            Vec::new()
-        };
         let me = m.servers.read(cx).user(session);
         let my_roles = me
             .and_then(|me| members.members().iter().find(|x| x.user == me))
@@ -208,13 +201,14 @@ impl MessageBox {
             })
             .unwrap_or_default();
         let src = MentionSource {
-            members: &rows,
+            members: members.members(),
             roles: members.roles(),
             my_roles: &my_roles,
             recent_authors: &recent,
             me,
         };
-        let token = active_token(&before, |q| mention_matches(q, &src))?;
+        let (nobody, rev) = (&self.autocomplete.nobody, members.rows_rev());
+        let token = active_token(&before, |q| nobody.matches(q, &src, rev))?;
         let items: Vec<Item> = match token.trigger {
             Trigger::Mention => {
                 // Members first, then roles, then the broadcasts, as drawn.

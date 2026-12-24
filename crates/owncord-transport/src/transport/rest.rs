@@ -14,20 +14,22 @@ use url::Url;
 use super::Transport;
 use super::route::Asked;
 use crate::error::{Phase, Refusal, SignInError, TransportError, retry_after};
+use crate::kept::Reads;
 
 /// Cap for an error body read only for its `error` code.
 pub(crate) const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 /// The longest a `GET` whose answer keeps coming may take (NET-7): a page of
 /// long messages is some megabytes, which a slow line needs longer for than
 /// one request timeout.
-const READ_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const READ_LIMIT: Duration = Duration::from_secs(60);
 
 impl Transport {
     /// `GET` a server-relative path; returns the body, at most `cap` bytes.
     /// The request timeout bounds the wait for the answer and for each piece
     /// of it, `READ_LIMIT` the whole.
     /// `cap` defaults to [`DEFAULT_MAX_BODY_BYTES`](crate::DEFAULT_MAX_BODY_BYTES).
-    /// The bearer goes only to this origin (TLS-8).
+    /// The bearer goes only to this origin (TLS-8). It may go over a
+    /// connection that other reads share.
     ///
     /// # Errors
     ///
@@ -38,12 +40,50 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
+        self.read(path, bearer, cap).await.map_err(|e| e.error)
+    }
+
+    /// [`Self::get`] over a connection of its own, to find out whether the
+    /// server can be reached now.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn get_alone(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+        cap: Option<u64>,
+    ) -> Result<Vec<u8>, TransportError> {
         let url = self.addr.resolve(path)?;
         let limit = READ_LIMIT.max(self.options.request_timeout);
-        let request = self.http.get(url).timeout(limit);
+        let request = self.http().get(url).timeout(limit);
         self.execute_with_refusal(request, bearer, cap, Some(self.options.request_timeout))
             .await
             .map_err(|e| e.error)
+    }
+
+    /// [`Self::get`], keeping what the server says when it refuses.
+    pub(super) async fn read(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+        cap: Option<u64>,
+    ) -> Result<Vec<u8>, SignInError> {
+        let url = self.addr.resolve(path)?;
+        let headers = json_headers(bearer)?;
+        let step = Some(self.options.request_timeout);
+        let asked = Asked::now(&reqwest::Method::GET, &url);
+        let answer = self
+            .kept
+            .read(Reads::Api, &url, &headers, |response| {
+                self.reply(response, cap, step)
+            })
+            .await;
+        if let Err(e) = &answer {
+            asked.failed(&e.error);
+        }
+        answer
     }
 
     /// `POST` a JSON body to a server-relative path; returns the reply body.
@@ -176,7 +216,7 @@ impl Transport {
         let bytes = serde_json::to_vec(body)
             .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
         Ok(self
-            .http
+            .http()
             .request(method, url)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(bytes))
@@ -206,7 +246,7 @@ impl Transport {
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
         let url = self.addr.resolve(path)?;
-        let request = self.http.delete(url);
+        let request = self.http().delete(url);
         self.execute(request, bearer, cap).await
     }
 
@@ -228,7 +268,7 @@ impl Transport {
         let bytes = serde_json::to_vec(body)
             .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
         let mut request = self
-            .http
+            .http()
             .delete(url)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(bytes);
@@ -250,20 +290,17 @@ impl Transport {
     }
 
     /// `step` bounds the wait for the answer and for each piece of its body.
-    pub(super) async fn execute_with_refusal(
+    async fn execute_with_refusal(
         &self,
-        mut request: reqwest::RequestBuilder,
+        request: reqwest::RequestBuilder,
         bearer: Option<&SecretString>,
         cap: Option<u64>,
         step: Option<Duration>,
     ) -> Result<Vec<u8>, SignInError> {
-        request = request.header(ACCEPT, HeaderValue::from_static("application/json"));
-        if let Some(token) = bearer {
-            request = request.header(AUTHORIZATION, bearer_value(token)?);
-        }
+        let request = request.headers(json_headers(bearer)?);
         let unsendable = |e| TransportError::from_reqwest(&e, Phase::Request);
         let request = request.build().map_err(unsendable)?;
-        let asked = Asked::now(&request);
+        let asked = Asked::now(request.method(), request.url());
         let answer = self.answer(request, cap, step).await;
         if let Err(e) = &answer {
             asked.failed(&e.error);
@@ -277,7 +314,18 @@ impl Transport {
         cap: Option<u64>,
         step: Option<Duration>,
     ) -> Result<Vec<u8>, SignInError> {
-        let mut response = within(step, Phase::Request, self.http.execute(request)).await?;
+        let sent = self.http().execute(request);
+        let response = within(step, Phase::Request, sent).await?;
+        self.reply(response, cap, step).await
+    }
+
+    /// The body of `response`, with `step` as the longest wait for a piece.
+    async fn reply(
+        &self,
+        mut response: reqwest::Response,
+        cap: Option<u64>,
+        step: Option<Duration>,
+    ) -> Result<Vec<u8>, SignInError> {
         let status = response.status();
         if status.is_redirection() {
             return Err(TransportError::Redirect.into());
@@ -319,6 +367,16 @@ impl Transport {
         let cap = cap.unwrap_or(self.options.max_body_bytes);
         Ok(read_capped_within(&mut response, cap, step).await?)
     }
+}
+
+/// What every call to the API carries.
+fn json_headers(bearer: Option<&SecretString>) -> Result<HeaderMap, TransportError> {
+    let mut headers = HeaderMap::new();
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    if let Some(token) = bearer {
+        headers.insert(AUTHORIZATION, bearer_value(token)?);
+    }
+    Ok(headers)
 }
 
 /// The `Authorization` value of `token`, kept out of debug output.

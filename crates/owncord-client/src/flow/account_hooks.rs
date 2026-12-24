@@ -64,8 +64,8 @@ impl Hooks {
     }
 
     async fn leave(&self) {
-        if let Some(account) = self.sign_ins.forget_login(self.session) {
-            self.sign_ins.end_sign_in(self.session, &account).await;
+        if let Some((session, account)) = self.sign_ins.forget_login(self.session) {
+            self.sign_ins.end_sign_in(session, &account).await;
         }
     }
 

@@ -44,10 +44,11 @@ use crate::themes::{self, ThemeStore};
 use crate::trusted_sites::{self, TrustedSites};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
 
+mod offer;
+
 pub use drafts::FoundDrafts;
 
-/// The current client's settings file; saved servers are under
-/// [`PROFILES_KEY`].
+/// The current client's settings file, with [`PROFILES_KEY`].
 pub const SETTINGS_FILE: &str = "settings.json";
 /// The current client's certificate pins, keyed like ours.
 pub const CERTS_FILE: &str = "certs.json";
@@ -449,8 +450,7 @@ impl ImportTarget {
     /// Merges `found` into the live stores and records the import as
     /// answered, unless the servers could not be kept this run. A part whose
     /// own file is unreadable or newer this run is not imported
-    /// ([`ImportIssue::NotSaved`]), so nothing is shown that would be lost at
-    /// quit.
+    /// ([`ImportIssue::NotSaved`]), so nothing shown is lost at quit.
     #[must_use]
     pub fn apply(&self, found: &Found) -> ImportReport {
         let mut report = ImportReport {
@@ -987,7 +987,7 @@ mod tests {
 
     /// A scratch folder under the OS temp directory, removed on drop
     /// (`tempfile` is owncord-persist's alone, check-deps).
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(PathBuf);
 
     impl Scratch {
         fn new(name: &str) -> Self {
@@ -997,11 +997,11 @@ mod tests {
             Self(dir)
         }
 
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             &self.0
         }
 
-        fn write(&self, name: &str, body: &str) {
+        pub(super) fn write(&self, name: &str, body: &str) {
             std::fs::write(self.0.join(name), body).unwrap();
         }
     }
@@ -1017,7 +1017,7 @@ mod tests {
     }
 
     /// A current-client folder: two good servers, one bad, one repeat.
-    fn old_client(name: &str) -> Scratch {
+    pub(super) fn old_client(name: &str) -> Scratch {
         let dir = Scratch::new(name);
         let settings = serde_json::json!({
             "windowState": {"x": 1},

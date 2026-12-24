@@ -32,6 +32,9 @@ use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::{DestinationRegistry, Key};
 use owncord_viewmodel::{ComeBack, DraftKey, OnConnect, Route, ViewModels, fixtures};
 
+#[path = "connect/kept.rs"]
+mod kept;
+
 type LaunchReply = (Duration, Option<Result<BackendStep, StepFailure>>);
 
 #[derive(Default)]
@@ -54,6 +57,8 @@ struct Fake {
     choices: RefCell<Vec<(bool, bool, bool)>>,
     /// What each sign-in of the launch answers, and after how long.
     launches: RefCell<HashMap<&'static str, VecDeque<LaunchReply>>>,
+    /// The same for signing in anew to the server of a session.
+    renewals: RefCell<HashMap<u64, LaunchReply>>,
     /// The current client's servers the import offers.
     offer: RefCell<Vec<ImportServer>>,
     answered: std::cell::Cell<bool>,
@@ -295,13 +300,23 @@ impl ConnectBackend for Shared {
             reply
         })
     }
+    fn renew(&self, session: SessionId, cx: &mut App) -> LaunchTask {
+        let id = session.get();
+        self.0.calls.borrow_mut().push(format!("renew {id}"));
+        let (wait, reply) = self.0.renewals.borrow_mut().remove(&id).unwrap_or_default();
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            reply
+        })
+    }
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
     }
     fn import_answered(&self) -> bool {
         self.0.answered.get()
     }
-    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Task<Option<ImportDone>> {
         self.0.answered.set(true);
         let mut servers = self.0.servers.borrow_mut();
         let rows = self
@@ -319,11 +334,11 @@ impl ConnectBackend for Shared {
                 (o.clone(), state)
             })
             .collect();
-        Some(ImportDone {
+        Task::ready(Some(ImportDone {
             rows,
             pins_missed: false,
             settings: 0,
-        })
+        }))
     }
     fn decline_import(&self) {
         self.0.answered.set(true);
@@ -1128,6 +1143,7 @@ fn saved_servers_keep_the_card_closed_but_leave_the_link(cx: &mut TestAppContext
         v.open_import(cx);
         v.import_now(window, cx);
     });
+    vcx.run_until_parked();
     let ImportCard::Done(done) = card(&view, &mut vcx) else {
         panic!("the result shows");
     };
@@ -1925,41 +1941,6 @@ fn another_account_for_an_open_server_is_refused(cx: &mut TestAppContext) {
     assert_eq!(main(&mut vcx), owncord_viewmodel::Route::Server { session });
 }
 
-/// The screen is kept while a server is open: servers imported in Settings
-/// meanwhile are listed when it shows again, and the answered card is gone.
-#[gpui::test]
-fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
-    let fake = Rc::new(Fake {
-        offer: RefCell::new(vec![offered("home.example", "Home")]),
-        ..Fake::default()
-    });
-    fake.health
-        .borrow_mut()
-        .insert("home.example:8443".into(), ServerHealth::Unreachable);
-    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
-    vcx.run_until_parked();
-    assert_eq!(card(&view, &mut vcx), ImportCard::Offer);
-    let navigator = vcx.read_entity(&models, |m, _| m.navigator.clone());
-    navigator.update(&mut vcx, |n, cx| {
-        n.open_server(session());
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    vcx.update(|_, cx| Shared(Rc::clone(&fake)).import_now(cx));
-    // A server added in the current client since the start.
-    fake.offer.borrow_mut().push(offered("new.example", "New"));
-    navigator.update(&mut vcx, |n, cx| {
-        n.show_connect();
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 1);
-    assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
-    assert!(vcx.read_entity(&view, |v, _| v.health_line("home.example").is_some()));
-    let offer = vcx.read_entity(&view, |v, _| v.import_offer().len());
-    assert_eq!(offer, 2, "the offer lists what an import would take now");
-}
-
 /// What a sign-in left to say names its server and stays until it is closed.
 #[gpui::test]
 fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
@@ -2178,18 +2159,11 @@ fn wait(vcx: &mut VisualTestContext, secs: u64) {
 /// tabs, one that gives no answer too.
 #[gpui::test]
 fn a_launch_signs_in_to_every_server(cx: &mut TestAppContext) {
-    let waiting = match signed_in_to("work", 2) {
-        Some(Ok(BackendStep::Connected(info))) => BackendStep::Connected(SignedInfo {
-            waiting: true,
-            ..info
-        }),
-        _ => panic!(),
-    };
     let fake = launching(
         &["home", "work"],
         [
             ("home", 2, signed_in_to("home", 1)),
-            ("work", 1, Some(Ok(waiting))),
+            ("work", 1, kept::waiting_for("work", 2)),
         ],
     );
     let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
@@ -2201,6 +2175,7 @@ fn a_launch_signs_in_to_every_server(cx: &mut TestAppContext) {
     wait(&mut vcx, 1);
     assert_eq!(tabs(&models, &mut vcx), ["home", "work"]);
     assert_eq!(main_session(&models, &mut vcx), Some(1));
+    wait(&mut vcx, 2);
     vcx.read_entity(&models, |m, cx| {
         let entries = m.servers.read(cx).entries();
         assert_eq!(entries[0].lost, None);

@@ -94,16 +94,58 @@ diff -ruN a/gpui-0.3.0/src/app/entity_map.rs b/gpui-0.3.0/src/app/entity_map.rs
      /// Asserts that no entities created after `snapshot` still have alive handles.
      ///
      /// Entities that were already tracked at the time of the snapshot are ignored,
+diff -ruN a/gpui-0.3.0/src/app/test_context.rs b/gpui-0.3.0/src/app/test_context.rs
+--- a/gpui-0.3.0/src/app/test_context.rs
++++ b/gpui-0.3.0/src/app/test_context.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `TestAppContext::offer_image`.
+ use crate::{
+     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
+     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
+@@ -401,6 +402,11 @@
+         self.test_platform.write_to_clipboard(item)
+     }
+ 
++    /// Simulates another program offering a picture that is read later.
++    pub fn offer_image(&self, image: crate::OfferedImage) {
++        self.test_platform.offered_image.replace(Some(image));
++    }
++
+     /// Simulates reading from the platform clipboard.
+     /// This will return the most recent value from `write_to_clipboard`.
+     pub fn read_from_clipboard(&self) -> Option<ClipboardItem> {
 diff -ruN a/gpui-0.3.0/src/app.rs b/gpui-0.3.0/src/app.rs
 --- a/gpui-0.3.0/src/app.rs
 +++ b/gpui-0.3.0/src/app.rs
-@@ -1,3 +1,5 @@
-+// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`,
-+// and the caller's line in the panic of `update_entity_erased`.
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `App::read_offered_image`,
++// `App::quit_mode`, `App::alive_entities`, and the caller's line in the panic of
++// `update_entity_erased`.
  use gpui_scheduler::Instant;
  use std::{
      any::{TypeId, type_name},
-@@ -1368,6 +1370,16 @@
+@@ -55,13 +58,13 @@
+     BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
+     DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
+     FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId,
+-    Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
+-    PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder,
+-    PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
+-    Reservation, ScreenCaptureSource, SharedString, SubscriberSet, Subscription, SvgRenderer,
+-    SystemNotification, SystemNotificationResponse, Task, TextRenderingMode, TextSystem,
+-    ThermalState, Window, WindowAppearance, WindowButtonLayout, WindowHandle, WindowId,
+-    WindowInvalidator, WindowingRequest,
++    Menu, MenuItem, MissingGlyph, OfferedImage, OwnedMenu, PathPromptOptions, Pixels, Platform,
++    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority,
++    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
++    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
++    Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
++    TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowButtonLayout,
++    WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
+     colors::{Colors, GlobalColors},
+     hash, init_app_menus,
+ };
+@@ -1368,6 +1371,16 @@
      #[cfg(all(feature = "test-support", not(any(test, gpui_leak_detection))))]
      pub fn assert_no_new_leaks(&self, _snapshot: &LeakDetectorSnapshot) {}
  
@@ -120,7 +162,22 @@ diff -ruN a/gpui-0.3.0/src/app.rs b/gpui-0.3.0/src/app.rs
      /// Quit the application gracefully.
      ///
      /// Native applications give handlers registered with [`Context::on_app_quit`]
-@@ -2359,6 +2371,11 @@
+@@ -2102,6 +2115,14 @@
+         self.platform.read_from_clipboard_async()
+     }
+ 
++    /// The picture another program offers on the clipboard, where
++    /// [`App::read_from_clipboard`] reads text only (Linux). Call it right after
++    /// that one, which finds what is on offer. The picture is being read when
++    /// this returns, until its task is dropped.
++    pub fn read_offered_image(&self) -> Option<OfferedImage> {
++        self.platform.read_offered_image()
++    }
++
+     /// Sets the text rendering mode for the application.
+     pub fn set_text_rendering_mode(&mut self, mode: TextRenderingMode) {
+         self.text_rendering_mode.set(mode);
+@@ -2359,6 +2380,11 @@
          self.quit_mode = mode;
      }
  
@@ -132,7 +189,7 @@ diff -ruN a/gpui-0.3.0/src/app.rs b/gpui-0.3.0/src/app.rs
      /// Sets whether the application participates in the system's foreground UI.
      ///
      /// Only has an effect on macOS, where [`Self::request_windowing`] normally sets it. Use this
-@@ -3602,17 +3619,19 @@
+@@ -3602,17 +3628,19 @@
      }
  
      #[inline(never)]
@@ -224,6 +281,159 @@ diff -ruN a/gpui-0.3.0/src/elements/list.rs b/gpui-0.3.0/src/elements/list.rs
                      focus_handle: item.focus_handle(),
                  }),
                  (),
+diff -ruN a/gpui-0.3.0/src/elements/svg.rs b/gpui-0.3.0/src/elements/svg.rs
+--- a/gpui-0.3.0/src/elements/svg.rs
++++ b/gpui-0.3.0/src/elements/svg.rs
+@@ -1,3 +1,7 @@
++// Modified for OwnCord-GPUI (see patches/README.md): a `TimedTransformation`
++// may start later than the animation clock, rest at the end of each period and
++// move by whole pixels of the screen.
++
+ use std::{
+     f32::consts::TAU,
+     fs,
+@@ -300,7 +304,8 @@
+         self
+     }
+ 
+-    pub(crate) fn alpha_factor(&self) -> f32 {
++    /// The factor the SVG's alpha is multiplied by.
++    pub fn alpha_factor(&self) -> f32 {
+         self.alpha
+     }
+ 
+@@ -381,6 +386,9 @@
+     rotation_easing: Easing,
+     alpha_easing: Easing,
+     alternate: bool,
++    delay: Duration,
++    rest: Duration,
++    whole_pixels: bool,
+     min_frame_interval: Option<Duration>,
+ }
+ 
+@@ -397,6 +405,9 @@
+             rotation_easing: Easing::Linear,
+             alpha_easing: Easing::Linear,
+             alternate: false,
++            delay: Duration::ZERO,
++            rest: Duration::ZERO,
++            whole_pixels: false,
+             min_frame_interval: None,
+         }
+     }
+@@ -465,6 +476,27 @@
+         self
+     }
+ 
++    /// Begin each period `delay` after the animation clock does, so that
++    /// several transformations of the same period follow one another.
++    pub fn with_delay(mut self, delay: Duration) -> Self {
++        self.delay = delay;
++        self
++    }
++
++    /// Stay at the starting transformation for the last `rest` of each period
++    /// and make the whole move in the time before it.
++    pub fn with_rest(mut self, rest: Duration) -> Self {
++        self.rest = rest;
++        self
++    }
++
++    /// Move the SVG by whole pixels of the screen only, so that a small shape
++    /// keeps its edges between two of them.
++    pub fn with_whole_pixels(mut self) -> Self {
++        self.whole_pixels = true;
++        self
++    }
++
+     /// Present at most `max_fps` frames per second while nothing but timed
+     /// transformations needs a frame. The least restrictive limit in a window
+     /// wins. Values that are not finite and positive are ignored.
+@@ -479,15 +511,29 @@
+         self.min_frame_interval
+     }
+ 
++    /// [`Self::at`], as it is drawn on a screen of `scale_factor`.
++    pub(crate) fn drawn_at(&self, elapsed: Duration, scale_factor: f32) -> Transformation {
++        let mut pose = self.at(elapsed);
++        if self.whole_pixels {
++            let whole = |moved: Pixels| px((moved.0 * scale_factor).round() / scale_factor);
++            pose.translate = pose.translate.map(whole);
++        }
++        pose
++    }
++
+     /// The transformation `elapsed` time after the animation clock started.
+-    pub(crate) fn at(&self, elapsed: Duration) -> Transformation {
++    pub fn at(&self, elapsed: Duration) -> Transformation {
+         let period_nanos = self.period.as_nanos();
+-        if period_nanos == 0 {
++        let moving = self.period.saturating_sub(self.rest);
++        if moving.is_zero() {
++            return self.from;
++        }
++        let late = period_nanos - self.delay.as_nanos() % period_nanos;
++        let into = Duration::from_nanos(((elapsed.as_nanos() + late) % period_nanos) as u64);
++        if into >= moving {
+             return self.from;
+         }
+-        let mut delta = Duration::from_nanos((elapsed.as_nanos() % period_nanos) as u64)
+-            .as_secs_f32()
+-            / self.period.as_secs_f32();
++        let mut delta = into.as_secs_f32() / moving.as_secs_f32();
+         if self.alternate {
+             delta = 1.0 - (2.0 * delta - 1.0).abs();
+         }
+@@ -555,8 +601,8 @@
+ 
+     use crate::{
+         Context, Easing, IntoElement, Render, SpriteAnimationId, Styled, TestAppContext,
+-        TimedTransformation, Transformation, VisualTestContext, Window, div, prelude::*, px, red,
+-        size, svg,
++        TimedTransformation, Transformation, VisualTestContext, Window, div, point, prelude::*, px,
++        red, size, svg,
+     };
+ 
+     const SQUARE_SVG: &[u8] =
+@@ -700,6 +746,37 @@
+         assert!((pose_after(Duration::from_millis(599)).rotation_scale[0][0] - 1.).abs() < 1e-3);
+     }
+ 
++    /// Three of them, each 200ms after the one before: up and down in 800ms,
++    /// then 600ms of rest.
++    #[crate::test]
++    fn test_delay_and_rest_make_a_wave(cx: &mut TestAppContext) {
++        let ms = Duration::from_millis;
++        let wave = |delay| {
++            TimedTransformation::new(ms(1400))
++                .from(Transformation::alpha(0.))
++                .to(Transformation::translate(point(px(0.), px(-3.))))
++                .alternate()
++                .with_rest(ms(600))
++                .with_delay(ms(delay))
++        };
++        const ALPHAS: [f32; 8] = [0., 0.25, 0.5, 0.75, 1., 0.75, 0.5, 0.25];
++        for (dot, delay) in [0, 200, 400].into_iter().enumerate() {
++            for step in 0..28 {
++                let alpha = wave(delay).at(ms(100 * step as u64)).alpha_factor();
++                let at = (step + 14 - 2 * dot) % 14;
++                let expected = ALPHAS.get(at).copied().unwrap_or(0.);
++                assert!((alpha - expected).abs() < 1e-5, "dot {dot} at step {step}");
++            }
++        }
++
++        // A quarter of the way up is 1.5 pixels of a screen with two per px.
++        let (mut pose_after, _) = animate(wave(0).with_whole_pixels(), cx);
++        for (by, expected) in [(0, 0.), (100, -2.), (100, -3.), (200, -6.)] {
++            let offset = pose_after(ms(by)).center_offset[1];
++            assert!((offset - expected).abs() < 1e-3, "{offset} for {expected}");
++        }
++    }
++
+     #[crate::test]
+     fn test_scene_presents_as_often_as_its_least_capped_animation(cx: &mut TestAppContext) {
+         let spin = TimedTransformation::rotation(Duration::from_secs(1), Transformation::default());
 diff -ruN a/gpui-0.3.0/src/gpui.rs b/gpui-0.3.0/src/gpui.rs
 --- a/gpui-0.3.0/src/gpui.rs
 +++ b/gpui-0.3.0/src/gpui.rs
@@ -304,17 +514,74 @@ diff -ruN a/gpui-0.3.0/src/interactive.rs b/gpui-0.3.0/src/interactive.rs
      pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
          match self {
              PlatformInput::KeyDown { .. } => None,
+diff -ruN a/gpui-0.3.0/src/platform/test/platform.rs b/gpui-0.3.0/src/platform/test/platform.rs
+--- a/gpui-0.3.0/src/platform/test/platform.rs
++++ b/gpui-0.3.0/src/platform/test/platform.rs
+@@ -1,7 +1,8 @@
++// Modified for OwnCord-GPUI (see patches/README.md): a picture another program offers.
+ use crate::{
+     ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
+-    CursorStyle, DevicePixels, DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu,
+-    Platform, PlatformDisplay, PlatformHeadlessRenderer, PlatformKeyboardLayout,
++    CursorStyle, DevicePixels, DummyKeyboardMapper, ForegroundExecutor, Keymap, OfferedImage,
++    OwnedMenu, Platform, PlatformDisplay, PlatformHeadlessRenderer, PlatformKeyboardLayout,
+     PlatformKeyboardMapper, PlatformTextSystem, PromptButton, ScreenCaptureFrame,
+     ScreenCaptureSource, ScreenCaptureStream, SharedString, SourceMetadata, SystemNotification,
+     SystemNotificationResponse, Task, TestDisplay, TestWindow, ThermalState, WindowAppearance,
+@@ -36,6 +37,7 @@
+     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
+     active_cursor: Mutex<CursorStyle>,
+     current_clipboard_item: Mutex<Option<ClipboardItem>>,
++    pub(crate) offered_image: RefCell<Option<OfferedImage>>,
+     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+     current_primary_item: Mutex<Option<ClipboardItem>>,
+     #[cfg(target_os = "macos")]
+@@ -252,6 +254,7 @@
+             active_window: Default::default(),
+             expect_restart: Default::default(),
+             current_clipboard_item: Mutex::new(None),
++            offered_image: Default::default(),
+             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+             current_primary_item: Mutex::new(None),
+             #[cfg(target_os = "macos")]
+@@ -797,6 +800,10 @@
+         self.current_clipboard_item.lock().clone()
+     }
+ 
++    fn read_offered_image(&self) -> Option<OfferedImage> {
++        self.offered_image.take()
++    }
++
+     fn write_to_clipboard(&self, item: ClipboardItem) {
+         *self.current_clipboard_item.lock() = Some(item);
+     }
 diff -ruN a/gpui-0.3.0/src/platform.rs b/gpui-0.3.0/src/platform.rs
 --- a/gpui-0.3.0/src/platform.rs
 +++ b/gpui-0.3.0/src/platform.rs
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): `PlatformInputHandler`
-+// converts positions for `Window::set_content_zoom`.
++// converts positions for `Window::set_content_zoom`; a picture that another program
++// offers is read beside the UI thread (`Platform::read_offered_image`).
 +
  mod app_menu;
  mod keyboard;
  mod keystroke;
-@@ -2370,7 +2373,10 @@
+@@ -642,6 +646,14 @@
+         Task::ready(Ok(self.read_from_clipboard()))
+     }
+ 
++    /// The picture another program offers on the clipboard, on platforms where
++    /// [`Platform::read_from_clipboard`] reads text only because a picture takes
++    /// that program its time (Linux). Elsewhere `None`. Goes by what that read
++    /// found on offer, so it comes right after it.
++    fn read_offered_image(&self) -> Option<OfferedImage> {
++        None
++    }
++
+     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+     fn read_from_primary(&self) -> Option<ClipboardItem>;
+     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+@@ -2370,7 +2382,10 @@
  
      pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
          self.cx
@@ -326,7 +593,7 @@ diff -ruN a/gpui-0.3.0/src/platform.rs b/gpui-0.3.0/src/platform.rs
              .ok()
              .flatten()
      }
-@@ -2378,8 +2384,12 @@
+@@ -2378,8 +2393,12 @@
      pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
          self.cx
              .update(|window, cx| {
@@ -339,7 +606,7 @@ diff -ruN a/gpui-0.3.0/src/platform.rs b/gpui-0.3.0/src/platform.rs
              })
              .unwrap_or_default()
      }
-@@ -2453,7 +2463,10 @@
+@@ -2453,7 +2472,10 @@
      #[allow(unused)]
      pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
          self.cx
@@ -351,7 +618,7 @@ diff -ruN a/gpui-0.3.0/src/platform.rs b/gpui-0.3.0/src/platform.rs
              .ok()
              .flatten()
      }
-@@ -2471,7 +2484,10 @@
+@@ -2471,7 +2493,10 @@
      /// See [`InputHandler::element_bounds`].
      pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
          self.cx
@@ -363,6 +630,40 @@ diff -ruN a/gpui-0.3.0/src/platform.rs b/gpui-0.3.0/src/platform.rs
              .ok()
              .flatten()
      }
+@@ -3334,6 +3359,14 @@
+     pub entries: Vec<ClipboardEntry>,
+ }
+ 
++/// A picture another program offers on the clipboard.
++pub struct OfferedImage {
++    /// Its format, which is known before the picture is here.
++    pub format: ImageFormat,
++    /// The picture; `None` when the other program did not deliver it.
++    pub image: Task<Option<Image>>,
++}
++
+ /// An error produced by [`Platform::read_from_clipboard_async`].
+ ///
+ /// Callers surface these failures to users, so the variants distinguish
+diff -ruN a/gpui-0.3.0/src/scene.rs b/gpui-0.3.0/src/scene.rs
+--- a/gpui-0.3.0/src/scene.rs
++++ b/gpui-0.3.0/src/scene.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI (see patches/README.md): an animated sprite may
++// move by whole pixels of the screen (`TimedTransformation::with_whole_pixels`).
++
+ // todo("windows"): remove
+ #![cfg_attr(windows, allow(dead_code))]
+ 
+@@ -122,7 +125,7 @@
+             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
+                 continue;
+             };
+-            let pose = animation.transformation.at(elapsed);
++            let pose = (animation.transformation).drawn_at(elapsed, animation.scale_factor);
+             sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
+             sprite.color = animation.base_color.opacity(pose.alpha_factor());
+         }
 diff -ruN a/gpui-0.3.0/src/text_system/line.rs b/gpui-0.3.0/src/text_system/line.rs
 --- a/gpui-0.3.0/src/text_system/line.rs
 +++ b/gpui-0.3.0/src/text_system/line.rs
@@ -796,7 +1097,17 @@ diff -ruN a/gpui-0.3.0/src/window.rs b/gpui-0.3.0/src/window.rs
      /// Overrides the display scale factor for tests.
      #[cfg(any(test, feature = "test-support"))]
      pub fn set_scale_factor(&mut self, scale_factor: f32) {
-@@ -7689,7 +7730,9 @@
+@@ -6611,6 +6652,9 @@
+         // doesn't show hover highlights on the item under the mouse cursor.
+         let old_modality = self.last_input_modality;
+         self.last_input_modality = match &event {
++            // A key that is held says nothing new: with a moving mouse each
++            // repeat would draw the whole window again.
++            PlatformInput::KeyDown(key) if key.is_held => self.last_input_modality,
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+@@ -7689,7 +7733,9 @@
          self.on_next_frame(|window, cx| {
              if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                  if let Some(bounds) = input_handler.selected_bounds(window, cx) {

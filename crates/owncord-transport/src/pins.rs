@@ -12,8 +12,10 @@ use owncord_parse::pins::{
 
 use crate::addr::ServerKey;
 
+mod trust;
 mod vouch;
 
+use trust::Decisions;
 use vouch::Vouches;
 
 /// Most entries per pin map, matching the persisted file's cap.
@@ -152,6 +154,9 @@ pub struct PinStore {
     sink: Option<Arc<dyn PinSink>>,
     /// Taken before `pins`, never after it.
     vouches: Mutex<Vouches>,
+    /// A change of a pin is noted while `pins` is held for writing, so that a
+    /// pin and its count are read together.
+    decisions: Decisions,
 }
 
 impl fmt::Debug for PinStore {
@@ -170,6 +175,7 @@ impl PinStore {
             pins: RwLock::new(PinSnapshot::default()),
             sink,
             vouches: Mutex::default(),
+            decisions: Decisions::default(),
         }
     }
 
@@ -199,6 +205,7 @@ impl PinStore {
             pins: RwLock::new(snapshot),
             sink,
             vouches: Mutex::default(),
+            decisions: Decisions::default(),
         })
     }
 
@@ -212,6 +219,15 @@ impl PinStore {
     #[must_use]
     pub fn pin(&self, key: &ServerKey) -> Option<String> {
         self.read().certs.get(key.as_str()).cloned()
+    }
+
+    /// A number that changes with every decision about the certificate of
+    /// `key`: a pin written or removed, or another certificate seen. `None`
+    /// without a pin.
+    pub(crate) fn trust(&self, key: &ServerKey) -> Option<u64> {
+        let pins = self.read();
+        let pinned = pins.certs.contains_key(key.as_str());
+        pinned.then(|| self.decisions.count(key.as_str()))
     }
 
     /// Pins the certificate the user confirmed (TLS-4, TLS-5). Refused when
@@ -248,6 +264,7 @@ impl PinStore {
                 .insert(key.to_owned(), pending.fingerprint.clone());
             // A user-confirmed change is not a public-CA renewal record.
             pins.web_pki.remove(key);
+            self.decisions.note(key);
             Ok(())
         })
     }
@@ -285,8 +302,8 @@ impl PinStore {
     }
 
     /// Forgets the pin and renewal record for `key`. Connections built
-    /// earlier keep no session tickets (TLS-11), so the next handshake asks
-    /// again.
+    /// earlier keep no session tickets and kept ones are not used again
+    /// (TLS-11), so the next request asks again.
     pub fn forget(&self, key: &ServerKey) {
         self.forget_entry(key.as_str());
     }
@@ -298,6 +315,9 @@ impl PinStore {
         let _ = self.update(|pins| {
             let a = pins.certs.remove(key).is_some();
             let b = pins.web_pki.remove(key).is_some();
+            if a {
+                self.decisions.note(key);
+            }
             if a || b { Ok(()) } else { Err(PinError::Stale) }
         });
     }
@@ -325,6 +345,7 @@ impl PinStore {
                     if found.web_pki.get(key) == Some(fp) {
                         pins.web_pki.insert(key.clone(), fp.clone());
                     }
+                    self.decisions.note(key);
                     out.added += 1;
                 }
             }
@@ -371,7 +392,11 @@ impl PinStore {
         }
         match verdict {
             Err(pending) if !pending.is_change() => self.settle_first_use(pending, now),
-            verdict => verdict,
+            Err(pending) => {
+                self.decisions.note(key.as_str());
+                Err(pending)
+            }
+            Ok(()) => Ok(()),
         }
     }
 
@@ -434,6 +459,7 @@ impl PinStore {
             }
             if let Some(pin) = &write.new_pin {
                 pins.certs.insert(write.key.clone(), pin.clone());
+                self.decisions.note(&write.key);
             }
             if let Some(fp) = &write.web_pki {
                 pins.web_pki.insert(write.key.clone(), fp.clone());
@@ -692,6 +718,51 @@ pub(crate) mod tests {
         // A new leaf that is not publicly valid is a mismatch.
         assert!(store.evaluate(&k, &observed(b"other", false)).is_err());
         assert!(sink.0.lock().unwrap().len() >= 3);
+    }
+
+    #[test]
+    fn every_decision_about_a_certificate_is_a_new_trust() {
+        let store = PinStore::new(None);
+        let (k, other) = (key("chat.example.org"), key("other.example.org"));
+        let mut last = store.decisions.count(k.as_str());
+        let mut is_new = |what: &str| {
+            let now = store.decisions.count(k.as_str());
+            assert!(now > last, "{what}");
+            last = now;
+        };
+        let first = store.evaluate(&k, &observed(b"a", true)).unwrap_err();
+        store.confirm(&first).unwrap();
+        is_new("a pin");
+        store.forget(&k);
+        is_new("no pin");
+        assert_eq!(store.trust(&k), None);
+        store.confirm(&first).unwrap();
+        is_new("the same pin again");
+        let change = store.evaluate(&k, &observed(b"b", false)).unwrap_err();
+        is_new("another certificate seen");
+        store.confirm(&change).unwrap();
+        is_new("another pin");
+        store.forget(&k);
+        is_new("no pin");
+        let mut found = PinSnapshot::default();
+        let pin = fingerprint_hex(b"c");
+        found.certs.insert(k.as_str().into(), pin);
+        store.import(&found);
+        is_new("an imported pin");
+
+        // Seen publicly valid while pinned: noted, and no decision.
+        let same = store.trust(&k);
+        store.evaluate(&k, &observed(b"c", true)).unwrap();
+        assert!(store.snapshot().web_pki.contains_key(k.as_str()));
+        // Refused, a repeat and another server: no decision here.
+        assert_eq!(store.confirm(&first), Err(PinError::Stale));
+        assert_eq!(store.import(&found).added, 0);
+        let pending = store.evaluate(&other, &observed(b"a", false)).unwrap_err();
+        store.confirm(&pending).unwrap();
+        assert_eq!(store.trust(&k), same);
+
+        store.evaluate(&k, &observed(b"renewed", true)).unwrap();
+        is_new("a renewal");
     }
 
     #[test]

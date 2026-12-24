@@ -54,9 +54,14 @@ impl Task {
             // Cancel safety: dropping the dial future closes the half-open
             // connection; nothing is lost.
             let connector = Arc::clone(&self.connector);
+            self.dialled_ms = self.clock.now_ms();
             self.cert_forgotten = false;
             let Some((dialled, redial)) = self.serve_dial(connector.connect()).await else {
                 return self.drain(None).await;
+            };
+            let Some(dialled) = dialled else {
+                wait = Wait::Now;
+                continue;
             };
             let socket = match dialled {
                 // Checked against what was trusted before: nothing goes out.
@@ -85,7 +90,7 @@ impl Task {
                 }
                 Err(e) => {
                     self.unreached = e.unreached();
-                    let d = self.backoff.fail(&mut self.rng);
+                    let d = self.dial_failed();
                     // The network or the user came back while this dial
                     // ran: the next one does not wait.
                     wait = if redial { Wait::Now } else { Wait::For(d) };
@@ -112,7 +117,7 @@ impl Task {
                             self.held(healthy);
                             Wait::Unreadable(self.backoff.fail(&mut self.rng))
                         }
-                        AttemptEnd::GapResume => Wait::Now,
+                        AttemptEnd::GapResume | AttemptEnd::Woke => Wait::Now,
                         AttemptEnd::Dropped { healthy, .. } => self.after_drop(healthy),
                         AttemptEnd::Stopped => Wait::Now,
                     };
@@ -151,10 +156,11 @@ impl Task {
         }
     }
 
-    /// Waits before a dial. Returns `false` when the session stops.
-    pub(in crate::session) async fn wait_before_dial(&mut self, wait: Wait) -> bool {
-        let (until, shortenable) = match wait {
-            Wait::Now => return !self.stop.is_cancelled(),
+    /// Says why the session waits; returns until when, and whether the
+    /// network or the user coming back ends the wait.
+    fn begin_wait(&mut self, wait: Wait) -> (Instant, bool) {
+        match wait {
+            Wait::Now => (Instant::now(), false),
             Wait::For(d) => {
                 let until = Instant::now() + d;
                 self.set_state(ConnectionState::Reconnecting {
@@ -185,7 +191,15 @@ impl Task {
                 });
                 (at, false)
             }
-        };
+        }
+    }
+
+    /// Waits before a dial. Returns `false` when the session stops.
+    pub(in crate::session) async fn wait_before_dial(&mut self, wait: Wait) -> bool {
+        if matches!(wait, Wait::Now) {
+            return !self.stop.is_cancelled();
+        }
+        let (until, shortenable) = self.begin_wait(wait);
         loop {
             self.follow_access(None);
             // A clone, so the `reserve` arm does not borrow `self`.
@@ -206,6 +220,11 @@ impl Task {
                     Some(SessionCommand::NetworkUp) if shortenable => {
                         self.wake_next_dial = true;
                         return true;
+                    }
+                    Some(SessionCommand::Woke { asleep }) => {
+                        if self.woke_waiting(asleep, until, shortenable) {
+                            return true;
+                        }
                     }
                     Some(SessionCommand::Away(away)) => {
                         // Back at the PC: do not sit out the wait.
@@ -231,12 +250,13 @@ impl Task {
 
     /// Runs `dial` while commands, pane changes and answers are served as
     /// between dials: it may take as long as the connection limits allow.
-    /// Returns its result and whether the network or the user came back
-    /// meanwhile; `None` when the session is to stop.
+    /// Returns its result, `None` for a dial given up after a sleep, and
+    /// whether the network or the user came back meanwhile; `None` when the
+    /// session is to stop.
     pub(in crate::session) async fn serve_dial<T>(
         &mut self,
         dial: impl Future<Output = T>,
-    ) -> Option<(T, bool)> {
+    ) -> Option<(Option<T>, bool)> {
         tokio::pin!(dial);
         let mut redial = false;
         loop {
@@ -250,11 +270,17 @@ impl Task {
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return None,
-                r = &mut dial => return Some((r, redial)),
+                r = &mut dial => return Some((Some(r), redial)),
                 () = sleep_until(calls_at.unwrap_or_else(Instant::now)), if calls_at.is_some() => {
                     self.calls_tick(None);
                 }
                 cmd = self.commands.recv() => match cmd {
+                    Some(SessionCommand::Woke { asleep }) => {
+                        if self.woke(asleep) {
+                            return Some((None, true));
+                        }
+                        redial = true;
+                    }
                     Some(SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert) => {
                         redial = true;
                     }

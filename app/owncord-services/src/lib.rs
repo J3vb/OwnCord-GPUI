@@ -2,9 +2,10 @@
 //! that fetches or saves: pictures (people's too), downloads, audio clips,
 //! YouTube videos, uploads, GIFs to pick, the microphone for voice messages,
 //! updates of the app, the consent for content from other sites, the trusted
-//! sites, and opening someone's profile or menu from any screen. The app starts
-//! each one once (`init_*`); features read them from GPUI. [`follow_settings`]
-//! keeps a place in step with the user's settings.
+//! sites, the look at the running programs, and opening someone's profile or
+//! menu from any screen. The app starts each one once (`init_*`); features read
+//! them from GPUI. [`follow_settings`] keeps a place in step with the user's
+//! settings.
 //!
 //! Never: draws a screen; holds business rules (they live in `owncord-core`
 //! and `owncord-client`).
@@ -21,6 +22,7 @@ pub mod gifs;
 pub mod people;
 pub mod picture_upload;
 pub mod pictures;
+pub mod programs;
 pub mod recording;
 mod settings;
 pub mod support;
@@ -33,6 +35,7 @@ pub mod youtube;
 pub use avatars::{
     Spot, avatar_picture, banner_picture, file_picture, member_picture, moving_picture,
 };
+pub use beat::Pace;
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use emoji::{emoji_picture, set_animate_emoji};

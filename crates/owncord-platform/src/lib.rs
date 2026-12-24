@@ -45,5 +45,5 @@ pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,
     MAX_SECRET_BYTES, PlatformError, SERVICE, SecretBackend,
 };
-pub use perms::{is_owner_only, restrict_to_owner};
+pub use perms::{is_owner_only, keep_to_owner, restrict_to_owner};
 pub use web_mark::mark_downloaded;

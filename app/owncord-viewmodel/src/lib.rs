@@ -73,6 +73,7 @@ pub use conversation::composer_draft::{ComposerDrafts, Draft, DraftKey, DraftRep
 pub use conversation::emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
 pub use conversation::pins::PinChanges;
 pub use conversation::places::{Anchor, Places};
+pub use conversation::threads::ThreadList;
 pub use conversation::visit::{OpenAt, UnreadBar, Visit};
 pub use conversation::window::{JumpTo, ListChange, MessageWindow, WindowRow};
 pub use device_label::{DeviceLabel, device_label};
@@ -99,7 +100,9 @@ pub use search::{
     remove_filter,
 };
 pub use servers::layout::{FoldedRow, Layout};
-pub use servers::list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
+pub use servers::list::{
+    ConnectionBadge, KeptSignIn, Lost, Refusal, ServerEntry, ServerList, SessionEnd,
+};
 pub use servers::settings_tab::{SettingsGroup, SettingsTab};
 pub use servers::tab_order::{
     FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged,

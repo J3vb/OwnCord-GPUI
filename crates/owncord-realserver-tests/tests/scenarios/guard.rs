@@ -44,6 +44,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     // They speed up a reconnect; `retry_now` probes the socket when connected,
     // as `ping` of the connection test does.
     "retry_now",
+    "woke",
     "resume_after_certificate",
     // The connection test calls it.
     "ping",
@@ -51,6 +52,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "unsent_unwritten",
     "lacks_identity_key",
     "follow_network",
+    "trim_site_files",
 ];
 
 /// How the scenarios call the functions of a trait: by a receiver that says

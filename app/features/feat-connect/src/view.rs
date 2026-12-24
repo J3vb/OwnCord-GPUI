@@ -39,8 +39,8 @@ use owncord_viewmodel::{
 
 use crate::backend::NoteToast;
 use crate::backend::{
-    BackendStep, ConnectBackend, ImportRowState, ImportServer, KeepChoice, RecoverForm,
-    RegisterForm, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
+    BackendStep, ConnectBackend, ImportServer, KeepChoice, RecoverForm, RegisterForm,
+    SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
 use crate::qr_sign_in::QrSignIn;
@@ -57,6 +57,8 @@ mod narrow;
 mod open_servers;
 mod row_marks;
 mod way_back;
+
+mod importing;
 
 actions!(
     connect,
@@ -132,6 +134,8 @@ pub struct ConnectView {
     /// The current client's saved servers, once read (UI-34).
     import_offer: Vec<ImportServer>,
     import_card: ImportCard,
+    /// An import runs: its card waits.
+    importing: bool,
     /// Whether the sign-in screen was the route at the last change.
     pub(crate) shown: bool,
     _import_read: Task<()>,
@@ -252,6 +256,7 @@ impl ConnectView {
             _health_checks: Self::check_health_now_and_then(cx),
             import_offer: Vec::new(),
             import_card: ImportCard::Hidden,
+            importing: false,
             shown,
             _import_read: Self::read_import_offer(cx),
             _subscriptions: subs,
@@ -340,40 +345,6 @@ impl ConnectView {
     pub fn decline_import(&mut self, cx: &mut Context<Self>) {
         self.backend.decline_import();
         self.import_card = ImportCard::Hidden;
-        cx.notify();
-    }
-
-    /// Import: the servers join the list and the card shows the result.
-    pub fn import_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.is_busy() {
-            return;
-        }
-        let Some(done) = self.backend.import_now(cx) else {
-            self.import_card = ImportCard::Hidden;
-            cx.notify();
-            return;
-        };
-        self.servers = self.backend.saved_servers();
-        let first = done
-            .rows
-            .iter()
-            .find(|(_, s)| *s == ImportRowState::Imported)
-            .map(|(s, _)| s.key.to_string());
-        // Only an untouched form takes the first imported server.
-        let untouched = self.host.value(cx).is_empty() && self.username.value(cx).is_empty();
-        if self.selected.is_none()
-            && untouched
-            && let Some(key) = first
-        {
-            self.pick_server(&key, window, cx);
-        }
-        // The new rows get their health line now, not at the next round.
-        for (server, state) in &done.rows {
-            if *state == ImportRowState::Imported {
-                self.check_one(server.key.to_string(), server.address.to_string(), cx);
-            }
-        }
-        self.import_card = ImportCard::Done(done);
         cx.notify();
     }
 
@@ -1713,7 +1684,7 @@ impl ConnectView {
                 let (later, now) = (me.clone(), me.clone());
                 Some(import_card::offer(
                     &self.import_offer,
-                    self.flow.is_busy(),
+                    self.flow.is_busy() || self.importing,
                     move |_, cx| {
                         later.update(cx, |v, cx| v.decline_import(cx)).ok();
                     },

@@ -138,7 +138,7 @@ impl Activity {
     }
 
     /// [`Self::unread_rev`] of `session` alone.
-    pub(crate) fn counts_rev(&self, session: SessionId) -> Revision {
+    pub fn counts_rev(&self, session: SessionId) -> Revision {
         let s = self.sessions.get(&session);
         s.map_or_else(Revision::default, |s| s.counts)
     }
@@ -157,7 +157,8 @@ impl Activity {
         self.sessions.get(&session)?.slow.get(&channel).copied()
     }
 
-    /// Applies `delta`; returns whether anything changed.
+    /// Applies `delta`; returns whether anything changed that shows. A read
+    /// pointer that moved alone is kept, and does not.
     pub fn apply(&mut self, delta: &Delta) -> bool {
         let session = delta.session_id;
         if self.ended.contains(&session) {
@@ -170,11 +171,14 @@ impl Activity {
                 // Each message moves the read pointers of a channel that is
                 // being read, and nobody draws those.
                 let counts = |r: UnreadRow| (r.unread, r.mentions);
-                if before.map_or((0, 0), counts) != counts(*unread) {
+                let moved = before.map_or((0, 0), counts) != counts(*unread);
+                if moved {
                     s.counts.bump();
                     self.unread_rev += 1;
                 }
-                before != Some(*unread)
+                // A conversation that opened before its counters were known
+                // waits for the first ones.
+                moved || before.is_none()
             }
             DeltaKind::TypingChanged { channel, users } => {
                 let s = self.sessions.entry(session).or_default();

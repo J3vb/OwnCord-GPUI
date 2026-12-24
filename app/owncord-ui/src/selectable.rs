@@ -16,7 +16,8 @@ use gpui::{
     Subscription, TextLayout, Window, WindowId, fill, point,
 };
 use gpui_kit::base::{
-    TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
+    TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRegistration,
+    TextSelectionRun,
 };
 
 /// Whether the press that ends now selected text, so it is no click on the
@@ -127,8 +128,20 @@ struct Kept {
     copy: Copied,
     covered: Rc<Cell<bool>>,
     text: SharedString,
-    /// A drag changes the selection without a frame of its own.
-    _refresh: Subscription,
+    _drawn: Subscription,
+}
+
+/// Draws the text again when the selection in it changed, which a drag does
+/// without a frame of its own. Only the view it stands in: a refresh of the
+/// window draws every cached view too.
+fn draw_changes(handle: &TextSelectionHandle, window: &Window, cx: &mut App) -> Subscription {
+    let view = window.current_view();
+    let on = move |event: &TextSelectionEvent, cx: &mut App| {
+        if matches!(event, TextSelectionEvent::SelectionChanged(_)) {
+            cx.notify(view);
+        }
+    };
+    handle.subscribe(on, cx)
 }
 
 impl Element for Selectable {
@@ -164,7 +177,7 @@ impl Element for Selectable {
             drawn.push((here, self.order, Rc::downgrade(&covered)));
             Kept {
                 covered,
-                _refresh: handle.refresh_window_on_change(window, cx),
+                _drawn: draw_changes(&handle, window, cx),
                 text: self.text.clone(),
                 handle,
                 copy,

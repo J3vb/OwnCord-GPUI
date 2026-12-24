@@ -136,7 +136,7 @@ impl WarmFile {
 /// Creates the account folder `dir`, owner-only. Blocking.
 pub(crate) fn prepare_dir(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir)
-        .and_then(|()| owncord_platform::restrict_to_owner(dir))
+        .and_then(|()| owncord_platform::keep_to_owner(dir))
         .map_err(|e| e.to_string())
 }
 

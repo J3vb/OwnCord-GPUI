@@ -247,6 +247,14 @@ fn a_newest_message_deleted_unread_leaves_no_badge() {
     assert_eq!(unread(&s, 40), Some(0));
 }
 
+fn replayed(s: &mut DomainState, m: &ChatMessage) {
+    let arrival = Arrival {
+        replayed: true,
+        hidden: false,
+    };
+    s.apply_message(m, arrival, Rev::default());
+}
+
 #[test]
 fn a_replayed_mention_counts_but_not_a_replayed_here() {
     let mut s = DomainState::new();
@@ -260,14 +268,14 @@ fn a_replayed_mention_counts_but_not_a_replayed_here() {
     let mut here = message(40, 10);
     here.mentions_everyone = true;
     here.mentions_here = true;
-    s.apply_replayed_message(&here, Rev::default());
+    replayed(&mut s, &here);
     assert_eq!(mentions(&s), 0);
 
     let mut named = message(40, 11);
     named.mentions = vec![UserId::new(1).unwrap()];
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     // The same frame again, and a live one: the server's total counts those.
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     let mut live = message(40, 12);
     live.mentions = vec![UserId::new(1).unwrap()];
     s.apply_chat_message(&live, Rev::default());
@@ -285,7 +293,7 @@ fn a_replayed_mention_that_was_deleted_is_taken_back() {
     ready(&mut s, Some(&[summary(40, 0, 9)]));
     let mut named = message(40, 10);
     named.mentions = vec![UserId::new(1).unwrap()];
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     let deleted = ChatDeleted {
         message_id: MessageId::new(10).unwrap(),
         channel_id: c(40),
@@ -306,10 +314,10 @@ fn a_replayed_mention_the_server_already_counted_is_not_counted_twice() {
     s.apply_mention_count(c(40), 1);
     let mut named = message(40, 10);
     named.mentions = vec![UserId::new(1).unwrap()];
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     assert_eq!(s.unread(c(40)).unwrap().mentions, 1);
     named.id = MessageId::new(11).unwrap();
-    s.apply_replayed_message(&named, Rev::default());
+    replayed(&mut s, &named);
     assert_eq!(s.unread(c(40)).unwrap().mentions, 2);
 }
 

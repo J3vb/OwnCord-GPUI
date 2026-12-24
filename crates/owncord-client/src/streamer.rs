@@ -8,10 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use owncord_platform::programs::{Program, running_programs};
-
-/// Between two looks for a streaming program.
-pub const OBS_POLL: Duration = Duration::from_secs(15);
+use owncord_platform::programs::Program;
 
 /// How long it stays on by itself after the last reason went: a share that
 /// drops and comes back, or a program not found once, must not uncover the
@@ -32,12 +29,11 @@ const STREAMING: [&str; 7] = [
     "xsplit.broadcaster",
 ];
 
-/// Whether OBS Studio, Streamlabs or XSplit runs; `false` when the system
-/// does not say. Only yes or no leaves this module. Blocking: call it off the
-/// UI thread.
+/// Whether OBS Studio, Streamlabs or XSplit is among the running programs.
+/// Only yes or no leaves this module.
 #[must_use]
-pub fn streaming_program_runs() -> bool {
-    running_programs().is_some_and(|all| all.iter().any(streams))
+pub fn streaming_program_runs(programs: &[Program]) -> bool {
+    programs.iter().any(streams)
 }
 
 fn streams(program: &Program) -> bool {

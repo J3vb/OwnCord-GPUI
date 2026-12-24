@@ -62,7 +62,7 @@ fn same(a: &Member, b: &Member) -> bool {
 }
 
 impl Member {
-    fn new(row: &Arc<MemberRow>, presence: Arc<PresenceRow>) -> Self {
+    pub(crate) fn new(row: &Arc<MemberRow>, presence: Arc<PresenceRow>) -> Self {
         Self {
             user: row.id,
             name: Arc::clone(&row.name),
