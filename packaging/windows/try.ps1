@@ -69,6 +69,7 @@ Start-Sleep 2
 
 # The same with the updater itself: an old version finds the signed offer,
 # downloads it and hands over. Then the way back.
+Write-Host "installed: $([math]::Round((Get-ItemProperty $entry).EstimatedSize / 1024, 1)) MB"
 function Installed { (Get-ItemProperty $entry).DisplayVersion }
 $old = (Get-ChildItem "$Practice\old" -Filter $its).FullName
 Check 'an older installer runs over a newer app' ((Run-It $old @('/S')) -eq 0 -and (Installed) -eq '0.0.1')

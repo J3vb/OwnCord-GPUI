@@ -12,6 +12,10 @@
 //! quotes, lists, links, spoilers and headings in fixed shares, so every
 //! run scrolls the same content.
 
+mod process;
+
+pub use process::{main_thread_ticks, own_memory_mb};
+
 /// The share of each kind of message, in percent; they add up to 100.
 const MIX: [(Kind, u64); 10] = [
     (Kind::Short, 42),

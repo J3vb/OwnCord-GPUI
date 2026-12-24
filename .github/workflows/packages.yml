@@ -30,6 +30,9 @@ env:
   # Names and lines for crash reports. The app is measured with the same
   # release profile; the symbols are kept beside the packages (D-365).
   CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+  # A fifth smaller, for a longer build (D-368). nightly.yml measures the same.
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
 
 jobs:
   windows:

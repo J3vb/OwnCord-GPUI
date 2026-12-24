@@ -81,7 +81,7 @@ is OwnCord's `docs/protocol.md` and `docs/api.md` at the pinned commit
 | B9 | Video frame decode-done to GPU submit (1080p) | <= 2 ms CPU; 0 allocations per frame on path A (section 9.6) | > 4 ms |
 | B10 | 9 tiles x 30 fps | <= 25% of one core | > 50% |
 | B11 | Reconnect to usable after a 5 s drop | <= 3 s | > 8 s |
-| B12 | Installed size | <= 40 MB (re-set after the first measured installer) | > 80 MB |
+| B12 | Installed size | <= 110 MB (D-368) | > 130 MB |
 | B13 | UI cost of applying a batch of <= 100 events | <= 1 ms | > 4 ms |
 
 CI gates relative regressions and deterministic counters only (instruction
