@@ -256,8 +256,8 @@ impl Render for ConnectionCard {
                             .child(
                                 div()
                                     .debug_selector(|| "connection-ping".into())
-                                    .text_size(px(30.))
-                                    .line_height(px(36.))
+                                    .text_size(t.text.between(30.))
+                                    .line_height(t.text.between(36.))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c.header_primary)
                                     .child(ping),

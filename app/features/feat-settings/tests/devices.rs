@@ -75,3 +75,27 @@ fn a_headset_plugged_in_while_the_page_shows_is_offered(cx: &mut TestAppContext)
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     assert_eq!(fake.store.text(registry::INPUT_DEVICE_NAME), "Desk mic");
 }
+
+/// The system's own choice says which device that is, and follows it.
+#[gpui::test]
+fn the_system_default_says_which_device_it_is(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let headset = |is_default| owncord_client::types::DeviceInfo {
+        is_default,
+        ..device("headset", "Headset", DeviceKind::AudioOutput)
+    };
+    fake.devices.borrow_mut().push(headset(true));
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let label = |vcx: &mut VisualTestContext, kind| {
+        vcx.executor().advance_clock(Duration::from_secs(2));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).device_label(kind))
+    };
+    assert_eq!(
+        label(&mut vcx, DeviceKind::AudioOutput),
+        "System default (Headset)"
+    );
+    assert_eq!(label(&mut vcx, DeviceKind::AudioInput), "System default");
+    *fake.devices.borrow_mut().last_mut().unwrap() = headset(false);
+    assert_eq!(label(&mut vcx, DeviceKind::AudioOutput), "System default");
+}

@@ -25,6 +25,7 @@ const STOPS: [&str; 10] = [
     "sign-in",
     "qr",
     "links",
+    "settings",
     "add-server",
 ];
 
@@ -109,9 +110,8 @@ fn tab_brings_every_control_into_view(cx: &mut TestAppContext) {
         }
         let mut all = BTreeSet::from(STOPS);
         all.remove("add-server");
-        if window == ZOOMED {
-            all.remove("logo");
-        }
+        // The settings button stands beside the logo, or under the links.
+        all.remove(if window == ZOOMED { "logo" } else { "settings" });
         assert_eq!(seen, all, "{window:?}");
     }
 }
@@ -176,6 +176,42 @@ fn the_list_opens_and_picks_a_server_from_the_keyboard(cx: &mut TestAppContext) 
         let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
         assert_eq!(&*host, "club:8443");
     }
+}
+
+/// The menu of the server in the form is in its opened row, so a single
+/// saved one can be changed and removed too.
+#[gpui::test]
+fn a_single_server_has_its_menu(cx: &mut TestAppContext) {
+    for window in [SMALLEST, ZOOMED] {
+        let fake = Rc::new(Fake::default());
+        (fake.servers.borrow_mut()).push(saved("home", "Home", "alice"));
+        let (view, mut vcx) = open_at(cx, &fake, window);
+        vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("server-fold-menu").is_none(), "folded");
+        // Its pick went to the password.
+        wheel(&mut vcx, 2000.);
+        click(&mut vcx, "server-fold");
+        click(&mut vcx, "server-fold-menu");
+        assert!(list_open(&view, &mut vcx), "its click is not the row's");
+        // The last entry removes it.
+        press(&mut vcx, "up enter");
+        assert!(vcx.debug_bounds("remove-server-confirm").is_some());
+    }
+}
+
+/// The settings are a click away in the smallest window too.
+#[gpui::test]
+fn the_settings_open_from_the_smallest_window(cx: &mut TestAppContext) {
+    let (view, models, mut vcx) = open(cx, three_servers());
+    vcx.simulate_resize(ZOOMED);
+    vcx.run_until_parked();
+    while part(&view, &mut vcx).is_none_or(|(name, _)| name != "settings") {
+        press(&mut vcx, "shift-tab");
+    }
+    click(&mut vcx, "connect-settings");
+    let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings().is_some());
+    assert!(open);
 }
 
 /// Edge case: the error of a sign-in goes before the field that is missing.

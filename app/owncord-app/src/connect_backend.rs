@@ -4,6 +4,7 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod imported;
 mod notice;
 
 use std::future::Future;
@@ -27,7 +28,7 @@ use owncord_client::{
     ServerHealth,
 };
 use owncord_ui::ServerPictures;
-use owncord_viewmodel::ServerList;
+use owncord_viewmodel::{Layout, ServerList};
 
 use notice::notice;
 
@@ -63,6 +64,8 @@ pub struct ClientConnect {
     pub(crate) icons: Arc<ServerIcons>,
     /// The tabs, whose names follow what the servers say (none in tests).
     pub(crate) servers: Option<WeakEntity<ServerList>>,
+    /// Where an import arranges its servers (none in tests).
+    layout: Option<WeakEntity<Layout>>,
     notices: Arc<[SavedFileNotice]>,
     client: ClientHandle,
     /// Where account folders live (warm start, pictures); `None` keeps
@@ -94,6 +97,7 @@ impl ClientConnect {
             profiles: Arc::clone(&persistence.profiles),
             icons: Arc::new(ServerIcons::open(persistence.disk().map(|(p, _)| p))),
             servers: None,
+            layout: None,
             notices,
             client,
             paths,
@@ -115,6 +119,7 @@ impl ClientConnect {
             profiles,
             icons: Arc::default(),
             servers: None,
+            layout: None,
             notices: Arc::from([]),
             client,
             paths: None,
@@ -199,6 +204,9 @@ impl ClientConnect {
     /// Clears what was kept for `server`, which left the saved list.
     fn clear_server(&self, server: SavedServer, cx: &mut App) {
         ServerPictures::remove(&server.key, cx);
+        if let Some(import) = &self.import {
+            import.forget_drafts(&server.key);
+        }
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
@@ -212,10 +220,10 @@ impl ClientConnect {
 
     /// Runs a step on the runtime and brings its answer back to the screen.
     fn spawn(&self, cx: &App, step: impl Future<Output = StepResult> + Send + 'static) -> StepTask {
-        let task = spawn_tokio(cx, step);
+        let (task, unsent) = (spawn_tokio(cx, step), self.unsent_there());
         cx.background_executor().spawn(async move {
             match task.await {
-                Ok(answer) => answer.map(backend_step),
+                Ok(answer) => answer.map(|step| backend_step(unsent.join(step))),
                 Err(_) => Err(FailureKind::Session.into()),
             }
         })
@@ -475,9 +483,10 @@ impl ConnectBackend for ClientConnect {
 
     fn launch(&self, key: &str, cx: &mut App) -> LaunchTask {
         let task = spawn_tokio(cx, self.sign_ins.launch(key));
+        let unsent = self.unsent_there();
         cx.background_executor().spawn(async move {
             match task.await {
-                Ok(answer) => answer.map(|a| a.map(backend_step)),
+                Ok(answer) => answer.map(|a| a.map(|step| backend_step(unsent.join(step)))),
                 Err(_) => Some(Err(FailureKind::Session.into())),
             }
         })
@@ -515,7 +524,8 @@ impl ConnectBackend for ClientConnect {
         self.client.peer_volumes_imported();
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
-        done.settings = report.settings;
+        let arranged = self.arrange(&found, &before, &report.servers.added_keys, cx);
+        done.settings = report.settings + usize::from(arranged);
         Some(done)
     }
 
@@ -606,6 +616,7 @@ mod tests {
     use super::*;
 
     mod auto_connect;
+    mod imported;
     mod web_page;
 
     type StepResult = Result<BackendStep, StepFailure>;

@@ -421,6 +421,10 @@ keys! {
     SettingsDeviceDefault = "System default";
     /// A saved device whose name is not known.
     SettingsDevicePicked = "Your device";
+    /// The same with the device it is now ({name}).
+    SettingsDeviceDefaultNamed = "System default ({name})";
+    /// One of several devices with one name ({name}, {n}).
+    DeviceNumbered = "{name} ({n})";
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing = "{name} (not connected)";
     /// Advanced section.

@@ -7,7 +7,7 @@ use gpui::{
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
-use owncord_ui::{Button, Key, Text, Theme, UserText};
+use owncord_ui::{Button, Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::ViewModels;
 
 /// The bar for the server of the main pane, when it has something to say.
@@ -16,7 +16,8 @@ pub(crate) fn bar(models: &Entity<ViewModels>, cx: &App) -> Option<AnyElement> {
     let session = m.navigator.read(cx).session()?;
     let text = m.welcome(session, cx)?;
     let entry = m.servers.read(cx).entry(session)?;
-    let title = Text::new(Key::WelcomeTo).arg("server", UserText::new(entry.name.to_string()).0);
+    let name = streamer::server_name(&entry.name, &entry.key, cx);
+    let title = Text::new(Key::WelcomeTo).arg("server", name);
     let (server, layout) = (entry.key.clone(), m.layout.clone());
     let t = *Theme::of(cx);
     let c = t.colors;

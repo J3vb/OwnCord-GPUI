@@ -334,3 +334,44 @@ fn the_search_shows_what_it_found_in_the_list(cx: &mut TestAppContext) {
         assert_eq!(vcx.debug_bounds("settings-search").is_none(), small);
     }
 }
+
+/// The open list goes when another part of the app shows a page: it would
+/// cover it, also when that page is the one under it.
+#[gpui::test]
+fn the_list_does_not_cover_a_page_that_is_asked_for(cx: &mut TestAppContext) {
+    let (mut vcx, models) = open_at(cx, SIZES[0]);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    click(&mut vcx, "settings-menu");
+    assert!(vcx.debug_bounds("settings-menu-list").is_some());
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert!(vcx.debug_bounds("settings-menu-list").is_none());
+
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    click(&mut vcx, "settings-menu");
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.request_devices();
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-menu-list").is_none());
+}
+
+/// Where the menu only just fits beside the page the voice keys go on a
+/// second line, and none of them is cut.
+#[gpui::test]
+fn the_voice_keys_are_whole_at_every_width(cx: &mut TestAppContext) {
+    let (mut vcx, models) = open_at(cx, (1280., 900.));
+    open_tab(&mut vcx, &models, SettingsTab::Keybinds);
+    let caps = |vcx: &mut VisualTestContext| {
+        ["voice-key-mute-cap", "voice-key-deafen-cap"].map(|cap| bounds(vcx, cap).size.width)
+    };
+    let whole = caps(&mut vcx);
+    for width in (480_u16..=1000).step_by(20) {
+        vcx.simulate_resize(size(px(width.into()), px(900.)));
+        vcx.run_until_parked();
+        assert_eq!(caps(&mut vcx), whole, "{width}");
+    }
+}

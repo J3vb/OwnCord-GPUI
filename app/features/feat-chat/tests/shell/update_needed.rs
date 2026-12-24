@@ -83,7 +83,7 @@ fn the_page_says_how_the_check_went(cx: &mut TestAppContext) {
             package: None,
             until: 0,
         },
-        servers: vec!["Club".into()],
+        servers: vec![("club.example".into(), "Club".into())],
     });
     click(&mut vcx, "ended-update");
     assert!(vcx.debug_bounds("ended-UpdatesUpToDate").is_none());
@@ -115,7 +115,7 @@ fn a_server_that_wants_a_newer_app_leads_to_it(cx: &mut TestAppContext) {
             }),
             until: 0,
         },
-        servers: vec!["Club".into()],
+        servers: vec![("club.example".into(), "Club".into())],
     });
     turned_away(&mut vcx, &models);
     assert_eq!(host.checks.get(), 1, "asked as the page opened");

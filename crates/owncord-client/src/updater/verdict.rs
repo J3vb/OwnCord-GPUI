@@ -13,6 +13,8 @@ use super::manifest::{Manifest, Package};
 /// What is known about a saved server's protocol epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerEpoch {
+    /// The server's key, which is what one without a name goes by.
+    pub key: String,
     /// The server's name as the user sees it.
     pub name: String,
     /// The epoch it last said it speaks; `None` until it was heard.
@@ -55,8 +57,9 @@ pub enum Verdict {
     WaitsForServers {
         /// The newer version.
         offer: Offer,
-        /// The names of the servers it cannot talk to, as far as is known.
-        servers: Vec<String>,
+        /// Key and name of the servers it cannot talk to, as far as is
+        /// known.
+        servers: Vec<(String, String)>,
     },
     /// A newer version is being handed out in steps; not here yet.
     LaterInRollout,
@@ -111,14 +114,14 @@ pub(super) fn judge(
     // server still takes an epoch before its own, which matters when a
     // release goes back.
     let next = manifest.protocol_epoch;
-    let strangers: Vec<String> = servers
+    let strangers: Vec<(String, String)> = servers
         .iter()
         .filter(|s| match next.cmp(&install.epoch) {
             Ordering::Equal => false,
             Ordering::Greater => s.epoch.is_none_or(|e| e < next),
             Ordering::Less => s.epoch.is_none_or(|e| e != next),
         })
-        .map(|s| s.name.clone())
+        .map(|s| (s.key.clone(), s.name.clone()))
         .collect();
     let required = manifest
         .min_supported_version
@@ -196,7 +199,7 @@ mod tests {
         match judged(m, "1.0.0", all, true) {
             Verdict::WaitsForServers { offer, servers } => {
                 assert_eq!(offer.version, version("1.2.0"));
-                servers
+                servers.into_iter().map(|(_, name)| name).collect()
             }
             other => panic!("nothing waits: {other:?}"),
         }
@@ -204,6 +207,7 @@ mod tests {
 
     fn server(name: &str, epoch: Option<u32>) -> ServerEpoch {
         ServerEpoch {
+            key: format!("{name}.example"),
             name: name.into(),
             epoch,
         }

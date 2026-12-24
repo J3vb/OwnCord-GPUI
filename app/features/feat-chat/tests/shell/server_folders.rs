@@ -243,3 +243,37 @@ fn a_folders_list_marks_unread_servers(cx: &mut TestAppContext) {
     assert!(marked(&mut vcx, true, 0));
     assert!(!marked(&mut vcx, true, 2));
 }
+
+/// A server without a name goes by its address, which streamer mode masks in
+/// the tabs and the jump list too. A server with a name keeps it.
+#[gpui::test]
+fn streamer_mode_masks_a_server_without_a_name(cx: &mut TestAppContext) {
+    const ADDRESS: &str = "a-long-address.home.example:8443";
+    // Wide enough for every name to be written out.
+    let (_shell, mut vcx, models) = open_three(cx, 1920.);
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in(ADDRESS, ADDRESS, SessionId::new(102).unwrap());
+            s.activate(session());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    let found = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.read_entity(&models, |m, cx| {
+            let all = feat_chat::views::search::jump_results("", m, cx);
+            all.iter().map(|i| i.label.to_string()).collect()
+        })
+    };
+    let wide = bounds(&mut vcx, "server-tab-3").size.width;
+    assert!(found(&mut vcx).iter().any(|l| l == ADDRESS));
+
+    vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    vcx.run_until_parked();
+    let masked = bounds(&mut vcx, "server-tab-3").size.width;
+    assert!(masked < wide, "{masked:?} of {wide:?}");
+    let labels = found(&mut vcx);
+    assert!(!labels.iter().any(|l| l.contains("home.example")));
+    assert!(labels.iter().any(|l| l == "Book club"));
+}

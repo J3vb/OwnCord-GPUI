@@ -112,6 +112,17 @@ impl SettingsWindow {
         }
     }
 
+    /// Folds the list of pages, which would cover the page that is asked
+    /// for. Words that are typed go on into the search field.
+    pub(crate) fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_focused(window, cx) {
+            self.menu_open = false;
+            cx.notify();
+        } else {
+            self.fold_menu(window, cx);
+        }
+    }
+
     /// Shows `tab`, picked in the menu or in its open list.
     pub(crate) fn pick(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         if narrow(cx) {

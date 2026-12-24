@@ -12,13 +12,14 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use owncord_client::import::FoundLayout;
 use owncord_client::layout::{LayoutFile, LayoutSink, MAX_LAYOUT_STICKERS, TabPlace, WindowPlace};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channel_tree::GroupKey;
 use crate::emoji_catalog::{RecentEmoji, SkinTone};
 use crate::member_groups::GroupKind;
-use crate::tab_order::{TabEdit, edited};
+use crate::tab_order::{TabEdit, edited, joined};
 
 /// The saved layout of every server.
 #[derive(Default)]
@@ -250,6 +251,27 @@ impl Layout {
         self.replace(next)
     }
 
+    /// Takes over how the current client was arranged, for the servers
+    /// `added` by an import; those that were `here` before stay as they are.
+    /// Returns whether anything changed.
+    pub fn take_over(&mut self, found: &FoundLayout, here: &[&str], added: &[&str]) -> bool {
+        if added.is_empty() {
+            return false;
+        }
+        let mut next = self.file.clone();
+        if !found.tabs.is_empty() {
+            next.tabs = joined(&self.file.tabs, here, &found.tabs, added);
+        }
+        next.hide_muted |= found.hide_muted;
+        for (server, folded) in &found.folded {
+            if added.contains(&&**server) {
+                let saved = next.servers.entry(server.clone()).or_default();
+                saved.folded.extend(folded.iter().cloned());
+            }
+        }
+        self.replace(next)
+    }
+
     /// The DM tabs `user` had on `server`, newest first; none while the
     /// saved ones are another account's.
     #[must_use]
@@ -433,6 +455,30 @@ mod tests {
             !again.members_folded(HOME, &GroupKind::Online),
             "a role of that name"
         );
+    }
+
+    #[test]
+    fn an_import_arranges_only_the_servers_it_added() {
+        let voice = std::collections::BTreeSet::from(["voice".to_owned()]);
+        let found = FoundLayout {
+            tabs: ["b", "a", HOME].map(|k| TabPlace::Server(k.into())).into(),
+            hide_muted: true,
+            folded: [("a".to_owned(), voice.clone()), (HOME.to_owned(), voice)].into(),
+        };
+        let mut l = Layout::default();
+        assert!(!l.take_over(&found, &[HOME], &[]));
+        assert!(!l.hide_muted(), "nothing new, nothing changes");
+        assert!(l.take_over(&found, &[HOME], &["a", "b"]));
+        let row: Vec<_> = l.tabs().iter().flat_map(TabPlace::servers).collect();
+        assert_eq!(row, [HOME, "b", "a"]);
+        assert!(l.hide_muted());
+        assert!(l.folded("a", &GroupKey::VoiceFallback));
+        assert!(!l.folded(HOME, &GroupKey::VoiceFallback));
+
+        // Without an order of its own there, the tabs stay as they stand.
+        let mut l = Layout::default();
+        assert!(!l.take_over(&FoundLayout::default(), &[], &["a"]));
+        assert!(l.tabs().is_empty());
     }
 
     /// Each server has its own; the default leaves nothing behind, and a

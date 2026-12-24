@@ -132,6 +132,13 @@ fn shift(view: Bounds<Pixels>, row: Bounds<Pixels>) -> Pixels {
 }
 
 impl AccountPage {
+    /// Whether the devices list may open by itself: a form that the user
+    /// typed in stays until it is closed.
+    pub(crate) fn may_review_devices(&self) -> bool {
+        let in_the_way = !matches!(self.form, None | Some(Form::Devices { .. }));
+        !self.locked() && !(self.typed && in_the_way)
+    }
+
     /// `el`, brought into view when it is the row to reveal: a form that
     /// opens at the end of the page would grow out of sight.
     fn revealed(&self, row: Row, el: gpui::Div) -> AnyElement {

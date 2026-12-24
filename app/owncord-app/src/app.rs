@@ -282,7 +282,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let mut unsaved = vec![handle.unsent_unwritten()];
         unsaved.extend(persistence.disk().map(|(_, writer)| writer.unsaved()));
         let save_notice = crate::save_notice::follow(unsaved, cx);
-        let connect = ClientConnect::new(handle.clone(), &persistence);
+        let connect = ClientConnect::new(handle.clone(), &persistence).arranging(&layout);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
             connect.clone(),

@@ -177,6 +177,9 @@ keys! {
         "Couldn't copy some trusted certificates or voice keys. You will be asked to confirm those servers again.";
     /// The done state's line when settings came along.
     ImportDoneSettings = "Your theme and other settings came along too.";
+    /// The done state's line about what does not come along.
+    ImportDoneLeft =
+        "Not copied: your microphone, speaker and camera, and most shortcuts you changed.";
     /// "Done" on the import card.
     ImportDone = "Done";
     /// The link under Add Server that brings the card back.

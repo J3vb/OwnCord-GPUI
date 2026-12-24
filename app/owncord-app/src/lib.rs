@@ -17,6 +17,7 @@ pub mod call_alerts;
 pub mod call_keys;
 pub mod chat;
 pub mod connect_backend;
+mod device_names;
 pub mod failure;
 pub mod forums;
 pub mod graphics;

@@ -297,6 +297,7 @@ fn gif_button(
                 .rounded(px(4.))
                 .border_1()
                 .border_color(color)
+                // A picture of a word, in a button of a fixed size.
                 .text_size(px(9.))
                 .line_height(px(13.))
                 .font_weight(FontWeight::BOLD)

@@ -113,8 +113,8 @@ impl Progress {
 pub struct Waits {
     /// The version as it will be offered.
     pub offer: Offer,
-    /// The names of the servers it would not work with.
-    pub servers: Vec<String>,
+    /// Key and name of the servers it would not work with.
+    pub servers: Vec<(String, String)>,
 }
 
 /// What the app knows about newer versions.

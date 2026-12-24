@@ -71,7 +71,12 @@ impl SignIns {
 
     /// Nothing kept for `user` at `key` outlasts this run. What the keychain
     /// holds on to is marked, as by a log out, and goes at the next start.
-    async fn keep_no_longer(&self, flow: &dyn SignInSteps, key: &str, user: UserId) {
+    pub(in crate::flow) async fn keep_no_longer(
+        &self,
+        flow: &dyn SignInSteps,
+        key: &str,
+        user: UserId,
+    ) {
         // Marked before anything runs, so a quit in between is caught up on.
         let _ = self.profiles.set_unremoved(key, user, true);
         let password = flow.drop_password(key, user).await;

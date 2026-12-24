@@ -270,6 +270,7 @@ impl SettingsWindow {
                 let shown = this.shown_tab(cx);
                 if this.scrolled != shown {
                     this.scrolled = shown;
+                    this.uncover(window, cx);
                     this.scroll.set_offset(gpui::Point::default());
                     search::mark(this.query.clone(), &this.scroll, cx);
                 }
@@ -636,11 +637,8 @@ impl SettingsWindow {
     /// Escape: the first one folds an open list of pages, clears a search
     /// field with words, or closes a game's name or the list of programs.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu_open && self.search.is_focused(window, cx) {
-            self.menu_open = false;
-            cx.notify();
-        } else if self.menu_open {
-            self.fold_menu(window, cx);
+        if self.menu_open {
+            self.uncover(window, cx);
         } else if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
             self.clear_search(window, cx);
         } else if self.your_games.update(cx, YourGames::close) {
@@ -696,9 +694,10 @@ impl SettingsWindow {
         let navigator = self.models.read(cx).navigator.clone();
         // A request the page cannot take now waits until it can.
         if session.is_some()
-            && !self.account.read(cx).locked()
+            && self.account.read(cx).may_review_devices()
             && navigator.update(cx, |n, _| n.take_devices_request())
         {
+            self.uncover(window, cx);
             self.account
                 .update(cx, |a, cx| a.review_devices(window, cx));
         }
@@ -796,11 +795,12 @@ impl SettingsWindow {
     }
 
     /// The active server's live session and name.
-    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, String)> {
+    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, SharedString)> {
         let m = self.models.read(cx);
         let servers = m.servers.read(cx);
         let e = servers.active()?;
-        Some((e.session?, e.name.to_string()))
+        let name = owncord_ui::streamer::server_name(&e.name, &e.key, cx);
+        Some((e.session?, name))
     }
 
     fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {

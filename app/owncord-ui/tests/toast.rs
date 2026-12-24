@@ -22,6 +22,8 @@ use owncord_ui::{Key, Text, TextField, Toast, ToastKind};
 
 /// A window as the app draws it: a bottom bar, the DM popup, the toasts last.
 struct Shell {
+    /// A card in the corner over the bar.
+    card: bool,
     bar: bool,
     /// The DM popup's width, while it is open.
     popup: Option<Pixels>,
@@ -34,6 +36,16 @@ impl Render for Shell {
             .relative()
             .size_full()
             .child(self.field.render("field".into()))
+            // Drawn before the bar: the order does not count.
+            .children(self.card.then(|| {
+                div()
+                    .debug_selector(|| "card".into())
+                    .absolute()
+                    .right(px(16.))
+                    .bottom(px(88.))
+                    .size(px(150.))
+                    .child(toast::above_here())
+            }))
             .children(self.bar.then(|| {
                 div()
                     .absolute()
@@ -70,6 +82,7 @@ impl Rig {
             owncord_ui::testing::open_window(cx, size(px(1000.), px(700.)), |window, cx| {
                 let field = TextField::new(Text::new(Key::Close), false, window, cx);
                 cx.new(|_| Shell {
+                    card: false,
                     bar: true,
                     popup: None,
                     field,
@@ -326,4 +339,18 @@ fn toasts_sit_in_the_corner_clear_of_the_bar_and_the_popup(cx: &mut TestAppConte
     r.draw(false, None);
     let bare = r.bounds("toast").unwrap();
     assert_eq!(bare.bottom_right(), point(px(984.), px(684.)));
+}
+
+/// A card in the corner over the bar stays in sight under them.
+#[gpui::test]
+fn toasts_sit_above_a_card_in_the_corner(cx: &mut TestAppContext) {
+    let mut r = Rig::new(cx);
+    r.info("a");
+    r.shell.clone().update(&mut r.vcx, |s, cx| {
+        s.card = true;
+        cx.notify();
+    });
+    r.vcx.run_until_parked();
+    let (toast, card) = (r.bounds("toast").unwrap(), r.bounds("card").unwrap());
+    assert_eq!(toast.bottom(), card.top() - px(16.));
 }

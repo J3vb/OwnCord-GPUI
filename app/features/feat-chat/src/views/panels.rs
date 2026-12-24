@@ -9,7 +9,8 @@ use gpui::{
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph, ParticipantMark};
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::{Button, ChannelIcon, Key, ServerIcon, Text, Theme, UserText};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
+use owncord_ui::{Button, ChannelIcon, Key, ServerIcon, Text, Theme, UserText, streamer};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
 use owncord_viewmodel::{ChannelGroup, GroupKey, ModeratorAct, Silence};
@@ -43,7 +44,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .servers
         .read(cx)
         .active()
-        .map(|e| (e.key.to_string(), SharedString::from(e.name.to_string())))
+        .map(|e| {
+            (
+                e.key.to_string(),
+                streamer::server_name(&e.name, &e.key, cx),
+            )
+        })
         .unwrap_or_default();
     let tree = m.shown_tree().read(cx);
     let session = tree.session();

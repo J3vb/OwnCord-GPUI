@@ -21,7 +21,7 @@ use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
     Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme,
-    UserText, name_tooltip,
+    UserText, name_tooltip, streamer,
 };
 use owncord_viewmodel::{
     FOLDER_COLORS, FolderSlot, ServerEntry, Side, TabEdit, TabItem, TabSlot, ViewModels, arranged,
@@ -313,7 +313,7 @@ pub(super) fn server_rows<'a>(
     let row = |e: &ServerEntry| {
         let away = server_away::sign(e, shown);
         let (models, session) = (models.clone(), e.session?);
-        let name = UserText::new(e.name.to_string());
+        let name = UserText(streamer::server_name(&e.name, &e.key, cx));
         let row = MenuItem::server(
             e.key.to_string(),
             name,
@@ -359,7 +359,7 @@ fn folder_menu(
     items.push(MenuItem::separator());
     let own = |e: &ServerEntry| {
         let session: SessionId = e.session?;
-        let name = UserText::new(e.name.to_string());
+        let name = UserText(streamer::server_name(&e.name, &e.key, cx));
         let rows = tab_items(models, chat, shell, session, cx);
         Some(MenuItem::user_submenu(name, rows))
     };

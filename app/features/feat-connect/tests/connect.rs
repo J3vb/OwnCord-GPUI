@@ -1102,6 +1102,10 @@ fn a_first_start_offers_the_import_once_and_the_link_brings_it_back(cx: &mut Tes
     assert_eq!(done.count(ImportRowState::Imported), 7);
     assert!(vcx.debug_bounds("import-done").is_some());
     assert!(vcx.debug_bounds("import-row-s0.example").is_some());
+    assert!(
+        vcx.debug_bounds("import-left").is_some(),
+        "it says what stays behind"
+    );
     let listed = vcx.read_entity(&view, |v, _| v.saved_servers().len());
     assert_eq!(listed, 7);
 

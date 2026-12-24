@@ -21,6 +21,7 @@ struct Host {
 
 fn epoch_of(server: &SavedServer) -> ServerEpoch {
     ServerEpoch {
+        key: server.key.clone(),
         name: server.shown_name().to_owned(),
         epoch: server.epoch.map(|(epoch, _)| epoch),
     }

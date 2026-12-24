@@ -7,7 +7,7 @@ use super::{GAP, MARGIN, Toasts, WIDTH};
 /// What the toasts stay clear of, as the frame being drawn told it.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct Marks {
-    /// The bottom bar.
+    /// The bottom bar, or the card over it.
     pub(super) bar: Option<Bounds<Pixels>>,
     /// The DM popup.
     pub(super) popup: Option<Bounds<Pixels>>,
@@ -29,10 +29,13 @@ pub(super) fn place(marks: Marks, window: Size<Pixels>) -> (Pixels, Point<Pixels
     (width, gpui::point(right, floor - MARGIN))
 }
 
-/// Marks the element it is put in as the bottom bar: the toasts sit above
-/// it in this frame.
+/// Marks the element it is put in as the bottom bar, or as a card in the
+/// corner over it: the toasts sit above the highest one in this frame.
 pub fn above_here() -> impl IntoElement {
-    mark(|marks, bounds| marks.bar = Some(bounds))
+    mark(|marks, bounds| {
+        let higher = marks.bar.filter(|bar| bar.top() <= bounds.top());
+        marks.bar = Some(higher.unwrap_or(bounds));
+    })
 }
 
 /// Marks the element it is put in as the DM popup: the toasts sit beside it

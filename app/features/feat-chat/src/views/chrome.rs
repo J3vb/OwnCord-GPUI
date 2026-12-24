@@ -19,9 +19,9 @@ use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{
-    Button, Ground, Key, ServerFace, Text, Theme, ThemeTokens, name_tooltip, name_width,
+    Button, Ground, Key, ServerFace, Text, Theme, ThemeTokens, name_tooltip, name_width, streamer,
 };
-use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
+use owncord_viewmodel::{ConnectionBadge, Popout, ServerEntry, TabItem, TabSlot};
 
 use super::dm_bar::{probe, width_probe};
 use super::own_face::{own_name, own_picture};
@@ -132,7 +132,9 @@ fn server_tabs(
         let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
         inside.map(|e| e.mentions).sum()
     };
-    let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
+    let name = |e: &ServerEntry| streamer::server_name(&e.name, &e.key, cx);
+    let shown: Vec<_> = entries.iter().map(name).collect();
+    let name_of = |at: usize| shown[at].clone();
     let names: Vec<f32> = slots
         .iter()
         .map(|slot| {

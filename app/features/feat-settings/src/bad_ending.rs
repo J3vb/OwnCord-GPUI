@@ -47,9 +47,20 @@ impl BadEnding {
     pub fn start(models: Entity<ViewModels>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             models,
-            _changes: SupportDesk::get(cx).map(|d| cx.observe(&d, |_, _, cx| cx.notify())),
+            _changes: follow(cx),
         })
     }
+}
+
+/// Whether the card shows. The other ones in that corner wait for it, and
+/// follow it with [`follow`].
+pub(crate) fn shows(cx: &App) -> bool {
+    SupportDesk::get(cx).is_some_and(|d| d.read(cx).notice().is_some())
+}
+
+/// Draws `T` again when the card comes or goes.
+pub(crate) fn follow<T: 'static>(cx: &mut Context<T>) -> Option<Subscription> {
+    SupportDesk::get(cx).map(|d| cx.observe(&d, |_, _, cx| cx.notify()))
 }
 
 fn dismiss(cx: &mut App) {
@@ -103,6 +114,7 @@ impl Render for BadEnding {
                 .bg(c.bg_secondary)
                 .shadow_lg()
                 .overflow_hidden()
+                .child(owncord_ui::toast::above_here())
                 .child(div().flex_none().w(px(3.)).bg(c.text_warning))
                 .child(
                     div()

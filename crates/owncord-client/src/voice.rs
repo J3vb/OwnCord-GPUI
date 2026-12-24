@@ -146,6 +146,8 @@ pub struct CallMedia {
     /// How often the engine's statistics said that sound from someone else
     /// arrived, in this room (the connection test waits for one more).
     pub heard: u32,
+    /// The same for a camera or a screen.
+    pub seen: u32,
     /// Recent audio packet loss in per mille, measured with it.
     pub loss_permille: u16,
     /// Worst jitter of the audio streams in ms, measured with it.
@@ -206,7 +208,7 @@ impl CallMedia {
                     self.speaking = Arc::default();
                     self.own_speaking = false;
                     self.rtt_ms = None;
-                    self.heard = 0;
+                    (self.heard, self.seen) = (0, 0);
                     self.loss_permille = 0;
                     self.jitter_ms = 0;
                     (self.sent, self.received) = Default::default();
@@ -217,6 +219,7 @@ impl CallMedia {
             VoiceOutputKind::Stats(stats) => {
                 self.rtt_ms = stats.rtt_ms;
                 self.heard = self.heard.saturating_add(u32::from(stats.audio_heard));
+                self.seen = self.seen.saturating_add(u32::from(stats.video_seen));
                 self.loss_permille = stats.packet_loss_permille;
                 self.jitter_ms = stats.jitter_ms;
                 (self.sent, self.received) = (stats.sent, stats.received);

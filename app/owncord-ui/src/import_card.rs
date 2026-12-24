@@ -327,6 +327,15 @@ pub fn done(
                     .child(Text::new(Key::ImportDoneNote).resolve()),
             )
         })
+        .when(imported > 0 || done.settings > 0, |card| {
+            card.child(
+                div()
+                    .debug_selector(|| "import-left".into())
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ImportDoneLeft).resolve()),
+            )
+        })
         .child(
             div().flex().justify_end().child(
                 Button::new(

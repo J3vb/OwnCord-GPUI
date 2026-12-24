@@ -276,7 +276,7 @@ impl Render for ProfileCard {
                         div()
                             .debug_selector(|| "profile-name".into())
                             .truncate()
-                            .text_size(px(17.))
+                            .text_size(t.text.between(17.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(c.header_primary)
                             .child(words(&member.name)),
