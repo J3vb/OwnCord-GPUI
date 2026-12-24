@@ -95,9 +95,11 @@ fn differences(stayed: &mut Device, fresh: &mut Device, channel: ChannelId) -> V
     wrong
 }
 
-/// Whether the messages of `channel` arrived, if it is still there.
+/// Whether the messages of `channel` arrived, if it is still there and open:
+/// one that waits for the viewer's consent asks for none.
 fn has_read(view: &DeltaView, channel: ChannelId) -> bool {
     let edges = view.history.get(&WindowKey(channel));
     let done = |(older, newer)| ![older, newer].contains(&HistoryEdge::Loading);
-    edges.is_some_and(|edges| done(*edges)) || !view.channels.iter().any(|c| c.id == channel)
+    let mut open = (view.channels.iter()).filter(|c| !c.nsfw || c.nsfw_acknowledged);
+    edges.is_some_and(|edges| done(*edges)) || !open.any(|c| c.id == channel)
 }
