@@ -120,6 +120,15 @@ fn err(what: &str, e: impl std::fmt::Display) -> BackendError {
     BackendError(format!("{what}: {e}"))
 }
 
+/// Whether the system keeps the device away from the app, as the microphone
+/// switch of Windows' privacy settings does. cpal has no kind for it there:
+/// only its text has the code, `E_ACCESSDENIED`.
+fn is_refused(e: &cpal::Error) -> bool {
+    e.kind() == ErrorKind::PermissionDenied
+        || e.message()
+            .is_some_and(|m| m.contains("(os error -2147024891)"))
+}
+
 /// The default first, then the others, each device once with whether it is the
 /// default. Its handle is the one of the full list: on Windows a stream on
 /// cpal's handle for "the default" ends when the default moves, also when the
@@ -308,9 +317,15 @@ impl Backend for CpalHost {
         let device = self.find(Direction::Input, id)?;
         let stuck = Stuck::on(id);
         stuck.check()?;
+        let failed = |what, e| {
+            if is_refused(&e) {
+                health.refuse();
+            }
+            err(what, e)
+        };
         let supported: Vec<_> = device
             .supported_input_configs()
-            .map_err(|e| err("input configs", e))?
+            .map_err(|e| failed("input configs", e))?
             .collect();
         let default = device.default_input_config().ok();
         let (config, format) = pick_capture_config(
@@ -333,6 +348,7 @@ impl Backend for CpalHost {
                 format,
                 build_input(&device, config, slot.clone(), health.clone())
             )
+            .map_err(|e| failed("opening capture", e))
         };
         // 10 ms at the stream's rate.
         let frame = config.sample_rate / 100;
@@ -393,7 +409,7 @@ fn build_input<T>(
     config: StreamConfig,
     slot: CallbackSlot<InputCallback>,
     health: Arc<StreamHealth>,
-) -> Result<cpal::Stream, BackendError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -401,30 +417,28 @@ where
     let channels = usize::from(config.channels.max(1));
     let mut callback: Option<InputCallback> = None;
     let mut scratch = vec![0.0_f32; MIX_FRAMES * channels];
-    device
-        .build_input_stream::<T, _, _>(
-            config,
-            move |data: &[T], _| {
-                if callback.is_none() {
-                    callback = take(&slot);
-                }
-                let Some(callback) = callback.as_mut() else {
+    device.build_input_stream::<T, _, _>(
+        config,
+        move |data: &[T], _| {
+            if callback.is_none() {
+                callback = take(&slot);
+            }
+            let Some(callback) = callback.as_mut() else {
+                return;
+            };
+            for chunk in data.chunks(scratch.len()) {
+                let Some(buf) = scratch.get_mut(..chunk.len()) else {
                     return;
                 };
-                for chunk in data.chunks(scratch.len()) {
-                    let Some(buf) = scratch.get_mut(..chunk.len()) else {
-                        return;
-                    };
-                    for (o, s) in buf.iter_mut().zip(chunk) {
-                        *o = s.to_sample::<f32>();
-                    }
-                    callback(buf, channels);
+                for (o, s) in buf.iter_mut().zip(chunk) {
+                    *o = s.to_sample::<f32>();
                 }
-            },
-            move |e: cpal::Error| health.report(classify(e.kind())),
-            Some(OPEN_TIMEOUT),
-        )
-        .map_err(|e| err("opening capture", e))
+                callback(buf, channels);
+            }
+        },
+        move |e: cpal::Error| health.report(classify(e.kind())),
+        Some(OPEN_TIMEOUT),
+    )
 }
 
 fn build_output<T>(
@@ -581,6 +595,19 @@ mod tests {
         }
         assert!(is_lost(&cpal::Error::new(ErrorKind::StreamInvalidated)));
         assert!(!is_lost(&cpal::Error::new(ErrorKind::DeviceBusy)));
+    }
+
+    #[test]
+    fn a_microphone_the_system_withholds_is_told_apart() {
+        let windows = std::io::Error::from_raw_os_error(-2_147_024_891).to_string();
+        let unclassified =
+            |m: &str| cpal::Error::with_message(ErrorKind::BackendError, m.to_owned());
+        assert!(is_refused(&unclassified(&format!(
+            "Failed to initialize audio client: {windows}"
+        ))));
+        assert!(is_refused(&cpal::Error::new(ErrorKind::PermissionDenied)));
+        assert!(!is_refused(&unclassified("(os error -2147023728)")));
+        assert!(!is_refused(&cpal::Error::new(ErrorKind::DeviceBusy)));
     }
 
     #[test]

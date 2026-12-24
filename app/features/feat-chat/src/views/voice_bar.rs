@@ -305,6 +305,7 @@ impl ServerShell {
 fn fault_text(why: MicFault) -> Text {
     Text::new(match why {
         MicFault::Missing => Key::VoiceRecordNoMicrophone,
+        MicFault::Refused => Key::VoiceRecordRefused,
         MicFault::NotOpened => Key::VoiceRecordNotStarted,
         MicFault::Lost => Key::VoiceRecordLost,
         MicFault::Broken => Key::VoiceRecordBroken,

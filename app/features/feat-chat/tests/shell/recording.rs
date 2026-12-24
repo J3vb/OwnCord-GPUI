@@ -187,6 +187,11 @@ fn a_microphone_that_goes_away_gives_the_box_back(cx: &mut TestAppContext) {
     click(&mut r.vcx, "voice-record");
     r.tick();
     assert_eq!(r.error().as_deref(), Some("No microphone was found"));
+    mic.set(MicState::Failed(MicFault::Refused));
+    click(&mut r.vcx, "voice-record");
+    r.tick();
+    let refused = "Microphone access was denied — allow it in your system settings and try again";
+    assert_eq!(r.error().as_deref(), Some(refused));
 }
 
 /// What cannot go out now is kept: Retry sends it once it can.

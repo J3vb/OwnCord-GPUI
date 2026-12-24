@@ -21,6 +21,8 @@ keys! {
     VoiceRecordFull = "Reached the 5 minute limit: send it or discard it";
     /// There is no microphone.
     VoiceRecordNoMicrophone = "No microphone was found";
+    /// The system keeps the microphone away from the app.
+    VoiceRecordRefused = "Microphone access was denied — allow it in your system settings and try again";
     /// The microphone did not open.
     VoiceRecordNotStarted = "Couldn't start recording";
     /// The microphone went away.

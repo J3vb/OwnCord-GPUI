@@ -31,6 +31,8 @@ pub enum RecordingState {
     Open,
     /// The system lists no microphone.
     Missing,
+    /// The system keeps it away from the app.
+    Refused,
     /// It did not open.
     Failed,
     /// It stopped while it ran, and is gone or does not open again.
@@ -89,6 +91,7 @@ fn read(state: &AtomicU8) -> RecordingState {
         RecordingState::Opening,
         RecordingState::Open,
         RecordingState::Missing,
+        RecordingState::Refused,
         RecordingState::Failed,
     ]
     .into_iter()
@@ -168,7 +171,11 @@ fn open(
         }),
         Err(e) => {
             tracing::warn!(target: "owncord_voice", error = %e, "recording: did not open");
-            Err(RecordingState::Failed)
+            Err(if health.refused() {
+                RecordingState::Refused
+            } else {
+                RecordingState::Failed
+            })
         }
     }
 }
@@ -248,6 +255,8 @@ mod tests {
         inputs: Vec<&'static str>,
         breaks: bool,
         refuses: bool,
+        /// The system keeps the microphones away.
+        denied: bool,
         /// The last stream, for the test to break, and whether its device
         /// goes with it.
         running: Arc<Mutex<Option<Arc<StreamHealth>>>>,
@@ -286,7 +295,10 @@ mod tests {
             health: Arc<StreamHealth>,
         ) -> Result<OpenStream, BackendError> {
             self.opened.push(id.0.to_string());
-            if self.refuses {
+            if self.denied {
+                health.refuse();
+            }
+            if self.refuses || self.denied {
                 return Err(BackendError("busy".into()));
             }
             let mut callback = data(48_000)?;
@@ -371,7 +383,9 @@ mod tests {
         let mut host = Host::default();
         assert_eq!(record(&mut host, None, 0).0, RecordingState::Missing);
         host.inputs = vec!["default"];
-        host.refuses = true;
+        host.denied = true;
+        assert_eq!(record(&mut host, None, 0).0, RecordingState::Refused);
+        (host.denied, host.refuses) = (false, true);
         assert_eq!(record(&mut host, None, 0).0, RecordingState::Failed);
         (host.refuses, host.breaks) = (false, true);
         assert_eq!(record(&mut host, None, 0).0, RecordingState::Lost);
