@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
-use owncord_app::{alerts, call_alerts, notifications, sounds};
+use owncord_app::{alerts, call_alerts, chat, notifications, sounds};
 use owncord_client::platform::{Notice, NoticeTag, Notifier};
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut};
 use owncord_client::types::{
-    AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, IncomingCall,
-    LiveAlert, MemberRow, OutgoingCall, Rev, RingPhase, SessionId, UserId, UserStatus,
-    VoiceRoomWarning,
+    AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, DmCallOutcome,
+    IncomingCall, LiveAlert, MemberRow, OutgoingCall, Rev, RingPhase, SessionId, UserId,
+    UserStatus, VoiceRoomWarning,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_ui::ToastKind;
@@ -398,6 +398,34 @@ fn a_ring_that_never_went_out_is_said_away_from_its_panel(cx: &mut TestAppContex
     assert!(kept(cx));
     people(DM, &[1], cx);
     assert!(!kept(cx), "another call");
+}
+
+/// Edge cases: the call was lost and joined again before it could ring, and
+/// a call that the server refused.
+#[gpui::test]
+fn a_call_that_came_back_without_its_ring_says_so(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look(true, None, cx);
+    let calls = rig.models.read_with(cx, |m, _| m.calls.clone());
+    let not_joined = |number, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let models = rig.models.downgrade();
+            let dm = (session(), channel(DM));
+            chat::rang(&models, dm, number, DmCallOutcome::NotJoined, cx);
+        });
+        said(cx)
+    };
+    let refused = calls.update(cx, |c, _| c.try_ring());
+    assert!(not_joined(refused, cx).is_empty(), "in no call");
+
+    cx.update(|cx| {
+        fixtures::set_voice(&rig.models, session(), DM, &[1], cx);
+        fixtures::call_in(&rig.models, session(), DM, Duration::ZERO, cx);
+    });
+    let [older, newer] = [(); 2].map(|()| calls.update(cx, |c, _| c.try_ring()));
+    assert!(not_joined(older, cx).is_empty(), "the newer one goes on");
+    assert_eq!(not_joined(newer, cx), ["Your call did not go out"]);
+    assert!(calls.read_with(cx, |c, _| c.failed().is_some()));
 }
 
 #[gpui::test]
