@@ -2,7 +2,7 @@
 //! the left, the picked one large on the right, how to send it below.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -259,32 +259,41 @@ impl SharePicker {
             .screen_previews(sources, at_least, Box::new(each), cx)
     }
 
-    /// Keeps the pictures fresh for as long as the picker can be seen; where
-    /// the user sees that they are taken, once is enough.
+    /// Keeps the list and the pictures fresh for as long as the picker can be
+    /// seen; where the user sees that pictures are taken, one of each is
+    /// enough.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let all: Vec<_> = self.all().iter().map(|s| s.source).collect();
-        if all.is_empty() {
+        if !matches!(self.sources, Some(Ok(_))) {
             return;
         }
         let once = self.actions.previews_show();
         self.looking = Some(cx.spawn(async move |this, cx| {
+            let mut seen = HashSet::new();
             loop {
-                let Ok(small) =
-                    this.update(cx, |p, cx| p.take(all.clone(), SMALL, |p| &mut p.small, cx))
-                else {
-                    return;
-                };
-                small.await;
-                if once {
-                    return;
+                let small = this.update(cx, |p, cx| {
+                    let mut now: Vec<_> = p.all().iter().map(|s| s.source).collect();
+                    now.retain(|s| seen.insert(*s) || !once);
+                    (!now.is_empty()).then(|| p.take(now, SMALL, |p| &mut p.small, cx))
+                });
+                match small {
+                    Ok(Some(small)) => small.await,
+                    Ok(None) => {}
+                    Err(_) => return,
                 }
                 cx.background_executor().timer(FRESH).await;
                 // Behind something, or in a window that is not shown.
                 while let Ok(false) = this.read_with(cx, |p, _| p.drawn.get() && !p.hidden) {
                     cx.background_executor().timer(FRESH).await;
                 }
+                let Ok(read) = this.update(cx, |p, cx| p.actions.shareable_screens(cx)) else {
+                    return;
+                };
+                let sources = read.await;
                 let large = this.update(cx, |p, cx| {
-                    let picked = p.picked()?.source;
+                    if let Ok(sources) = sources {
+                        p.listed_again(sources, cx);
+                    }
+                    let picked = p.picked().filter(|_| !once)?.source;
                     Some(p.take(vec![picked], LARGE, |p| &mut p.large, cx))
                 });
                 match large {
@@ -294,6 +303,31 @@ impl SharePicker {
                 }
             }
         }));
+    }
+
+    /// The sources a moment later: each keeps its place in the list under the
+    /// pointer, new ones come last. When the picked one is gone, nothing is
+    /// picked until the user picks again.
+    fn listed_again(&mut self, mut now: Vec<ShareableScreen>, cx: &mut Context<Self>) {
+        let before: Vec<_> = self.all().iter().map(|s| s.source).collect();
+        now.sort_by_key(|s| {
+            before
+                .iter()
+                .position(|b| *b == s.source)
+                .unwrap_or(usize::MAX)
+        });
+        for gone in before
+            .iter()
+            .filter(|b| now.iter().all(|s| s.source != **b))
+        {
+            let images = [self.small.remove(gone), self.large.remove(gone)];
+            for image in images.into_iter().flatten() {
+                cx.drop_image(image, None);
+            }
+        }
+        self.sources = Some(Ok(now));
+        self.drawn.set(false);
+        cx.notify();
     }
 
     /// Whether what is picked can be shared.

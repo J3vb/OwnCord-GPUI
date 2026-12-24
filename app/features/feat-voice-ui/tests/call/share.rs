@@ -268,6 +268,55 @@ fn pictures_are_taken_for_as_long_as_somebody_picks(cx: &mut TestAppContext) {
     assert_eq!(taken(&c), []);
 }
 
+/// A game that starts while the picker is open comes into the list, and a
+/// window that closes leaves it, also where the pictures are taken once.
+#[gpui::test]
+fn the_list_follows_the_windows(cx: &mut TestAppContext) {
+    for show in [false, true] {
+        let mut c = Call::off(cx);
+        c.screens.show.set(show);
+        c.click("call-screen");
+        c.click("share-tab-windows");
+        c.click("share-source-1");
+        c.pass(SETTLED);
+        c.screens.taken.borrow_mut().clear();
+
+        let new = ScreenSource::Window {
+            window: 9,
+            process: 90,
+        };
+        let all = c.screens.list().unwrap();
+        let mut game = all[1].clone();
+        (game.source, game.title) = (new, "Moonrise".into());
+        // The system has the last used one first.
+        *c.screens.sources.borrow_mut() = Ok(vec![game, all[2].clone(), all[0].clone()]);
+        c.pass(Duration::from_secs(4));
+        assert!(c.shown("share-source-1") && !c.shown("share-source-2"));
+        let taken: HashSet<_> = (c.screens.taken.borrow().iter())
+            .flat_map(|t| t.0.clone())
+            .collect();
+        assert!(taken.contains(&new) && !taken.contains(&GAME), "{taken:?}");
+        assert_eq!(taken.contains(&NOTES), !show, "{taken:?}");
+        // What was picked still is.
+        c.keys("enter");
+        let notes = share(NOTES, ShareMode::Detail, ShareQuality::High, 30);
+        assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+
+        // The picked one closes: no other one goes live in its place.
+        c.click("call-screen");
+        c.click("share-tab-windows");
+        c.click("share-source-0");
+        *c.screens.sources.borrow_mut() = Ok(vec![all[0].clone(), all[2].clone()]);
+        c.pass(Duration::from_secs(2));
+        c.keys("enter");
+        c.click("share-go");
+        assert_eq!(c.asked(), []);
+        c.click("share-source-0");
+        c.click("share-go");
+        assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+    }
+}
+
 /// Edge case: the picker is open and nobody can see it.
 #[gpui::test]
 fn no_pictures_are_taken_behind_the_settings(cx: &mut TestAppContext) {
