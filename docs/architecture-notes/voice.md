@@ -300,8 +300,8 @@ the engine's, as it needs state.
   happen to two sizes, so 300 ms after the last change every track's settings
   are sent once more (G-641).
 - A source that arrived once stays subscribed until its publication ends:
-  closing its last view only pauses it. The SDK does not report a track
-  again that was unsubscribed and asked for anew (G-643).
+  closing its last view only pauses it. A track that was unsubscribed and
+  asked for anew may not be reported again (G-643).
 - A track that arrives is shown only when its publication is encrypted with
   the call's scheme and the SDK has a cryptor for it, as for microphones.
 - One reader task per track moves decoded frames from the SDK's queue (one
@@ -482,7 +482,9 @@ the engine's, as it needs state.
   `RoomSignal::E2ee`, are logged when they report a failure, and reach the
   audio side as `MediaEvent::E2eeState`, from the subscription of the track
   on. The cryptor itself is there before the track's first packet (D-501), so
-  what a jitter buffer holds until its reader starts was decrypted too.
+  what a jitter buffer holds until its reader starts was decrypted too. That
+  goes for a section of the media connection that gets another ssrc as well:
+  its track ends and comes again (`TrackUnsubscribed`, `TrackSubscribed`).
   `AudioIo::media_event` does nothing
   by default; `SystemAudio` ignores it. Neither signal is a call output or
   changes the call: they are diagnostics for tests and, later, a stats view.
