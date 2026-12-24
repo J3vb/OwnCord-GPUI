@@ -142,7 +142,7 @@ const JOIN_REFUSAL_CODES: &[WsErrorCode] = &[
 // ---------------------------------------------------------------------------
 
 enum Inbound {
-    /// A frame, holding its share of [`READER_QUEUE_BYTES`] until handled.
+    /// A frame, holding its share of `READER_QUEUE_BYTES` until handled.
     Text(String, OwnedSemaphorePermit),
     Activity,
     Closed,

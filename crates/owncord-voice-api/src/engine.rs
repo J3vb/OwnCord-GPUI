@@ -26,7 +26,7 @@ pub struct EngineBusy;
 pub struct OutputClosed;
 
 /// A voice engine: the LiveKit implementation in `owncord-voice`, or
-/// [`crate::FakeVoiceEngine`] in tests. Only `owncord-app` constructs the
+/// `FakeVoiceEngine` in tests. Only `owncord-app` constructs the
 /// real one (D-13); everything else sees `dyn VoiceEngine`.
 ///
 /// An engine is built with a [`VoiceOutputSender`] (its constructor is not

@@ -1,0 +1,88 @@
+name: Set up a build
+description: System packages, the pinned libwebrtc and Rust, and the shared build cache.
+inputs:
+  packages:
+    description: >-
+      Linux packages to build against: `app` (GPUI and voice), `voice`
+      (LiveKit's glue and the audio devices) or `client` (the camera headers
+      of owncord-platform)
+    default: ""
+  also:
+    description: More Linux packages, for running what was built
+    default: ""
+  webrtc:
+    description: Set to `true` for the pinned libwebrtc and, on Linux, clang 21
+    default: "false"
+  rust:
+    description: Set to `false` when nothing is compiled
+    default: "true"
+  components:
+    description: Parts of the Rust toolchain besides cargo and rustc
+    default: ""
+  cache:
+    description: >-
+      Set to `true` to start from main's build cache. Only runs on main save
+      one: a pull request's own copy would push out the ones all others use
+      (G-740).
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # GPUI's font and window code builds against the first two lines (G-130).
+    # LiveKit's C++ glue needs the glib headers and its audio devices (cpal) the
+    # ALSA headers (G-215, G-216); owncord-platform opens cameras through
+    # GStreamer (D-282, G-648).
+    - name: Linux packages
+      if: runner.os == 'Linux' && (inputs.packages != '' || inputs.also != '')
+      shell: bash
+      env:
+        FOR: ${{ inputs.packages }}
+        ALSO: ${{ inputs.also }}
+      run: |
+        app=(libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev
+          libxcb1-dev libfontconfig-dev libfreetype-dev dbus-daemon)
+        voice=(libglib2.0-dev libasound2-dev pkg-config)
+        case "$FOR" in
+          app) packages=("${app[@]}" "${voice[@]}") ;;
+          voice) packages=("${voice[@]}") ;;
+          client) packages=(libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev) ;;
+          "") packages=() ;;
+          *) echo "::error::unknown packages: $FOR"; exit 1 ;;
+        esac
+        read -ra also <<< "$ALSO"
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq "${packages[@]}" "${also[@]}"
+    # Pinned by SHA-256 (G-024, G-026, G-059); sets LK_CUSTOM_WEBRTC for later
+    # steps.
+    - name: libwebrtc toolchain
+      if: inputs.webrtc == 'true'
+      shell: bash
+      run: bash scripts/webrtc-toolchain.sh
+    - name: Install the pinned toolchain
+      if: inputs.rust == 'true'
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+        rustup toolchain install "$channel" --profile minimal ${COMPONENTS:+--component "$COMPONENTS"}
+    # A failed test on main must not leave the next pull requests without one.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      id: cache
+      if: inputs.cache == 'true'
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+        cache-on-failure: true
+    # A cache that never hits costs minutes on every run and nobody sees it.
+    - name: Say whether there was a cache
+      if: inputs.cache == 'true'
+      shell: bash
+      env:
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        if [ "$HIT" = "true" ]; then
+          echo "Build cache: hit" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "Build cache: none for exactly these dependencies" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::No build cache for exactly these dependencies: some or all are compiled."
+        fi

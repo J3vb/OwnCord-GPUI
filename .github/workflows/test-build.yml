@@ -37,23 +37,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Linux packages (GPUI, libwebrtc)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libglib2.0-dev pkg-config
-      - name: libwebrtc toolchain
-        shell: bash
-        run: bash scripts/webrtc-toolchain.sh
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # No cache: what someone starts by hand holds only what this run compiled.
+      - uses: ./.github/actions/setup
         with:
-          key: release
-          save-if: false
+          packages: app
+          webrtc: "true"
       - name: Release build
         run: cargo build --locked --release -p owncord-app --bin owncord-native
       - name: Stage
@@ -82,9 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: ./.github/actions/setup
       - name: Release build
         run: cargo build --locked --release -p owncord-platform --example share_test
       # The machine has no hardware encoder: this only shows how far it gets.

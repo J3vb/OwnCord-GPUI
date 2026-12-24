@@ -1,0 +1,6 @@
+# Rules about our own code that clippy cannot express: scripts/check-rules.sh,
+# docs/decisions/D-552.md.
+ruleDirs: [rules/checks]
+utilDirs: [rules/utils]
+testConfigs:
+  - testDir: rules/tests

@@ -84,7 +84,7 @@ pub enum SessionCommand {
     ReadRequests,
     /// Asks the server for a sign of life now (the connection test).
     /// Answered when its next `pong` arrives; dropped unanswered while
-    /// offline, when the connection drops, or past [`MAX_PINGS`] waiting.
+    /// offline, when the connection drops, or past [`MAX_PINGS`](super::MAX_PINGS) waiting.
     Ping {
         /// Answered by the `pong`.
         reply: oneshot::Sender<()>,
@@ -113,7 +113,7 @@ pub enum SessionCommand {
         reply: oneshot::Sender<LeaveOutcome>,
     },
     /// The orchestrator needs the call state again (the engine refused a
-    /// call signal): a [`VoiceSignal::Resync`] follows, after any signals
+    /// call signal): a [`VoiceSignal::Resync`](super::VoiceSignal::Resync) follows, after any signals
     /// already waiting.
     VoiceResync,
     /// Read one page of older history into a window (section 4.8). Ignored
@@ -346,7 +346,7 @@ pub enum SessionCommand {
         reply: crate::forums::PostReply,
     },
     /// Pins or unpins a channel or DM in the viewer's sidebar. The new
-    /// list arrives as [`DeltaKind::SidebarPinsChanged`].
+    /// list arrives as [`SidebarPinsChanged`](crate::DeltaKind::SidebarPinsChanged).
     SetSidebarPin {
         /// The envelope id of the frame.
         request: RequestId,

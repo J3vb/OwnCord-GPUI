@@ -102,7 +102,3 @@ pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 pub use upload_api::{NoUploads, RestUploads, UploadSource};
 pub use voice_rooms::VoiceRoom;
 pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
-
-// Imported so that the declared layer edges count as used.
-use owncord_crypto as _;
-use owncord_text as _;

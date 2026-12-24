@@ -48,6 +48,3 @@ pub fn register(
             .into()
     });
 }
-
-// Imported so that the declared layer edge counts as used.
-use owncord_bridge as _;

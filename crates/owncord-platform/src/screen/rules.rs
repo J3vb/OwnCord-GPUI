@@ -48,8 +48,8 @@ pub(super) fn halvings(from: Size, at_least: Size) -> (u32, Size) {
     (times, part(times))
 }
 
-/// The H.264 level (its number times 10) a stream needs, from the standard's
-/// table A-1: macroblocks a second, macroblocks a picture, and the bit rate
+/// The H.264 level (its number times 10) a stream needs, from annex A of
+/// the standard: macroblocks a second, macroblocks a picture, and the bit rate
 /// for High profile.
 pub(super) fn level(size: Size, fps: u32, bitrate: u32) -> u32 {
     const TABLE: [(u32, u64, u64, u64); 7] = [

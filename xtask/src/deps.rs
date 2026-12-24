@@ -481,6 +481,8 @@ mod tests {
                 .map(|(n, k)| Dep {
                     name: (*n).into(),
                     kind: *k,
+                    features: Vec::new(),
+                    requirement: String::new(),
                 })
                 .collect(),
         }
