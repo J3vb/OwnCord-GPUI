@@ -30,20 +30,23 @@ impl SignInFlow {
     }
 
     /// Takes the token of `user` out of the keychain and keeps it for this
-    /// run only.
-    pub async fn keep_for_run(&self, key: &str, user: UserId) {
-        let Some(keychain) = self.keychain() else {
-            return;
+    /// run only. Returns whether the keychain has it no more; without one
+    /// nothing can be said, so `false`.
+    pub async fn keep_for_run(&self, key: &str, user: UserId) -> bool {
+        let Some(keychain) = self.opened_keychain().await else {
+            return false;
         };
         let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
-            return;
+            return false;
         };
         if let Ok(Some(token)) = keychain.get(&account).await {
             self.session_tokens().insert((key.to_owned(), user), token);
         }
-        if let Err(e) = keychain.delete(&account).await {
+        let gone = keychain.delete(&account).await;
+        if let Err(e) = &gone {
             tracing::warn!(error = %e, "the token was not removed from the keychain");
         }
+        gone.is_ok()
     }
 
     /// Puts the token of `user` that was to last this run only into the

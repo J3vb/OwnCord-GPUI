@@ -78,6 +78,9 @@ pub enum FlowError {
     /// the server may have carried it out.
     #[error("no answer to a request that may have been carried out: {0}")]
     Unconfirmed(TransportError),
+    /// The keychain did not say whether a session is kept; it may be there.
+    #[error("the keychain did not answer")]
+    Keychain,
     /// The username of a new account breaks a rule; nothing was sent.
     #[error(transparent)]
     Username(#[from] UsernameError),
@@ -237,10 +240,24 @@ impl FlowError {
             }) => FailureKind::NotOwnCord,
             Self::Transport(error) | Self::Refused { error, .. } => transport_kind(error),
             Self::Unconfirmed(_) => FailureKind::Unconfirmed,
+            Self::Keychain => FailureKind::Keychain,
             Self::Username(_) => FailureKind::InvalidInput,
             Self::Client(ClientError::BarrierPending) => FailureKind::SignOutPending,
             Self::Client(_) => FailureKind::Session,
         }
+    }
+
+    /// Whether a website answered, also to a call that may have been carried
+    /// out had it been an OwnCord server.
+    fn is_from_a_website(&self) -> bool {
+        let kind = match self {
+            Self::Unconfirmed(e) => transport_kind(e),
+            _ => self.kind(),
+        };
+        matches!(
+            kind,
+            FailureKind::NotOwnCord | FailureKind::Unreachable(Unreached::Filtered)
+        )
     }
 
     /// What the server said, when it refused a sign-in step with words. Kinds
@@ -709,7 +726,8 @@ impl SignInFlow {
     /// # Errors
     ///
     /// As [`SignInFlow::password`], when the server did not say whether the
-    /// session still runs. The token stays.
+    /// session still runs, and [`FlowError::Keychain`] when the keychain did
+    /// not say whether there is one. The token stays.
     pub async fn kept_session(
         &self,
         target: &Target,
@@ -735,7 +753,7 @@ impl SignInFlow {
             return Ok(None);
         }
         let Some(keychain) = self.opened_keychain().await else {
-            return Ok(None);
+            return Err(FlowError::Keychain);
         };
         let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
             return Ok(None);
@@ -1115,7 +1133,7 @@ async fn kept_session(
         Ok(None) => return Ok(None),
         Err(e) => {
             tracing::warn!(error = %e, "the kept session could not be read");
-            return Ok(None);
+            return Err(FlowError::Keychain);
         }
     };
     match check_kept_session(api, token.clone(), user).await? {

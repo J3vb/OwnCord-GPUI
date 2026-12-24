@@ -59,12 +59,24 @@ impl SignIns {
             let Some(server) = server else { return now };
             match (server.remembered, server.accounts.last()) {
                 (Some(user), _) if server.session_only && !now => {
-                    this.flow().await.keep_for_run(&key, user).await;
+                    let flow = this.flow().await;
+                    this.keep_no_longer(&*flow, &key, user).await;
                 }
                 (None, Some(&user)) if on => return this.keep_session(&key, user).await,
                 _ => {}
             }
             now
+        }
+    }
+
+    /// Nothing kept for `user` at `key` outlasts this run. What the keychain
+    /// holds on to is marked, as by a log out, and goes at the next start.
+    async fn keep_no_longer(&self, flow: &dyn SignInSteps, key: &str, user: UserId) {
+        // Marked before anything runs, so a quit in between is caught up on.
+        let _ = self.profiles.set_unremoved(key, user, true);
+        let password = flow.drop_password(key, user).await;
+        if flow.keep_for_run(key, user).await && password {
+            let _ = self.profiles.set_unremoved(key, user, false);
         }
     }
 
@@ -100,8 +112,8 @@ impl SignIns {
 
     /// Remembers (or forgets) the password of the account that just
     /// connected, after `connect` returned `Ok` (section 3.5), and records
-    /// the choice on the saved server. A password remembered before for
-    /// another account of the server is forgotten.
+    /// the choice on the saved server. What was kept before for another
+    /// account of the server is kept no longer.
     /// When the server did not name the account, nothing is remembered.
     /// A save that failed (or timed out and may still land) is followed by
     /// a delete, which the keychain's per-account lock orders after it.
@@ -143,7 +155,7 @@ impl SignIns {
         };
         match set {
             Ok(Some(before)) if Some(before) != user => {
-                flow.drop_password(key, before).await;
+                self.keep_no_longer(flow, key, before).await;
             }
             Ok(_) => {}
             Err(e) => {
@@ -162,8 +174,15 @@ impl SignIns {
             && let Some(u) = user
         {
             // Not remembered after all: the token lasts this run only.
-            flow.keep_for_run(key, u).await;
+            if token_saved {
+                self.keep_no_longer(flow, key, u).await;
+            } else {
+                flow.keep_for_run(key, u).await;
+            }
         }
         saved || !wanted
     }
 }
+
+#[cfg(test)]
+mod tests;

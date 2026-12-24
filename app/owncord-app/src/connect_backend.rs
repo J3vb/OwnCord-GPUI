@@ -973,10 +973,10 @@ mod tests {
             Box::pin(std::future::ready(true))
         }
 
-        fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
+        fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
             let mut run_only = self.run_only.lock().unwrap();
             run_only.push((key.to_owned(), user.get()));
-            Box::pin(std::future::ready(()))
+            Box::pin(std::future::ready(true))
         }
 
         fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {

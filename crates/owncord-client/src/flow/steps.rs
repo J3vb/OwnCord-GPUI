@@ -96,7 +96,7 @@ pub trait SignInSteps: Send + Sync + 'static {
     /// See [`SignInFlow::forget_token`].
     fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::keep_for_run`].
-    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()>;
+    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::keep_session`].
     fn keep_session<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::end_run_sessions`].
@@ -233,7 +233,7 @@ impl SignInSteps for SignInFlow {
         Box::pin(SignInFlow::forget_token(self, key, user))
     }
 
-    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
+    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
         Box::pin(SignInFlow::keep_for_run(self, key, user))
     }
 

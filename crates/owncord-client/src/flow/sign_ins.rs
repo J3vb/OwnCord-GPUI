@@ -19,7 +19,7 @@ use std::time::Duration;
 use owncord_persist::AppPaths;
 use owncord_proto::payloads::ServerInfo;
 use owncord_proto::{SessionId, UserId};
-use owncord_transport::{PendingCert, PinStore, TransportError, Unreached};
+use owncord_transport::{PendingCert, PinStore, TransportError};
 use secrecy::SecretString;
 use tokio::sync::{OnceCell, RwLock};
 
@@ -1132,12 +1132,13 @@ impl SignIns {
     }
 
     /// A recovery gave `username` at `key` a new password: the one saved
-    /// before it goes, whether or not a session follows.
+    /// before it goes, whether or not a session follows. A session kept
+    /// without a password leaves the choice made as it is.
     async fn forget_old_password(&self, key: &str, username: &str) {
         let server = self.profiles.list().into_iter().find(|s| s.key == key);
         let user = server
             .filter(|s| s.username.eq_ignore_ascii_case(username))
-            .and_then(|s| s.remembered);
+            .and_then(|s| s.password_of());
         if let Some(user) = user {
             self.forget_saved(key, user).await;
         }
@@ -1189,10 +1190,9 @@ impl SignIns {
         let target = self.with(std::mem::take).target;
         let mut failed = failure(e);
         // A web page instead of a server that worked before is a filter's; at
-        // an address that never worked it is most likely the wrong address.
-        if failed.kind == FailureKind::Unreachable(Unreached::Filtered)
-            && !target.is_some_and(|t| self.has_worked(t.key().as_str()))
-        {
+        // an address that never worked it is most likely the wrong address,
+        // which carried nothing out.
+        if e.is_from_a_website() && !target.is_some_and(|t| self.has_worked(t.key().as_str())) {
             failed.kind = FailureKind::NotOwnCord;
         }
         Err(failed)
@@ -1205,7 +1205,8 @@ impl SignIns {
 
     /// The kept session of an account (`saved`), which asks for no code; the
     /// password remembered for it only when the server ended that session.
-    /// Without one the user signs in again; the choice made stays.
+    /// Without one the user signs in again; the choice made stays. A keychain
+    /// that did not answer says nothing about the session.
     async fn kept_step(self, username: String, user: UserId, saved: bool) -> StepResult {
         let target = self.stepping(Resume::Kept {
             username: username.clone(),
@@ -1222,21 +1223,26 @@ impl SignIns {
             asked.await
         };
         // Whatever kept the server from answering, the session waits it out.
+        let unread = matches!(asked, Err(FlowError::Keychain));
         if launch
             && asked.is_err()
+            && !unread
             && let Some(signed) = flow.unasked_session(&target, user, username.clone()).await
         {
             return self.connect(signed).await;
         }
         match asked {
             Ok(Some(signed)) => return self.connect(signed).await,
-            Ok(None) => {}
+            // A remembered password may be read all the same.
+            Ok(None) | Err(FlowError::Keychain) => {}
             Err(e) if e.kind() == FailureKind::Busy => return Ok(busy(&e)),
             Err(e) => return self.stopped(&e),
         }
         let key = target.key().as_str();
         let found = if saved && self.password_of(key, &username) == Some(user) {
             self.saved_password(key, user).await
+        } else if unread {
+            Err(FailureKind::Keychain)
         } else {
             Err(FailureKind::SignInAgain)
         };

@@ -78,6 +78,8 @@ impl ProfileStore {
             entry.remembered = remembered;
             entry.session_only = session_only;
             entry.auto_login = auto_login && remembered.is_some();
+            // What is kept now is not to be removed any more.
+            entry.unremoved.retain(|a| Some(*a) != remembered);
             Ok(())
         })?;
         Ok(before)
