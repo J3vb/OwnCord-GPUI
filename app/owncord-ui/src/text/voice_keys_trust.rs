@@ -26,7 +26,7 @@ keys! {
     ShieldUnverified = "Blocked: this person's key is missing or damaged.";
     /// The saved keys are not readable.
     ShieldUnknown =
-        "Could not check this participant's identity: the saved keys can't be read or added to, so they are blocked until that works again";
+        "Couldn't check who this is, because the saved keys can't be read or added to. They are blocked until that works again.";
     /// The dialog with a person's keys (UI-67): `{name}`.
     TrustedKeysTitle = "Keys you trust for {name}";
     /// Its explanation: `{name}`.
@@ -52,7 +52,7 @@ keys! {
     TrustedKeysForgetFailed = "Couldn't forget that key. Try again.";
     /// A change to the keys is not on disk.
     TrustedKeysNotSaved =
-        "Your change to the keys works now, but it couldn't be saved. After a restart you are asked again.";
+        "Couldn't save your change to the keys. It works now, but you are asked again after a restart.";
     /// Closes the dialog.
     TrustedKeysDone = "Done";
     /// The warning about a blocked person.
@@ -71,7 +71,7 @@ keys! {
     IdentityTrust = "Trust this key";
     /// Trusting failed.
     IdentityTrustFailed =
-        "Couldn't save the new security key, so the participant stays blocked. Try again.";
+        "Couldn't save the new security key, so this person stays blocked. Try again.";
     /// Somebody uses a new key: `{name}`.
     VoicePeerKeyChanged =
         "{name} is using a key you haven't seen before. The call continues. If you didn't expect this, compare safety numbers with them.";

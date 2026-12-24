@@ -10,7 +10,7 @@ keys! {
     /// The speed button.
     VoiceMessageSpeed = "Playback speed";
     /// The file did not load or play.
-    VoiceMessageFailed = "Couldn't load this voice message.";
+    VoiceMessageFailed = "Couldn't load this voice message. Try again.";
     /// The microphone button of the message box.
     VoiceRecord = "Record voice message";
     /// The trash button of the recording bar.
@@ -22,11 +22,11 @@ keys! {
     /// There is no microphone.
     VoiceRecordNoMicrophone = "No microphone was found.";
     /// The microphone did not open.
-    VoiceRecordNotStarted = "Couldn't start recording.";
+    VoiceRecordNotStarted = "Couldn't start recording. Try again.";
     /// The microphone went away.
     VoiceRecordLost = "The microphone was disconnected, so the recording was discarded.";
     /// The sound could not be stored.
-    VoiceRecordBroken = "Recording failed";
+    VoiceRecordBroken = "Couldn't keep the recording. Record it again.";
     /// Under a second.
     VoiceRecordTooShort = "That recording was too short to send.";
     /// Over the server's limit.

@@ -471,7 +471,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
         0,
         UploadState::Failed(UploadFailure::TooLarge { max }),
     );
-    let too_large = "File too large: backup.zip exceeds 50 MB limit";
+    let too_large = "backup.zip is too large. The limit on this server is 50 MB.";
     assert_eq!(r.error().as_deref(), Some(too_large));
     assert!(!r.drawn("upload-retry-0"), "trying again cannot help");
     click(&mut r.vcx, "upload-error-dismiss");
@@ -491,7 +491,7 @@ fn the_error_bar_says_why_a_file_is_refused(cx: &mut TestAppContext) {
     );
     assert_eq!(
         r.error().as_deref(),
-        Some("Upload failed: Connection problem")
+        Some("Couldn't upload the file. No connection to the server. Try again.")
     );
     click(&mut r.vcx, "upload-retry-0");
     assert_eq!(r.error(), None);

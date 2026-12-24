@@ -20,7 +20,7 @@ keys! {
     /// Behind each of these while it is tried.
     TryingAgain = "Trying again…";
     /// Offline banner, before an announced restart. Argument: seconds.
-    RestartIn = "Server restarting in {seconds} seconds…";
+    RestartIn = "Server restarting in {seconds} s…";
     /// Offline banner, at the end of the restart countdown.
     RestartNow = "Server restarting…";
     /// "The server is busy. Reconnecting soon.".
@@ -60,7 +60,7 @@ keys! {
     StatusShowMeAsNote =
         "The same on every server. Do not disturb also silences desktop notifications.";
     /// A server did not take the status the user chose.
-    StatusRefused = "Your status could not be changed on {server}. Try again.";
+    StatusRefused = "Couldn't change your status on {server}. Try again.";
     /// The note under Do Not Disturb.
     StatusDndNote = "You will not receive desktop notifications";
     /// The note under Invisible.

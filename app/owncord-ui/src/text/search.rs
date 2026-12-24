@@ -56,7 +56,7 @@ keys! {
     /// Under the no-results line.
     SearchNoneHint = "Try fewer words or remove a filter.";
     /// The search could not be done.
-    SearchFailed = "Search failed";
+    SearchFailed = "Couldn't search the messages.";
     /// Asks again after a failure.
     SearchRetry = "Retry";
     /// The server's search limit was hit.
@@ -66,7 +66,7 @@ keys! {
     /// The server refused the query.
     SearchBadFilter = "That filter isn't valid yet. Finish or remove it.";
     /// Under the list when a further page failed.
-    SearchMoreFailed = "Could not load more results.";
+    SearchMoreFailed = "Couldn't load more results.";
     /// Above the members a filter takes: "from: members".
     SuggestMembers = "{key}: members";
     /// The same while a name is typed.

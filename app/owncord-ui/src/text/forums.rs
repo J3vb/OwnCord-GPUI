@@ -83,7 +83,7 @@ keys! {
     /// A file is on its way.
     ForumPostUploading = "Uploading\u{2026}";
     /// A file did not arrive.
-    ForumPostUploadFailed = "Upload failed";
+    ForumPostUploadFailed = "Couldn't upload it.";
     /// Sends the post.
     ForumPostSubmit = "Post";
     /// The post is on its way.
@@ -125,7 +125,7 @@ keys! {
     /// Saves them.
     PostTagsSave = "Save";
     /// Any other refusal.
-    ForumPostFailed = "Couldn't create the post.";
+    ForumPostFailed = "Couldn't create the post. Your text is still here. Try again.";
     /// Saves the forum's settings.
     ForumSettingsSave = "Save forum settings";
     /// While they are on their way.
@@ -143,7 +143,8 @@ keys! {
     /// No answer; saving again is safe.
     ForumSettingsUnconfirmed = "No answer from the server. Save again to be sure.";
     /// Any other refusal.
-    ForumSettingsFailed = "Couldn't save the forum settings.";
+    ForumSettingsFailed =
+        "Couldn't save the forum settings. Your changes are still here. Try again.";
     /// Under the tags.
     ForumTagsHint =
         "Members pick up to 5 per post. Renaming a tag keeps it on its posts. Removing one takes it off them.";

@@ -109,7 +109,7 @@ fn a_jump_that_does_not_land_says_why(cx: &mut TestAppContext) {
     assert_eq!(answer(2, there, JumpLanding::Found), Vec::<String>::new());
     let gone_text = "That message no longer exists.";
     assert_eq!(answer(3, gone, JumpLanding::Gone), [gone_text]);
-    let failed_text = "Couldn't jump to that message.";
+    let failed_text = "Couldn't jump to that message. Try again.";
     assert_eq!(
         answer(4, gone, JumpLanding::Failed),
         [gone_text, failed_text]

@@ -91,11 +91,11 @@ keys! {
     /// Why no screen is shared.
     ShareGone = "What you shared was closed.";
     /// Why no screen is shared.
-    ShareFailed = "Failed to start screen sharing";
+    ShareFailed = "Couldn't start screen sharing. Try again.";
     /// Why no screen is shared.
     ShareNotAllowed = "You don't have permission to share your screen here.";
     /// Why no screen is shared.
-    ShareNotSent = "Your screen could not be sent to the call";
+    ShareNotSent = "Couldn't send your screen to the call. Share it again.";
     /// The server did not take the share.
     ShareRefused = "The server did not start your screen share.";
     /// The picture goes on without its sound.

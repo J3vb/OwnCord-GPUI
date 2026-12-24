@@ -49,7 +49,7 @@ keys! {
     /// A refused join: the user may not join.
     VoiceJoinForbidden = "You don't have permission to join that voice channel.";
     /// A refused join, for any other reason.
-    VoiceJoinRefused = "Could not join voice. Try again.";
+    VoiceJoinRefused = "Couldn't join voice. Try again.";
     /// A join refused because the keyring did not give the identity key.
     VoiceIdentityUnavailable =
         "Couldn't get your voice key from your system's password store. Unlock it, then join again.";
@@ -77,11 +77,12 @@ keys! {
     /// No speakers are connected.
     VoiceNoOutput = "No speakers or headphones were found.";
     /// The microphone does not open.
-    VoiceInputFailed = "The microphone could not be opened";
+    VoiceInputFailed =
+        "Couldn't open the microphone. Pick another one in Settings > Voice & video.";
     /// The speakers do not open.
-    VoiceOutputFailed = "The audio output could not be opened";
+    VoiceOutputFailed = "Couldn't open the speakers. Pick others in Settings > Voice & video.";
     /// The microphone could not be sent to the call.
-    VoiceMicNotSent = "Your microphone could not be sent to the call. Trying again.";
+    VoiceMicNotSent = "Couldn't send your microphone to the call. Trying again.";
     /// The level the microphone opens at: `{db}`.
     MicDecibels = "{db} dB";
     /// That level before the client knows it.
@@ -131,7 +132,7 @@ keys! {
     /// A voice channel whose name is not known.
     VoiceChannelUnnamed = "another voice channel";
     /// A join got no answer.
-    VoiceJoinNoAnswer = "Could not join voice: the server did not answer. Try again.";
+    VoiceJoinNoAnswer = "Couldn't join voice. The server did not answer. Try again.";
     /// The top bar's ping in words (UI-58): `{ms}`, `{quality}`.
     CallPingQuality = "Ping {ms} ms. Quality: {quality}";
     /// Call quality "Good".
@@ -217,14 +218,13 @@ keys! {
     /// "Reconnecting…".
     VoiceReconnecting = "Reconnecting\u{2026}";
     /// The room could not be joined.
-    VoiceJoinFailed = "Couldn't join voice: connection error.";
+    VoiceJoinFailed = "Couldn't join voice. Check your connection and try again.";
     /// The room was lost and could not be joined again.
-    VoiceLost = "Voice connection lost: could not reconnect.";
+    VoiceLost = "Couldn't reconnect to the call. Join again.";
     /// End-to-end encryption could not be set up.
-    VoiceNotSecured =
-        "Couldn't secure the voice call: no encryption key arrived. Try joining again.";
+    VoiceNotSecured = "Couldn't secure the call, because no encryption key arrived. Join again.";
     /// The media server ended the call.
-    VoiceDisconnected = "Voice connection lost. You are no longer in the call.";
+    VoiceDisconnected = "The connection to the call was lost. Join again.";
     /// "Secured" (the chip).
     VoiceSecured = "Secured";
     /// "End-to-end encrypted" (the chip's tooltip).

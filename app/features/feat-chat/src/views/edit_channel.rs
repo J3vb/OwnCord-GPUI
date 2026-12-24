@@ -138,9 +138,11 @@ fn texts(row: &ChannelRow) -> [String; 4] {
     ]
 }
 
-fn slow_label(seconds: u32) -> Text {
+/// How long people wait between messages: "Off", "1 minute", "6 hours".
+pub(super) fn slow_label(seconds: u32) -> Text {
     let (one, many, count) = match seconds {
         0 => return Text::new(Key::ChannelSlowOff),
+        1 => return Text::new(Key::RelSecond),
         s if s % 3600 == 0 => (Key::ChannelSlowHour, Key::ChannelSlowHours, s / 3600),
         s if s % 60 == 0 => (Key::ChannelSlowMinute, Key::ChannelSlowMinutes, s / 60),
         s => return Text::new(Key::ChannelSlowSeconds).arg("count", s.to_string()),
@@ -891,11 +893,12 @@ mod tests {
     #[test]
     fn slow_mode_reads_as_time() {
         let read = |s| slow_label(s).resolve().to_string();
-        let all = [0, 45, 60, 90, 600, 3600, 21600].map(read);
+        let all = [0, 1, 45, 60, 90, 600, 3600, 21600].map(read);
         assert_eq!(
             all,
             [
                 "Off",
+                "1 second",
                 "45 seconds",
                 "1 minute",
                 "90 seconds",

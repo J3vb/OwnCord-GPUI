@@ -30,8 +30,8 @@ keys! {
     ProfileSaving = "Saving…";
     /// "Profile saved.".
     ProfileSaved = "Profile saved.";
-    /// "Failed to save profile.".
-    ProfileSaveFailed = "Failed to save profile.";
+    /// "Couldn't save your profile. Your changes are still here. Try again.".
+    ProfileSaveFailed = "Couldn't save your profile. Your changes are still here. Try again.";
     /// "You can't change your display name while you are timed out.".
     ProfileTimedOut = "You can't change your display name while you are timed out.";
     /// "Too many changes. Try again in a minute.".
@@ -67,7 +67,7 @@ keys! {
     /// That window's main button.
     PictureUse = "Use picture";
     /// The file could not be read.
-    PictureUnreadable = "That file could not be read.";
+    PictureUnreadable = "That file can't be read. Pick another picture.";
     /// The file is no picture this client opens.
     PictureNotImage = "Choose a PNG, JPEG, WebP or GIF picture.";
     /// The picture is over what this client opens.
@@ -78,9 +78,9 @@ keys! {
     /// The server stores no pictures.
     PictureOff = "Pictures are turned off on this server.";
     /// Any other refusal of an upload.
-    PictureFailed = "Failed to upload the picture.";
+    PictureFailed = "Couldn't upload the picture. Try again.";
     /// Any other refusal of a removal.
-    PictureRemoveFailed = "Failed to remove the picture.";
+    PictureRemoveFailed = "Couldn't remove the picture. It is still there. Try again.";
     /// The new profile picture is up.
     AvatarUpdated = "Profile picture updated";
     /// The profile picture is gone.
@@ -141,8 +141,8 @@ keys! {
     AccountSecurityLoading = "Checking…";
     /// "Unknown".
     AccountSecurityUnknown = "Unknown";
-    /// "Could not load this. Try again.".
-    AccountSecurityLoadFailed = "Could not load this. Try again.";
+    /// "Couldn't load this. Try again.".
+    AccountSecurityLoadFailed = "Couldn't load this. Try again.";
     /// "Enter your password".
     AccountSecurityOwnPassword = "Enter your password";
     /// "Close".
@@ -181,7 +181,7 @@ keys! {
     AccountSecurityFailed = "That did not work. Check your connection and try again.";
     /// Settings > Account text.
     AccountSecurityOthersStay =
-        "Changed, but your other devices or API tokens could not be signed out. Sign them out under Signed-in devices.";
+        "Changed, but your other devices or API tokens are still signed in. Sign them out under Signed-in devices.";
     /// "Close without saving it?".
     AccountSecretTitle = "Close without saving it?";
     /// Settings > Account text.
@@ -314,8 +314,8 @@ keys! {
     /// Settings > Account text.
     AccountSignedInAbout =
         "Every device signed in to your account. A device you sign out can no longer connect.";
-    /// "Could not load your devices.".
-    AccountSignedInFailed = "Could not load your devices.";
+    /// "Couldn't load your devices.".
+    AccountSignedInFailed = "Couldn't load your devices.";
     /// "This device".
     AccountSignedInThis = "This device";
     /// "This device".
@@ -338,8 +338,8 @@ keys! {
     AccountSignedInEnd = "Sign out";
     /// "Device signed out. It can no longer connect.".
     AccountSignedInEnded = "Device signed out. It can no longer connect.";
-    /// "Failed to sign out the device.".
-    AccountSignedInEndFailed = "Failed to sign out the device.";
+    /// "Couldn't sign out the device. It is still signed in. Try again.".
+    AccountSignedInEndFailed = "Couldn't sign out the device. It is still signed in. Try again.";
     /// "Sign out everywhere".
     AccountSignedInAll = "Sign out everywhere";
     /// Settings > Account text.
@@ -358,8 +358,8 @@ keys! {
     AccountTokensRevoke = "Revoke";
     /// "API token revoked. It can no longer be used.".
     AccountTokensRevoked = "API token revoked. It can no longer be used.";
-    /// "Failed to revoke the API token.".
-    AccountTokensRevokeFailed = "Failed to revoke the API token.";
+    /// "Couldn't revoke the API token. It still works. Try again.".
+    AccountTokensRevokeFailed = "Couldn't revoke the API token. It still works. Try again.";
     /// "Danger zone".
     AccountDeleteHeading = "Danger zone";
     /// "Permanently delete your account and all associated data.".
@@ -391,7 +391,7 @@ keys! {
     /// Privacy & safety text.
     PrivacyRetry = "Retry";
     /// Privacy & safety text.
-    PrivacySaveFailed = "Couldn't save that change. Your settings are unchanged.";
+    PrivacySaveFailed = "Couldn't save that change. Your settings are as they were. Try again.";
     /// Privacy & safety text.
     PrivacyRateLimited = "Too many changes in a minute. Try again shortly.";
     /// Privacy & safety text.

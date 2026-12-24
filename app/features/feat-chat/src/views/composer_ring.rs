@@ -15,6 +15,7 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::slash::SlashCommand;
 
+use super::edit_channel::slow_label;
 use super::offline::seconds_left;
 use crate::SendRejected;
 
@@ -96,6 +97,21 @@ fn too_long(over: i64) -> Text {
     } else {
         Text::new(Key::ComposerTooLong).arg("count", over.to_string())
     }
+}
+
+fn room_left(n: i64) -> Text {
+    if n == 1 {
+        Text::new(Key::ComposerRoomOne)
+    } else {
+        Text::new(Key::ComposerRoom).arg("count", n.to_string())
+    }
+}
+
+/// How long slow mode makes everybody wait, in the words the channel's own
+/// settings use.
+fn slow_hint(every: Duration) -> Text {
+    let seconds = u32::try_from(every.as_secs()).unwrap_or(u32::MAX);
+    Text::new(Key::ComposerSlowMode).arg("time", slow_label(seconds).resolve())
 }
 
 impl ComposerRing {
@@ -376,7 +392,7 @@ impl Render for ComposerRing {
                     left.as_secs_f32() / every.as_secs_f32(),
                     wait_label(seconds_left(now + left, now)),
                     RingTone::Accent,
-                    Text::new(Key::ComposerSlowMode).arg("seconds", every.as_secs().to_string()),
+                    slow_hint(every),
                 )
             }
             Some(Shown::Room(n)) if n < 0 => (1., count_label(n), RingTone::Danger, too_long(-n)),
@@ -384,7 +400,7 @@ impl Render for ComposerRing {
                 1. - n as f32 / MAX_MESSAGE_CHARS as f32,
                 count_label(n),
                 RingTone::Accent,
-                Text::new(Key::ComposerRoom).arg("count", n.to_string()),
+                room_left(n),
             ),
         };
         div()
@@ -420,6 +436,17 @@ mod tests {
         ] {
             assert_eq!(wait_label(s), label);
         }
+    }
+
+    /// The hints beside the ring: a long wait is not told in seconds, and one
+    /// is one.
+    #[test]
+    fn the_hints_read_as_words() {
+        let every = |s| slow_hint(Duration::from_secs(s)).resolve().to_string();
+        assert_eq!(every(21_600), "Slow mode is on: 6 hours between messages.");
+        assert_eq!(every(1), "Slow mode is on: 1 second between messages.");
+        assert_eq!(room_left(1).resolve(), "1 character left");
+        assert_eq!(room_left(2).resolve(), "2 characters left");
     }
 
     #[test]

@@ -343,7 +343,7 @@ fn a_refusal_keeps_the_picks_and_shows_the_words(cx: &mut TestAppContext) {
     r.answer_create(Err(DmError::Failed));
     assert_eq!(
         r.picker().unwrap().error.as_deref(),
-        Some("Failed to create group DM")
+        Some("Couldn't create the group DM. Try again.")
     );
     r.click("new-message-pick-2");
     assert_eq!(r.picker().unwrap().error, None);

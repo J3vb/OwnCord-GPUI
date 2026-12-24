@@ -429,7 +429,10 @@ fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
     r.pick(&one, "Close DM");
     assert_eq!(r.asked(), [DmAction::Close { channel: ch(DM) }]);
     r.answer(Err(DmError::Failed));
-    assert_eq!(r.toasts(), ["Could not leave that conversation"]);
+    assert_eq!(
+        r.toasts(),
+        ["Couldn't leave the conversation. You are still in it. Try again."]
+    );
 
     // A refusal that arrives after the server left the screen says nothing.
     r.pick(&one, "Close DM");
@@ -499,7 +502,10 @@ fn the_rename_dialog_sends_the_trimmed_name(cx: &mut TestAppContext) {
     // dialog stays to try again.
     r.answer(Err(DmError::Rejected));
     let (typed, line) = r.rename().unwrap();
-    assert_eq!(line.as_deref(), Some("Failed to rename group"));
+    assert_eq!(
+        line.as_deref(),
+        Some("Couldn't rename the group. It keeps its old name. Try again.")
+    );
     assert_eq!(
         typed.split_whitespace().collect::<Vec<_>>(),
         ["Lake", "trip"]

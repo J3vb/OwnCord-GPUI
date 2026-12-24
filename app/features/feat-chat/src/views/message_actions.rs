@@ -15,6 +15,7 @@ use owncord_client::types::{
     RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
+use owncord_ui::errors::refusal;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, MessageListEvent,
@@ -76,13 +77,28 @@ impl Acted {
 fn outcome_toast(acted: Acted, outcome: ActionOutcome) -> Option<(ToastKind, Key)> {
     use ActionOutcome::{Done, NotSent, Refused, Unconfirmed};
     let limited = outcome == Refused(Some(WsErrorCode::RateLimited));
+    // Why the server said no to deleting, pinning or unpinning.
+    let why = |code, failed| {
+        refusal(
+            code,
+            &[
+                (WsErrorCode::Forbidden, Key::VoiceActionForbidden),
+                (WsErrorCode::NotFound, Key::JumpGone),
+                (WsErrorCode::AlreadyDeleted, Key::JumpGone),
+                (WsErrorCode::TimedOut, Key::PollTimedOut),
+            ],
+            failed,
+        )
+    };
     let failed = match (acted, outcome) {
         (Acted::Pin(true), Done) => return Some((ToastKind::Success, Key::ToastPinned)),
         (Acted::Pin(false), Done) => return Some((ToastKind::Success, Key::ToastUnpinned)),
         (_, Done) | (Acted::Edit | Acted::React, Unconfirmed) => return None,
-        (Acted::Pin(true), _) => Key::ToastPinFailed,
-        (Acted::Pin(false), _) => Key::ToastUnpinFailed,
-        (Acted::Delete, _) => Key::ToastDeleteFailed,
+        (Acted::Pin(_) | Acted::Delete, NotSent) => Key::ErrorNotConnected,
+        (Acted::Pin(_) | Acted::Delete, Unconfirmed) => Key::ToastActionUnconfirmed,
+        (Acted::Pin(true), Refused(code)) => why(code, Key::ToastPinFailed),
+        (Acted::Pin(false), Refused(code)) => why(code, Key::ToastUnpinFailed),
+        (Acted::Delete, Refused(code)) => why(code, Key::ToastDeleteFailed),
         (Acted::Edit, _) => Key::ToastEditFailed,
         (Acted::React, _) if limited => Key::ReactionSlowDown,
         (Acted::React, Refused(Some(WsErrorCode::ReactionLimit))) => Key::ReactionLimit,

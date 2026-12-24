@@ -19,7 +19,7 @@ keys! {
     /// The user stopped it.
     DiagCancelled = "Test cancelled.";
     /// It ended before its last step.
-    DiagUnfinished = "The test could not finish. Try again.";
+    DiagUnfinished = "Couldn't finish the test. Try again.";
     /// The server changed while it ran.
     DiagServerChanged = "You changed to another server. Run a new test for this one.";
     /// No step failed.
@@ -78,11 +78,12 @@ keys! {
         "The server did not respond in time. Check your connection and server address, then retry.";
     /// The server could not be reached.
     DiagServerRefused =
-        "The server could not be reached through the normal certificate-checked connection. Check the server address and any certificate prompt, then retry.";
+        "Couldn't reach the server through the normal certificate-checked connection. Check the server address and any certificate prompt, then run the test again.";
     /// The sign-in works.
     DiagSignInAccepted = "The server accepted a fresh request for your signed-in account.";
     /// It does not.
-    DiagSignInRefused = "The account request failed. Reconnect or sign in again, then retry.";
+    DiagSignInRefused =
+        "Couldn't ask the server for your account. Reconnect or sign in again, then run the test again.";
     /// Nobody is signed in.
     DiagSignInFirst = "Sign in, then run this test again.";
     /// The live connection answered.
@@ -103,7 +104,7 @@ keys! {
     DiagMicrophoneMissing = "No input device was found. Plug one in and run the test again.";
     /// It did not open.
     DiagMicrophoneFailed =
-        "The microphone could not open. Allow it in your system's privacy settings, check Settings > Voice & video and reconnect your device.";
+        "Couldn't open the microphone. Allow it in your system's privacy settings, check Settings > Voice & video and reconnect your device.";
     /// It took too long.
     DiagMicrophoneTimeout = "The microphone did not open in time. Reconnect it, then retry.";
     /// A call uses it.
@@ -140,7 +141,7 @@ keys! {
     HelpNote =
         "Nothing is sent anywhere. Save the report and share it yourself. Read it first: a log line can name your server.";
     /// It could not be shown.
-    HelpFolderFailed = "The log folder could not be opened.";
+    HelpFolderFailed = "Couldn't open the log folder. Use Save report instead.";
     /// Saves the report in a file.
     HelpSave = "Save report";
     /// The report is being made.
@@ -148,7 +149,7 @@ keys! {
     /// The report is on the disk.
     HelpSaved = "Report saved. Share it only with someone who helps you.";
     /// It is not.
-    HelpSaveFailed = "The report could not be saved. Try another folder.";
+    HelpSaveFailed = "Couldn't save the report. Try another folder.";
     /// The last run crashed.
     LastRunCrashed = "OwnCord closed unexpectedly";
     /// The last run was ended while its window hung.

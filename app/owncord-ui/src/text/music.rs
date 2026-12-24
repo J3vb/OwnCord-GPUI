@@ -26,7 +26,7 @@ keys! {
     /// Starts it.
     MusicGo = "Share";
     /// Why no music is shared.
-    MusicFailed = "Couldn't share this app's sound.";
+    MusicFailed = "Couldn't share this app's sound. Try again, or pick another app.";
     /// Why no music is shared.
     MusicGone = "That app is no longer playing sound. Pick it again.";
     /// Why no music is shared.

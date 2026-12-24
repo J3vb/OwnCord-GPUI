@@ -317,7 +317,7 @@ mod tests {
         let now = Instant::now();
         let at = now + Duration::from_secs(5);
         let b = banner_text(Lost::Restarting { at }, None, now);
-        assert_eq!(b.text.as_ref(), "Server restarting in 5 seconds…");
+        assert_eq!(b.text.as_ref(), "Server restarting in 5 s…");
         assert!(!b.retry_now);
         let b = banner_text(Lost::Restarting { at }, None, at);
         assert_eq!(b.text.as_ref(), "Server restarting…");

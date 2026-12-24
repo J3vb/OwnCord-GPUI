@@ -81,7 +81,7 @@ fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
             Key::PollFailed,
         ),
         Some(ActionOutcome::Unconfirmed) => Key::PollUnconfirmed,
-        Some(ActionOutcome::NotSent) | None => Key::PollOffline,
+        Some(ActionOutcome::NotSent) | None => Key::ErrorNotConnected,
     })
 }
 
@@ -606,7 +606,7 @@ mod tests {
             outcome_error(refused(WsErrorCode::Internal)),
             Some(Key::PollFailed)
         );
-        assert_eq!(outcome_error(None), Some(Key::PollOffline));
+        assert_eq!(outcome_error(None), Some(Key::ErrorNotConnected));
         assert_eq!(countdown(TimeLeft::Hours(1)).resolve(), "Ends in 1 hour");
         assert_eq!(countdown(TimeLeft::Days(3)).resolve(), "Ends in 3 days");
     }

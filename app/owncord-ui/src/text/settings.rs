@@ -431,10 +431,10 @@ keys! {
     /// What Launch on login does.
     LaunchAtLoginDesc = "Start OwnCord automatically when you sign in to your PC";
     /// In its place when the change did not work.
-    LaunchAtLoginFailed = "Could not change launch on login. Your system refused the change.";
+    LaunchAtLoginFailed = "Couldn't change launch on login. Your system refused the change.";
     /// Row label.
     StartMinimized = "Start minimised";
-    /// What Start minimized does.
+    /// What Start minimised does.
     StartMinimizedDesc = "When OwnCord starts at login, keep the window hidden in the tray";
     /// Row label.
     CloseToTray = "Close to tray";
@@ -468,5 +468,5 @@ keys! {
     /// The clear button after it worked.
     CacheCleared = "Cleared!";
     /// The clear button after a file could not be removed.
-    CacheClearFailed = "Failed";
+    CacheClearFailed = "Couldn't clear. Try again.";
 }

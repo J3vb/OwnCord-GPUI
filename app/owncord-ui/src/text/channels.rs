@@ -131,7 +131,7 @@ keys! {
     /// The thread is gone.
     ThreadEditGone = "This thread no longer exists.";
     /// Anything else.
-    ThreadEditFailed = "Couldn't change the thread.";
+    ThreadEditFailed = "Couldn't change the thread. It is as it was. Try again.";
     /// A pin card's Unpin.
     PinsUnpin = "Unpin message";
     /// A pinned message's Jump button.
@@ -174,14 +174,12 @@ keys! {
     ThreadCreateTimedOut = "The server took too long. Try again in a moment.";
     /// No answer came.
     ThreadCreateUnconfirmed = "No answer from the server. Check your connection and try again.";
-    /// Not sent: offline.
-    ThreadCreateOffline = "Not connected";
     /// Any other refusal.
-    ThreadCreateFailed = "Couldn't create the thread.";
+    ThreadCreateFailed = "Couldn't create the thread. Try again.";
     /// The pins panel with no pins.
     PinsEmpty = "No pinned messages in this channel yet";
     /// The pins panel when the read failed.
-    PinsLoadFailed = "Failed to load pinned messages";
+    PinsLoadFailed = "Couldn't load the pinned messages.";
     /// A channel row's type: "Text".
     KindText = "Text";
     /// A channel row's type: "Voice".
@@ -204,9 +202,9 @@ keys! {
     /// The channel menu's entry that takes it out of the pinned group.
     MenuUnpinFromTop = "Unpin";
     /// A channel pin the server did not take.
-    ChannelPinFailed = "Could not pin that channel";
+    ChannelPinFailed = "Couldn't pin the channel. Try again.";
     /// A channel unpin the server did not take.
-    ChannelUnpinFailed = "Could not unpin that channel";
+    ChannelUnpinFailed = "Couldn't unpin the channel. It is still pinned. Try again.";
     /// The pin list is full, for a channel.
     ChannelPinFull = "You can't pin more channels. Unpin one first.";
     /// The sidebar's heading over the pinned channels.

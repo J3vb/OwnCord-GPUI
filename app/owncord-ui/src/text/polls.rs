@@ -61,12 +61,10 @@ keys! {
     PollForbidden = "You can't do that here.";
     /// The viewer is timed out.
     PollTimedOut = "You're timed out.";
-    /// Never sent.
-    PollOffline = "Not connected";
     /// No answer came.
     PollUnconfirmed = "Not confirmed. Check the poll and try again.";
     /// Any other refusal.
-    PollFailed = "Couldn't update the poll.";
+    PollFailed = "Couldn't update the poll. Try again.";
 
     /// The dialog's title, and its row in the "+" menu.
     PollCreateTitle = "Create a poll";
@@ -119,5 +117,5 @@ keys! {
     /// No answer came; the same poll is never posted twice.
     PollPostUnconfirmed = "Posting wasn't confirmed. Retrying is safe.";
     /// Any other refusal.
-    PollPostFailed = "Couldn't post the poll.";
+    PollPostFailed = "Couldn't post the poll. Try again.";
 }

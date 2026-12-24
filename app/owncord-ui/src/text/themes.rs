@@ -58,7 +58,7 @@ keys! {
     /// Too large (`{limit}`).
     ThemePictureTooBig = "That picture is too big. The limit is {limit} MB.";
     /// Not read or not copied.
-    ThemePictureUnreadable = "Could not read that picture.";
+    ThemePictureUnreadable = "That picture can't be read. Pick another one.";
     /// Leaving the editor with changes.
     ThemeUnsavedBody = "Your theme has changes that are not saved yet.";
     /// The sample's server.
@@ -92,7 +92,7 @@ keys! {
     /// Saves the theme as a file.
     ThemeExport = "Export";
     /// The file was not written.
-    ThemeExportFailed = "Could not save the theme file";
+    ThemeExportFailed = "Couldn't save the theme file. Try another folder.";
     /// Deletes a theme.
     ThemeDelete = "Delete";
     /// Asks first (`{name}`).
@@ -112,7 +112,7 @@ keys! {
     /// Too long a file (`{limit}`).
     ThemeTooBig = "The theme is too big. The limit is {limit} characters.";
     /// Not a readable text file.
-    ThemeUnreadable = "Could not read that file.";
+    ThemeUnreadable = "That file can't be read. Pick another one.";
     /// A file without a colour of the app.
     ThemeNoColors = "That file has no theme colours in it.";
     /// The bar after switching a theme on (`{seconds}`).

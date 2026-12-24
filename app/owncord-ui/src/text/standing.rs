@@ -17,11 +17,11 @@ keys! {
     /// On its way.
     StandLoading = "Loading…";
     /// It did not come.
-    StandHistoryFailed = "Your moderation history couldn't be loaded.";
+    StandHistoryFailed = "Couldn't load your moderation history.";
     /// The appeals did not come.
-    StandAppealsFailed = "The details of your appeals couldn't be loaded.";
+    StandAppealsFailed = "Couldn't load the details of your appeals.";
     /// The reports did not come.
-    StandReportsFailed = "Your reports couldn't be loaded.";
+    StandReportsFailed = "Couldn't load your reports.";
     /// Asks again.
     StandRetry = "Retry";
     /// No rows.
@@ -147,7 +147,7 @@ keys! {
     /// On its way.
     AlarmLocking = "Locking down…";
     /// It did not work.
-    AlarmLockFailed = "Lockdown wasn't turned on. Try again.";
+    AlarmLockFailed = "Couldn't turn on the lockdown. Try again.";
     /// The answer never came.
     AlarmLockUnconfirmed = "Couldn't confirm the lockdown. It may be on already.";
     /// Opens the server's page with its members.

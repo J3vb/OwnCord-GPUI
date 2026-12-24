@@ -20,14 +20,14 @@ keys! {
     /// Row menu: stop signing in to this server at launch.
     ServersAutoLoginOff = "Turn off Auto connect";
     /// The title of the message about a start that failed.
-    StartFailedTitle = "OwnCord failed to start";
+    StartFailedTitle = "OwnCord couldn't start";
     /// Where the log of a failed start is.
     StartFailedLog = "The log is in {path}";
     /// Another instance holds the lock and does not answer.
     StartBusy =
         "OwnCord is already running but does not answer. Wait a moment, or end it and start it again.";
     /// The main window did not open.
-    StartNoWindow = "OwnCord could not open its window. Updating the graphics driver often helps.";
+    StartNoWindow = "OwnCord couldn't open its window. Updating the graphics driver often helps.";
     /// Linux: there is no desktop to open a window on.
     StartNoDisplay = "OwnCord needs a desktop to run on. No display was found.";
     /// "Servers" (saved-server list heading, UI-01).
@@ -160,6 +160,8 @@ keys! {
     ImportDoneImported = "{count} servers imported";
     /// The same for one server.
     ImportDoneImportedOne = "1 server imported";
+    /// The same for none.
+    ImportDoneNone = "No servers imported";
     /// ", {count} already here" after the imported count.
     ImportDoneAlready = ", {count} already here";
     /// A row's "Imported" mark.
@@ -172,7 +174,7 @@ keys! {
     ImportDoneNote = "Sign in once on each. Passwords were not copied.";
     /// The done state's warning when pins did not come along.
     ImportDonePinsMissed =
-        "Some trusted certificates or voice keys could not be copied. You will be asked to confirm those servers again.";
+        "Couldn't copy some trusted certificates or voice keys. You will be asked to confirm those servers again.";
     /// The done state's line when settings came along.
     ImportDoneSettings = "Your theme and other settings came along too.";
     /// "Done" on the import card.
@@ -201,7 +203,7 @@ keys! {
     ServersRemoveConfirm = "Remove";
     /// The pins file did not load; sign-in is off (`{path}`).
     SavedPinsUnreadable =
-        "Saved certificates could not be read from {path}. Sign-in is off, so a changed certificate cannot pass as a new server. Fix or remove that file, then restart OwnCord.";
+        "Couldn't read the saved certificates from {path}. Sign-in is off, so a changed certificate cannot pass as a new server. Fix or remove that file, then restart OwnCord.";
     /// Toast: a saved file can't be written.
     SaveFailing =
         "OwnCord can't save your latest changes. Free up disk space or close programs that hold its files. It keeps trying.";
@@ -210,13 +212,13 @@ keys! {
         "OwnCord can't use its folder {path}, so nothing saved was loaded. Sign-in is off, so a changed certificate cannot pass as a new server. Free up disk space or fix the folder's permissions, then restart OwnCord.";
     /// The saved-server file did not load (`{path}`).
     SavedServersUnreadable =
-        "Saved servers could not be read from {path}. The list starts empty and changes are not saved until the file is fixed or removed.";
+        "Couldn't read the saved servers from {path}. The list starts empty and changes are not saved until the file is fixed or removed.";
     /// The voice peer pin file did not load; voice is off (`{path}`).
     SavedVoicePinsUnreadable =
-        "Saved voice security keys could not be read from {path}. Voice calls are off this run. Fix that file, then restart OwnCord.";
+        "Couldn't read the saved voice security keys from {path}. Voice calls are off this run. Fix that file, then restart OwnCord.";
     /// The settings file did not load; defaults this run (`{path}`).
     SavedSettingsUnreadable =
-        "Settings could not be read from {path}. OwnCord uses its defaults this run and changes are not saved until the file is fixed or removed.";
+        "Couldn't read the settings from {path}. OwnCord uses its defaults this run and changes are not saved until the file is fixed or removed.";
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer =
         "{path} was saved by a newer version of OwnCord. Changes are not saved this run.";

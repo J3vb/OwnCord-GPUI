@@ -479,7 +479,7 @@ fn a_refused_status_names_its_server(cx: &mut TestAppContext) {
     cx.update(|cx| alerts::drain(&rig.queue, &rig.models, cx));
     assert_eq!(
         said(cx),
-        ["Your status could not be changed on chat.example:8443. Try again."]
+        ["Couldn't change your status on chat.example:8443. Try again."]
     );
 }
 

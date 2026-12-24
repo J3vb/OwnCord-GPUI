@@ -76,8 +76,8 @@ keys! {
     PersonBlocked = "Blocked {name}";
     /// "Unblocked {name}".
     PersonUnblocked = "Unblocked {name}";
-    /// "Failed to block user".
-    PersonBlockFailed = "Failed to block user";
-    /// "Failed to unblock user".
-    PersonUnblockFailed = "Failed to unblock user";
+    /// "Couldn't block this person. They can still message you. Try again.".
+    PersonBlockFailed = "Couldn't block this person. They can still message you. Try again.";
+    /// "Couldn't unblock this person. They are still blocked. Try again.".
+    PersonUnblockFailed = "Couldn't unblock this person. They are still blocked. Try again.";
 }

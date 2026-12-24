@@ -34,13 +34,13 @@ keys! {
     /// Not sent: refused for another reason.
     SendFailRejected = "The server rejected this message.";
     /// Not sent, as far as known: the server never answered.
-    SendFailUnconfirmed = "Connection problem: delivery not confirmed";
+    SendFailUnconfirmed = "No answer from the server. Retry when you're connected.";
     /// Not sent before the app closed.
     SendFailRecovered = "Kept from last time. Retry when you're ready.";
     /// Not sent, and too old to send again.
     SendFailExpired = "Too old to send again. Copy the text to a new message.";
-    /// "Upload failed".
-    UploadFailed = "Upload failed";
+    /// "Couldn't upload the file. Try again.".
+    UploadFailed = "Couldn't upload the file. Try again.";
     /// "Upload cancelled".
     UploadCancelled = "Upload cancelled";
     /// Sends the message again.
@@ -53,8 +53,10 @@ keys! {
     ComposerTooLongAsFile = "Send as {name}";
     /// The message box ring's tooltip near the length limit.
     ComposerRoom = "{count} characters left";
+    /// The same for one.
+    ComposerRoomOne = "1 character left";
     /// The message box ring's tooltip while slow mode counts down.
-    ComposerSlowMode = "Slow mode is on: one message every {seconds}s";
+    ComposerSlowMode = "Slow mode is on: {time} between messages.";
     /// The Send button.
     ComposerSend = "Send";
     /// Under the message box, after the Enter key.
@@ -192,11 +194,11 @@ keys! {
     /// Over the message box: the outbox is full.
     ComposerOutboxFull = "Too many unsent messages. Retry or delete the failed ones first.";
     /// Under the message box: the message was refused.
-    ComposerNotSent = "The message could not be sent. Your text is still here.";
+    ComposerNotSent = "Couldn't send the message. Your text is still here. Try again.";
     /// Over the message box: a sticker, a GIF or files without text were refused.
-    ComposerNotSentNoText = "The message could not be sent. Try again.";
+    ComposerNotSentNoText = "Couldn't send the message. Try again.";
     /// Over the message box: slow mode held back a sticker or a GIF.
-    ComposerSlowModeWait = "Slow mode: wait {seconds}s before sending again";
+    ComposerSlowModeWait = "Slow mode: wait {seconds} s before sending again.";
     /// "Message {channel}": a voice channel's chat.
     ComposerPlaceholderVoice = "Message {channel}";
     /// The "+" of a message box.
@@ -225,8 +227,8 @@ keys! {
     DropToUpload = "Drop to upload to {target}";
     /// "Up to {max} files, {limit} MB each on this server".
     DropLimits = "Up to {max} files, {limit} MB each on this server";
-    /// "File too large: {filename} exceeds {limit} MB limit".
-    UploadTooLarge = "File too large: {filename} exceeds {limit} MB limit";
+    /// "{filename} is too large. The limit on this server is {limit} MB.".
+    UploadTooLarge = "{filename} is too large. The limit on this server is {limit} MB.";
     /// "{filename} can't be uploaded: this server doesn't allow .{ext} files.".
     UploadTypeBlocked = "{filename} can't be uploaded: this server doesn't allow .{ext} files.";
     /// "{filename} can't be uploaded: this server only accepts certain file types.".
@@ -234,16 +236,16 @@ keys! {
         "{filename} can't be uploaded: this server only accepts certain file types.";
     /// "You can attach at most {max} files to a message.".
     UploadTooMany = "You can attach at most {max} files to a message.";
-    /// "Upload failed: {detail}".
-    UploadFailedDetail = "Upload failed: {detail}";
+    /// "Couldn't upload the file. {detail}".
+    UploadFailedDetail = "Couldn't upload the file. {detail}";
     /// "Some files weren't sent. Send again to attach them, or remove them.".
     UploadNotAttached = "Some files weren't sent. Send again to attach them, or remove them.";
     /// "Your storage is full. Delete files or ask a server admin.".
     UploadQuotaFull = "Your storage is full. Delete files or ask a server admin.";
     /// "The server is low on disk space. Try again later.".
     UploadLowDisk = "The server is low on disk space. Try again later.";
-    /// "The server could not store that. Try again.".
-    UploadNotStored = "The server could not store that. Try again.";
+    /// "The server couldn't store it. Try again.".
+    UploadNotStored = "The server couldn't store it. Try again.";
     /// "The upload took too long for this connection. Try a smaller file or a faster network.".
     UploadTimedOut =
         "The upload took too long for this connection. Try a smaller file or a faster network.";
@@ -251,10 +253,10 @@ keys! {
     UploadServerUnavailable = "The server is temporarily unavailable. Try again.";
     /// "Your session has expired. Sign in again.".
     UploadSessionExpired = "Your session has expired. Sign in again.";
-    /// "Connection problem".
-    UploadNoConnection = "Connection problem";
-    /// "The file could not be read.".
-    UploadUnreadable = "The file could not be read.";
+    /// "No connection to the server. Try again.".
+    UploadNoConnection = "No connection to the server. Try again.";
+    /// "The file can't be read. Pick another one.".
+    UploadUnreadable = "The file can't be read. Pick another one.";
     /// "Cancel upload".
     UploadCancel = "Cancel upload";
     /// "Retry".

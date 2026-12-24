@@ -30,8 +30,8 @@ keys! {
     TotpVerify = "Verify";
     /// "Verifying…".
     TotpVerifying = "Verifying…";
-    /// "Verification failed.".
-    TotpFailed = "Verification failed.";
+    /// "Couldn't check the code. Try again.".
+    TotpFailed = "Couldn't check the code. Try again.";
     /// "Cancel".
     Cancel = "Cancel";
     /// "Confirm the certificate fingerprint".
@@ -71,8 +71,8 @@ keys! {
     /// A security filter in front of the server answers instead of it.
     FilterBlocks =
         "The server's security filter is blocking the app. It wants a check that the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter.";
-    /// "Server error".
-    ErrorServer = "Server error";
+    /// "The server had a problem. Try again in a moment.".
+    ErrorServer = "The server had a problem. Try again in a moment.";
     /// The server answers that it cannot do this now.
     ErrorUnavailable = "The server is temporarily unavailable. Try again in a moment.";
     /// Something else than an OwnCord server answers.
@@ -81,8 +81,8 @@ keys! {
     /// The server's answer is not one this version knows.
     ErrorUnreadable =
         "OwnCord can't read this server's answer. Check for updates, or ask the server owner to update the server.";
-    /// "Could not start your session. Try signing in again.".
-    ErrorSessionFailed = "Could not start your session. Try signing in again.";
+    /// "Couldn't start your session. Sign in again.".
+    ErrorSessionFailed = "Couldn't start your session. Sign in again.";
     /// The remembered password is gone or was refused.
     ErrorSavedPasswordGone = "The saved password no longer works. Type your password.";
     /// The system keyring did not answer.
@@ -147,6 +147,8 @@ keys! {
     EndedTryAgain = "Retry";
     /// "Too many requests. Try again later.".
     ErrorRateLimited = "Too many requests. Try again later.";
+    /// What the user did was not sent: there is no connection.
+    ErrorNotConnected = "Not connected. Try again when you're back online.";
     /// The server address is empty.
     HostRequired = "Server address is required.";
     /// The server address does not parse.
@@ -229,8 +231,8 @@ keys! {
     Recovering = "Recovering…";
     /// The secret field is empty.
     RecoverSecretRequired = "Enter your recovery kit secret or recovery credential.";
-    /// "Recovery failed.".
-    RecoverFailed = "Recovery failed.";
+    /// "Couldn't recover your account. Check what you typed and try again.".
+    RecoverFailed = "Couldn't recover your account. Check what you typed and try again.";
     /// "Server busy, retrying…".
     ServerBusyRetrying = "Server busy, retrying…";
     /// The server has no room for another sign-in now.
@@ -253,8 +255,8 @@ keys! {
     /// Too many registrations from this network.
     ErrorRegistrationRateLimited =
         "Too many accounts have been created from this network. Try again later.";
-    /// "Registration failed. Please try again.".
-    ErrorRegistrationFailed = "Registration failed. Please try again.";
+    /// "Couldn't create your account. Try again.".
+    ErrorRegistrationFailed = "Couldn't create your account. Try again.";
     /// The server takes no new members now.
     ErrorRegistrationPaused = "This server isn't taking new members right now. Try again later.";
     /// The account exists; signing in failed.
@@ -305,21 +307,21 @@ keys! {
     /// Its button that clears Remember password.
     NoStoreForget = "Don't remember";
     /// The file could not be made.
-    NoStoreFailed = "The file could not be made, so nothing is remembered.";
+    NoStoreFailed = "Couldn't make the file, so nothing is remembered.";
     /// Under the tick boxes once the file was chosen.
     StoredInFile = "Kept in a file on this PC: there is no password store.";
     /// Remember password was ticked and nothing could be saved.
     PasswordNotSaved =
-        "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
+        "Couldn't save your password for {server} on this PC. You will need it at the next sign-in.";
     /// Auto connect was ticked and the session could not be kept.
     SessionNotKept =
-        "This PC could not keep you signed in to {server}. You will need your password at the next start.";
+        "Couldn't keep you signed in to {server} on this PC. You will need your password at the next start.";
     /// The system keychain did not open.
     NoKeychain =
         "Your system's password store is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
     /// A log out left something behind on this PC.
     LogOutNotRemoved =
-        "You are logged out of {server}, but what this PC saved for the account could not all be removed. OwnCord tries again at the next start.";
+        "You are logged out of {server}, but some of what this PC saved for the account is still there. OwnCord tries to remove it again at the next start.";
     /// The server did not get the log out.
     LogOutNotTold =
         "You are logged out on this PC, but {server} did not get the message. The sign-in stays valid there until it expires.";

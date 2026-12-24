@@ -131,11 +131,11 @@ fn a_channel_pin_that_failed_says_so(cx: &mut TestAppContext) {
     );
     assert_eq!(
         try_menu(3, "Pin to top", None).as_deref(),
-        Some("Could not pin that channel")
+        Some("Couldn't pin the channel. Try again.")
     );
     assert_eq!(
         try_menu(2, "Unpin", refused(WsErrorCode::BadRequest)).as_deref(),
-        Some("Could not unpin that channel")
+        Some("Couldn't unpin the channel. It is still pinned. Try again.")
     );
     assert!(vcx.debug_bounds("category-pinned").is_some());
 }

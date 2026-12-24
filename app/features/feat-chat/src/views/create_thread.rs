@@ -61,7 +61,7 @@ pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
             Key::ThreadCreateFailed,
         )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
-        Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
+        Some(ActionOutcome::NotSent) => Some(Key::ErrorNotConnected),
         None => Some(Key::ThreadCreateFailed),
     }
 }
@@ -290,7 +290,7 @@ mod tests {
         );
         assert_eq!(
             outcome_error(Some(ActionOutcome::NotSent)),
-            Some(Key::ThreadCreateOffline)
+            Some(Key::ErrorNotConnected)
         );
         assert_eq!(outcome_error(None), Some(Key::ThreadCreateFailed));
     }

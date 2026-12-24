@@ -6,6 +6,7 @@ use std::sync::Arc;
 use feat_chat::DmAction;
 use gpui::{TestAppContext, px, size};
 use owncord_client::types::{DeltaKind, GameActivity, PresenceRow, UserId, UserStatus};
+use owncord_viewmodel::fixtures;
 
 use super::chats::{apply, rows};
 use super::{DM, Rig, ch, open_rows, session};
@@ -85,4 +86,14 @@ fn a_group_lists_its_people_and_its_name_renames_it(cx: &mut TestAppContext) {
     r.click("dm-popup-title");
     assert!(r.rename().is_none());
     assert_eq!(r.asked(), Vec::<DmAction>::new());
+}
+
+/// Edge case: everybody but the user has left the group.
+#[gpui::test]
+fn a_group_of_one_counts_one_member(cx: &mut TestAppContext) {
+    let alone = vec![fixtures::group(GROUP, "Trip", Some(1), &[], "bye")];
+    let mut r = open_rows(cx, size(px(1280.), px(720.)), alone);
+    r.nav(|n| n.open_channel(session(), ch(GROUP)));
+    r.vcx.run_until_parked();
+    assert_eq!(heading(&r), lines("Trip", "1 member: You"));
 }

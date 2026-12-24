@@ -606,7 +606,7 @@ mod tests {
         assert_eq!(text(PanelPhase::Reconnecting), "Reconnecting\u{2026}");
         assert_eq!(
             text(PanelPhase::Failed(CallFailure::JoinFailed)),
-            "Couldn't join voice: connection error."
+            "Couldn't join voice. Check your connection and try again."
         );
         assert_eq!(phase_text(PanelPhase::Connected).1, PhaseTone::Good);
         assert_eq!(phase_text(PanelPhase::Connecting).1, PhaseTone::Neutral);

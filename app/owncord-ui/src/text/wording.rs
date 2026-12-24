@@ -111,6 +111,7 @@ const SAYS: &[(Key, &[Key])] = &[
     (Key::ForumEmptyHint, &[Key::ForumNewPost]),
     (Key::GraphicsCardFailed, &[Key::GraphicsCardAuto]),
     (Key::GraphicsCardMissing, &[Key::GraphicsCardAuto]),
+    (Key::HelpFolderFailed, &[Key::HelpSave]),
     (Key::LogOutForgets, &[Key::AutoConnect]),
     (Key::MicModeNoKey, &[Key::Settings, Key::TabKeybinds]),
     (Key::MicModeUnseen, &[Key::Settings, Key::TabKeybinds]),
@@ -141,6 +142,8 @@ const SAYS: &[(Key, &[Key])] = &[
         &[Key::Settings, Key::TabVoiceVideo, Key::MicInputMode],
     ),
     (Key::YourGamesDesc, &[Key::GameShow]),
+    (Key::VoiceInputFailed, &[Key::Settings, Key::TabVoiceVideo]),
+    (Key::VoiceOutputFailed, &[Key::Settings, Key::TabVoiceVideo]),
 ];
 
 /// Short marks, date patterns and formats that are capitals only, and the
@@ -329,11 +332,23 @@ fn one_thing_has_one_name() {
         "unknown account",
         "in settings, ",
         "server settings",
+        "participant",
     ];
     let wrong = breaking(|_, text| {
         let text = text.to_lowercase();
         // A label that only says this is the Retry button.
         text == "try again" || dropped.iter().any(|name| text.contains(name))
+    });
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// What did not work is said in one way: "Couldn't pin the message."
+#[test]
+fn what_did_not_work_begins_with_couldnt() {
+    let others = ["failed to ", "could not", "unable to"];
+    let wrong = breaking(|_, text| {
+        let text = text.to_lowercase();
+        others.iter().any(|words| text.contains(words))
     });
     assert_eq!(wrong, Vec::<String>::new());
 }

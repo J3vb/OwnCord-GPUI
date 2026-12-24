@@ -116,7 +116,10 @@ fn a_refusal_shows_and_the_post_is_kept(cx: &mut TestAppContext) {
     for (code, says) in [
         (WsErrorCode::Forbidden, "You can't post in this forum."),
         (WsErrorCode::RateLimited, "You're posting too fast"),
-        (WsErrorCode::Internal, "Couldn't create the post."),
+        (
+            WsErrorCode::Internal,
+            "Couldn't create the post. Your text is still here. Try again.",
+        ),
     ] {
         f.click("new-post-submit");
         f.answer(PostOutcome::Refused {

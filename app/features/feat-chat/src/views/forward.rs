@@ -81,7 +81,7 @@ fn reason(outcome: Option<ActionOutcome>) -> Key {
             Key::ForwardOther,
         ),
         Some(ActionOutcome::Unconfirmed) => Key::ForwardUnconfirmed,
-        Some(ActionOutcome::NotSent | ActionOutcome::Done) | None => Key::ForwardOffline,
+        Some(ActionOutcome::NotSent | ActionOutcome::Done) | None => Key::ErrorNotConnected,
     }
 }
 
@@ -90,12 +90,11 @@ fn status_text(status: ForwardStatus) -> Text {
         ForwardStatus::Waiting => Text::new(Key::ForwardWaiting),
         ForwardStatus::Sending => Text::new(Key::ForwardSending),
         ForwardStatus::Sent => Text::new(Key::ForwardSent),
-        ForwardStatus::Failed { outcome, copied } => Text::new(if copied {
-            Key::ForwardNoteFailed
-        } else {
-            Key::ForwardFailed
-        })
-        .arg("reason", Text::new(reason(outcome)).resolve()),
+        ForwardStatus::Failed {
+            outcome,
+            copied: true,
+        } => Text::new(Key::ForwardNoteFailed).arg("reason", Text::new(reason(outcome)).resolve()),
+        ForwardStatus::Failed { outcome, .. } => Text::new(reason(outcome)),
     }
 }
 

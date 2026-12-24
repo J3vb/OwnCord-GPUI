@@ -10,7 +10,7 @@ use owncord_proto::payloads::{
     ReactionRemove, ReactionTarget, ReactionUpdate, ReactionUser, message_too_long,
     reaction_is_valid,
 };
-use owncord_proto::{ChannelId, MessageId, RequestId};
+use owncord_proto::{ChannelId, MessageId, RequestId, RestErrorCode, WsErrorCode};
 use owncord_transport::TransportError;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::Instant;
@@ -86,14 +86,21 @@ pub(super) enum ActResult {
 }
 
 /// How a failed REST call reads to the user: a status the server chose is
-/// a refusal; anything else may or may not have reached it.
+/// a refusal, with the code the socket would have used for it; anything else
+/// may or may not have reached it.
 fn rest_outcome(e: &ApiError) -> ActionOutcome {
-    match e {
-        ApiError::Transport(TransportError::Http { status, .. }) if *status < 500 => {
-            ActionOutcome::Refused(None)
-        }
-        _ => ActionOutcome::Unconfirmed,
-    }
+    let ApiError::Transport(TransportError::Http { status, api_code }) = e else {
+        return ActionOutcome::Unconfirmed;
+    };
+    let code = match status {
+        _ if *api_code == Some(RestErrorCode::TimedOut) => Some(WsErrorCode::TimedOut),
+        403 => Some(WsErrorCode::Forbidden),
+        404 => Some(WsErrorCode::NotFound),
+        429 => Some(WsErrorCode::RateLimited),
+        500.. => return ActionOutcome::Unconfirmed,
+        _ => None,
+    };
+    ActionOutcome::Refused(code)
 }
 
 impl Task {
@@ -469,5 +476,32 @@ impl Task {
             drop(permit);
             let _ = tx.send(ActResult::Recheck { ticket, result }).await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refused pin keeps the reason, so the user can be told what is wrong.
+    #[test]
+    fn a_rest_refusal_keeps_its_reason() {
+        let http =
+            |status, api_code| ApiError::Transport(TransportError::Http { status, api_code });
+        let refused = ActionOutcome::Refused;
+        for (status, api_code, outcome) in [
+            (403, None, refused(Some(WsErrorCode::Forbidden))),
+            (
+                403,
+                Some(RestErrorCode::TimedOut),
+                refused(Some(WsErrorCode::TimedOut)),
+            ),
+            (404, None, refused(Some(WsErrorCode::NotFound))),
+            (429, None, refused(Some(WsErrorCode::RateLimited))),
+            (400, None, refused(None)),
+            (502, None, ActionOutcome::Unconfirmed),
+        ] {
+            assert_eq!(rest_outcome(&http(status, api_code)), outcome, "{status}");
+        }
     }
 }

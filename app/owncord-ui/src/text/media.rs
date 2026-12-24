@@ -21,16 +21,16 @@ keys! {
     Download = "Download";
     /// "Downloading {percent}%".
     Downloading = "Downloading {percent}%";
-    /// "Download failed".
-    DownloadFailed = "Download failed";
-    /// "Download failed: server returned {status}".
-    DownloadFailedStatus = "Download failed: server returned {status}";
-    /// "Download failed: no connection".
-    DownloadNoConnection = "Download failed: no connection";
-    /// "Download failed: the file is too large".
-    DownloadTooLarge = "Download failed: the file is too large";
-    /// "Download failed: the file could not be written".
-    DownloadNotWritten = "Download failed: the file could not be written";
+    /// "Couldn't download the file. Try again.".
+    DownloadFailed = "Couldn't download the file. Try again.";
+    /// "Couldn't download the file. The server answered {status}. Try again.".
+    DownloadFailedStatus = "Couldn't download the file. The server answered {status}. Try again.";
+    /// "Couldn't download the file. Check your connection and try again.".
+    DownloadNoConnection = "Couldn't download the file. Check your connection and try again.";
+    /// "Couldn't download the file. It is too large.".
+    DownloadTooLarge = "Couldn't download the file. It is too large.";
+    /// "Couldn't save the file. Try another folder, or free up disk space.".
+    DownloadNotWritten = "Couldn't save the file. Try another folder, or free up disk space.";
     /// "Copy image" (a picture's menu).
     PictureCopy = "Copy image";
     /// "Copy link".
@@ -42,7 +42,7 @@ keys! {
     /// Notice after Copy Image.
     PictureCopied = "Image copied";
     /// Notice when Copy Image did not work.
-    PictureCopyFailed = "Couldn't copy the image.";
+    PictureCopyFailed = "Couldn't copy the image. Try again.";
     /// Notice after Copy Link.
     PictureLinkCopied = "Link copied";
     /// "Spoiler": the cover of a picture or video marked as one, and the
@@ -65,7 +65,7 @@ keys! {
     /// The star of a saved GIF.
     GifUnfavorite = "Remove from favourites";
     /// Notice: the star did not reach the server.
-    GifSaveFailed = "Couldn't update favourites.";
+    GifSaveFailed = "Couldn't update favourites. Try again.";
     /// Notice: the server keeps no more saved GIFs.
     GifSavedFull = "You've reached the limit of saved GIFs. Remove one to add another.";
     /// "Search Klipy" (the GIF search field).
@@ -143,8 +143,8 @@ keys! {
     ViewerPosition = "{index} of {total}";
     /// "{width} × {height}": a picture's size in pixels.
     ViewerDimensions = "{width} \u{d7} {height}";
-    /// "Full-size image unavailable".
-    ViewerFullFailed = "Full-size image unavailable";
+    /// "Couldn't load the full-size image.".
+    ViewerFullFailed = "Couldn't load the full-size image.";
     /// "Leaving OwnCord": the question before a link opens.
     LeavingTitle = "Leaving OwnCord";
     /// Beside the link's text.

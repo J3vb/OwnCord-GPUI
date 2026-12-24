@@ -33,7 +33,7 @@ pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
             Key::ThreadEditFailed,
         )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
-        Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
+        Some(ActionOutcome::NotSent) => Some(Key::ErrorNotConnected),
         None => Some(Key::ThreadEditFailed),
     }
 }

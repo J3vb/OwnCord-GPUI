@@ -19,14 +19,17 @@ keys! {
     ToastPinned = "Message pinned";
     /// "Message unpinned".
     ToastUnpinned = "Message unpinned";
-    /// "Failed to pin message".
-    ToastPinFailed = "Failed to pin message";
-    /// "Failed to unpin message".
-    ToastUnpinFailed = "Failed to unpin message";
-    /// "Couldn't delete the message.".
-    ToastDeleteFailed = "Couldn't delete the message.";
-    /// "Couldn't edit the message.".
-    ToastEditFailed = "Couldn't edit the message.";
+    /// "Couldn't pin the message. Try again.".
+    ToastPinFailed = "Couldn't pin the message. Try again.";
+    /// "Couldn't unpin the message. It is still pinned. Try again.".
+    ToastUnpinFailed = "Couldn't unpin the message. It is still pinned. Try again.";
+    /// "Couldn't delete the message. It is still there. Try again.".
+    ToastDeleteFailed = "Couldn't delete the message. It is still there. Try again.";
+    /// Deleting, pinning or unpinning got no answer: nobody knows if it happened.
+    ToastActionUnconfirmed =
+        "No answer from the server. Look at the message before you try again.";
+    /// "Couldn't edit the message. It is as it was. Try again.".
+    ToastEditFailed = "Couldn't edit the message. It is as it was. Try again.";
     /// No save dialog can be opened.
     SaveUnavailable = "This system has no save dialog, so the file was not saved.";
     /// An edit got no answer and the reader has moved on.
@@ -39,24 +42,24 @@ keys! {
     ReactionLimit = "This message has reached the reaction limit (20).";
     /// "Slow down! Please wait before reacting again."
     ReactionSlowDown = "Slow down! Please wait before reacting again.";
-    /// "Couldn't change your reaction.".
-    ReactionFailed = "Couldn't change your reaction.";
+    /// "Couldn't change your reaction. Try again.".
+    ReactionFailed = "Couldn't change your reaction. Try again.";
     /// "You can't add reactions in this channel.".
     ReactionChannelLocked = "You can't add reactions in this channel.";
     /// "You can't add reactions until {time}.".
     ReactionTimedOut = "You can't add reactions until {time}.";
     /// "You're marking messages too fast. Try again in a moment."
     MarkUnreadSlowDown = "You're marking messages too fast. Try again in a moment.";
-    /// "Couldn't mark it unread."
-    MarkUnreadFailed = "Couldn't mark it unread.";
-    /// "Couldn't mark it unread. Check your connection."
-    MarkUnreadNotSent = "Couldn't mark it unread. Check your connection.";
+    /// "Couldn't mark it as unread. Try again."
+    MarkUnreadFailed = "Couldn't mark it as unread. Try again.";
+    /// "Couldn't mark it as unread. Check your connection and try again."
+    MarkUnreadNotSent = "Couldn't mark it as unread. Check your connection and try again.";
     /// A jump to a channel that is gone or hidden.
     JumpChannelGone = "That channel isn't available.";
     /// A jump to a message that was deleted.
     JumpGone = "That message no longer exists.";
     /// A jump whose history could not be read.
-    JumpFailed = "Couldn't jump to that message.";
+    JumpFailed = "Couldn't jump to that message. Try again.";
     /// "User ID copied".
     ToastUserIdCopied = "User ID copied";
     /// "Channel ID copied".
@@ -178,9 +181,9 @@ keys! {
     /// An edit over the length limit: "{max}".
     EditTooLong = "A message can be at most {max} characters.";
     /// Under the edit field: the server did not take the edit.
-    EditFailed = "Couldn't edit the message. Your text is still here.";
+    EditFailed = "Couldn't edit the message. Your text is still here. Try again.";
     /// Under the edit field: no answer to the edit came.
-    EditUnconfirmed = "The edit was not confirmed. Your text is still here.";
+    EditUnconfirmed = "No answer from the server. Your text is still here. Try again.";
     /// The hover bar's Pin.
     ActionPin = "Pin";
     /// The hover bar's Unpin.

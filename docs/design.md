@@ -371,7 +371,7 @@ time, so the current client is also the reference for any state not drawn.
 - A tray above the message box with 96 px tiles: thumbnail or file icon, name,
   a round remove button, a spoiler toggle on images, a progress bar while
   uploading.
-- An error bar above the tray: "File too large: <name> exceeds <n> MB limit"
+- An error bar above the tray: "<name> is too large. The limit on this server is <n> MB."
   with Remove and dismiss.
 - Dragging files over the chat shows a dashed accent drop zone, "Drop to upload
   to #channel", with the server's limits. Pasting an image or copied file adds

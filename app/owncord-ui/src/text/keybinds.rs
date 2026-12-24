@@ -81,7 +81,7 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeysCancelled = "Cancelled. No key was changed.";
     /// Keybinds: voice keys.
-    VoiceKeysFailed = "Your desktop could not set up global keys. Try again.";
+    VoiceKeysFailed = "Your desktop couldn't set up global keys. Try again.";
     /// Keybinds: voice keys.
     VoiceKeyTalk = "Push to talk";
     /// Keybinds: voice keys.

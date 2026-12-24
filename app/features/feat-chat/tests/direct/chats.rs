@@ -182,11 +182,11 @@ fn a_pin_that_failed_says_so(cx: &mut TestAppContext) {
     );
     assert_eq!(
         try_pin(Some(ActionOutcome::Unconfirmed)).as_deref(),
-        Some("Could not pin that conversation")
+        Some("Couldn't pin the conversation. Try again.")
     );
     assert_eq!(
         try_pin(None).as_deref(),
-        Some("Could not pin that conversation")
+        Some("Couldn't pin the conversation. Try again.")
     );
 }
 

@@ -311,11 +311,11 @@ keys! {
     /// Over the lengths.
     ModLength = "Length";
     /// A length.
-    ModLength60s = "60 sec";
+    ModLength60s = "1 minute";
     /// A length.
-    ModLength5m = "5 min";
+    ModLength5m = "5 minutes";
     /// A length.
-    ModLength10m = "10 min";
+    ModLength10m = "10 minutes";
     /// A length.
     ModLength1h = "1 hour";
     /// A length.

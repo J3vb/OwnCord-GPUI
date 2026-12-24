@@ -12,11 +12,11 @@ keys! {
     /// Why there is no camera.
     CameraStopped = "The camera was unplugged or stopped.";
     /// Why there is no camera.
-    CameraFailed = "The camera could not be opened";
+    CameraFailed = "Couldn't open the camera. Check that it is plugged in, then try again.";
     /// Why there is no camera.
     CameraNotAllowed = "You may not show your camera in this channel.";
     /// Why there is no camera.
-    CameraNotSent = "The camera could not be sent to the call";
+    CameraNotSent = "Couldn't send your camera to the call. Turn it on again.";
     /// The preview until its first picture.
     CameraOpening = "Opening the camera\u{2026}";
     /// The channel shows as many videos as it takes.

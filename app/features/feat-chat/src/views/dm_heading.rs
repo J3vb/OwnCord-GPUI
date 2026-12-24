@@ -53,7 +53,11 @@ impl DmHeading {
                     .iter()
                     .map(|p| if p.me { &*you } else { &*p.name })
                     .collect();
-                Text::new(Key::DmHeadingMembers)
+                let words = match people.len() {
+                    1 => Key::DmHeadingMember,
+                    _ => Key::DmHeadingMembers,
+                };
+                Text::new(words)
                     .arg("n", people.len().to_string())
                     .arg("names", people.join(", "))
                     .resolve()

@@ -4,7 +4,7 @@
 use owncord_client::types::{
     ActionOutcome, AttemptId, ConnectionState, DeltaGroup, DeltaKind, Rev, WsErrorCode,
 };
-use owncord_ui::toast::shown;
+use owncord_ui::toast::{clear, shown};
 
 use super::*;
 
@@ -52,7 +52,12 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
             });
         });
         vcx.run_until_parked();
-        (vcx.update(|_, cx| shown(cx)).last()).map(|t| t.message.clone())
+        // Cleared, as a text that still shows is not shown twice.
+        vcx.update(|_, cx| {
+            let last = shown(cx).pop();
+            clear(cx);
+            last.map(|t| t.message)
+        })
     };
     let refused = |code| ActionOutcome::Refused(Some(code));
     let done = ActionOutcome::Done;
@@ -60,13 +65,39 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
     assert_eq!(said(done, "react"), None);
     assert_eq!(said(done, "pin").as_deref(), Some("Message pinned"));
     assert_eq!(said(done, "unpin").as_deref(), Some("Message unpinned"));
+    // Each way it can go wrong has its own words: it did not go out, nobody
+    // knows, or the server said no and why.
+    let unsure = "No answer from the server. Look at the message before you try again.";
+    for action in ["pin", "unpin", "delete"] {
+        for (outcome, words) in [
+            (
+                ActionOutcome::NotSent,
+                "Not connected. Try again when you're back online.",
+            ),
+            (ActionOutcome::Unconfirmed, unsure),
+            (
+                refused(WsErrorCode::Forbidden),
+                "You don't have permission to do that.",
+            ),
+            (
+                refused(WsErrorCode::NotFound),
+                "That message no longer exists.",
+            ),
+            (
+                refused(WsErrorCode::RateLimited),
+                "Too many requests. Try again later.",
+            ),
+        ] {
+            assert_eq!(
+                said(outcome, action).as_deref(),
+                Some(words),
+                "{action} {outcome:?}"
+            );
+        }
+    }
     assert_eq!(
-        said(ActionOutcome::NotSent, "pin").as_deref(),
-        Some("Failed to pin message")
-    );
-    assert_eq!(
-        said(refused(WsErrorCode::Forbidden), "delete").as_deref(),
-        Some("Couldn't delete the message.")
+        said(refused(WsErrorCode::Internal), "delete").as_deref(),
+        Some("Couldn't delete the message. It is still there. Try again.")
     );
     assert_eq!(
         said(refused(WsErrorCode::ReactionLimit), "react").as_deref(),

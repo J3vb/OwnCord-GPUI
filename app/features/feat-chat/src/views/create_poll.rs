@@ -94,7 +94,7 @@ fn outcome_error(outcome: Option<ActionOutcome>) -> Option<(Key, bool)> {
             (key, false)
         }
         Some(ActionOutcome::Unconfirmed) => (Key::PollPostUnconfirmed, true),
-        Some(ActionOutcome::NotSent) | None => (Key::PollOffline, true),
+        Some(ActionOutcome::NotSent) | None => (Key::ErrorNotConnected, true),
     })
 }
 
@@ -604,7 +604,7 @@ mod tests {
             outcome_error(Some(ActionOutcome::Unconfirmed)),
             Some((Key::PollPostUnconfirmed, true))
         );
-        assert_eq!(outcome_error(None), Some((Key::PollOffline, true)));
+        assert_eq!(outcome_error(None), Some((Key::ErrorNotConnected, true)));
         let words: Vec<_> = POLL_HOURS.map(|h| duration(h).resolve()).into();
         assert_eq!(
             words,

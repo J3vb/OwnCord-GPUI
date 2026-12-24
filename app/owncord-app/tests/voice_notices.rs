@@ -113,11 +113,11 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
         ),
         (
             Some(WsErrorCode::Internal),
-            "Could not join voice. Try again.",
+            "Couldn't join voice. Try again.",
         ),
         (
             None,
-            "Could not join voice: the server did not answer. Try again.",
+            "Couldn't join voice. The server did not answer. Try again.",
         ),
     ] {
         let got = said(&refused(code), &models, cx);
@@ -159,11 +159,14 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
         ),
         (
             failed(VoiceError::Connect, false),
-            Some((Error, "Couldn't join voice: connection error.")),
+            Some((
+                Error,
+                "Couldn't join voice. Check your connection and try again.",
+            )),
         ),
         (
             failed(VoiceError::Connect, true),
-            Some((Error, "Voice connection lost: could not reconnect.")),
+            Some((Error, "Couldn't reconnect to the call. Join again.")),
         ),
         (failed(VoiceError::Superseded, true), None),
         (
@@ -246,7 +249,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::ScreenShare(ScreenShareProblem::Failed),
-            "Failed to start screen sharing",
+            "Couldn't start screen sharing. Try again.",
         ),
         (
             refused(Some(WsErrorCode::Forbidden)),
@@ -259,7 +262,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::Failed),
-            "Couldn't share this app's sound.",
+            "Couldn't share this app's sound. Try again, or pick another app.",
         ),
     ] {
         let got = said(&notice, &models, cx);

@@ -28,7 +28,11 @@ fn a_refused_follow_says_so(cx: &mut TestAppContext) {
     click(&mut vcx, "thread-chip-3");
     sent.thread_outcome.set(Some(ActionOutcome::NotSent));
     click(&mut vcx, "thread-follow");
-    assert!(toast_texts(&mut vcx).iter().any(|t| t == "Not connected"));
+    assert!(
+        toast_texts(&mut vcx)
+            .iter()
+            .any(|t| t == "Not connected. Try again when you're back online.")
+    );
 }
 
 /// A key in the composer draws neither the sidebar, the member list nor the

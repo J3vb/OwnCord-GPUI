@@ -155,7 +155,7 @@ pub enum ActionOutcome {
     /// The server applied it.
     Done,
     /// The server refused it with this code (`None`: a code this build
-    /// does not know, or a REST refusal without one).
+    /// does not know, or a REST refusal of another kind).
     Refused(Option<WsErrorCode>),
     /// It was sent but no answer came in time; the message shows the
     /// server's state once one arrives.
