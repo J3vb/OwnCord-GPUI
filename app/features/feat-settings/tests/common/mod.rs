@@ -21,6 +21,7 @@ pub use fake_standing::FakeStanding;
 pub use fake_uploads::FakeUploads;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,6 +81,8 @@ pub struct Fake {
     pub clear_fails: std::cell::Cell<bool>,
     pub account: Arc<FakeAccount>,
     pub uploads: Arc<FakeUploads>,
+    /// The picture files asked for, and whether as the small preview.
+    pub pictures: RefCell<BTreeMap<String, bool>>,
     pub standing: Arc<FakeStanding>,
     pub log: Arc<LogRing>,
     pub no_folder: std::cell::Cell<bool>,
@@ -278,7 +281,15 @@ impl SettingsActions for Actions {
     fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         Some(Arc::clone(&self.0.standing) as Arc<dyn StandingApi>)
     }
-    fn picture(&self, _: SessionId, _: &str, _: (u32, u32), _: &App) -> Option<Arc<RenderImage>> {
+    fn picture(
+        &self,
+        _: SessionId,
+        id: &str,
+        preview: bool,
+        _: (u32, u32),
+        _: &App,
+    ) -> Option<Arc<RenderImage>> {
+        (self.0.pictures.borrow_mut()).insert(id.to_owned(), preview);
         None
     }
     fn watch_pictures(&self, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<Subscription> {
@@ -362,6 +373,7 @@ pub fn fake() -> Fake {
         clear_fails: std::cell::Cell::default(),
         account: Arc::default(),
         uploads: Arc::default(),
+        pictures: RefCell::default(),
         standing: Arc::default(),
         log: Arc::default(),
         no_folder: std::cell::Cell::default(),
