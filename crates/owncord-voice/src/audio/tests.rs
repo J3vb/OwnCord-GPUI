@@ -996,8 +996,9 @@ fn a_microphone_that_does_not_start_holds_up_neither_playout_nor_the_next_choice
     wait_until("the microphone tried", || {
         rig.lock().unwrap().input_hangs.is_none()
     });
-    assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
+    let heard = open_output(&rig);
     give_up.send(()).unwrap();
+    assert_eq!(heard.as_deref(), Some("spk-1"), "meanwhile");
     let mut told = None;
     wait_until("the report", || {
         told = events.try_recv().ok();
