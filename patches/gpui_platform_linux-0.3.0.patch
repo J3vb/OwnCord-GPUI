@@ -372,7 +372,15 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
  use std::{
      cell::{RefCell, RefMut},
      hash::Hash,
-@@ -91,7 +96,7 @@
+@@ -22,7 +27,6 @@
+ use filedescriptor::Pipe;
+ use gpui_util::{ResultExt as _, collections::FxHashMap};
+ use http_client::Url;
+-use smallvec::SmallVec;
+ use wayland_backend::client::ObjectId;
+ use wayland_backend::protocol::WEnum;
+ use wayland_client::event_created_child;
+@@ -91,7 +95,7 @@
      DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
      capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
      keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
@@ -381,7 +389,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
      wayland::{
          clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
          cursor::Cursor,
-@@ -206,6 +211,8 @@
+@@ -206,6 +210,8 @@
      // Per the xdg-activation spec, so that programs we launch don't inherit the token.
      // SAFETY: `LinuxPlatform::new` calls this before it starts any threads.
      unsafe { std::env::remove_var(XDG_ACTIVATION_TOKEN_ENV_VAR) };
@@ -390,7 +398,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
      token
  }
  
-@@ -562,7 +569,9 @@
+@@ -562,7 +568,9 @@
  
  impl WaylandClientState {
      fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
@@ -401,7 +409,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
              return;
          };
          let Some(activation) = self.globals.activation.as_ref() else {
-@@ -2333,8 +2342,11 @@
+@@ -2333,8 +2341,11 @@
                  cursor_end,
              } => {
                  state.composing = true;
@@ -413,7 +421,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
                  });
                  state.ime_pre_edit = text;
              }
-@@ -2965,17 +2977,7 @@
+@@ -2965,17 +2976,7 @@
                                  }
                              };
  
@@ -432,6 +440,15 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
                              let position = Point::new(x.into(), y.into());
  
                              // Prevent dropping text from other programs.
+@@ -3346,7 +3347,7 @@
+             data_offer,
+             window,
+             Point::default(),
+-            gpui::ExternalPaths(SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
++            gpui::ExternalPaths(smallvec::SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
+         )
+     }
+ 
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
