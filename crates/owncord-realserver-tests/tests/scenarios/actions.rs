@@ -112,14 +112,14 @@ async fn direct_messages_and_groups() {
     let (mut alice, alice_id) = world.device("alice").await;
     let (mut bob, bob_id) = world.device("bob").await;
     let (mut owner, owner_id) = world.owner().await;
-    owner.pump();
-    let carol_id = owner
-        .view
-        .members
-        .values()
-        .find(|m| &*m.username == "carol")
-        .map(|m| m.id)
-        .expect("carol is a member");
+    let mut carol = None;
+    seen(&mut owner, "carol among the members", |d| {
+        let mut members = d.view.members.values();
+        carol = members.find(|m| &*m.username == "carol").map(|m| m.id);
+        carol.is_some()
+    })
+    .await;
+    let carol_id = carol.unwrap();
 
     // A first message from a stranger waits as a request.
     let dm = alice.h().open_dm(alice.sid(), bob_id).await.unwrap();
@@ -776,11 +776,11 @@ fn every_action_has_a_scenario() {
         }
     }
     for (file, name) in [
-        ("actions", "MessageAction"),
-        ("actions", "CallAction"),
-        ("session/forward_actions", "ForwardAction"),
-        ("polls", "PollAction"),
-        ("threads", "ThreadAction"),
+        ("session/actions/pending", "MessageAction"),
+        ("session/actions/pending", "CallAction"),
+        ("session/actions/forward", "ForwardAction"),
+        ("session/actions/polls", "PollAction"),
+        ("session/actions/threads", "ThreadAction"),
     ] {
         let source = read(&format!("owncord-core/src/{file}.rs"));
         let body = source
