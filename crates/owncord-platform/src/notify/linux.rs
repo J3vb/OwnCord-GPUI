@@ -67,7 +67,7 @@ pub enum NotifyError {
 
 enum Command {
     Show(OsNotice),
-    Withdraw(Arc<str>),
+    Withdraw(Vec<Arc<str>>),
 }
 
 /// Shows notices through the desktop's notification server. Dropping it
@@ -129,9 +129,10 @@ impl BusNotifier {
         self.commands.try_send(Command::Show(notice)).is_ok()
     }
 
-    /// Queues the removal of the notice with `tag`.
-    pub fn withdraw(&self, tag: Arc<str>) -> bool {
-        self.commands.try_send(Command::Withdraw(tag)).is_ok()
+    /// Queues the removal of the notices with these tags, as one command:
+    /// there may be more of them than the queue holds.
+    pub fn withdraw(&self, tags: Vec<Arc<str>>) -> bool {
+        self.commands.try_send(Command::Withdraw(tags)).is_ok()
     }
 }
 
@@ -210,7 +211,11 @@ impl Worker {
                 }
                 command = commands.recv() => match command {
                     Some(Command::Show(notice)) => self.show(notice).await,
-                    Some(Command::Withdraw(tag)) => self.withdraw(&tag).await,
+                    Some(Command::Withdraw(tags)) => {
+                        for tag in tags {
+                            self.withdraw(&tag).await;
+                        }
+                    }
                     None => return,
                 },
             }
@@ -541,7 +546,7 @@ mod tests {
             .await
             .unwrap();
         until(|| f.clicks.lock().unwrap().len() == 2).await;
-        assert!(f.notifier.withdraw("s/1".into()));
+        assert!(f.notifier.withdraw(vec!["s/1".into()]));
         until(|| !f.log.lock().unwrap().closed.is_empty()).await;
         let two = Arc::<str>::from("s/2");
         assert_eq!(

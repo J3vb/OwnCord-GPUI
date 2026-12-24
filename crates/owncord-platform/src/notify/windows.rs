@@ -65,7 +65,7 @@ pub enum NotifyError {
 
 enum Command {
     Show(OsNotice),
-    Withdraw(std::sync::Arc<str>),
+    Withdraw(Vec<std::sync::Arc<str>>),
 }
 
 /// Shows toasts from a worker thread. Dropping it stops the worker; toasts
@@ -100,9 +100,10 @@ impl ToastNotifier {
         self.send(Command::Show(notice))
     }
 
-    /// Queues the removal of the toast with `tag`.
-    pub fn withdraw(&self, tag: std::sync::Arc<str>) -> bool {
-        self.send(Command::Withdraw(tag))
+    /// Queues the removal of the toasts with these tags, as one command:
+    /// there may be more of them than the queue holds.
+    pub fn withdraw(&self, tags: Vec<std::sync::Arc<str>>) -> bool {
+        self.send(Command::Withdraw(tags))
     }
 
     fn send(&self, command: Command) -> bool {
@@ -149,8 +150,14 @@ fn run(options: &NotifyOptions, commands: &Receiver<Command>) {
     while let Ok(command) = commands.recv() {
         let done = match command {
             Command::Show(notice) => toast(&notice).and_then(|t| notifier.Show(&t)),
-            Command::Withdraw(tag) => ToastNotificationManager::History().and_then(|h| {
-                h.RemoveGroupedTagWithId(&HSTRING::from(toast_tag(&tag)), &group, &app_id)
+            Command::Withdraw(tags) => ToastNotificationManager::History().and_then(|h| {
+                let remove = |tag: &str| {
+                    h.RemoveGroupedTagWithId(&HSTRING::from(toast_tag(tag)), &group, &app_id)
+                };
+                // All of them, whatever becomes of one.
+                tags.iter()
+                    .map(|tag| remove(tag))
+                    .fold(Ok(()), |all, one| all.and(one))
             }),
         };
         if let Err(e) = done {

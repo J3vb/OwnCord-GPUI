@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use owncord_proto::{ChannelId, UserId};
+use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_text::deep_link::{DeepLink, LinkHost, NOTICE_PARAM};
 use owncord_text::{PlainTextLimits, RichText, RunKind, sanitize_plain};
 
@@ -400,6 +400,8 @@ pub trait Notifier: Send + Sync {
     fn show(&self, notice: Notice);
     /// Removes the notice with `tag`, where the OS allows it.
     fn withdraw(&self, tag: &NoticeTag);
+    /// Removes every notice of `session`, as [`Self::withdraw`] does.
+    fn withdraw_session(&self, _session: SessionId) {}
     /// Tells the user something about the app itself; a click brings the
     /// window forward. Returns whether it could be shown.
     fn tell(&self, _title: &str, _body: &str) -> bool {
@@ -462,6 +464,13 @@ impl Targets {
     fn forget(&self, key: &str) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|n| &*n.key != key);
+    }
+
+    /// Forgets the notices of `session` and gives their keys.
+    fn forget_session(&self, session: SessionId) -> Vec<Arc<str>> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let gone = all.extract_if(.., |n| n.target.session == session);
+        gone.map(|n| n.key).collect()
     }
 
     fn get(&self, key: &str) -> Option<NoticeTarget> {
@@ -568,9 +577,19 @@ impl Notifier for SystemNotifier {
         let key = tag_key(tag);
         self.targets.forget(&key);
         #[cfg(any(target_os = "linux", windows))]
-        if !self.os.withdraw(key) {
+        if !self.os.withdraw(vec![key]) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
+    }
+
+    fn withdraw_session(&self, session: SessionId) {
+        let keys = self.targets.forget_session(session);
+        #[cfg(any(target_os = "linux", windows))]
+        if !keys.is_empty() && !self.os.withdraw(keys) {
+            tracing::debug!("a withdrawal was dropped: the queue is full");
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        drop(keys);
     }
 
     fn tell(&self, title: &str, body: &str) -> bool {
@@ -592,7 +611,7 @@ impl Notifier for SystemNotifier {
 
 #[cfg(test)]
 mod tests {
-    use owncord_proto::{MessageId, SessionId};
+    use owncord_proto::MessageId;
 
     use super::*;
 
@@ -819,13 +838,21 @@ mod tests {
         };
         targets.remember(Arc::clone(&key), "second".into(), newer.clone());
         assert_eq!(targets.get(&key), Some(newer.clone()));
-        assert_eq!(targets.clicked("second"), Some(newer));
+        assert_eq!(targets.clicked("second"), Some(newer.clone()));
         assert_eq!(targets.clicked("first"), None, "a replaced notice is gone");
+        let other = NoticeTarget {
+            session: SessionId::new(2).unwrap(),
+            ..t.clone()
+        };
+        targets.remember("elsewhere".into(), "third".into(), other.clone());
+        assert_eq!(targets.forget_session(t.session), [Arc::clone(&key)]);
+        assert_eq!(targets.clicked("second"), None);
+        assert_eq!(targets.get("elsewhere"), Some(other), "another session's");
         for n in 0..REMEMBERED_TARGETS {
             targets.remember(format!("other {n}").into(), format!("t{n}"), t.clone());
         }
         assert_eq!(
-            targets.get(&key),
+            targets.get("elsewhere"),
             None,
             "the oldest is forgotten past the cap"
         );

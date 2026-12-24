@@ -194,10 +194,12 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
 
 impl Alerts {
     /// Drops the policies of sessions that are no longer signed in, with
-    /// their pending rises.
+    /// their pending rises, and takes their notices back.
     fn forget_ended(&mut self, models: &Entity<ViewModels>, cx: &App) {
         let servers = models.read(cx).servers.read(cx);
-        self.policies.retain(|s, _| servers.entry(*s).is_some());
+        for (session, _) in self.policies.extract_if(|s, _| servers.entry(*s).is_none()) {
+            self.notifier.withdraw_session(session);
+        }
     }
 
     fn handle(
