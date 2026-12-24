@@ -182,7 +182,14 @@ pub fn application() -> gpui::Application {
 
 /// Initialises the kit and installs the default theme (Gunmetal).
 pub fn init(cx: &mut App) {
+    crate::fonts::install(cx);
     gpui_kit::init(cx);
+    // The kit has Shift+F10 only.
+    cx.bind_keys([gpui::KeyBinding::new(
+        "menu",
+        gpui_kit::component::menu::ShowContextMenu,
+        None,
+    )]);
     Theme::install(ThemeTokens::gunmetal(), cx);
 }
 
@@ -263,10 +270,19 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.title_bar_border = c.bg_tertiary;
     k.radius = t.radius.sm;
     k.radius_lg = t.radius.lg;
+    k.font_family = crate::fonts::UI_FONT.into();
+    k.mono_font_family = crate::fonts::MONO_FONT.into();
     k.font_size = t.text.lg;
     k.shadow = false;
     k.cursor_blink = gpui_kit::component::input::CursorBlink::blinking(CARET_BLINK)
         .with_idle_timeout(CARET_IDLE);
+}
+
+/// The families the kit draws normal and code text with.
+#[cfg(test)]
+pub(crate) fn families(cx: &App) -> [String; 2] {
+    let k = gpui_kit::component::Theme::global(cx);
+    [k.font_family.to_string(), k.mono_font_family.to_string()]
 }
 
 /// Opens a window whose root hosts the kit's dialogs and popovers.
@@ -374,7 +390,7 @@ impl TextField {
     }
 
     /// Whether the text is hidden (tests).
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_masked(&self, cx: &App) -> bool {
         self.state.read(cx).presentation().is_masked()
     }
@@ -1612,12 +1628,19 @@ fn detailed_row(label: SharedString, detail: SharedString, cx: &App) -> gpui::Di
     )
 }
 
+/// The room a menu keeps to the top and the bottom of the window.
+const MENU_EDGE: Pixels = px(8.);
+
 fn fill_menu(
     mut menu: PopupMenu,
     items: &[MenuItem],
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    // A menu higher than the window scrolls; one that fits stays as it is.
+    menu = menu
+        .max_h(window.viewport_size().height - MENU_EDGE * 2.)
+        .scrollable(true);
     let icons = items.iter().any(|i| i.icon.is_some() || i.picked.is_some());
     for item in items {
         let icon = item.kit_icon(cx);

@@ -18,10 +18,6 @@ pub use own::{OWN_THEME, PICKED, follows, to_hex};
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 
-/// The monospace family for codes and fingerprints (UI-05). Until the font
-/// is bundled, GPUI falls back to a system font when it is not installed.
-pub const MONO_FONT: &str = "JetBrains Mono";
-
 /// Semantic colours. Names follow the current client's CSS custom
 /// properties (`--bg-primary` is `bg_primary`).
 #[derive(Debug, Clone, Copy, PartialEq)]
