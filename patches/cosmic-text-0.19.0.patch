@@ -1,0 +1,578 @@
+diff -ruN a/cosmic-text-0.19.0/Cargo.toml b/cosmic-text-0.19.0/Cargo.toml
+--- a/cosmic-text-0.19.0/Cargo.toml
++++ b/cosmic-text-0.19.0/Cargo.toml
+@@ -9,6 +9,9 @@
+ # will likely look very different (and much more reasonable).
+ # See Cargo.toml.orig for the original contents.
+ 
++# Modified for OwnCord-GPUI: without the tests, benches and dev-dependencies
++# that are not vendored (D-581).
++
+ [package]
+ edition = "2021"
+ rust-version = "1.89"
+@@ -72,48 +75,6 @@
+ name = "cosmic_text"
+ path = "src/lib.rs"
+ 
+-[[test]]
+-name = "editor_modified_state"
+-path = "tests/editor_modified_state.rs"
+-
+-[[test]]
+-name = "ellipsize_rendering"
+-path = "tests/ellipsize_rendering.rs"
+-
+-[[test]]
+-name = "richtext_layout"
+-path = "tests/richtext_layout.rs"
+-
+-[[test]]
+-name = "shaping_and_rendering"
+-path = "tests/shaping_and_rendering.rs"
+-
+-[[test]]
+-name = "text_decorations"
+-path = "tests/text_decorations.rs"
+-
+-[[test]]
+-name = "variable_font_weight"
+-path = "tests/variable_font_weight.rs"
+-
+-[[test]]
+-name = "wrap_stability"
+-path = "tests/wrap_stability.rs"
+-
+-[[test]]
+-name = "wrap_word_fallback"
+-path = "tests/wrap_word_fallback.rs"
+-
+-[[bench]]
+-name = "layout"
+-path = "benches/layout.rs"
+-harness = false
+-
+-[[bench]]
+-name = "text_shaping_benchmarks"
+-path = "benches/text_shaping_benchmarks.rs"
+-harness = false
+-
+ [dependencies.bitflags]
+ version = "2.10.0"
+ 
+@@ -202,13 +163,5 @@
+ [dependencies.unicode-segmentation]
+ version = "1.12.0"
+ 
+-[dev-dependencies.criterion]
+-version = "0.8.1"
+-features = ["cargo_bench_support"]
+-default-features = false
+-
+-[dev-dependencies.tiny-skia]
+-version = "0.11.4"
+-
+ [profile.test]
+ opt-level = 1
+diff -ruN a/cosmic-text-0.19.0/src/font/coverage.rs b/cosmic-text-0.19.0/src/font/coverage.rs
+--- a/cosmic-text-0.19.0/src/font/coverage.rs
++++ b/cosmic-text-0.19.0/src/font/coverage.rs
+@@ -0,0 +1,180 @@
++// Modified for OwnCord-GPUI: this file is ours (D-581).
++
++//! Which characters each font has, without loading the fonts.
++//!
++//! A text with a character that no fallback list has a font for is tried with
++//! every font on the computer. Loading them all for that keeps them all in
++//! memory, and shapes the text once per font, each time. This reads the
++//! character table of every font once and keeps only the ranges.
++
++use alloc::sync::Arc;
++use alloc::vec::Vec;
++
++use skrifa::MetadataProvider;
++
++use crate::HashMap;
++
++type Ranges = Arc<[(u32, u32)]>;
++
++#[derive(Debug)]
++pub(super) struct Coverage {
++    faces: HashMap<fontdb::ID, Ranges>,
++}
++
++impl Coverage {
++    pub(super) fn read(db: &fontdb::Database) -> Self {
++        // The faces of a family mostly have the same characters.
++        let mut seen: HashMap<Ranges, ()> = HashMap::default();
++        let mut faces = HashMap::default();
++        for face in db.faces() {
++            let ranges = db
++                .with_face_data(face.id, |data, index| {
++                    let font = skrifa::FontRef::from_index(data, index).ok()?;
++                    Some(ranges_of(font.charmap().mappings().map(|(c, _)| c)))
++                })
++                .flatten()
++                .unwrap_or_default();
++            let ranges = match seen.get_key_value(ranges.as_slice()) {
++                Some((known, ())) => Arc::clone(known),
++                None => {
++                    let ranges: Ranges = ranges.into();
++                    seen.insert(Arc::clone(&ranges), ());
++                    ranges
++                }
++            };
++            faces.insert(face.id, ranges);
++        }
++        Self { faces }
++    }
++
++    pub(super) fn covers_any(&self, id: fontdb::ID, clusters: &[&str]) -> bool {
++        self.faces
++            .get(&id)
++            .is_some_and(|ranges| clusters.iter().any(|cluster| covers(ranges, cluster)))
++    }
++}
++
++fn ranges_of(characters: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
++    let mut ranges: Vec<(u32, u32)> = Vec::new();
++    let mut sorted = true;
++    for c in characters {
++        match ranges.last_mut() {
++            Some((_, last)) if c == *last + 1 => *last = c,
++            Some((_, last)) if c <= *last => {
++                sorted = false;
++                ranges.push((c, c));
++            }
++            _ => ranges.push((c, c)),
++        }
++    }
++    if !sorted {
++        ranges.sort_unstable();
++        ranges.dedup_by(|next, kept| {
++            let joined = next.0 <= kept.1.saturating_add(1);
++            if joined {
++                kept.1 = kept.1.max(next.1);
++            }
++            joined
++        });
++    }
++    ranges
++}
++
++fn covers(ranges: &[(u32, u32)], cluster: &str) -> bool {
++    if let Some(syllable) = hangul_syllable(cluster) {
++        if has(ranges, syllable) {
++            return true;
++        }
++    }
++    let mut shown = cluster.chars().filter(|c| !is_ignorable(*c)).peekable();
++    if shown.peek().is_none() {
++        return cluster.chars().all(|c| has(ranges, u32::from(c)));
++    }
++    shown.all(|c| {
++        let c = u32::from(c);
++        has(ranges, c) || is_ideograph_twin(c) && has(ranges, 0x4E00)
++    })
++}
++
++fn has(ranges: &[(u32, u32)], c: u32) -> bool {
++    let after = ranges.partition_point(|(first, _)| *first <= c);
++    after > 0 && ranges[after - 1].1 >= c
++}
++
++/// Ideographs that stand for another one. The shaper takes that one when the
++/// font does not have the twin.
++fn is_ideograph_twin(c: u32) -> bool {
++    matches!(c, 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
++}
++
++/// Characters the shaper mostly leaves out when the font does not have them.
++fn is_ignorable(c: char) -> bool {
++    matches!(u32::from(c),
++        0xAD | 0x34F | 0x61C | 0x17B4..=0x17B5 | 0x180B..=0x180F
++        | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F
++        | 0xFE00..=0xFE0F | 0xFEFF | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
++        | 0xE0000..=0xE0FFF)
++}
++
++/// The syllable that separate Hangul letters make up. The shaper puts them
++/// together, and many fonts have only the syllables.
++fn hangul_syllable(cluster: &str) -> Option<u32> {
++    let mut letters = cluster.chars().map(u32::from);
++    let lead = letters.next().filter(|c| (0x1100..=0x1112).contains(c))? - 0x1100;
++    let vowel = letters.next().filter(|c| (0x1161..=0x1175).contains(c))? - 0x1161;
++    let tail = match letters.next() {
++        None => 0,
++        Some(c) if (0x11A8..=0x11C2).contains(&c) => c - 0x11A7,
++        Some(_) => return None,
++    };
++    letters
++        .next()
++        .is_none()
++        .then_some(0xAC00 + (lead * 21 + vowel) * 28 + tail)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{covers, ranges_of};
++
++    #[test]
++    fn neighbours_become_one_range_in_any_order() {
++        assert_eq!(
++            ranges_of([1, 2, 3, 7, 9, 10].into_iter()),
++            [(1, 3), (7, 7), (9, 10)]
++        );
++        assert_eq!(
++            ranges_of([9, 1, 3, 2, 10, 1].into_iter()),
++            [(1, 3), (9, 10)]
++        );
++        assert_eq!(ranges_of([].into_iter()), []);
++    }
++
++    #[test]
++    fn a_cluster_needs_all_its_characters_but_the_ignorable_ones() {
++        let ranges = [(0x61, 0x7A), (0x301, 0x301)];
++        assert!(covers(&ranges, "a"));
++        assert!(covers(&ranges, "e\u{301}"));
++        assert!(covers(&ranges, "e\u{FE0F}"));
++        assert!(!covers(&ranges, "e\u{302}"));
++        assert!(!covers(&ranges, "\u{60}"));
++        assert!(!covers(&ranges, "\u{7B}"));
++        assert!(!covers(&ranges, "\u{200D}"));
++        assert!(covers(&[(0x200D, 0x200D)], "\u{200D}"));
++    }
++
++    #[test]
++    fn a_twin_ideograph_is_covered_by_a_font_with_ideographs() {
++        assert!(covers(&[(0x4E00, 0x9FFF)], "\u{FA33}"));
++        assert!(!covers(&[(0x61, 0x7A)], "\u{FA33}"));
++    }
++
++    #[test]
++    fn separate_hangul_letters_are_covered_by_their_syllable() {
++        let syllables = [(0xAC00, 0xD7A3)];
++        assert!(covers(&syllables, "\u{1112}\u{1161}\u{11AB}"));
++        assert!(covers(&syllables, "\u{1100}\u{1161}"));
++        assert!(!covers(&syllables, "\u{1100}"));
++        assert!(covers(&[(0x1100, 0x11FF)], "\u{1112}\u{1161}\u{11AB}"));
++    }
++}
+diff -ruN a/cosmic-text-0.19.0/src/font/fallback/mod.rs b/cosmic-text-0.19.0/src/font/fallback/mod.rs
+--- a/cosmic-text-0.19.0/src/font/fallback/mod.rs
++++ b/cosmic-text-0.19.0/src/font/fallback/mod.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI: the weight of a font is checked after its family,
++// and a font that no list names is loaded only when it has a character that is
++// still missing (D-581).
+ // SPDX-License-Identifier: MIT OR Apache-2.0
+ 
+ use alloc::borrow::ToOwned;
+@@ -194,6 +197,7 @@
+     other_i: usize,
+     end: bool,
+     ideal_weight: fontdb::Weight,
++    missing: Option<Vec<&'a str>>,
+ }
+ 
+ impl<'a> FontFallbackIter<'a> {
+@@ -221,9 +225,16 @@
+             other_i: 0,
+             end: false,
+             ideal_weight,
++            missing: None,
+         }
+     }
+ 
++    /// Says which clusters no font so far could draw, so that the fonts left
++    /// over are only loaded for what they have.
++    pub fn still_missing(&mut self, clusters: Vec<&'a str>) {
++        self.missing = Some(clusters);
++    }
++
+     pub fn check_missing(&self, word: &str) {
+         if self.end {
+             missing_warn!(
+@@ -276,14 +287,35 @@
+             .is_some_and(|face| face.families.iter().any(|(name, _)| name == family_name))
+     }
+ 
+-    fn default_font_match_key(&self) -> Option<&FontMatchKey> {
++    fn default_font_match_key(&mut self) -> Option<FontMatchKey> {
+         let default_family = self.default_families[self.default_i - 1];
+-        let default_family_name = self.font_system.db().family_name(default_family);
++        let default_family_name = self.font_system.db().family_name(default_family).to_owned();
++        self.family_key(&default_family_name, 0).map(|(_, m_key)| m_key)
++    }
++
++    /// The first font of a family that has the asked weight, from `start` on,
++    /// with its place in the list.
++    fn family_key(&mut self, family: &str, start: usize) -> Option<(usize, FontMatchKey)> {
++        for (i, m_key) in self.font_match_keys.iter().enumerate().skip(start) {
++            if self.face_contains_family(m_key.id, family)
++                && self.font_system.has_weight(m_key, self.ideal_weight)
++            {
++                return Some((i, *m_key));
++            }
++        }
++        None
++    }
+ 
+-        self.font_match_keys
+-            .iter()
+-            .filter(|m_key| m_key.font_weight_diff == 0 || m_key.variable_weight_match)
+-            .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
++    /// The first font of a family that has the asked weight and loads.
++    fn family_font(&mut self, family: &str) -> Option<Arc<Font>> {
++        let mut start = 0;
++        while let Some((i, m_key)) = self.family_key(family, start) {
++            if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
++                return Some(font);
++            }
++            start = i + 1;
++        }
++        None
+     }
+ 
+     fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
+@@ -296,16 +328,10 @@
+             }
+         }
+ 
+-        let font_match_keys_iter = |is_mono| {
+-            self.font_match_keys.iter().filter(move |m_key| {
+-                m_key.font_weight_diff == 0 || m_key.variable_weight_match || is_mono
+-            })
+-        };
+-
+         'DEF_FAM: while self.default_i < self.default_families.len() {
+             self.default_i += 1;
+             let is_mono = self.default_families[self.default_i - 1] == &Family::Monospace;
+-            let default_font_match_key = self.default_font_match_key().copied();
++            let default_font_match_key = self.default_font_match_key();
+             let word_chars_count = self.word.chars().count();
+ 
+             macro_rules! mk_mono_fallback_info {
+@@ -379,7 +405,7 @@
+                 Vec::new()
+             };
+ 
+-            for m_key in font_match_keys_iter(is_mono) {
++            for m_key in self.font_match_keys {
+                 if Some(m_key.id) != default_font_match_key.as_ref().map(|m_key| m_key.id) {
+                     let is_mono_id = if mono_ids_for_scripts.is_empty() {
+                         self.font_system.is_monospace(m_key.id)
+@@ -431,12 +457,8 @@
+             while self.script_i.1 < script_families.len() {
+                 let script_family = script_families[self.script_i.1];
+                 self.script_i.1 += 1;
+-                for m_key in font_match_keys_iter(false) {
+-                    if self.face_contains_family(m_key.id, script_family) {
+-                        if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
+-                            return Some(font);
+-                        }
+-                    }
++                if let Some(font) = self.family_font(script_family) {
++                    return Some(font);
+                 }
+                 log::debug!(
+                     "failed to find family '{}' for script {:?} and locale '{}'",
+@@ -454,12 +476,8 @@
+         while self.common_i < common_families.len() {
+             let common_family = common_families[self.common_i];
+             self.common_i += 1;
+-            for m_key in font_match_keys_iter(false) {
+-                if self.face_contains_family(m_key.id, common_family) {
+-                    if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
+-                        return Some(font);
+-                    }
+-                }
++            if let Some(font) = self.family_font(common_family) {
++                return Some(font);
+             }
+             log::debug!("failed to find family '{common_family}'");
+         }
+@@ -470,6 +488,11 @@
+         while self.other_i < self.font_match_keys.len() {
+             let id = self.font_match_keys[self.other_i].id;
+             self.other_i += 1;
++            if let Some(missing) = &self.missing {
++                if !self.font_system.covers_any(id, missing) {
++                    continue;
++                }
++            }
+             if forbidden_families
+                 .iter()
+                 .all(|family_name| !self.face_contains_family(id, family_name))
+diff -ruN a/cosmic-text-0.19.0/src/font/mod.rs b/cosmic-text-0.19.0/src/font/mod.rs
+--- a/cosmic-text-0.19.0/src/font/mod.rs
++++ b/cosmic-text-0.19.0/src/font/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: the `coverage` module (D-581).
+ // SPDX-License-Identifier: MIT OR Apache-2.0
+ 
+ use harfrust::Shaper;
+@@ -18,6 +19,7 @@
+ use fontdb::Style;
+ use self_cell::self_cell;
+ 
++mod coverage;
+ pub mod fallback;
+ pub use fallback::{Fallback, PlatformFallback};
+ 
+diff -ruN a/cosmic-text-0.19.0/src/font/system.rs b/cosmic-text-0.19.0/src/font/system.rs
+--- a/cosmic-text-0.19.0/src/font/system.rs
++++ b/cosmic-text-0.19.0/src/font/system.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI: a font file is read for its weight range only when
++// its family is asked for, and `coverage.rs` says which fonts have a character
++// (D-581).
+ use crate::{Attrs, Font, FontMatchAttrs, HashMap, ShapeBuffer};
+ use alloc::boxed::Box;
+ use alloc::collections::BTreeSet;
+@@ -14,6 +17,7 @@
+ pub use fontdb;
+ pub use harfrust;
+ 
++use super::coverage::Coverage;
+ use super::fallback::{Fallback, Fallbacks, MonospaceFallbackInfo, PlatformFallback};
+ 
+ // The fields are used in the derived Ord implementation for sorting fallback candidates.
+@@ -26,22 +30,14 @@
+     pub(crate) font_weight: u16,
+     pub(crate) font_stretch: u16,
+     pub(crate) id: fontdb::ID,
+-    pub(crate) variable_weight_match: bool,
+ }
+ 
+ impl FontMatchKey {
+-    fn new(attrs: &Attrs, face: &FaceInfo, db: &fontdb::Database) -> FontMatchKey {
++    fn new(attrs: &Attrs, face: &FaceInfo) -> FontMatchKey {
+         // TODO: smarter way of detecting emoji
+         let not_emoji = !face.post_script_name.contains("Emoji");
+         let font_weight_diff = attrs.weight.0.abs_diff(face.weight.0);
+ 
+-        let variable_weight_match = font_weight_diff != 0
+-            && db.with_face_data(face.id, |font_data, face_index| {
+-                let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
+-                let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
+-                let w = attrs.weight.0 as f32;
+-                Some(w >= axis.min_value() && w <= axis.max_value())
+-            }) == Some(Some(true));
+         let font_weight = face.weight.0;
+         let font_stretch_diff = attrs.stretch.to_number().abs_diff(face.stretch.to_number());
+         let font_stretch = face.stretch.to_number();
+@@ -64,7 +60,6 @@
+             font_weight,
+             font_stretch,
+             id,
+-            variable_weight_match,
+         }
+     }
+ }
+@@ -153,6 +148,14 @@
+     /// Cache for font matches.
+     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
+ 
++    /// The lowest and highest weight of each variable font asked for so far,
++    /// `None` for a font with one weight.
++    weight_ranges: HashMap<fontdb::ID, Option<(f32, f32)>>,
++
++    /// The characters each font has, read when a text first needs a font that
++    /// no fallback list names.
++    coverage: Option<Coverage>,
++
+     /// Scratch buffer for shaping and laying out.
+     pub(crate) shape_buffer: ShapeBuffer,
+ 
+@@ -262,6 +265,8 @@
+             per_script_monospace_font_ids,
+             font_cache: HashMap::default(),
+             font_matches_cache: HashMap::default(),
++            weight_ranges: HashMap::default(),
++            coverage: None,
+             font_codepoint_support_info_cache: HashMap::default(),
+             monospace_fallbacks_buffer: BTreeSet::default(),
+             #[cfg(feature = "shape-run-cache")]
+@@ -290,6 +295,8 @@
+     /// Get a mutable reference to the database.
+     pub fn db_mut(&mut self) -> &mut fontdb::Database {
+         self.font_matches_cache.clear();
++        self.weight_ranges.clear();
++        self.coverage = None;
+         &mut self.db
+     }
+ 
+@@ -320,6 +327,32 @@
+             .clone()
+     }
+ 
++    /// Whether a face drawn at its own weight or, for a variable font, at any
++    /// weight it can take, gives the asked one.
++    pub(crate) fn has_weight(&mut self, key: &FontMatchKey, weight: fontdb::Weight) -> bool {
++        if key.font_weight_diff == 0 {
++            return true;
++        }
++        let db = &self.db;
++        let range = self.weight_ranges.entry(key.id).or_insert_with(|| {
++            db.with_face_data(key.id, |font_data, face_index| {
++                let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
++                let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
++                Some((axis.min_value(), axis.max_value()))
++            })
++            .flatten()
++        });
++        let weight = f32::from(weight.0);
++        range.is_some_and(|(lowest, highest)| weight >= lowest && weight <= highest)
++    }
++
++    /// Whether the face has every character of one of `clusters`.
++    pub(crate) fn covers_any(&mut self, id: fontdb::ID, clusters: &[&str]) -> bool {
++        self.coverage
++            .get_or_insert_with(|| Coverage::read(&self.db))
++            .covers_any(id, clusters)
++    }
++
+     pub fn is_monospace(&self, id: fontdb::ID) -> bool {
+         self.monospace_font_ids.binary_search(&id).is_ok()
+     }
+@@ -373,7 +406,7 @@
+                 let mut font_match_keys = self
+                     .db
+                     .faces()
+-                    .map(|face| FontMatchKey::new(attrs, face, &self.db))
++                    .map(|face| FontMatchKey::new(attrs, face))
+                     .collect::<Vec<_>>();
+ 
+                 // Sort so we get the keys with weight_offset=0 first
+@@ -399,7 +432,7 @@
+                         font_match_keys.insert(0, match_key);
+                     } else if let Some(face) = self.db.face(id) {
+                         // else insert in front
+-                        let match_key = FontMatchKey::new(attrs, face, &self.db);
++                        let match_key = FontMatchKey::new(attrs, face);
+                         font_match_keys.insert(0, match_key);
+                     } else {
+                         log::error!("Could not get face from db, that should've been there.");
+diff -ruN a/cosmic-text-0.19.0/src/shape.rs b/cosmic-text-0.19.0/src/shape.rs
+--- a/cosmic-text-0.19.0/src/shape.rs
++++ b/cosmic-text-0.19.0/src/shape.rs
+@@ -1,3 +1,5 @@
++// Modified for OwnCord-GPUI: the font fallback is told which clusters are still
++// missing (D-581).
+ // SPDX-License-Identifier: MIT OR Apache-2.0
+ 
+ #![allow(clippy::too_many_arguments)]
+@@ -325,6 +327,12 @@
+ 
+     //TODO: improve performance!
+     while !missing.is_empty() {
++        font_iter.still_missing(
++            missing
++                .iter()
++                .filter_map(|&start| line[start..end_run].graphemes(true).next())
++                .collect(),
++        );
+         let Some(font) = font_iter.next() else {
+             break;
+         };
