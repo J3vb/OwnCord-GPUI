@@ -8,11 +8,13 @@ use std::future::poll_fn;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
+use std::time::Duration;
 
 use feat_moderation::{ActRights, ModerationActions};
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+    App, AppContext as _, BackgroundExecutor, Context, Entity, IntoElement, Modifiers,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
+    size,
 };
 use owncord_bridge::Tokio;
 use owncord_client::moderation::{
@@ -21,7 +23,7 @@ use owncord_client::moderation::{
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::OverlayHost;
-use owncord_ui::toast::Toasts;
+use owncord_ui::toast::{self, Toasts};
 
 /// The user of the tests.
 pub const ME: i64 = 2;
@@ -49,12 +51,39 @@ pub trait TestWindow {
         self.vcx().debug_bounds(name).is_some()
     }
 
+    /// How many notices the window shows.
+    fn toasts(&mut self) -> usize {
+        self.vcx().update(|_, cx| toast::shown(cx).len())
+    }
+
+    /// Lets `time` pass, for an answer to come.
+    fn wait(&mut self, time: Duration) {
+        self.vcx().background_executor.advance_clock(time);
+        self.vcx().run_until_parked();
+    }
+
     fn click(&mut self, name: &'static str) {
         let vcx = self.vcx();
         vcx.run_until_parked();
         let b = (vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
         vcx.simulate_click(b.center(), Modifiers::none());
         vcx.run_until_parked();
+    }
+}
+
+/// How long a fake server takes to answer: no time, unless it is told.
+#[derive(Clone, Default)]
+pub struct Delay(Option<(Duration, BackgroundExecutor)>);
+
+impl Delay {
+    pub fn of(time: Duration, clock: BackgroundExecutor) -> Self {
+        Self(Some((time, clock)))
+    }
+
+    pub async fn over(self) {
+        if let Some((time, clock)) = self.0 {
+            clock.timer(time).await;
+        }
     }
 }
 

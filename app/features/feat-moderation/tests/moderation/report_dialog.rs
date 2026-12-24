@@ -1,6 +1,7 @@
 //! Reporting a message, a file in it or a person.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use feat_moderation::ReportDialog;
 use gpui::TestAppContext;
@@ -73,6 +74,25 @@ fn a_refused_report_keeps_what_was_filled_in(cx: &mut TestAppContext) {
         owncord_client::standing::Reported::Message(MessageId::new(40).unwrap())
     );
     assert_eq!(s.api.calls(), [one.clone(), one]);
+}
+
+/// Edge case: the window is closed before the answer comes.
+#[gpui::test]
+fn a_closed_report_still_tells_how_it_ended(cx: &mut TestAppContext) {
+    let time = Duration::from_secs(1);
+    let mut s = screen(cx);
+    s.api.answers_after(time, cx.executor());
+    for refused in [None, Some(ModerationError::Unconfirmed)] {
+        s.api.refuse(refused);
+        s.message(&[]);
+        s.click("report-reason-0");
+        s.click("report-confirm");
+        s.vcx.simulate_keystrokes("escape");
+        assert!(!s.shows("report"));
+        let before = s.toasts();
+        s.wait(time);
+        assert_eq!(s.toasts(), before + 1);
+    }
 }
 
 /// The server signed out while the window was open.

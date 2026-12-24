@@ -1,14 +1,15 @@
 //! The user's own standing on a server, without one.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use feat_moderation::StandingActions;
-use gpui::App;
+use gpui::{App, BackgroundExecutor};
 use owncord_client::moderation::{Answer, ModerationError, ReportReason};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, Reported, StandingApi};
 use owncord_client::types::SessionId;
 
-use super::One;
+use super::{Delay, One};
 
 #[derive(Default)]
 struct State {
@@ -16,6 +17,7 @@ struct State {
     fail_reads: Option<ModerationError>,
     refuse: Option<ModerationError>,
     calls: Vec<String>,
+    delay: Delay,
 }
 
 /// The history is the JSON the server would send.
@@ -35,6 +37,11 @@ impl FakeStanding {
         self.0.lock().unwrap().refuse = e;
     }
 
+    /// From now on a write is answered after `time` on `clock`.
+    pub fn answers_after(&self, time: Duration, clock: BackgroundExecutor) {
+        self.0.lock().unwrap().delay = Delay::of(time, clock);
+    }
+
     /// The calls since the last look.
     pub fn calls(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap().calls)
@@ -43,8 +50,11 @@ impl FakeStanding {
     fn write(&self, call: String) -> Answer<'_, ()> {
         let mut s = self.0.lock().unwrap();
         s.calls.push(call);
-        let answer = s.refuse.map_or(Ok(()), Err);
-        Box::pin(async move { answer })
+        let (answer, delay) = (s.refuse.map_or(Ok(()), Err), s.delay.clone());
+        Box::pin(async move {
+            delay.over().await;
+            answer
+        })
     }
 }
 

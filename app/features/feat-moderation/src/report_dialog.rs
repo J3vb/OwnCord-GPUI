@@ -169,19 +169,24 @@ impl ReportDialog {
             api.report(what, reason, detail).await
         });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let (kind, said) = match answer.await {
+                Ok(()) => (ToastKind::Success, Key::ReportSent),
+                Err(e) => (ToastKind::Error, refused(e)),
+            };
+            let in_window = this.update(cx, |this, cx| {
                 this.busy = false;
-                match answer {
-                    Ok(()) => {
-                        Toast::new(ToastKind::Success, Text::new(Key::ReportSent)).show(cx);
-                        this.close(cx);
-                    }
-                    Err(e) => this.error = Some(Text::new(refused(e))),
-                }
                 cx.notify();
-            })
-            .ok();
+                if kind == ToastKind::Success {
+                    this.close(cx);
+                    return false;
+                }
+                this.error = Some(Text::new(said));
+                true
+            });
+            // The window may be closed already: how it ended is told anyway.
+            if !in_window.unwrap_or(false) {
+                cx.update(|cx| Toast::new(kind, Text::new(said)).show(cx));
+            }
         })
         .detach();
     }

@@ -10,7 +10,7 @@ use owncord_client::moderation::{Answer, ModerationError, VoiceHalf};
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{ChannelId, RoleId, SessionId, UserId};
 
-use super::One;
+use super::{Delay, One};
 
 #[derive(Default)]
 struct State {
@@ -18,7 +18,7 @@ struct State {
     refuse: Option<ModerationError>,
     purge: Option<Purge>,
     banned: Vec<BannedMember>,
-    delay: Option<(BackgroundExecutor, Duration)>,
+    delay: Delay,
 }
 
 #[derive(Default)]
@@ -45,7 +45,7 @@ impl FakeMembers {
 
     /// From now on an answer takes `time` on `clock`.
     pub fn answers_after(&self, time: Duration, clock: BackgroundExecutor) {
-        self.0.lock().unwrap().delay = Some((clock, time));
+        self.0.lock().unwrap().delay = Delay::of(time, clock);
     }
 
     fn done<T: Send + 'static>(&self, call: String, of: impl Fn(&State) -> T) -> Answer<'_, T> {
@@ -54,9 +54,7 @@ impl FakeMembers {
         let answer = s.refuse.map_or_else(|| Ok(of(&s)), Err);
         let delay = s.delay.clone();
         Box::pin(async move {
-            if let Some((clock, time)) = delay {
-                clock.timer(time).await;
-            }
+            delay.over().await;
             answer
         })
     }

@@ -23,13 +23,8 @@ fn screen(cx: &mut TestAppContext) -> Screen {
 }
 
 impl Screen {
-    fn toasts(&mut self) -> usize {
-        self.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len())
-    }
-
     fn answered(&mut self) {
-        self.vcx.background_executor.advance_clock(ANSWER);
-        self.vcx.run_until_parked();
+        self.wait(ANSWER);
     }
 
     fn purge(&mut self) {
