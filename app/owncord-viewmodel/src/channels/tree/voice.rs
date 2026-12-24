@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use owncord_client::types::UserId;
 
-use crate::identity::Shield;
+use crate::call::identity::Shield;
 
 /// A user in a voice channel, as the tree lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]

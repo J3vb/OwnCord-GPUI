@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 use owncord_client::types::{CallMedia, EngineState, SessionId, Traffic, VoiceOwner};
 
-use crate::voice::{CallQuality, quality};
+use crate::call::panel::{CallQuality, quality};
 
 /// Two minutes of pings, one every two seconds.
 pub const PINGS: usize = 60;

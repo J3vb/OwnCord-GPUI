@@ -15,7 +15,7 @@ use owncord_client::types::{
     RingPhase, SessionId, UserId,
 };
 
-use crate::voice::VoiceRoster;
+use crate::call::roster::VoiceRoster;
 
 /// Why nobody is in the user's call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

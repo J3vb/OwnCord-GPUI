@@ -8,9 +8,11 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelKind, UserId, VoiceQuality};
 
+use crate::call::held::VoiceCall;
+use crate::call::identity::ShieldKind;
+use crate::call::panel::{CallQuality, PanelPhase};
+use crate::call::roster::VoiceRoster;
 use crate::channels::tree::ChannelTree;
-use crate::identity::ShieldKind;
-use crate::voice::{CallQuality, PanelPhase, VoiceCall, VoiceRoster};
 
 /// What somebody shows besides their voice, in the order it is listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

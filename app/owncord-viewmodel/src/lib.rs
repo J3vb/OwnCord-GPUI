@@ -12,9 +12,7 @@
 //! holds them as GPUI entities and routes delta groups to them, notifying
 //! only the ones that changed.
 
-pub mod call_grid;
-pub mod call_link;
-pub mod calls;
+mod call;
 mod channels;
 mod conversation;
 mod direct;
@@ -23,26 +21,22 @@ pub mod fixtures;
 pub mod forum_pages;
 pub mod forum_settings;
 pub mod forum_view;
-pub mod identity;
 pub mod invites;
 pub mod layout;
 mod media;
 pub mod models;
 pub mod navigator;
 mod people;
-pub mod room_info;
 pub mod search;
 pub mod server_list;
 pub mod settings_tab;
 pub mod sign_ins;
 pub mod tab_order;
-pub mod tile_pack;
 pub mod time;
 pub mod time_formats;
-pub mod voice;
-pub mod voice_channel;
-pub mod voice_sounds;
 
+pub use call::chimes as voice_sounds;
+pub use call::link as call_link;
 pub use conversation::autocomplete;
 pub use conversation::emoji_catalog;
 pub use conversation::forward;
@@ -58,9 +52,20 @@ pub use people::members as member_list;
 pub use people::profile;
 pub use search::suggest as search_suggest;
 
-pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
-pub use call_link::CallLink;
-pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
+pub use call::chimes::{CallView, VoiceSounds};
+pub use call::controls::{Moderation, OwnMic, SelfVoice, Talk, VoiceControl};
+pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
+pub use call::grid::{CallGrid, CallPerson, CallViewChoices};
+pub use call::held::{PasswordAsk, PasswordProblem, VoiceCall};
+pub use call::identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
+pub use call::link::CallLink;
+pub use call::panel::{
+    CallFailure, CallPing, CallQuality, PanelPhase, VoicePanel, format_call_timer,
+};
+pub use call::room_info::{RoomInfo, StreamKind};
+pub use call::roster::VoiceRoster;
+pub use call::stage::{CallLayout, PeoplePlace, TileKey};
+pub use call::tile_pack::{PackRect, PackTile, TileSize, pack_tiles};
 pub use channels::activity::{Activity, Quiet, UnreadCounts};
 pub use channels::main_content::MainContent;
 pub use channels::notify_levels::NotifyLevels;
@@ -84,7 +89,6 @@ pub use direct::view::{DirectTab, DmView};
 pub use forum_pages::{ForumFoot, ForumPages, ForumPosts, MAX_TAG_FILTERS};
 pub use forum_settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forum_view::{ForumChoices, ForumLayout};
-pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use media::layout::{Mosaic, Tile, is_picture};
 pub use models::{
@@ -97,7 +101,6 @@ pub use people::groups::{GroupEntry, GroupKind, MemberGroup};
 pub use people::members::{Member, MemberList};
 pub use people::moderation::ModerationSignals;
 pub use people::rights::{Right, Rights};
-pub use room_info::{RoomInfo, StreamKind};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
@@ -107,20 +110,13 @@ pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd
 pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use tab_order::{FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged};
-pub use tile_pack::{PackRect, PackTile, TileSize, pack_tiles};
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
     relative, today, until_next_day, until_tomorrow,
 };
 pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
-pub use voice::{
-    CallFailure, CallPing, CallQuality, Moderation, OwnMic, PanelPhase, PasswordAsk,
-    PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel, VoiceRoster,
-    format_call_timer,
-};
-pub use voice_sounds::{CallView, VoiceSounds};
 
-pub use voice_channel::{
+pub use call::channel::{
     ModerationState, VoiceChannelInfo, VoiceModeration, can_drag, session_timer,
     voice_channel_info, voice_moderation,
 };

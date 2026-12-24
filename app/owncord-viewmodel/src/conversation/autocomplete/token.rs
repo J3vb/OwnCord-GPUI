@@ -1,4 +1,5 @@
-//! Which `@`, `#`, `:` or `/` token sits before the caret.
+//! Which `@`, `#`, `:` or `/` token sits before the caret (UI-30). The rules
+//! follow the current client's composer (`Client/src/features/messaging/composer`).
 
 use super::MIN_EMOJI_QUERY;
 

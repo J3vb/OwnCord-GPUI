@@ -1,4 +1,9 @@
 //! Which rows of a window stand under one author and one day.
+//!
+//! The grouping rule is ported from J3vb/OwnCord
+//! `Client/src/features/messaging/formatting.ts` (`shouldGroup`,
+//! `GROUP_THRESHOLD_MS`; AGPL-3.0): the same author, and less than seven
+//! minutes after the previous row.
 
 use jiff::Timestamp;
 use owncord_client::types::Byline;

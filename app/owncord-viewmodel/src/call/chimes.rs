@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{ChannelId, SessionId, UserId};
 
-use crate::voice::Talk;
+use crate::call::controls::Talk;
 
 /// How long the user's own leave waits before it sounds: a moderator's move
 /// arrives as a leave and, right behind it, the move.

@@ -12,12 +12,12 @@ use owncord_client::types::{
 };
 
 use super::ViewModels;
-use crate::call_grid::{CallPerson, CallViewChoices};
-use crate::calls::DmCallView;
+use crate::call::channel::{VoiceModeration, voice_moderation};
+use crate::call::controls::{Moderation, VoiceControl};
+use crate::call::dm_calls::DmCallView;
+use crate::call::grid::{CallPerson, CallViewChoices};
+use crate::call::room_info::{RoomInfo, room_info};
 use crate::people::members::MemberList;
-use crate::room_info::{RoomInfo, room_info};
-use crate::voice::{Moderation, VoiceControl};
-use crate::voice_channel::{VoiceModeration, voice_moderation};
 
 impl ViewModels {
     /// Rebuilds the tree's voice participants from its session's roster,
