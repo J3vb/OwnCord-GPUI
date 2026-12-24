@@ -199,6 +199,13 @@ impl Task {
         self.calls_changed(Vec::new(), Vec::new());
     }
 
+    /// The server took the call in `channel` (`None`: it did not say which)
+    /// off this device.
+    pub(super) fn call_taken(&mut self, channel: Option<ChannelId>) {
+        self.desk.calls.taken(channel);
+        self.calls_changed(Vec::new(), Vec::new());
+    }
+
     /// The DM is gone.
     pub(super) fn call_dm_closed(&mut self, channel: ChannelId) {
         self.desk.calls.forget(channel);
