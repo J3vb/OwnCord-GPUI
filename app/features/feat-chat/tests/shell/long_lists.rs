@@ -1,7 +1,7 @@
 //! Long lists of the window: only the rows in view are built, and the wheel
 //! and the keyboard reach all of them.
 
-use owncord_client::types::DeltaKind;
+use owncord_client::types::{DeltaKind, JumpLanding, MessageId, MessageKey, MessageRow};
 
 use super::row_keys::{press, tab_to};
 use super::*;
@@ -111,4 +111,80 @@ fn a_room_out_of_view_does_not_tick(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(!shown(&mut vcx, "voice-room-timer".into()));
     assert_eq!(draws(&shell, &mut vcx), 0, "below the rows in view");
+}
+
+fn message(n: i64) -> MessageId {
+    MessageId::new(n).unwrap()
+}
+
+fn many_pins(channel: i64) -> Vec<Arc<MessageRow>> {
+    let row = pinned(3);
+    let of = |n| {
+        let mut row = (*row).clone();
+        (row.key, row.channel) = (MessageKey::Server(message(n)), ch(channel));
+        Arc::new(row)
+    };
+    (1000..1120).map(of).collect()
+}
+
+/// 120 pins: the cards in view are built, and the last one can be unpinned.
+#[gpui::test]
+fn many_pins_build_the_cards_in_view(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    *sent.pins.borrow_mut() = many_pins(fixtures::GENERAL);
+    click(&mut vcx, "toggle-pins");
+    let cards = built(&mut vcx, "pin-card", 0..120);
+    assert!((3..30).contains(&cards), "{cards}");
+    let (list, first) = (
+        bounds(&mut vcx, "pins-panel-list"),
+        bounds(&mut vcx, "pin-card-0"),
+    );
+    // As with a few: the same space around the cards.
+    let gaps = [first.left() - list.left(), first.top() - list.top()];
+    assert_eq!(gaps, [px(8.), px(8.)]);
+    for _ in 0..90 {
+        wheel(&mut vcx, "pins-panel-list", -150.);
+    }
+    assert!(!shown(&mut vcx, "pin-card-0".into()));
+    let last = bounds(&mut vcx, "pin-card-119");
+    assert_eq!(list.bottom() - last.bottom(), px(8.));
+    click(&mut vcx, "pin-unpin-119");
+    let (_, id, _) = sent.actions.borrow().last().unwrap().clone();
+    assert_eq!(id, message(1119));
+}
+
+#[gpui::test]
+fn many_pins_of_a_thread_build_the_cards_in_view(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.pins.borrow_mut() = many_pins(50);
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    click(&mut vcx, "thread-pins-button");
+    let cards = built(&mut vcx, "pin-card", 0..120);
+    assert!((3..20).contains(&cards), "{cards}");
+    assert_eq!(bounds(&mut vcx, "thread-pins").size.height, px(440.));
+    for _ in 0..90 {
+        wheel(&mut vcx, "thread-pins", -150.);
+    }
+    let gap = bounds(&mut vcx, "thread-pins").bottom() - bounds(&mut vcx, "pin-card-119").bottom();
+    // Its edge of 1 px, then the space.
+    assert_eq!(gap, px(13.));
+}
+
+/// 200 threads: the rows in view are built, and End goes to the last one.
+#[gpui::test]
+fn many_threads_build_the_rows_in_view(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads_on(&models, &mut vcx, 2);
+    let threads: Vec<_> = (1000..1200).map(|n| (n, "Bug night", false)).collect();
+    thread_list::answers(&sent, [thread_list::page(&threads, "")]);
+    sent.thread_landing.set(Some(JumpLanding::Gone));
+    click(&mut vcx, "toggle-threads");
+    let rows = built(&mut vcx, "thread-row", 1000..1200);
+    assert!((5..40).contains(&rows), "{rows}");
+    tab_to(&shell, &mut vcx, "popout");
+    press(&mut vcx, "end");
+    assert!(!shown(&mut vcx, "thread-row-1000".into()));
+    press(&mut vcx, "enter");
+    assert_eq!(*sent.thread_reads.borrow(), [ch(1199)]);
 }

@@ -240,7 +240,7 @@ pub struct ServerShell {
     /// The same on the tabs of the servers.
     pub(crate) server_tabs: RowFocus,
     /// The same in the open pop-out.
-    pub(crate) popout_rows: RowFocus,
+    pub(crate) popout_rows: super::popout::PopoutRows,
     /// The page of a session that ended, and the certificate question of a
     /// waiting one (UI-46, UI-03).
     pub(crate) halted: super::ended::Halted,
@@ -669,7 +669,7 @@ impl ServerShell {
             channel_rows: super::channel_list::ChannelList::new(focus.clone()),
             picked: None,
             server_tabs: RowFocus::across(),
-            popout_rows: RowFocus::within(popout_focus),
+            popout_rows: super::popout::PopoutRows::new(popout_focus),
             focus,
             halted: super::ended::Halted::new(cx),
             _subscriptions: subs,
@@ -1452,7 +1452,6 @@ impl Render for ServerShell {
         if fold != Fold::Narrow {
             self.sidebar_overlay = false;
         }
-        let scale = window.scale_factor();
         let members = self.models.read(cx).navigator.read(cx).members_open();
         let searching = self.search_panel.is_some();
         // The search results take the place of the thread and the members.
@@ -1473,7 +1472,7 @@ impl Render for ServerShell {
                     }
                 })
                 .child(self.thread_panel.clone())
-                .children(super::pins::thread_pins(self, scale, cx))
+                .children(super::pins::thread_pins(self, window, cx))
         });
         let popout = super::pins::pins_popout(self, window, cx)
             .or_else(|| super::thread_list::threads_popout(self, window, cx));

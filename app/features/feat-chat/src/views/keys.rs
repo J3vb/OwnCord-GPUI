@@ -28,7 +28,7 @@ impl ServerShell {
         [
             ("channels", &self.channel_rows.keys),
             ("servers", &self.server_tabs),
-            ("popout", &self.popout_rows),
+            ("popout", &self.popout_rows.keys),
         ]
         .into_iter()
         .find_map(|(name, rows)| rows.is_focused(window).then_some(name))
