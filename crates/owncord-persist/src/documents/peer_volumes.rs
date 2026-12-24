@@ -43,11 +43,14 @@ pub struct PeerVolumeFile {
     /// How loud the music they share plays.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub music: SavedVolumes,
+    /// Server key to the people whose shared screens are muted, by user id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub muted_streams: BTreeMap<String, Vec<i64>>,
 }
 
 impl Document for PeerVolumeFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["servers", "music"];
+    const KEYS: &'static [&'static str] = &["servers", "music", "muted_streams"];
 
     fn migrations() -> &'static [Migration] {
         &[]
@@ -58,12 +61,13 @@ impl PeerVolumeFile {
     /// Whether the lists are within the caps.
     #[must_use]
     pub fn within_bounds(&self) -> bool {
-        [&self.servers, &self.music].into_iter().all(|volumes| {
-            volumes.len() <= MAX_VOLUME_SERVERS
-                && volumes.iter().all(|(k, v)| {
+        fn fits<T>(servers: &BTreeMap<String, Vec<T>>) -> bool {
+            servers.len() <= MAX_VOLUME_SERVERS
+                && servers.iter().all(|(k, v)| {
                     k.len() <= MAX_VOLUME_SERVER_KEY_BYTES && v.len() <= MAX_VOLUMES_PER_SERVER
                 })
-        })
+        }
+        fits(&self.servers) && fits(&self.music) && fits(&self.muted_streams)
     }
 
     /// Loads the file, treating an out-of-bounds file as corrupt.
@@ -111,9 +115,11 @@ mod tests {
         let mut back = PeerVolumeFile::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
         back.value.music.insert("b".into(), vec![one(7)]);
+        back.value.muted_streams.insert("b".into(), vec![7]);
         back.save().unwrap();
         let mut back = PeerVolumeFile::load(&file).unwrap();
         assert_eq!(back.value.music["b"], [one(7)]);
+        assert_eq!(back.value.muted_streams["b"], [7]);
         back.value
             .servers
             .insert("b".into(), (0..=1_024).map(one).collect());

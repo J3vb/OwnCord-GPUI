@@ -8,6 +8,8 @@
 //! [`from_current_client`] reads what J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/lib/voice/audioVolumePrefs.ts` saves.
 
+mod streams;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -42,6 +44,24 @@ impl PeerSound {
         } else {
             self.volume
         }
+    }
+
+    /// Whether nothing is heard.
+    #[must_use]
+    pub fn silent(self) -> bool {
+        self.heard().percent() == 0
+    }
+
+    /// The same with the mute as told; the end of one at volume 0 brings the
+    /// default volume back.
+    #[must_use]
+    pub fn mute(self, muted: bool) -> Self {
+        let volume = if !muted && self.volume.percent() == 0 {
+            PeerVolume::DEFAULT
+        } else {
+            self.volume
+        };
+        Self { volume, muted }
     }
 }
 
@@ -196,6 +216,7 @@ pub fn from_current_client(
     PeerVolumeFile {
         servers: changed(voices),
         music: changed(music),
+        ..PeerVolumeFile::default()
     }
 }
 

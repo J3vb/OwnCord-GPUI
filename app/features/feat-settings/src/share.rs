@@ -29,6 +29,11 @@ pub(crate) const COPY: Setting = Setting::noted(
     Key::ShareSetCopy,
     Key::ShareSetCopyDesc,
 );
+pub(crate) const REMEMBER: Setting = Setting::noted(
+    registry::REMEMBER_MUTED_STREAMS,
+    Key::ShareSetRemember,
+    Key::ShareSetRememberDesc,
+);
 
 const MODES: &[(&str, Key)] = &[("detail", Key::ShareCrisp), ("motion", Key::ShareSmooth)];
 
@@ -62,12 +67,14 @@ impl SettingsWindow {
         let rate = self.choice(registry::SHARE_FPS, RATES, window, cx);
         let cursor = self.switch(registry::SHARE_CURSOR, window, cx);
         let copy = self.switch(registry::SHARE_COPY, window, cx);
+        let remember = self.switch(registry::REMEMBER_MUTED_STREAMS, window, cx);
         let rows = [
             MODE.row(mode, cx),
             QUALITY.row(quality, cx),
             FPS.row(rate, cx),
             CURSOR.row(cursor, cx),
             COPY.row(copy, cx),
+            REMEMBER.row(remember, cx),
         ];
         section(Key::ShareHeading, rows, cx)
     }

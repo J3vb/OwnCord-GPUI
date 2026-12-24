@@ -17,8 +17,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use owncord_client::settings::registry;
 use owncord_client::{
-    CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, PeerSound, VoiceNotice,
+    CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, PeerSound, PeerVolumeStore,
+    SettingValue, VoiceNotice,
 };
 use owncord_core::{ConnectionState, SessionConfig};
 use owncord_proto::{ChannelId, SessionId, UserId};
@@ -87,7 +89,11 @@ async fn settle() {
 
 /// A call held in channel 10.
 async fn held(server: &FakeServer, h: &ClientHandle) -> (SessionId, VoiceOwner) {
-    let sid = h.connect(params(server)).await.unwrap();
+    held_with(params(server), h).await
+}
+
+async fn held_with(params: ConnectParams, h: &ClientHandle) -> (SessionId, VoiceOwner) {
+    let sid = h.connect(params).await.unwrap();
     let state = h.connection_state(sid).unwrap();
     until("connected", || {
         matches!(*state.borrow(), ConnectionState::Connected { .. })
@@ -179,6 +185,64 @@ async fn restart_with(
     .await;
     settle().await;
     owner(h, sid).unwrap()
+}
+
+/// A muted screen is muted again after a restart of the app where the user
+/// chose so, and only there.
+#[tokio::test(start_paused = true)]
+async fn a_muted_stream_is_remembered_where_the_user_wants_it() {
+    use SharedSound::Stream;
+    let server = server();
+    let store = Arc::new(PeerVolumeStore::default());
+    let run = async |remember: bool| {
+        let (client, engine) = start();
+        let h = client.handle();
+        h.set_peer_volumes(Arc::clone(&store));
+        let on = SettingValue::Bool(remember);
+        h.settings()
+            .set(registry::REMEMBER_MUTED_STREAMS, on)
+            .unwrap();
+        let mut params = params(&server);
+        let policy = owncord_transport::AddrPolicy::default();
+        let addr = owncord_transport::ServerAddr::parse("https://a.example.org", policy);
+        params.server = Some(addr.unwrap());
+        let (sid, call) = held_with(params, &h).await;
+        h.set_voice_watching(vec![user(5)]);
+        settle().await;
+        let first = heard(&engine, call).pop().unwrap();
+        (client, sid, first)
+    };
+    let end = async |client: Client| client.handle().shutdown().await;
+
+    let (client, sid, first) = run(false).await;
+    assert_eq!(first, [(5, Stream, 100)]);
+    client
+        .handle()
+        .set_shared_sound_muted(sid, source(5, Stream), true);
+    end(client).await;
+    let (client, sid, first) = run(true).await;
+    assert_eq!(first, [(5, Stream, 100)], "it was off then");
+    let h = client.handle();
+    h.set_shared_sound_muted(sid, source(5, Stream), true);
+    end(client).await;
+
+    let (client, sid, first) = run(true).await;
+    assert_eq!(first, [(5, Stream, 0)]);
+    let h = client.handle();
+    assert!(h.shared_sound(sid, source(5, Stream)).muted);
+    end(client).await;
+    let (client, _, first) = run(false).await;
+    assert_eq!(first, [(5, Stream, 100)]);
+    end(client).await;
+    let (client, sid, _) = run(true).await;
+    let loud = PeerSound::from(PeerVolume::new(60));
+    client
+        .handle()
+        .set_shared_sound(sid, source(5, Stream), loud);
+    end(client).await;
+    let (client, _, first) = run(true).await;
+    assert_eq!(first, [(5, Stream, 100)], "the mute ended");
+    end(client).await;
 }
 
 /// The sound of a screen plays while it is watched, music of one person at

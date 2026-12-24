@@ -739,6 +739,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.muted_before_deafen", flag("mutedBeforeDeafen")),
         ("voice.auto_play_cameras", flag("autoPlayCameras")),
         ("voice.mirror_camera", flag("mirrorSelfCamera")),
+        ("voice.remember_muted_streams", flag("rememberMutedStreams")),
         ("voice.call_people", flag("callShowNonVideo")),
         ("voice.call_self_camera", flag("callShowSelfCamera")),
         ("voice.call_strip", flag("callShowStrip")),
@@ -1615,6 +1616,7 @@ mod tests {
         let names = [
             ("autoPlayCameras", "voice.auto_play_cameras"),
             ("mirrorSelfCamera", "voice.mirror_camera"),
+            ("rememberMutedStreams", "voice.remember_muted_streams"),
             ("callShowNonVideo", "voice.call_people"),
             ("callShowSelfCamera", "voice.call_self_camera"),
             ("callShowStrip", "voice.call_strip"),

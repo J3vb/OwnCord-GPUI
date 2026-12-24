@@ -150,4 +150,8 @@ keys! {
     ShareSetCopy = "Also send a small copy";
     /// Its note.
     ShareSetCopyDesc = "People on a slow connection get that one. Costs your PC some extra work.";
+    /// Its row.
+    ShareSetRemember = "Remember muted streams";
+    /// Its note.
+    ShareSetRememberDesc = "A stream you muted stays muted next time";
 }

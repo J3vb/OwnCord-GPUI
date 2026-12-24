@@ -282,6 +282,9 @@ pub const SHARE_FPS: &str = "voice.share_fps";
 pub const SHARE_CURSOR: &str = "voice.share_cursor";
 /// `voice.share_copy`: a smaller copy goes out beside a shared screen.
 pub const SHARE_COPY: &str = "voice.share_copy";
+/// `voice.remember_muted_streams`: a shared screen that was muted is muted
+/// the next time that person shares.
+pub const REMEMBER_MUTED_STREAMS: &str = "voice.remember_muted_streams";
 /// `voice.video_format`: the format video is sent in; `auto` leaves it to
 /// the engine.
 pub const VIDEO_FORMAT: &str = "voice.video_format";
@@ -689,6 +692,13 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(false),
                 &["screen", "share", "stream", "simulcast", "slow"],
+            ),
+            def(
+                REMEMBER_MUTED_STREAMS,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                &["screen", "share", "volume", "silent"],
             ),
             def(
                 VIDEO_FORMAT,

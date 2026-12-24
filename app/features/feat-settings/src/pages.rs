@@ -134,6 +134,7 @@ const VOICE_VIDEO: &[Setting] = {
         share::FPS,
         share::CURSOR,
         share::COPY,
+        share::REMEMBER,
     ]
 };
 

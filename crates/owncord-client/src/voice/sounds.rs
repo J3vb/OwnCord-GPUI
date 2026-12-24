@@ -6,6 +6,8 @@
 //! (`voice_watch`). A call lost with the connection goes on with both when it
 //! is joined again; every other call starts with neither.
 
+mod mutes;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
