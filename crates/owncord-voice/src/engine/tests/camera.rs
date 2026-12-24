@@ -15,7 +15,7 @@ use super::super::task::OPEN_LIMIT;
 use super::*;
 use crate::camera::CameraError;
 
-const LARGE: PictureSize = PictureSize {
+pub(super) const LARGE: PictureSize = PictureSize {
     width: 1280,
     height: 720,
 };

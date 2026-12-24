@@ -338,6 +338,13 @@ impl EngineTask {
         }
     }
 
+    /// The camera is open, and nobody wants it any more.
+    pub(super) fn camera_idles(&self) -> bool {
+        self.camera.capture.is_some()
+            && !self.call.as_ref().is_some_and(|c| c.camera.on)
+            && !self.video.preview_wanted()
+    }
+
     /// Brings the camera in line with what is wanted of it now.
     pub(super) async fn camera(&mut self) {
         let told = self.camera_step();

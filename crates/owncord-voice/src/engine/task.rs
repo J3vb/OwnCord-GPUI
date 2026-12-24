@@ -516,6 +516,13 @@ impl EngineTask {
                 }
                 () = sleep_until(deadline) => self.tick().await,
             }
+            // The user turned the camera on and its preview closed with that:
+            // the end of the preview can arrive here before the order.
+            while self.camera_idles()
+                && let Ok(d) = inbox.try_recv()
+            {
+                self.directive(d).await;
+            }
             self.share_screen().await;
             self.camera().await;
             self.share_sounds().await;

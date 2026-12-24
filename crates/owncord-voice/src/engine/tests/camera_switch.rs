@@ -1,4 +1,5 @@
-//! Another camera is picked while one is sent to a call.
+//! The camera goes over from one use to the next without a gap: to another
+//! camera during a call, and from the preview to the call.
 
 #![expect(
     clippy::disallowed_methods,
@@ -8,7 +9,7 @@
 use owncord_voice_api::DeviceId;
 
 use super::super::task::OPEN_LIMIT;
-use super::camera::{SPEC, camera_log, on_air, pictures, publish, switch, told, wait};
+use super::camera::{LARGE, SPEC, camera_log, on_air, pictures, publish, switch, told, wait};
 use super::*;
 use crate::camera::CameraError;
 
@@ -146,5 +147,27 @@ async fn a_camera_that_hangs_does_not_hold_up_another() {
     told(&mut h, a, "Camera(On)").await;
     goes_on(&h).await;
     h.cameras.stick(false);
+    h.engine.close().await;
+}
+
+/// The preview closes in the same moment as the camera is turned on: it stays
+/// open for the call.
+#[tokio::test(start_paused = true)]
+async fn a_preview_that_ends_with_the_camera_going_on_hands_it_over() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    for round in 1..=10 {
+        let preview = h.engine.video().preview();
+        preview.show(Some(LARGE));
+        wait(&h, "picture", || preview.state() == VideoState::Showing).await;
+        switch(&h, a, true);
+        drop(preview);
+        told(&mut h, a, "Camera(On)").await;
+        assert_eq!(h.cameras.opened().len(), round, "opened once a round");
+        switch(&h, a, false);
+        told(&mut h, a, "Camera(Off)").await;
+        wait(&h, "camera released", || h.cameras.open_now() == 0).await;
+    }
     h.engine.close().await;
 }
