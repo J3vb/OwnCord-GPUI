@@ -351,7 +351,7 @@ pub(crate) struct ChatResolve<'a> {
 /// How long the relative text of `unix` may stay as it is: seconds count
 /// by the second and minutes are at most a third of one behind. Hours and
 /// longer follow with any other redraw.
-fn relative_lasts(unix: i64, now: i64) -> Option<Duration> {
+pub(crate) fn relative_lasts(unix: i64, now: i64) -> Option<Duration> {
     match unix.abs_diff(now) {
         0..60 => Some(Duration::from_secs(1)),
         60..3_600 => Some(Duration::from_secs(20)),

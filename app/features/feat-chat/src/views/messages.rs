@@ -777,7 +777,7 @@ fn message(
         .children(files)
         .children(uploads)
         .children(links);
-    let chip = super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx);
+    let chip = super::thread_panel::thread_chip(&r.row, ix, ctx, window, cx);
     let chip = chip.map(|c| own_click(c.into_any_element()));
     let said = match &r.row.forward {
         None => vec![body, media.into_any_element()],

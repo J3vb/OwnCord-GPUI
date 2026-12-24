@@ -222,6 +222,24 @@ fn the_member_search_draws_the_member_list(cx: &mut TestAppContext) {
     assert_eq!(ids, [false, true]);
 }
 
+/// "last 5m ago" on the chip of a thread goes on where nothing else happens.
+#[gpui::test]
+fn the_time_on_a_thread_chip_moves_on(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let after = |p: &mut Parts, rev, ago: i64| {
+        let at = owncord_viewmodel::now_unix() - ago;
+        let at = owncord_viewmodel::local_time(at, &owncord_viewmodel::TimeZone::UTC).unwrap();
+        let mut thread = map_vote(true);
+        thread.last_message_at = Some(format!("{at}Z").into());
+        thread_delta(&p.models, &mut p.vcx, rev, vec![thread]);
+        p.changed(|p| {
+            p.vcx.executor().advance_clock(Duration::from_secs(20));
+        })
+    };
+    assert_eq!(after(&mut p, 91, 3 * 86_400), NONE, "days ago");
+    assert_eq!(after(&mut p, 92, 5 * 60), MESSAGES, "minutes ago");
+}
+
 /// Who speaks in the call of the sample user.
 fn speak(models: &Entity<ViewModels>, users: &[i64], cx: &mut App) {
     let mut status = models.read(cx).voice.read(cx).status().clone();

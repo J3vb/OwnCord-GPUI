@@ -35,7 +35,7 @@ use super::message_box::MessageBox;
 use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::{ChatResolve, SeenNames, physical};
+use super::rich::{ChatResolve, SeenNames, physical, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
@@ -1059,19 +1059,24 @@ impl Render for ThreadPanel {
 pub(crate) fn thread_chip(
     row: &MessageRow,
     ix: usize,
-    session: SessionId,
-    models: &Entity<ViewModels>,
+    ctx: &RowContext,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let id = row.thread?;
-    let thread = models.read(cx).threads.read(cx).get(session, id)?.clone();
+    let models = &ctx.models;
+    let thread = (models.read(cx).threads.read(cx).get(ctx.session, id))?.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
     if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
-        let when = relative_text(unix, now_unix());
+        let now = now_unix();
+        let when = relative_text(unix, now);
         detail.push_str(" \u{b7} ");
         detail.push_str(&Text::new(Key::ThreadLast).arg("when", when).resolve());
+        if let Some(wait) = relative_lasts(unix, now) {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
     }
     let models = models.clone();
     Some(
