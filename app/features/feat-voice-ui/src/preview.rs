@@ -20,9 +20,10 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, MenuSide, Text, Theme, UserText};
 use owncord_viewmodel::{CallExtra, ViewModels};
 
-use crate::focus::Back;
-use crate::surface::{Surface, Unseen, open_own};
-use crate::{CallActions, camera_on};
+use crate::actions::CallActions;
+use crate::follow::camera_on;
+use crate::view::focus::Back;
+use crate::view::surface::{Surface, Unseen, open_own};
 
 /// Which button opened the preview: it shows above that one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

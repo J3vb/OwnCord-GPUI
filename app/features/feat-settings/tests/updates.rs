@@ -28,7 +28,7 @@ use owncord_client::support::ReportParts;
 use owncord_client::updater::{Offer, Package, ServerEpoch, UpdateError, Verdict, Version};
 use owncord_services::updates::{Progress, Updates, init_updates};
 use owncord_services::{SupportDesk, init_support};
-use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
 
 const PAGE: &str = "https://github.com/J3vb/OwnCord-GPUI/releases/tag/v1.1.0";
 
@@ -225,7 +225,7 @@ fn the_card_says_that_a_check_failed(cx: &mut TestAppContext) {
 fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     let store = Arc::new(SettingsStore::new());
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     let saved = Rc::new(Cell::new(false));
     let open = |cx: &mut TestAppContext| {
         let (s, m, saved) = (Arc::clone(&store), models.clone(), Rc::clone(&saved));
@@ -261,7 +261,7 @@ fn the_first_start_says_once_that_it_will_look(cx: &mut TestAppContext) {
 fn a_narrow_window_has_the_first_start_on_the_page(cx: &mut TestAppContext) {
     owncord_ui::testing::init(cx);
     let store = Arc::new(SettingsStore::new());
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     for (width, over, on_page) in [(800., true, false), (799., false, true)] {
         let open = |cx: &mut TestAppContext, page: bool| {
             let (s, m) = (Arc::clone(&store), models.clone());
@@ -347,7 +347,7 @@ fn started_on(
     server: bool,
 ) -> (Entity<ViewModels>, VisualTestContext) {
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         if server {
             fixtures::load(&m, session(), 12, cx);
         }
@@ -432,7 +432,7 @@ fn one_card_at_a_time_shows_in_the_corner(cx: &mut TestAppContext) {
 
     let (_, mut feedback) = started(cx, &store, "1.2.0");
     assert!(!shows(&mut feedback, "feedback-card"));
-    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let models = cx.update(fixtures::models);
     let (_, _, mut first) =
         owncord_ui::testing::open_window(cx, size(px(900.), px(700.)), move |_, cx| {
             let card = FirstStart::new(store, models, || true, cx);

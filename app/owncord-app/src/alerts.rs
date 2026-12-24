@@ -12,6 +12,8 @@
 //! The member list belongs to one session at a time, so in another one the
 //! user's roles and the authors of activity entries are unknown.
 
+mod call_notices;
+pub mod sounds;
 mod tokens;
 mod view;
 
@@ -20,9 +22,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
+use owncord_bridge::spawn_tokio;
 use owncord_client::AlertQueue;
 use owncord_client::notify::{ActivityEntry, Alert, AlertPolicy, Chime};
-use owncord_client::platform::{NoNotifier, NoticeTarget, NoticeWords, Notifier};
+use owncord_client::platform::{self as os, NoNotifier, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{CallEvent, LiveAlert, SessionId, WsErrorCode, rich_of};
 use owncord_ui::errors::refusal;
@@ -30,9 +33,8 @@ use owncord_ui::text::{Key, Text};
 use owncord_ui::{Toast, ToastKind};
 use owncord_viewmodel::ViewModels;
 
-use crate::call_alerts::CallNotices;
-
-pub(crate) use view::ModelView;
+use crate::alerts::call_notices::CallNotices;
+use crate::alerts::view::ModelView;
 
 /// The notification state of the app: one policy per signed-in session, the
 /// words, the notifier and the timer for pending mention rises.
@@ -49,9 +51,9 @@ pub struct Alerts {
 
 impl Global for Alerts {}
 
-/// The notice words from the app text table (English until catalogs land).
-/// The templates stay raw: their `{author}`-style placeholders are filled by
-/// the notice builder, in one pass.
+/// The notice words from the app text table. The templates stay raw: their
+/// `{author}`-style placeholders are filled by the notice builder, in one
+/// pass.
 pub fn notice_words() -> NoticeWords {
     let raw = |key| Text::new(key).template().to_owned();
     NoticeWords {
@@ -201,10 +203,10 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
             Chime::Mention => AppSound::Mention,
             Chime::Message => AppSound::Message,
         };
-        crate::sounds::chime(sound, models.read(cx), cx);
+        crate::alerts::sounds::chime(sound, models.read(cx), cx);
     }
     if alert.flash {
-        crate::platform::flash(cx);
+        crate::window::main::flash(cx);
     }
 }
 
@@ -273,11 +275,11 @@ impl Alerts {
                 return;
             }
             LiveAlert::VoiceRoomWarning(w) => {
-                crate::call_alerts::room_warning(session, w, models, cx);
+                crate::voice::notices::room_warning(session, w, models, cx);
                 return;
             }
             LiveAlert::StatusRefused => {
-                crate::status_notice::refused(session, models, cx);
+                crate::follow::status_notice::refused(session, models, cx);
                 return;
             }
             LiveAlert::CustomStatusRefused(code) => {
@@ -318,6 +320,23 @@ impl Alerts {
             (due, task)
         });
     }
+}
+
+/// Connects to the OS notification service and swaps it in for the silent
+/// notifier. The app keeps running without one.
+pub(crate) fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
+    let options = os::NotifyOptions {
+        app_name: os::DISPLAY_NAME.to_owned(),
+        app_id: os::APP_ID.to_owned(),
+        open_label: open_label(),
+    };
+    let started = spawn_tokio(cx, os::SystemNotifier::start(options, events));
+    cx.spawn(async move |cx| {
+        if let Ok(Some(notifier)) = started.await {
+            cx.update(|cx| set_notifier(Arc::new(notifier), cx));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

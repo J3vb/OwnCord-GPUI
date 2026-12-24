@@ -11,14 +11,13 @@ pub(crate) mod nickname_dialog;
 use std::rc::Rc;
 
 use gpui::{App, Entity, SharedString, Task, Window};
+use owncord_bridge::ask;
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::{Act, ActionKind, Answer, ModerationError, VoiceHalf};
 use owncord_client::types::{RoleId, SessionId, UserId};
 use owncord_ui::{ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Toast, ToastKind};
 
 use crate::MemberActions;
-use crate::StandingActions;
-use crate::actions::ask;
 use crate::member::act_dialog::ActDialog;
 use crate::questions;
 
@@ -46,8 +45,9 @@ pub(crate) fn refused(e: ModerationError) -> Key {
     }
 }
 
-/// Makes `call` and brings its answer to the UI thread.
-fn call<T: Send + 'static>(
+/// Makes a call about a member of `session`; `Failed` when the user is not
+/// signed in there.
+pub(crate) fn call<T: Send + 'static>(
     actions: &Rc<dyn MemberActions>,
     session: SessionId,
     make: impl for<'a> FnOnce(&'a dyn MemberApi) -> Answer<'a, T> + Send + 'static,
@@ -56,8 +56,11 @@ fn call<T: Send + 'static>(
     let Some(api) = actions.members(session, cx) else {
         return Task::ready(Err(ModerationError::Failed));
     };
-    let actions: &dyn StandingActions = &**actions;
-    ask(actions, async move { make(&*api).await }, cx)
+    ask(
+        cx,
+        ModerationError::Failed,
+        async move { make(&*api).await },
+    )
 }
 
 /// Shows how `answer` ended.

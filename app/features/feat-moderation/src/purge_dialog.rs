@@ -17,8 +17,7 @@ use owncord_ui::{
 };
 
 use crate::MemberActions;
-use crate::StandingActions;
-use crate::actions::ask;
+use crate::member::call;
 use crate::parts::field_label;
 use crate::questions;
 
@@ -107,15 +106,15 @@ impl PurgeDialog {
             self.error = Some(Text::new(Key::ModPurgeInvalid).arg("max", max));
             return;
         };
-        let Some(api) = self.actions.members(self.of.session, cx) else {
-            self.error = Some(Text::new(Key::ModPurgeFailed));
-            return;
-        };
         self.busy = true;
         self.error = None;
         let channel = self.of.channel;
-        let actions: &dyn StandingActions = &*self.actions;
-        let answer = ask(actions, async move { api.purge(channel, count).await }, cx);
+        let answer = call(
+            &self.actions,
+            self.of.session,
+            move |api| api.purge(channel, count),
+            cx,
+        );
         let name = self.of.name.clone();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;

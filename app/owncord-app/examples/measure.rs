@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, px, size};
-use owncord_app::metrics;
+use owncord_app::process::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
 use owncord_client::test_support::FakePictures;
@@ -508,14 +508,17 @@ fn report(cx: &mut App) {
 
 fn main() {
     metrics::mark_start();
-    let _log = owncord_app::logging::init(&owncord_app::logging::LogSettings::from_env(), None);
+    let _log = owncord_app::process::logging::init(
+        &owncord_app::process::logging::LogSettings::from_env(),
+        None,
+    );
     let mode = std::env::var("MEASURE_MODE").unwrap_or_else(|_| "fake".to_owned());
     let config = RunConfig {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {
             set_prefs(&started.client.settings());
             if std::env::var("MEASURE_KEYS").is_ok() {
-                owncord_app::voice_keys::start_global(cx).detach();
+                owncord_app::voice::shortcuts::system::start_global(cx).detach();
             }
             match mode.as_str() {
                 "fixture" => {

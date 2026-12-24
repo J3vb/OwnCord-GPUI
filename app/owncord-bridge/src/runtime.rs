@@ -126,7 +126,21 @@ impl Tokio {
             t.0.shutdown(timeout);
         }
     }
+
+    /// Stands in for a runtime in a test: from now on [`spawn_tokio`] runs its
+    /// work on the test's own executor, so it answers in a fixed order and on
+    /// the test's clock. Such work must not need tokio's timer or sockets.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_tests(cx: &mut gpui::App) {
+        cx.set_global(OnTestExecutor);
+    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+struct OnTestExecutor;
+
+#[cfg(any(test, feature = "test-support"))]
+impl gpui::Global for OnTestExecutor {}
 
 /// Spawns `fut` on tokio; the returned GPUI task resolves with its output
 /// and aborts it when dropped. Without a runtime it resolves to
@@ -135,6 +149,10 @@ pub fn spawn_tokio<T: Send + 'static>(
     cx: &gpui::App,
     fut: impl Future<Output = T> + Send + 'static,
 ) -> gpui::Task<Result<T, Cancelled>> {
+    #[cfg(any(test, feature = "test-support"))]
+    if cx.has_global::<OnTestExecutor>() {
+        return cx.background_executor().spawn(async move { Ok(fut.await) });
+    }
     match cx.try_global::<Tokio>().and_then(|t| t.0.handle()) {
         Some(h) => cx.background_executor().spawn(TokioTask::spawn(&h, fut)),
         None => gpui::Task::ready(Err(Cancelled)),
@@ -185,6 +203,25 @@ mod tests {
             panic!("boom");
         });
         assert_eq!(t.await, Err::<(), _>(Cancelled));
+    }
+
+    #[gpui::test]
+    async fn a_test_can_do_without_a_runtime(cx: &mut gpui::TestAppContext) {
+        let second = Duration::from_secs(1);
+        let spawn = |cx: &mut gpui::App| {
+            let clock = cx.background_executor().clone();
+            spawn_tokio(cx, async move {
+                clock.timer(second).await;
+                7
+            })
+        };
+        assert_eq!(cx.update(spawn).await, Err(Cancelled));
+        cx.update(Tokio::for_tests);
+        let task = cx.update(spawn);
+        cx.run_until_parked();
+        assert!(!task.is_ready(), "it waits for the test's clock");
+        cx.executor().advance_clock(second);
+        assert_eq!(task.await, Ok(7));
     }
 
     #[test]

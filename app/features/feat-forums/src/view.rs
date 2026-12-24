@@ -148,8 +148,7 @@ impl ForumView {
         let place = (nav.session().zip(nav.main_channel()))
             .filter(|_| m.main_content(cx) == Some(MainContent::Forum));
         let offline = place.is_some_and(|(session, _)| {
-            let servers = m.servers.read(cx).entries();
-            let entry = servers.iter().find(|e| e.session == Some(session));
+            let entry = m.servers.read(cx).entry(session);
             entry.and_then(|e| e.lost).is_some_and(Lost::is_offline)
         });
         let back = std::mem::replace(&mut self.offline, offline) && !offline;

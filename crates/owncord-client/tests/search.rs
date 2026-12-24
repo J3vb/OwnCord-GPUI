@@ -14,19 +14,18 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+mod common;
+
+use common::{A, connected};
 use std::sync::Arc;
-use std::time::Duration;
 
 use owncord_client::types::{SearchFailure, SearchRequest, SearchSort};
 use owncord_client::{Client, ClientError, ClientHandle, ClientTimings, ConnectParams};
-use owncord_core::{ConnectionState, SessionConfig};
+use owncord_core::SessionConfig;
 use owncord_proto::{ChannelId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
-use tokio::time::Instant;
-
-const A: &str = "device-a";
 
 fn params(server: &FakeServer) -> ConnectParams {
     ConnectParams::over_connector(
@@ -47,12 +46,7 @@ async fn connect(server: &FakeServer) -> (Client, ClientHandle, SessionId) {
     p.config = SessionConfig::default();
     p.clock = Arc::new(ManualClock::new(1_800_000_000_000));
     let sid = h.connect(p).await.unwrap();
-    let st = h.connection_state(sid).unwrap();
-    let end = Instant::now() + Duration::from_secs(120);
-    while !matches!(*st.borrow(), ConnectionState::Connected { .. }) {
-        assert!(Instant::now() < end, "timed out connecting");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    connected(&h, sid).await;
     (client, h, sid)
 }
 

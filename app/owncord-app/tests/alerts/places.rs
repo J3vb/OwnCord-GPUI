@@ -54,6 +54,6 @@ fn only_a_followed_threads_hint_alerts(cx: &mut TestAppContext) {
         .unwrap();
         rig.offer(1, LiveAlert::Activity(vec![hint].into()), cx);
         let expected = usize::from(id == 72);
-        assert_eq!(rig.recorder.notices().len(), expected, "thread {id}");
+        assert_eq!(rig.notices().len(), expected, "thread {id}");
     }
 }

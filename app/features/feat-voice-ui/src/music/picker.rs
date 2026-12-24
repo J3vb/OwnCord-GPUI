@@ -16,8 +16,8 @@ use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 
 use super::Music;
-use crate::CallActions;
-use crate::focus::Back;
+use crate::actions::CallActions;
+use crate::view::focus::Back;
 
 /// An app in the list.
 struct Listed {

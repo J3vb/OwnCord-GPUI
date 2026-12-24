@@ -74,7 +74,7 @@ fn calls(code: &str, call: &str) -> bool {
 /// `Trait::method`, with the call to look for.
 fn methods() -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for (_, source) in sources("src") {
+    for (_, source) in sources("src/actions") {
         for part in source.split("\nimpl ").skip(1) {
             let Some((name, _)) = part
                 .split_once(" for Client")

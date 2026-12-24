@@ -11,7 +11,7 @@ use gpui::{
 use owncord_services::people_chat;
 use owncord_ui::kit::{IconName, MenuSide, tooltip};
 use owncord_ui::theme::ThemeTokens;
-use owncord_ui::{Button, ButtonKind, Key, MenuHandler, MenuItem, Text};
+use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text};
 use owncord_viewmodel::{Member, MemberList};
 
 use super::rows::role_chips;
@@ -88,9 +88,7 @@ impl ProfileCard {
     /// window.
     pub(super) fn more(&self, cx: &App) -> Option<AnyElement> {
         let (actions, person) = (Rc::clone(&self.actions), self.person);
-        let (layer, overlay) = (self.layer.clone(), self.overlay.clone());
-        let close: MenuHandler =
-            Rc::new(move |window, cx| drop(layer.update(cx, |l, cx| l.close(window, cx))));
+        let (close, overlay) = (self.hide(), self.overlay.clone());
         let items = move |cx: &App| {
             let items = actions.moderate(person, &overlay, cx).into_iter();
             let mut items: Vec<_> = items.map(|i| i.after(&close)).collect();

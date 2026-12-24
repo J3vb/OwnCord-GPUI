@@ -20,12 +20,12 @@ use gpui::{
     Pixels, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
     Window, div, point, px, size,
 };
-use owncord_app::metrics;
-use owncord_app::shell::AppShell;
+use owncord_app::process::metrics;
+use owncord_app::window::shell::AppShell;
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::types::SessionId;
 use owncord_ui::{DestinationRegistry, Key, Text, Toast, ToastKind};
-use owncord_viewmodel::{Navigator, RouteKind, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{Navigator, RouteKind, ViewModels, fixtures};
 
 const GENERAL: i64 = fixtures::GENERAL;
 
@@ -52,7 +52,7 @@ impl Screen {
         cx.executor().allow_parking();
         let models = cx.update(|cx| {
             Tokio::init(cx, RuntimeSlot::build().unwrap());
-            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let m = fixtures::models(cx);
             fixtures::load(&m, session(), 40, cx);
             m
         });

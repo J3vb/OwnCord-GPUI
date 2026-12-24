@@ -15,9 +15,7 @@ use owncord_ui::{
 };
 
 use crate::MemberActions;
-use crate::StandingActions;
-use crate::actions::ask;
-use crate::member::{Member, refused};
+use crate::member::{Member, call, refused};
 use crate::parts::field_label;
 
 /// Longest nickname, in characters.
@@ -93,10 +91,6 @@ impl NicknameDialog {
             return;
         }
         cx.notify();
-        let Some(api) = self.actions.members(self.member.session, cx) else {
-            self.error = Some(Text::new(Key::ModRefusedFailed));
-            return;
-        };
         self.busy = true;
         self.error = None;
         let (user, done) = (
@@ -107,8 +101,12 @@ impl NicknameDialog {
                 Key::ModNicknameRemoved
             },
         );
-        let actions: &dyn StandingActions = &*self.actions;
-        let answer = ask(actions, async move { api.rename(user, name).await }, cx);
+        let answer = call(
+            &self.actions,
+            self.member.session,
+            move |api| api.rename(user, name),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let (kind, said) = match answer.await {
                 Ok(()) => (ToastKind::Success, done),

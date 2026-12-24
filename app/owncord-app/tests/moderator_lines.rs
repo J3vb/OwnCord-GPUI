@@ -18,7 +18,7 @@ use gpui::{
     Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
 };
 use owncord_client::types::{CallAction, ChannelId, ConnectionState, SessionId, UserId};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 /// The menu the lines stand in.
 struct Menu(Entity<ModeratorLines>);
@@ -53,7 +53,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let chat = Rc::new(common::Chat::default());
     let closed = Rc::new(Cell::new(0));
     let (models, lines) = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, sid(), 1, cx);
         fixtures::set_rooms(&m, sid(), 5, cx);
         let lines = cx.new(|cx| ModeratorLines::new(m.clone(), chat.clone(), sid(), fox(), cx));

@@ -9,7 +9,7 @@ use gpui::{
     AnyView, App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, Window, div, px, size,
 };
-use owncord_app::graphics;
+use owncord_app::window::graphics;
 use owncord_bridge::{Quit, QuitPhase, QuitSteps, ShutdownPlan};
 use owncord_client::connection_test::{StageResult, StageStatus, TestStage};
 use owncord_client::logs::{LogLevel, LogLine};
@@ -175,7 +175,7 @@ fn a_preview_plays_and_stops_its_sound(cx: &mut TestAppContext) {
     let (settings, out) = (&rig.settings, Arc::new(Recorder::default()));
     let store = rig.client.settings();
     let _follows = rig.cx.update(|cx| {
-        owncord_app::sounds::install(out.clone(), store, Rc::new(|_| true), &rig.models, cx)
+        owncord_app::alerts::sounds::install(out.clone(), store, Rc::new(|_| true), &rig.models, cx)
     });
     let (id, _) = (rig.cx.update(|cx| settings.play_sound(AppSound::Ring, cx))).unwrap();
     assert_eq!(*out.played.lock().unwrap(), [AppSound::Ring]);
@@ -239,7 +239,7 @@ fn clearing_all_starts_the_app_again(cx: &mut TestAppContext) {
     assert!(rig.answer(|cx| rig.settings.clear_all(cx)));
     assert!(rig.logs.kept.lines().is_empty());
     assert_eq!(store.get(font), default);
-    assert!(owncord_app::restart::wanted());
+    assert!(owncord_app::process::restart::wanted());
     let quitting = rig
         .cx
         .update(|cx| Quit::phase(cx) != Some(QuitPhase::Running));

@@ -1,4 +1,5 @@
-//! What the alert policy asks of one session.
+//! What the alert policy asks about a session, answered from the view models
+//! and the settings.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use owncord_viewmodel::ViewModels;
 use super::tokens;
 
 /// What the policy asks of one session, answered from the view models.
-pub(crate) struct ModelView<'a> {
+pub(super) struct ModelView<'a> {
     pub(super) cx: &'a App,
     pub(super) models: &'a ViewModels,
     session: SessionId,
@@ -49,18 +50,17 @@ impl<'a> ModelView<'a> {
     }
 
     fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
-        self.members?.members().iter().find(|m| m.user == user)
+        self.members?.member(user)
     }
 
     /// Whether the call in the DM `channel` rings here.
-    pub(crate) fn rings(&self, channel: ChannelId) -> bool {
+    pub(super) fn rings(&self, channel: ChannelId) -> bool {
         let calls = self.models.calls.read(self.cx);
-        (calls.of(self.session).and_then(|c| c.incoming.as_ref()))
-            .is_some_and(|c| c.channel == channel)
+        calls.rings_in(self.session, channel)
     }
 
     /// The name of `channel` when it is a group DM.
-    pub(crate) fn group_name(&self, channel: ChannelId) -> Option<String> {
+    pub(super) fn group_name(&self, channel: ChannelId) -> Option<String> {
         let direct = self.models.direct.read(self.cx);
         let dm = direct.entry(self.session, channel)?;
         dm.row.is_group.then(|| dm.title.to_string())
@@ -151,11 +151,11 @@ impl AlertView for ModelView<'_> {
     }
 
     fn prefs(&self) -> AlertPrefs {
-        crate::notifications::prefs(self.cx)
+        crate::follow::notifications::prefs(self.cx)
     }
 
     fn dnd(&self) -> bool {
-        crate::sounds::dnd_at(self.models, self.session, self.cx)
+        self.models.dnd(self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use feat_moderation::{MemberActions, ModerationActions, NoticeActions, StandingActions};
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
+use owncord_bridge::spawn_tokio;
 use owncord_client::forums::{ForumSettings, ForumTagWrite};
 use owncord_client::moderation::ReportFilter;
 use owncord_client::types::{NewPost, PostOutcome, TagId, ThreadQuery, UploadPolicy};
@@ -21,12 +22,12 @@ fn each_moderation_part_asks_its_own_route(cx: &mut TestAppContext) {
     let (mods, here) = (&rig.mods, rig.here);
     rig.asks("GET /api/v1/users/me/moderation", &Value::Null, |cx| {
         let api = mods.standing(here, cx).unwrap();
-        mods.run(Box::pin(async move { drop(api.history().await) }), cx)
+        spawn_tokio(cx, async move { drop(api.history().await) })
     });
     let banned = "GET /api/v1/moderation/members/?limit=500&offset=0&banned=1";
     rig.asks(banned, &Value::Null, |cx| {
         let api = mods.members(here, cx).unwrap();
-        mods.run(Box::pin(async move { drop(api.banned().await) }), cx)
+        spawn_tokio(cx, async move { drop(api.banned().await) })
     });
     rig.asks(
         "GET /api/v1/moderation/queue?state=open",
@@ -34,7 +35,7 @@ fn each_moderation_part_asks_its_own_route(cx: &mut TestAppContext) {
         |cx| {
             let api = mods.api(here, cx).unwrap();
             let list = async move { drop(api.reports(ReportFilter::Open).await) };
-            mods.run(Box::pin(list), cx)
+            spawn_tokio(cx, list)
         },
     );
     rig.cx.update(|cx| mods.review_members(here, cx));

@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 owncord-client.workspace = true
+owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 owncord-services.workspace = true
 owncord-ui.workspace = true
@@ -17,6 +18,7 @@ gpui.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+owncord-bridge = { workspace = true, features = ["test-support"] }
 owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 

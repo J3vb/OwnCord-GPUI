@@ -21,9 +21,9 @@ use super::{
     ScreenShares, ShareChoice, modes, qualities, rate_text, segments, sending, size_text,
     waits_for, words,
 };
-use crate::CallActions;
-use crate::focus::Back;
-use crate::surface::{Surface, open};
+use crate::actions::CallActions;
+use crate::view::focus::Back;
+use crate::view::surface::{Surface, open};
 
 /// The card.
 pub struct ShareCard {

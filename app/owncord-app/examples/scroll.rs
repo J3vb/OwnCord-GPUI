@@ -31,7 +31,8 @@ use gpui::{
     App, AsyncApp, FrameEvent, FrameTimingCollector, PlatformInput, ScrollDelta, ScrollEvent,
     TouchPhase, point, px, size,
 };
-use owncord_app::{RunConfig, metrics};
+use owncord_app::RunConfig;
+use owncord_app::process::metrics;
 use owncord_client::types::{ChannelId, DeltaGroup, DeltaKind, Rev, SessionId, WindowKey};
 use owncord_viewmodel::fixtures;
 

@@ -26,9 +26,7 @@ use owncord_ui::{
 };
 
 use crate::MemberActions;
-use crate::StandingActions;
-use crate::actions::ask;
-use crate::member::{Member, refused};
+use crate::member::{Member, call, refused};
 use crate::parts::{OnPick, chips, field_label};
 use crate::questions;
 
@@ -154,10 +152,6 @@ impl BanDialog {
                 return;
             }
         };
-        let Some(api) = self.actions.members(self.member.session, cx) else {
-            self.error = Some(Text::new(Key::ModRefusedFailed));
-            return;
-        };
         if self.pending.is_none() {
             self.since = Some(cx.background_executor().now());
             self.deleted = Some(0);
@@ -165,8 +159,12 @@ impl BanDialog {
         self.set_busy(true, cx);
         self.error = None;
         let (user, sent) = (self.member.user, ban.clone());
-        let actions: &dyn StandingActions = &*self.actions;
-        let answer = ask(actions, async move { api.ban(user, sent).await }, cx);
+        let answer = call(
+            &self.actions,
+            self.member.session,
+            move |api| api.ban(user, sent),
+            cx,
+        );
         // Held by the task: the answer is told also when the window went with
         // its server.
         let this = cx.entity();

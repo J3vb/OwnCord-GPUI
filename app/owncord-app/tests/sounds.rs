@@ -9,13 +9,17 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "common/recorder.rs"]
+mod recorder;
+
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
-use owncord_app::{alerts, notifications, sounds};
+use gpui::{Entity, Subscription, TestAppContext};
+use owncord_app::alerts::{self, sounds};
+use owncord_app::follow::notifications;
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{
@@ -24,24 +28,8 @@ use owncord_client::types::{
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
-use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
-
-#[derive(Default)]
-struct Recorder {
-    played: Mutex<Vec<(Playback, String)>>,
-    stopped: Mutex<Vec<u64>>,
-}
-
-impl SoundOut for Recorder {
-    fn play(&self, playback: Playback, device: &str) -> u64 {
-        let mut played = self.played.lock().unwrap();
-        played.push((playback, device.to_owned()));
-        played.len() as u64
-    }
-    fn stop(&self, id: u64) {
-        self.stopped.lock().unwrap().push(id);
-    }
-}
+use owncord_viewmodel::{NotifyLevels, ViewModels, fixtures};
+use recorder::Recorder;
 
 struct Rig {
     models: Entity<ViewModels>,
@@ -70,8 +58,8 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         .unwrap();
     let (models, follows) = cx.update(|cx| {
         alerts::install_silent(cx);
-        notifications::follow(Arc::clone(&store), cx);
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        notifications::follow(Arc::clone(&store), cx).detach();
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 5, cx);
         m.update(cx, |m, cx| {
             m.servers.update(cx, |s, _| {

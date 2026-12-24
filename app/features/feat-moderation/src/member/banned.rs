@@ -12,6 +12,7 @@ use gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Window, div, px,
 };
+use owncord_bridge::ask;
 use owncord_client::member_actions::BannedMember;
 use owncord_client::moderation::ModerationError;
 use owncord_client::types::{SessionId, UserId};
@@ -21,7 +22,6 @@ use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme};
 use owncord_viewmodel::{ConnectionBadge, Right, ViewModels, now_unix, parse_rfc3339};
 
 use crate::MemberActions;
-use crate::actions::ask;
 use crate::member::{Member, unban};
 use crate::parts::both_names;
 
@@ -192,7 +192,11 @@ impl BannedList {
         self.again = false;
         self.retry = None;
         let asked = self.asked;
-        let answer = ask(&*self.actions, async move { api.banned().await }, cx);
+        let answer = ask(
+            cx,
+            ModerationError::Failed,
+            async move { api.banned().await },
+        );
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| this.land(asked, answer, cx))

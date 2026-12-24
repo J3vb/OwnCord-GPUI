@@ -6,16 +6,16 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use gpui::{AppContext as _, Entity, TestAppContext, px};
-use owncord_app::platform::MainWindow;
-use owncord_app::voice_notices::show;
+use gpui::{Entity, TestAppContext, px};
+use owncord_app::voice::notices::show;
+use owncord_app::window::main::opened;
 use owncord_client::types::{
     CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
     SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::{Toasts, shown};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 const LOUNGE: i64 = fixtures::LOUNGE;
 
@@ -30,7 +30,7 @@ fn channel(n: i64) -> ChannelId {
 fn open(cx: &mut TestAppContext) -> Entity<ViewModels> {
     cx.update(|cx| {
         owncord_ui::init(cx);
-        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, std::rc::Rc::new(|_| {})));
+        let models = fixtures::models(cx);
         fixtures::load(&models, session(1), 5, cx);
         models
     })
@@ -404,7 +404,7 @@ fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
     let main = cx.add_window(|_, _| gpui::Empty);
     main.update(cx, |_, window, cx| {
         window.activate_window();
-        MainWindow::opened(Some(window.window_handle()), cx);
+        opened(Some(window.window_handle()), cx);
     })
     .unwrap();
     cx.run_until_parked();

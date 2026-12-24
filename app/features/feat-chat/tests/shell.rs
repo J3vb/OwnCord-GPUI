@@ -26,7 +26,7 @@ use owncord_client::types::{
     SEARCH_PAGE, SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus,
     WindowKey,
 };
-use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
+use owncord_viewmodel::{ViewModels, VoiceControl, fixtures};
 
 thread_local! {
     /// Developer mode, off as each test starts (each runs on its own thread).
@@ -695,7 +695,7 @@ fn open_with_models(
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 12, cx);
         m
     });

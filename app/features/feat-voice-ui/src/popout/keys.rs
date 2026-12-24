@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{Context, InteractiveElement as _, Subscription, Window};
 
-use crate::CallActions;
+use crate::actions::CallActions;
 
 /// The voice shortcuts work in the call's own windows as in the main one.
 pub(super) fn voice_keys(content: gpui::Div, actions: &Rc<dyn CallActions>) -> gpui::Div {

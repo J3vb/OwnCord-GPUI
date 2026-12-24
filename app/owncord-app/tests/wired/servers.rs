@@ -7,8 +7,8 @@ use std::sync::Arc;
 use feat_chat::ChatActions;
 use feat_connect::{BackendStep, ConnectBackend as _, RecoverForm, SignInRequest};
 use gpui::{App, TestAppContext};
-use owncord_app::chat::ClientChat;
-use owncord_app::connect_backend::ClientConnect;
+use owncord_app::actions::chat::ClientChat;
+use owncord_app::actions::connect::ClientConnect;
 use owncord_client::ConnectParams;
 use owncord_client::test_support::local_sign_in;
 use owncord_client::types::{ConnectionState, SecretString, SessionId};
@@ -129,7 +129,11 @@ fn an_accepted_certificate_lets_the_session_on(cx: &mut TestAppContext) {
     let (transport, pins) = tls.transport(&before).unwrap();
     let steps = Arc::new(local_sign_in(pins));
     let connect = ClientConnect::with_steps(rig.client.clone(), steps, rig.profiles.clone());
-    let chat = ClientChat(rig.client.clone(), connect, rig.models.downgrade());
+    let chat = ClientChat {
+        client: rig.client.clone(),
+        connect,
+        models: rig.models.downgrade(),
+    };
     let chat: Rc<dyn ChatActions> = Rc::new(chat);
     let params = ConnectParams::over_transport("tls".into(), transport, TOKEN.into());
     let client = rig.client.clone();
