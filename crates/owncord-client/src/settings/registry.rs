@@ -587,9 +587,6 @@ pub fn all() -> &'static [SettingDef] {
             device(INPUT_DEVICE, &["microphone", "mic"]),
             device(OUTPUT_DEVICE, &["speakers", "headphones", "headset"]),
             device(CAMERA_DEVICE, &["webcam", "video"]),
-            device(INPUT_DEVICE_NAME, &[]),
-            device(OUTPUT_DEVICE_NAME, &[]),
-            device(CAMERA_DEVICE_NAME, &[]),
             def(
                 INPUT_VOLUME,
                 Voice,
