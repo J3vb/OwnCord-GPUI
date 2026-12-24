@@ -22,6 +22,7 @@ use owncord_ui::{
 use owncord_viewmodel::{GroupKey, Right};
 
 use super::channel_menu::MenuSource;
+use super::questions;
 use super::refused::{channel_change, close_without, keep_changed};
 use crate::ChatActions;
 
@@ -131,9 +132,7 @@ impl MenuSource {
             ConfirmDialog::ask(
                 &host,
                 "delete-category",
-                Text::new(Key::CategoryDelete),
-                vec![Text::new(Key::CategoryDeleteWarning).arg("category", name.clone())],
-                Text::new(Key::CategoryDelete),
+                questions::delete_category(name.clone()),
                 ButtonKind::Danger,
                 move |_, cx| {
                     ask_server(&chat, session, ChannelOp::DeleteCategory { category }, cx);

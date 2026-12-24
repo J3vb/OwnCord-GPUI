@@ -8,16 +8,23 @@
 //!   store.
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
 //! - [`saved_profiles`]: a server list that counts as saved.
+//! - [`local_transport`] and [`local_sign_in`]: requests to a plain HTTP
+//!   server the test runs on this computer.
 
 mod account;
+mod local;
 mod no_store;
 #[cfg(test)]
 mod scratch;
 mod signin;
 
 pub use account::SlowAccount;
+pub use local::{local_sign_in, local_transport};
 pub use no_store::{sign_ins_without_store, signed_in_as, steps_without_store};
-pub use owncord_voice_api::{FakePictures, video_channel};
+pub use owncord_voice_api::{
+    FakePictures, FakeVoiceEngine, VoiceDirective, VoiceOutput, VoiceOutputKind, output_channel,
+    test_security, video_channel,
+};
 #[cfg(test)]
 pub(crate) use scratch::Scratch;
 pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};

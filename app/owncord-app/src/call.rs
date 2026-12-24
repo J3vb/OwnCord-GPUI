@@ -27,7 +27,7 @@ pub(crate) const CAN_SHARE_SCREENS: bool = cfg!(any(windows, target_os = "linux"
 
 /// The production call actions; what the shell does too goes through its
 /// own actions.
-struct ClientCall(ClientHandle, ClientChat);
+pub struct ClientCall(pub ClientHandle, pub ClientChat);
 
 impl CallActions for ClientCall {
     fn videos(&self) -> VideoViews {

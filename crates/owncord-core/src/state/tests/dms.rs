@@ -2,7 +2,7 @@
 //! `dm_channel_open`, `dm_channel_close`, live messages and `GET /dms`.
 
 use super::*;
-use owncord_proto::payloads::{ChatDeleted, DmSummary};
+use owncord_proto::payloads::{ChatDeleted, DmSummary, ReadState};
 
 fn c(n: i64) -> ChannelId {
     ChannelId::new(n).unwrap()
@@ -353,4 +353,90 @@ fn the_call_of_a_group_left_is_forgotten() {
     s.apply_voice_state(&in_call(1, 41));
     assert!(!s.forget_call(c(41)));
     assert_eq!(s.voice_users_in(c(41)).count(), 2);
+}
+
+/// The sender takes one of two unread messages back, then the other.
+#[test]
+fn a_deleted_message_is_no_longer_unread_in_its_dm() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 1, 9)]));
+    s.apply_chat_message(&message(40, 10), Rev::default());
+    assert_eq!(unread(&s, 40), Some(2));
+    for (gone, left) in [(10, 1), (9, 0)] {
+        s.apply_chat_deleted(&ChatDeleted {
+            message_id: MessageId::new(gone).unwrap(),
+            channel_id: c(40),
+        });
+        assert_eq!(unread(&s, 40), Some(left));
+    }
+}
+
+/// `dm_channel_open` names no message, so the list says what was already in
+/// a DM that opened; one that was open keeps what it counted.
+#[test]
+fn a_dm_that_opened_takes_its_counters_from_the_next_list() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(41, 0, 3)]));
+    let mut opened = summary(40, 0, 9);
+    (opened.last_message_id, opened.last_message) = (None, String::new());
+    s.apply_dm_open(&opened);
+    assert!(s.take_dm_list_stale());
+    s.apply_dm_list(&[summary(40, 1, 9), summary(41, 1, 3)], s.dm_closes());
+    assert_eq!(unread(&s, 40), Some(1));
+    assert_eq!(unread(&s, 41), Some(0));
+    assert_eq!(s.dm_list()[0].preview.text(), "x");
+    s.apply_dm_open(&opened);
+    assert!(!s.take_dm_list_stale());
+}
+
+/// What the server counted before a message arrived cannot be added up with
+/// it: the list is read again.
+#[test]
+fn a_message_that_overtakes_the_list_of_an_opened_dm_asks_for_another() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[]));
+    let mut opened = summary(40, 0, 7);
+    opened.last_message_id = None;
+    s.apply_dm_open(&opened);
+    assert!(s.take_dm_list_stale());
+    s.apply_chat_message(&message(40, 9), Rev::default());
+    s.apply_dm_list(&[summary(40, 1, 7)], s.dm_closes());
+    assert!(s.take_dm_list_stale());
+    s.apply_dm_list(&[summary(40, 2, 9)], s.dm_closes());
+    assert_eq!(unread(&s, 40), Some(2));
+    assert!(!s.take_dm_list_stale());
+}
+
+/// A list asked for after a message arrived and without it: the message was
+/// deleted, and asking again would say the same.
+#[test]
+fn a_list_without_a_message_that_is_gone_is_not_read_again() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[]));
+    let mut opened = summary(40, 0, 7);
+    opened.last_message_id = None;
+    s.apply_dm_open(&opened);
+    s.apply_chat_message(&message(40, 9), Rev::default());
+    assert!(s.take_dm_list_stale());
+    s.apply_dm_list(&[summary(40, 1, 7)], s.dm_closes());
+    assert!(!s.take_dm_list_stale());
+    assert_eq!(unread(&s, 40), Some(1));
+}
+
+/// The server's own word on what is read wins over a list read before it.
+#[test]
+fn an_opened_dm_that_was_read_keeps_that_when_its_list_arrives() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[]));
+    let mut opened = summary(40, 0, 7);
+    opened.last_message_id = None;
+    s.apply_dm_open(&opened);
+    s.apply_read_state(&ReadState {
+        channel_id: c(40),
+        last_read_message_id: 7,
+        unread_count: 0,
+        mention_count: 0,
+    });
+    s.apply_dm_list(&[summary(40, 1, 7)], s.dm_closes());
+    assert_eq!(unread(&s, 40), Some(0));
 }

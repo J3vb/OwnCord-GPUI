@@ -17,7 +17,7 @@ mod common;
 
 use std::time::Duration;
 
-use owncord_core::VisiblePanes;
+use owncord_core::{RequestDecision, VisiblePanes};
 use owncord_proto::SessionId;
 use owncord_proto::{ChannelId, UserId};
 use owncord_testserver::FakeServer;
@@ -39,7 +39,9 @@ trait DmsHarness {
 
 impl DmsHarness for Harness {
     fn new(server: &FakeServer) -> Self {
-        Harness::spawn(server.clone(), panes(), 16, |_| {})
+        Harness::spawn(server.clone(), panes(), 16, |p| {
+            p.dms = server.dms_for(ME);
+        })
     }
 
     fn dm_ids(&mut self) -> Vec<i64> {
@@ -76,7 +78,7 @@ async fn ready_lists_open_dms_and_a_dm_message_moves_its_dm_up_and_counts() {
     assert_eq!(h.unread(second), Some(0));
 
     // Not focused, yet it arrives: DM events reach participants.
-    server.post_dm(second, 21, "hi there");
+    server.post(second, 21, "hi there");
     h.until("second on top", |h| h.dm_ids() == vec![second, first])
         .await;
     assert_eq!(h.view.dms[0].preview.text(), "hi there");
@@ -161,9 +163,9 @@ async fn a_full_ready_after_a_reconnect_drops_a_dm_closed_meanwhile() {
 async fn the_dm_popup_at_the_bottom_reads_its_dm() {
     let server = FakeServer::new();
     server.add_account(TOKEN, ME, "me");
-    let dm = server.add_dm(30, 2);
-    server.post_dm(dm, 30, "one");
-    server.post_dm(dm, 30, "two");
+    let dm = server.add_dm(30, 0);
+    server.post(dm, 30, "one");
+    server.post(dm, 30, "two");
     let mut h = Harness::new(&server);
     h.connected().await;
     h.until("DM counted", |h| h.unread(dm) == Some(2)).await;
@@ -182,7 +184,7 @@ async fn the_dm_popup_at_the_bottom_reads_its_dm() {
         ..base
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
-    server.post_dm(dm, 30, "three");
+    server.post(dm, 30, "three");
     h.until("new DM message counted", |h| h.unread(dm) == Some(1))
         .await;
     h.finish().await;
@@ -194,8 +196,8 @@ async fn the_dm_popup_at_the_bottom_reads_its_dm() {
 async fn another_server_on_screen_stops_reading_the_popup() {
     let server = FakeServer::new();
     server.add_account(TOKEN, ME, "me");
-    let dm = server.add_dm(30, 1);
-    server.post_dm(dm, 30, "first");
+    let dm = server.add_dm(30, 0);
+    server.post(dm, 30, "first");
     let mut h = Harness::new(&server);
     h.connected().await;
     h.until("DM counted", |h| h.unread(dm) == Some(1)).await;
@@ -213,11 +215,32 @@ async fn another_server_on_screen_stops_reading_the_popup() {
         ..VisiblePanes::default()
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
-    server.post_dm(dm, 30, "second");
+    server.post(dm, 30, "second");
     tokio::time::sleep(Duration::from_millis(50)).await;
     h.until("DM counted on the other server", |h| {
         h.unread(dm) == Some(1)
     })
     .await;
+    h.finish().await;
+}
+
+/// Accepting a request on another device opens a DM that already holds a
+/// message: this one shows it and counts it.
+#[tokio::test(start_paused = true)]
+async fn a_request_accepted_on_another_device_brings_its_message() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let mut h = Harness::new(&server);
+    h.connected().await;
+    let request = server.add_dm_request(ME, 30, "do you have a minute?");
+    server.decide_request_elsewhere(ME, request, RequestDecision::Accept);
+    let dm = server.dm_request_channel(request).unwrap();
+    h.until("its message", |h| {
+        h.pump();
+        let shown = h.view.dms.first().map(|dm| dm.preview.text());
+        shown == Some("do you have a minute?")
+    })
+    .await;
+    assert_eq!(h.unread(dm), Some(1));
     h.finish().await;
 }

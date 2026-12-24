@@ -1,5 +1,6 @@
 //! The REST verbs and the one path every reply takes: the bearer, the filter
-//! page, what a refusal says and the capped read (TLS-8, NET-3).
+//! page, what a refusal says, the log line of a failure and the capped read
+//! (TLS-8, NET-3).
 
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use serde::Serialize;
 use url::Url;
 
 use super::Transport;
+use super::route::Asked;
 use crate::error::{Phase, Refusal, SignInError, TransportError, retry_after};
 
 /// Cap for an error body read only for its `error` code.
@@ -259,7 +261,23 @@ impl Transport {
         if let Some(token) = bearer {
             request = request.header(AUTHORIZATION, bearer_value(token)?);
         }
-        let mut response = within(step, Phase::Request, request.send()).await?;
+        let unsendable = |e| TransportError::from_reqwest(&e, Phase::Request);
+        let request = request.build().map_err(unsendable)?;
+        let asked = Asked::now(&request);
+        let answer = self.answer(request, cap, step).await;
+        if let Err(e) = &answer {
+            asked.failed(&e.error);
+        }
+        answer
+    }
+
+    async fn answer(
+        &self,
+        request: reqwest::Request,
+        cap: Option<u64>,
+        step: Option<Duration>,
+    ) -> Result<Vec<u8>, SignInError> {
+        let mut response = within(step, Phase::Request, self.http.execute(request)).await?;
         let status = response.status();
         if status.is_redirection() {
             return Err(TransportError::Redirect.into());

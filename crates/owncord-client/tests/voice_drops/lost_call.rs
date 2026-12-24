@@ -36,6 +36,19 @@ impl Setup {
         s
     }
 
+    /// The call in channel 10 is lost, and a join of it is held on its way to
+    /// the server.
+    async fn unheard() -> Self {
+        let s = Self::held().await;
+        s.server.script(|x| {
+            x.force_full = true;
+            x.hold_voice_joins = true;
+        });
+        s.server.cut_token(A);
+        until("tried", || s.sent("voice_join") == 2).await;
+        s
+    }
+
     fn joining(&self) -> bool {
         matches!(*self.h.call_status().borrow(), CallStatus::Joining { channel, .. }
             if channel == ch(10))
@@ -234,13 +247,7 @@ async fn leaving_ends_a_call_that_waits_to_be_joined_again() {
 #[tokio::test(start_paused = true)]
 async fn an_answer_after_the_user_left_changes_nothing() {
     for refused in [false, true] {
-        let s = Setup::held().await;
-        s.server.script(|x| {
-            x.force_full = true;
-            x.hold_voice_joins = true;
-        });
-        s.server.cut_token(A);
-        until("tried", || s.sent("voice_join") == 2).await;
+        let s = Setup::unheard().await;
         s.h.leave_voice(s.sid);
         assert!(s.idle());
         if refused {
@@ -260,14 +267,7 @@ async fn an_answer_after_the_user_left_changes_nothing() {
 async fn another_channel_takes_the_place_of_a_lost_call() {
     for out in [false, true] {
         let s = if out {
-            let s = Setup::held().await;
-            s.server.script(|x| {
-                x.force_full = true;
-                x.hold_voice_joins = true;
-            });
-            s.server.cut_token(A);
-            until("tried", || s.sent("voice_join") == 2).await;
-            s
+            Setup::unheard().await
         } else {
             Setup::lost("VOICE_ERROR").await
         };

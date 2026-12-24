@@ -17,6 +17,7 @@ use crate::tls::pinned_config;
 
 mod device_codes;
 pub(crate) mod rest;
+mod route;
 mod sign_in;
 
 /// Default cap for a REST reply body (NET-3).

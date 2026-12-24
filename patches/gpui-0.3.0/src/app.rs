@@ -1,4 +1,5 @@
-// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`.
+// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`,
+// and the caller's line in the panic of `update_entity_erased`.
 use gpui_scheduler::Instant;
 use std::{
     any::{TypeId, type_name},
@@ -3618,17 +3619,19 @@ impl App {
     }
 
     #[inline(never)]
+    #[track_caller]
     fn update_entity_erased(
         &mut self,
         handle: &AnyEntity,
         entity_type: &str,
         update: &mut dyn FnMut(&mut dyn Any, &mut App),
     ) {
-        self.update(|cx| {
-            let mut lease = cx.entities.lease_erased(handle, entity_type);
-            update(lease.entity.as_deref_mut().unwrap(), cx);
-            cx.entities.end_lease_erased(handle.entity_id, lease);
-        });
+        // Not through `update`: a panic in a closure names the closure's line.
+        self.start_update();
+        let mut lease = self.entities.lease_erased(handle, entity_type);
+        update(lease.entity.as_deref_mut().unwrap(), self);
+        self.entities.end_lease_erased(handle.entity_id, lease);
+        self.finish_update();
     }
 
     #[inline(never)]

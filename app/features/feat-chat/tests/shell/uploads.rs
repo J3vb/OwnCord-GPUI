@@ -150,17 +150,20 @@ impl UploadActions for Fake {
             .map(|f| f.2.clone())
             .collect()
     }
-    fn remove(&self, _: SessionId, id: UploadId) {
+    fn remove(&self, session: SessionId, id: UploadId) {
+        fixtures::here(session);
         self.with(|s| s.files.retain(|f| f.2.id != id));
     }
-    fn retry(&self, _: SessionId, id: UploadId) {
+    fn retry(&self, session: SessionId, id: UploadId) {
+        fixtures::here(session);
         self.with(|s| {
             for f in s.files.iter_mut().filter(|f| f.2.id == id) {
                 f.2.state = UploadState::Waiting;
             }
         });
     }
-    fn toggle_spoiler(&self, _: SessionId, id: UploadId) {
+    fn toggle_spoiler(&self, session: SessionId, id: UploadId) {
+        fixtures::here(session);
         self.with(|s| {
             for f in s.files.iter_mut().filter(|f| f.2.id == id) {
                 f.2.name = match f.2.name.strip_prefix("SPOILER_") {
@@ -170,7 +173,8 @@ impl UploadActions for Fake {
             }
         });
     }
-    fn apply_policy(&self, _: SessionId, policy: &UploadPolicy) {
+    fn apply_policy(&self, session: SessionId, policy: &UploadPolicy) {
+        fixtures::here(session);
         self.with(|s| {
             for f in &mut s.files {
                 if let Some(state) = blocked(&f.2.name, policy) {
@@ -239,7 +243,8 @@ impl UploadActions for Fake {
             Ok(Box::pin(std::future::ready(true)) as BoxFuture<'static, bool>)
         })
     }
-    fn sending(&self, _: SessionId, id: ClientMessageId) -> Vec<UploadItem> {
+    fn sending(&self, session: SessionId, id: ClientMessageId) -> Vec<UploadItem> {
+        fixtures::here(session);
         let s = self.0.lock().unwrap();
         s.files
             .iter()
@@ -247,13 +252,16 @@ impl UploadActions for Fake {
             .map(|f| f.2.clone())
             .collect()
     }
-    fn cancel_send(&self, _: SessionId, _: ClientMessageId) {
+    fn cancel_send(&self, session: SessionId, _: ClientMessageId) {
+        fixtures::here(session);
         self.with(|s| s.asked.push("cancel"));
     }
-    fn resend(&self, _: SessionId, _: ClientMessageId) {
+    fn resend(&self, session: SessionId, _: ClientMessageId) {
+        fixtures::here(session);
         self.with(|s| s.asked.push("retry"));
     }
-    fn discard_send(&self, _: SessionId, _: ClientMessageId) {
+    fn discard_send(&self, session: SessionId, _: ClientMessageId) {
+        fixtures::here(session);
         self.with(|s| s.asked.push("discard"));
     }
 }

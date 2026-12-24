@@ -14,13 +14,16 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use owncord_core::ConnectionState;
 use owncord_persist::RollingLog;
 use owncord_voice_api::{DeviceKind, DeviceStatus, EngineState, VoiceError};
 use serde::Serialize;
 
 use crate::connection_test::{StageDetail, StageStatus, TestStage};
 use crate::voice::CallStatus;
+
+mod link;
+
+pub use link::{Link, LinkWhy};
 
 /// Events kept in memory.
 const KEPT: usize = 2_000;
@@ -33,39 +36,6 @@ const FILES: usize = 2;
 const FILE_BYTES: u64 = 512 * 1024;
 /// Lines waiting for the disk; more are left out of the file only.
 const QUEUE: usize = 256;
-
-/// How a session's connection is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Link {
-    /// Dialling.
-    Connecting,
-    /// Live.
-    Connected,
-    /// Lost; it is tried again.
-    Waiting,
-    /// Waits for the user, for example about a certificate.
-    NeedsUser,
-    /// Over.
-    Ended,
-}
-
-impl Link {
-    /// The word for `state`.
-    #[must_use]
-    pub fn of(state: &ConnectionState) -> Self {
-        match state {
-            ConnectionState::Connecting { .. } => Self::Connecting,
-            ConnectionState::Connected { .. } => Self::Connected,
-            ConnectionState::Reconnecting { .. }
-            | ConnectionState::ServerBusy
-            | ConnectionState::Unreadable { .. } => Self::Waiting,
-            ConnectionState::Paused(_) => Self::NeedsUser,
-            // Ended for good, or torn down.
-            _ => Self::Ended,
-        }
-    }
-}
 
 /// How a call is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -217,6 +187,12 @@ pub enum Event {
         session: u64,
         /// How it is now.
         link: Link,
+        /// Why it is not live, when that is known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<LinkWhy>,
+        /// The code the server closed it with.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        close_code: Option<u16>,
     },
     /// The call changed.
     #[serde(rename = "voice.call")]
@@ -498,6 +474,7 @@ fn write_out(mut file: RollingLog, rx: &Receiver<Disk>, clears: &AtomicU64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_core::{AttemptId, ConnectionState};
 
     fn on() -> EventLog {
         let log = EventLog::new(None);
@@ -508,13 +485,16 @@ mod tests {
     #[test]
     fn an_event_is_one_line_of_json() {
         let log = on();
-        let link = Link::Waiting;
-        log.record_at(Event::Server { session: 2, link }, 1_000, Instant::now());
+        let up = ConnectionState::Connected {
+            attempt: AttemptId(1),
+            restart_at: None,
+        };
+        log.record_at(Event::server(2, &up, None), 1_000, Instant::now());
         log.record_at(Event::Quit, 2_000, Instant::now());
         assert_eq!(
             log.lines(),
             [
-                r#"{"t":1000,"code":"server.link","session":2,"link":"waiting"}"#,
+                r#"{"t":1000,"code":"server.link","session":2,"link":"connected"}"#,
                 r#"{"t":2000,"code":"app.quit"}"#,
             ]
         );

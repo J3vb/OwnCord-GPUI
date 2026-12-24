@@ -21,14 +21,14 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::images::ImageState;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
-use owncord_client::platform::{can_open_files, memory_mib};
+use owncord_client::platform::{System, can_open_files, memory_mib};
 use owncord_client::sounds::AppSound;
 use owncord_client::standing::StandingApi;
 use owncord_client::support::{ReportParts, changed_settings};
 use owncord_client::types::{DeviceInfo, PresenceChange, SessionId, UserId, UserStatus};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
-    SettingsStore, platform,
+    ProfileStore, SettingsStore, platform,
 };
 use owncord_services::Pictures;
 use owncord_ui::import_card::{ImportDone, ImportServer};
@@ -296,7 +296,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn diagnostics_report(&self, tests: &[StageResult]) -> String {
-        about(&self.0, tests)
+        about(&self.0, &self.1.profiles, tests)
     }
 
     fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
@@ -326,24 +326,27 @@ pub(crate) fn privacy_task<T: Send + 'static>(
 }
 
 /// What the app knows about itself now.
-fn about(client: &ClientHandle, tests: &[StageResult]) -> String {
+fn about(client: &ClientHandle, saved: &ProfileStore, tests: &[StageResult]) -> String {
     let app = AppFacts {
         version: env!("CARGO_PKG_VERSION"),
         running_s: crate::metrics::since_start().as_secs(),
         memory_mib: memory_mib(),
+        system: System::read(),
+        drawing: crate::drawing::drawing(),
     };
-    diagnostics::report(client, app, tests)
+    diagnostics::report(client, &app, saved, tests)
 }
 
 /// The parts of a report for asking for help; `logs` is the log folder.
 pub fn report_parts(
     client: &ClientHandle,
+    saved: &ProfileStore,
     logs: Option<PathBuf>,
     tests: &[StageResult],
 ) -> ReportParts {
     ReportParts {
         version: env!("CARGO_PKG_VERSION"),
-        about: about(client, tests),
+        about: about(client, saved, tests),
         settings: changed_settings(&client.settings()),
         last_run: None,
         logs,

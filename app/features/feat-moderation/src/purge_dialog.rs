@@ -18,6 +18,7 @@ use crate::MemberActions;
 use crate::StandingActions;
 use crate::actions::ask;
 use crate::parts::field_label;
+use crate::questions;
 
 /// What the field starts with.
 const FIRST: &str = "50";
@@ -151,11 +152,11 @@ impl Render for PurgeDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let (cancel, send) = (cx.weak_entity(), cx.weak_entity());
-        let title = Text::new(Key::ModPurgeTitle).arg("channel", self.of.name.clone());
+        let asked = questions::purge(self.of.name.clone());
         let error = self.error.clone();
-        frame(&t, title)
+        frame(&t, asked.title)
             .debug_selector(|| "mod-purge".into())
-            .child(help(&t, Text::new(Key::ModPurgeBody)))
+            .children(asked.lines.into_iter().map(|line| help(&t, line)))
             .child(field_label(count_label(), cx))
             .child(
                 div()
@@ -166,7 +167,7 @@ impl Render for PurgeDialog {
             .child(buttons(
                 &t,
                 "mod-purge",
-                Text::new(Key::ModPurgeSend),
+                asked.confirm,
                 true,
                 self.busy,
                 move |_, cx| {

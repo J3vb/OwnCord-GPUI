@@ -20,7 +20,9 @@ impl State {
             })
             .collect();
         let mut ready = rows::ready();
-        ready["channels"] = json!(self.channels);
+        ready["channels"] = (self.channels.iter())
+            .map(|c| self.counted(viewer, c["id"].as_i64().unwrap_or(0), c.clone()))
+            .collect();
         ready["members"] = json!(self.population.members);
         ready["roles"] = json!(self.population.roles);
         ready["voice_states"] = json!(voice);
@@ -30,15 +32,7 @@ impl State {
             .filter(|(ch, _)| self.conns.values().any(|c| c.call == Some(**ch)))
             .map(|(_, s)| s.clone())
             .collect();
-        // The one opened last is first, as in `GET /dms`.
-        ready["dm_channels"] = self
-            .dms
-            .values()
-            .rev()
-            .cloned()
-            .map(rows::listed_dm)
-            .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))
-            .collect();
+        ready["dm_channels"] = json!(self.dm_list(viewer));
         ready["threads"] = viewer
             .map(|v| self.followed(v))
             .into_iter()
@@ -221,8 +215,7 @@ impl State {
         let ignore_full = std::mem::take(&mut self.script.ignore_full_state);
         let full = (p["full_state"].as_bool().unwrap_or(false) && !ignore_full)
             || std::mem::take(&mut self.script.force_full);
-        let oldest = self.ring.front().map_or(self.seq + 1, |(s, _, _)| *s);
-        let replay = last_seq > 0 && !full && last_seq <= self.seq && last_seq + 1 >= oldest;
+        let replay = !full && self.can_replay(last_seq);
         let status = self
             .statuses
             .get(&account.id)
@@ -271,5 +264,11 @@ impl State {
         } else {
             self.push_patched(conn, ready, wrong);
         }
+    }
+
+    /// Whether the ring has everything that was sent after `last_seq`.
+    fn can_replay(&self, last_seq: u64) -> bool {
+        let oldest = self.ring.front().map_or(self.seq + 1, |(s, _, _)| *s);
+        last_seq >= self.replays_from.max(1) && last_seq <= self.seq && last_seq + 1 >= oldest
     }
 }

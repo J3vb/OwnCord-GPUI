@@ -1,6 +1,9 @@
 //! What a session tells the app and voice: connection state, voice signals and
 //! frames, counters and the exit.
 
+mod debug;
+
+use super::DropCause;
 use crate::error::TerminalReason;
 use crate::session::SelfState;
 use owncord_proto::payloads::{
@@ -11,8 +14,8 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, RequestId, UserId, WsErrorCode};
 use owncord_transport::{PendingCert, Unreached};
 use secrecy::SecretString;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// One connection attempt within a session (section 3.4).
@@ -226,44 +229,14 @@ pub enum VoiceSignal {
     },
 }
 
-impl VoiceSignal {
-    /// The signals of a connection that is back; a roster is only counted.
-    fn fmt_back(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Ready {
-                me,
-                roster,
-                after_restart,
-                complete,
-                away,
-            } => f
-                .debug_struct("Ready")
-                .field("me", me)
-                .field("roster", &roster.len())
-                .field("after_restart", after_restart)
-                .field("complete", complete)
-                .field("away", away)
-                .finish(),
-            Self::Resumed {
-                me,
-                after_restart,
-                away,
-            } => f
-                .debug_struct("Resumed")
-                .field("me", me)
-                .field("after_restart", after_restart)
-                .field("away", away)
-                .finish(),
-            _ => Ok(()),
-        }
-    }
-}
-
 impl std::fmt::Debug for VoiceSignal {
     /// Never prints the token or URLs (LOG-1).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ready { .. } | Self::Resumed { .. } => self.fmt_back(f),
+            Self::JoinFailed { .. } | Self::VideoRefused { .. } | Self::SelfStateRefused { .. } => {
+                self.fmt_refused(f)
+            }
             Self::Token {
                 channel,
                 request,
@@ -293,18 +266,6 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("end", end)
                 .finish(),
             Self::Forbidden => f.write_str("Forbidden"),
-            Self::JoinFailed {
-                request,
-                code,
-                sent,
-                retry_after,
-            } => f
-                .debug_struct("JoinFailed")
-                .field("request", request)
-                .field("code", code)
-                .field("sent", sent)
-                .field("retry_after", retry_after)
-                .finish(),
             Self::Announce(a) => f
                 .debug_struct("Announce")
                 .field("user", &a.user_id)
@@ -328,26 +289,6 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Speaking")
                 .field("user", user)
                 .field("speaking", speaking)
-                .finish(),
-            Self::VideoRefused {
-                video,
-                request,
-                code,
-            } => f
-                .debug_struct("VideoRefused")
-                .field("video", video)
-                .field("request", request)
-                .field("code", code)
-                .finish(),
-            Self::SelfStateRefused {
-                state,
-                code,
-                retry_after,
-            } => f
-                .debug_struct("SelfStateRefused")
-                .field("state", state)
-                .field("code", code)
-                .field("retry_after", retry_after)
                 .finish(),
             Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
             Self::SessionOver => f.write_str("SessionOver"),
@@ -465,6 +406,16 @@ pub struct SessionCounters {
     pub attempts: AtomicU64,
     /// `auth` frames sent with `wake: true`.
     pub wake_dials: AtomicU64,
+    /// Connections lost.
+    pub drops: AtomicU64,
+    pub(super) last_drop: Mutex<Option<DropCause>>,
+}
+
+impl SessionCounters {
+    /// Why the connection was lost the last time.
+    pub fn last_drop(&self) -> Option<DropCause> {
+        *(self.last_drop.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub(super) fn bump(c: &AtomicU64) {

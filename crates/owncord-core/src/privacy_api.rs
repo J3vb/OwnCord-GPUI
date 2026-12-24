@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::api::BoxFuture;
 use crate::error::ApiError;
+use crate::reply;
 
 /// Cap for every reply body (two flags, or a list of user ids).
 const PRIVACY_BODY_CAP: u64 = 1024 * 1024;
@@ -38,12 +39,9 @@ impl DmPrivacy {
 
     /// Reads a reply: both fields must be booleans, others are ignored.
     fn from_body(body: &[u8]) -> Result<Self, ApiError> {
-        let v: Value = serde_json::from_slice(body).map_err(|_| ApiError::BadReply)?;
-        let flag = |key: &str| {
-            v.get(key)
-                .and_then(Value::as_bool)
-                .ok_or(ApiError::BadReply)
-        };
+        let what = "privacy";
+        let v: Value = reply::read(what, body)?;
+        let flag = |key| reply::field(what, &v, key, Value::as_bool);
         Ok(Self {
             allow_member_dms: flag("allow_member_dms")?,
             message_requests: flag("message_requests")?,
@@ -54,13 +52,12 @@ impl DmPrivacy {
 /// Reads `{"blocked_user_ids": [..]}`. An id that is not a positive number
 /// makes the reply unusable.
 fn blocks_from_body(body: &[u8]) -> Result<Vec<UserId>, ApiError> {
-    let v: Value = serde_json::from_slice(body).map_err(|_| ApiError::BadReply)?;
-    v.get("blocked_user_ids")
-        .and_then(Value::as_array)
-        .ok_or(ApiError::BadReply)?
-        .iter()
-        .map(|id| id.as_i64().and_then(UserId::new).ok_or(ApiError::BadReply))
-        .collect()
+    let what = "block list";
+    let v: Value = reply::read(what, body)?;
+    let id = |id: &Value| id.as_i64().and_then(UserId::new);
+    reply::field(what, &v, "blocked_user_ids", |ids| {
+        ids.as_array()?.iter().map(id).collect()
+    })
 }
 
 /// The privacy routes.

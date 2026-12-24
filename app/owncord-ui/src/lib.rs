@@ -61,7 +61,7 @@ pub use capped_rows::CappedRows;
 pub use certificate::{CertPrompt, CertificateCard};
 pub use channel_icon::ChannelIcon;
 pub use components::{OnPerson, file_icon, opens_person};
-pub use confirm::{ConfirmDialog, OnChoice, ask_remove_server};
+pub use confirm::{ConfirmDialog, OnChoice, Question, ask_remove_server};
 pub use crop::{CropFrame, CropView};
 pub use cut_name::{name_tooltip, name_width};
 pub use destinations::DestinationRegistry;

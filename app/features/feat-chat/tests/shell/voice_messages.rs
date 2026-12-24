@@ -14,10 +14,11 @@ struct Fetches(Arc<AtomicUsize>);
 impl ClipFetch for Fetches {
     fn fetch_clip(
         &self,
-        _: SessionId,
+        session: SessionId,
         _: String,
         _: u64,
     ) -> BoxFuture<'static, Result<MediaReply, TransportError>> {
+        assert_eq!(session, super::session());
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(std::future::pending())
     }

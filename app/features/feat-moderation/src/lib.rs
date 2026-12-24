@@ -13,6 +13,7 @@ pub mod member;
 mod notices;
 mod parts;
 mod purge_dialog;
+mod questions;
 mod report_dialog;
 
 pub use actions::{ActRights, MemberActions, ModerationActions, NoticeActions, StandingActions};

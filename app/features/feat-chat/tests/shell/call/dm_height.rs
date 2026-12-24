@@ -29,14 +29,8 @@ impl Open {
             roster: roster.into(),
             counts: RosterCounts::default(),
         };
+        o.shows_dm(DM);
         o.vcx.update(|_, cx| {
-            let dms = vec![fixtures::dm(DM, "ann", 2, "hello")];
-            fixtures::set_dms(&o.models, session(), dms, cx);
-            let navigator = o.models.read(cx).navigator.clone();
-            navigator.update(cx, |n, cx| {
-                n.open_channel(session(), ch(DM));
-                cx.notify();
-            });
             let group = DeltaGroup::new(session(), Rev(61), vec![roster]);
             o.models.update(cx, |m, cx| m.apply_group(group, cx));
             fixtures::call_in(&o.models, session(), DM, Duration::ZERO, cx);

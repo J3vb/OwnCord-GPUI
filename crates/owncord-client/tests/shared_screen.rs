@@ -36,6 +36,21 @@ async fn screen(engine: &FakeVoiceEngine, owner: VoiceOwner, state: ScreenShareS
     emit(engine, owner, VoiceOutputKind::ScreenShare(state)).await;
 }
 
+async fn tell(server: &FakeServer, kind: &str, payload: Value) {
+    server.inject_to(A, &json!({"type": kind, "payload": payload}).to_string());
+    settle().await;
+}
+
+/// The users 2 and 3 are in channel 10.
+async fn two_others_join(server: &FakeServer) {
+    for user in [2, 3] {
+        let row = json!({"channel_id": 10, "user_id": user, "username": "b", "muted": false,
+            "deafened": false, "camera": false, "screenshare": false,
+            "server_muted": false, "server_deafened": false});
+        tell(server, "voice_state", row).await;
+    }
+}
+
 const SHARE: ScreenShare = ScreenShare {
     source: ScreenSource::Window {
         window: 7,
@@ -303,16 +318,8 @@ async fn the_engine_knows_whether_somebody_watches() {
         let all = engine.take_directives().into_iter();
         all.filter_map(of).collect::<Vec<_>>()
     };
-    let frame = async |kind: &str, payload: Value| {
-        server.inject_to(A, &json!({"type": kind, "payload": payload}).to_string());
-        settle().await;
-    };
-    for user in [2, 3] {
-        let row = json!({"channel_id": 10, "user_id": user, "username": "b", "muted": false,
-            "deafened": false, "camera": false, "screenshare": false,
-            "server_muted": false, "server_deafened": false});
-        frame("voice_state", row).await;
-    }
+    let frame = async |kind: &str, payload: Value| tell(&server, kind, payload).await;
+    two_others_join(&server).await;
     assert_eq!(watched(), [false; 0], "nothing is shared");
     h.share_screen(Some(SHARE), false);
     assert_eq!(watched(), [false]);
@@ -347,16 +354,8 @@ async fn who_watches_is_kept_over_a_short_drop() {
     let (client, engine) = start();
     let h = client.handle();
     let (sid, call) = held(&server, &h).await;
-    let frame = async |kind: &str, payload: Value| {
-        server.inject_to(A, &json!({"type": kind, "payload": payload}).to_string());
-        settle().await;
-    };
-    for user in [2, 3] {
-        let row = json!({"channel_id": 10, "user_id": user, "username": "b", "muted": false,
-            "deafened": false, "camera": false, "screenshare": false,
-            "server_muted": false, "server_deafened": false});
-        frame("voice_state", row).await;
-    }
+    let frame = async |kind: &str, payload: Value| tell(&server, kind, payload).await;
+    two_others_join(&server).await;
     h.share_screen(Some(SHARE), false);
     frame("voice_watching", json!({"user_id": 2, "user_ids": [7]})).await;
     engine.take_directives();

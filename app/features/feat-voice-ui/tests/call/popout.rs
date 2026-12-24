@@ -310,7 +310,7 @@ fn the_calls_own_window_is_named_after_the_call(cx: &mut TestAppContext) {
     assert_eq!(out.window_title().as_deref(), Some("ann — OwnCord"));
     dms(&mut c, Vec::new());
     let title = out.window_title();
-    assert_eq!(title.as_deref(), Some("Voice Channel — OwnCord"));
+    assert_eq!(title.as_deref(), Some("Voice channel — OwnCord"));
 }
 
 /// The window goes by its own close button or the system's: the camera must

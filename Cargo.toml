@@ -155,6 +155,8 @@ rusty-leveldb = "4.0.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # OS keychain (D-16): keyring-core with one store crate per OS.
 keyring-core = "=1.1.0"
+# Where a panic came from (owncord-platform only).
+backtrace = "0.3.77"
 # O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).
 libc = "0.2.191"
 # Message times: RFC 3339 parsing and the local time zone (view models).

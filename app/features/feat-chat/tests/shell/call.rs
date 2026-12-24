@@ -130,6 +130,19 @@ fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
 }
 
 impl Open {
+    /// The main pane shows the DM with ann, which is `dm`.
+    fn shows_dm(&mut self, dm: i64) {
+        self.vcx.update(|_, cx| {
+            let dms = vec![fixtures::dm(dm, "ann", 2, "hello")];
+            fixtures::set_dms(&self.models, session(), dms, cx);
+            let navigator = self.models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                n.open_channel(session(), ch(dm));
+                cx.notify();
+            });
+        });
+    }
+
     /// What the user shares now.
     fn sharing(&mut self, screen: ScreenShareState, music: SoundShareState) {
         self.vcx.update(|_, cx| {
@@ -553,15 +566,7 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
         });
         o.vcx.run_until_parked();
     };
-    o.vcx.update(|_, cx| {
-        let dms = vec![fixtures::dm(DM, "ann", 2, "hello")];
-        fixtures::set_dms(&o.models, session(), dms, cx);
-        let navigator = o.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.open_channel(session(), ch(DM));
-            cx.notify();
-        });
-    });
+    o.shows_dm(DM);
     people(&mut o, false);
     o.vcx.update(|_, cx| {
         fixtures::call_in(&o.models, session(), DM, std::time::Duration::ZERO, cx);

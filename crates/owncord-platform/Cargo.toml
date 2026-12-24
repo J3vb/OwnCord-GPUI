@@ -9,6 +9,8 @@ repository.workspace = true
 [dependencies]
 # The line of a native crash (machine/crash.rs, D-353).
 crash-handler = "=0.8.1"
+# The calls a panic came through (stack.rs), at the version GPUI brings.
+backtrace.workspace = true
 owncord-proto.workspace = true
 keyring-core.workspace = true
 # Network changes (network.rs, D-520).

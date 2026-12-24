@@ -47,6 +47,7 @@ mod handle;
 mod history;
 mod own_status;
 mod panes;
+mod role_frames;
 mod sends;
 mod server_frames;
 mod server_session;
@@ -56,9 +57,7 @@ mod task;
 mod told;
 mod warm_save;
 
-use connection::{
-    AttemptEnd, Heard, Inbound, Outbound, Phase, Probe, RestartPlan, decode, healthy, write,
-};
+use connection::{AttemptEnd, Heard, Inbound, Outbound, Phase, Probe, RestartPlan, decode, write};
 use dms::DmDone;
 use handle::random_bytes;
 use history::{FetchResult, PageResult};
@@ -74,9 +73,9 @@ pub use alerts::{AlertMemory, AlertSink, LiveAlert, MAX_UNTRACKED, REPLAY_WINDOW
 pub use calls::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms, SelfState, VoiceRooms};
 pub use command::SessionCommand;
 pub use connection::{
-    Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, READER_QUEUE_BYTES,
-    SeqState, SeqVerdict, SessionConfig, Socket, SystemClock, TransportConnector, WRITER_QUEUE,
-    WallClock, gap_delay, jitter,
+    Backoff, Connector, CseqTracker, DropCause, FrameReader, FrameWriter, READER_QUEUE,
+    READER_QUEUE_BYTES, SeqState, SeqVerdict, SessionConfig, Socket, SystemClock,
+    TransportConnector, WRITER_QUEUE, WallClock, gap_delay, jitter,
 };
 pub use dms::GroupDmOp;
 pub use handle::{CommandRoom, HeldFiles, SendTicket, SessionHandle, new_request_id};
@@ -171,7 +170,10 @@ struct AttemptCtx {
     overflowed: Arc<AtomicBool>,
     writer_failed: Arc<Notify>,
     auth_deadline: Instant,
-    gap_at: Option<Instant>,
+    /// When the socket is given up for a new one, and why.
+    gap: Option<(Instant, DropCause)>,
+    /// The socket itself said that it is over.
+    lost: Option<DropCause>,
     /// The last question whether the server is still there.
     probe: Option<Probe>,
     last_tick: Instant,

@@ -129,6 +129,8 @@ $summary = Join-Path $Out 'summary.tsv'
 "ime`tscenario`tresult`texpected`tgot" | Set-Content -Path $summary -Encoding utf8
 # Commits the probe printed since $from (`[commit #N single] "text"`).
 function Commits([int]$from) {
+    # A busy runner needs a moment to print the last key's commit.
+    Start-Sleep -Milliseconds 1000
     Slice $from | ForEach-Object { if ($_ -match '^\[commit #\d+ single\] "(.*)"') { $Matches[1] } }
 }
 # The selection of the last preedit line since $from (`selection A..B`).

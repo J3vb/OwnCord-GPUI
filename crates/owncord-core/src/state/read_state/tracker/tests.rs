@@ -364,10 +364,10 @@ fn a_channel_marked_unread_is_held_until_the_reader_comes_back() {
 }
 
 #[test]
-fn activity_counts_once_per_new_message_and_skips_live_channels() {
+fn activity_counts_once_per_new_message_and_skips_what_is_read() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 0, 0, 10, 10), channel(2, 99, 0, 0, 5)]);
-    t.set_panes(panes(Some(1), false));
+    t.set_panes(panes(Some(1), true));
     let e = |ch: i64, id: i64| ActivityEntry {
         channel_id: c(ch),
         message_id: MessageId::new(id).unwrap(),
@@ -375,12 +375,40 @@ fn activity_counts_once_per_new_message_and_skips_live_channels() {
         mentions_you: false,
         mentions_everyone: false,
     };
-    assert!(t.activity(&[e(1, 20)]).is_empty(), "live channel");
+    assert!(t.activity(&[e(1, 20)]).is_empty(), "being read");
+    // Written just before the channel opened, with the window elsewhere.
+    t.set_panes(panes(Some(1), false));
+    t.activity(&[e(1, 20)]);
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_message), (1, mid(20)));
     t.activity(&[e(2, 6), e(2, 6), e(2, 4)]);
     assert_eq!(row(&t, 2).unread, UNREAD_CAP);
     t.activity(&[e(2, 7)]);
     assert_eq!(row(&t, 2).unread, UNREAD_CAP);
     assert_eq!(row(&t, 2).last_message, mid(7));
+}
+
+/// Marked unread on another device, and its messages deleted before this one
+/// heard of any.
+#[test]
+fn an_empty_channel_is_read_once_it_is_open() {
+    let mut t = ReadTracker::new();
+    let marked = UnreadRow {
+        unread: 1,
+        ..UnreadRow::default()
+    };
+    t.seed(c(1), marked);
+    t.set_panes(panes(Some(1), true));
+    t.sync(c(1), None);
+    assert_eq!(row(&t, 1).unread, 0);
+    t.seed(
+        c(1),
+        UnreadRow {
+            last_message: mid(5),
+            ..marked
+        },
+    );
+    t.sync(c(1), None);
+    assert_eq!(row(&t, 1).unread, 1, "it is still to come");
 }
 
 #[test]

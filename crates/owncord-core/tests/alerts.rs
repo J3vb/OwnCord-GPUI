@@ -129,6 +129,23 @@ async fn activity_offers_only_entries_newer_than_the_channel_knew() {
     h.finish().await;
 }
 
+/// Followed threads are not counted by the channel list: what was last heard
+/// of each is remembered beside the others.
+#[tokio::test(start_paused = true)]
+async fn a_repeated_hint_for_one_of_two_untracked_ids_is_not_new() {
+    let mut h = Harness::new();
+    h.connected().await;
+    for (c, m) in [(98, 7), (99, 8), (98, 7), (98, 9)] {
+        let entry = json!({"channel_id": c, "message_id": m, "author_id": 2,
+            "mentions_you": false, "mentions_everyone": false});
+        h.unsequenced("channel_activity", json!({"channels": [entry]}));
+    }
+    h.until("the last hint", |h| h.alerts.activity().contains(&(98, 9)))
+        .await;
+    assert_eq!(h.alerts.activity(), [(98, 7), (99, 8), (98, 9)]);
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_mention_total_change_carries_the_previous_total() {
     let mut h = Harness::new();

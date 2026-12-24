@@ -404,6 +404,7 @@ fn a_dialog_larger_than_the_window_can_be_reached(cx: &mut TestAppContext) {
 /// and confirms once.
 #[gpui::test]
 fn a_confirm_dialog_closes_only_itself(cx: &mut TestAppContext) {
+    use owncord_ui::Question;
     use owncord_ui::text::{Key, Text};
     let (host, mut vcx) = open(cx);
     let confirmed = Rc::new(Cell::new(0));
@@ -413,9 +414,11 @@ fn a_confirm_dialog_closes_only_itself(cx: &mut TestAppContext) {
         let dialog = owncord_ui::ConfirmDialog::ask(
             &host,
             "ask",
-            Text::new(Key::Close),
-            Vec::new(),
-            Text::new(Key::Close),
+            Question {
+                title: Text::new(Key::Close),
+                lines: Vec::new(),
+                confirm: Text::new(Key::Close),
+            },
             owncord_ui::kit::ButtonKind::Danger,
             move |window, cx| {
                 count.set(count.get() + 1);

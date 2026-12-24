@@ -627,9 +627,11 @@ impl Navigator {
     /// left the list loses its tab and its popup.
     pub fn observe_dms(&mut self, session: SessionId, list: &[(ChannelId, u32)]) -> bool {
         let mut changed = self.dm_tabs.entry(session).or_default().observe(list);
+        // One that is open but not listed yet keeps its tab.
         if self.session() == Some(session)
             && let Some(c) = self.open_dm
             && !list.iter().any(|(id, _)| *id == c)
+            && !self.dm_tabs().contains(&c)
         {
             self.open_dm = None;
             changed = true;
@@ -1137,6 +1139,24 @@ mod tests {
         n.close_thread();
         n.show_asked_dm(c(40), in_thread);
         assert_eq!(n.open_dm(), Some(c(40)), "closing a thread is no move");
+    }
+
+    /// The answer to "open a DM" can come before the list that has it: an
+    /// unread count that changes in between leaves the popup open.
+    #[test]
+    fn a_popup_stays_until_its_dm_was_listed_and_left() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        for before in [&[][..], &[(c(41), 0)]] {
+            n.observe_dms(s(1), before);
+            n.open_dm_popup(c(40));
+            n.observe_dms(s(1), before);
+            assert_eq!(n.open_dm(), Some(c(40)), "{before:?}");
+            n.observe_dms(s(1), &[(c(40), 0), (c(41), 0)]);
+            assert_eq!(n.open_dm(), Some(c(40)));
+            assert!(n.observe_dms(s(1), &[(c(41), 0)]));
+            assert_eq!(n.open_dm(), None);
+        }
     }
 
     #[test]

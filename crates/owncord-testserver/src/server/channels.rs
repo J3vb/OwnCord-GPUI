@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{ApiError, ChannelOp, ChannelsSource};
+use owncord_proto::payloads::WireCategory;
 use owncord_proto::{ChannelId, RestErrorCode};
 use serde_json::{Value, json};
 
@@ -22,6 +23,8 @@ pub(super) struct ChannelCalls {
     refused: Vec<i64>,
     /// The changes asked for by a manager.
     managed: Vec<ChannelOp>,
+    /// What a manager who asks for the categories gets.
+    categories: Vec<Value>,
 }
 
 fn http(status: u16, code: RestErrorCode) -> ApiError {
@@ -91,6 +94,14 @@ impl FakeServer {
         self.lock().channel_calls.managed.clone()
     }
 
+    /// The category list of the server, for a manager who asks for it.
+    pub fn keep_categories(&self, names: &[&str]) {
+        let rows = (1..).zip(names);
+        self.lock().channel_calls.categories = rows
+            .map(|(id, name)| json!({"id": id, "name": name, "position": id}))
+            .collect();
+    }
+
     /// Holds (or lets go) the answers to consent changes the server took.
     pub fn hold_consents(&self, hold: bool) {
         self.lock().channel_calls.hold = hold;
@@ -132,5 +143,11 @@ impl ChannelsSource for FakeChannels {
     fn manage(&self, op: ChannelOp) -> BoxFuture<'static, Result<(), ApiError>> {
         self.server.lock().channel_calls.managed.push(op);
         Box::pin(async { Ok(()) })
+    }
+
+    fn categories(&self) -> BoxFuture<'static, Result<Vec<WireCategory>, ApiError>> {
+        let list = self.server.lock().channel_calls.categories.clone();
+        let list = serde_json::from_value(json!(list)).map_err(|_| ApiError::BadReply);
+        Box::pin(async { list })
     }
 }
