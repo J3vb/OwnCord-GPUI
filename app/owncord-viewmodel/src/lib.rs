@@ -12,7 +12,6 @@
 //! holds them as GPUI entities and routes delta groups to them, notifying
 //! only the ones that changed.
 
-pub mod blocks;
 pub mod call_grid;
 pub mod call_link;
 pub mod calls;
@@ -30,16 +29,10 @@ pub mod identity;
 pub mod invites;
 pub mod layout;
 mod media;
-pub mod member_groups;
-pub mod member_list;
-mod member_search;
 pub mod models;
-pub mod moderation;
 pub mod navigator;
-pub mod profile;
-pub mod rank;
+mod people;
 pub mod requests;
-pub mod rights;
 pub mod room_info;
 pub mod search;
 pub mod server_list;
@@ -63,9 +56,11 @@ pub use media::image_view;
 pub use media::layout as media_layout;
 pub use media::pages as media_pages;
 pub use owncord_text::slash;
+pub use people::groups as member_groups;
+pub use people::members as member_list;
+pub use people::profile;
 pub use search::suggest as search_suggest;
 
-pub use blocks::Blocks;
 pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
@@ -94,16 +89,17 @@ pub use forum_view::{ForumChoices, ForumLayout};
 pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use media::layout::{Mosaic, Tile, is_picture};
-pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
-pub use member_list::{Member, MemberList};
 pub use models::{
     AccumulatorSource, Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
 };
-pub use moderation::ModerationSignals;
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
 pub use owncord_client::types::VisiblePanes;
+pub use people::blocks::Blocks;
+pub use people::groups::{GroupEntry, GroupKind, MemberGroup};
+pub use people::members::{Member, MemberList};
+pub use people::moderation::ModerationSignals;
+pub use people::rights::{Right, Rights};
 pub use requests::DmRequests;
-pub use rights::{Right, Rights};
 pub use room_info::{RoomInfo, StreamKind};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,

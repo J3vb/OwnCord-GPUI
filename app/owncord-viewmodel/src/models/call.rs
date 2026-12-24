@@ -14,7 +14,7 @@ use owncord_client::types::{
 use super::ViewModels;
 use crate::call_grid::{CallPerson, CallViewChoices};
 use crate::calls::DmCallView;
-use crate::member_list::MemberList;
+use crate::people::members::MemberList;
 use crate::room_info::{RoomInfo, room_info};
 use crate::voice::{Moderation, VoiceControl};
 use crate::voice_channel::{VoiceModeration, voice_moderation};

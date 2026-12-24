@@ -9,8 +9,8 @@ use owncord_client::types::{ChannelId, ChannelPlace, SessionId, UserId, WindowKe
 use super::ViewModels;
 use crate::channels::tree::{ChannelGroup, ChannelTree};
 use crate::conversation::window::MessageWindow;
-use crate::member_list::MemberList;
-use crate::rights::Right;
+use crate::people::members::MemberList;
+use crate::people::rights::Right;
 
 impl ViewModels {
     /// The groups of the server on screen as `session`'s sidebar draws them:

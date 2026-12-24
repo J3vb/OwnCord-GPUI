@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, ChannelRow, MemberRow, RoleId, RoleRow, UserId};
 
-use crate::rights::{Right, Rights};
+use crate::people::rights::{Right, Rights};
 
 mod picked;
 mod token;

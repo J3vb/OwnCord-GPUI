@@ -1,9 +1,9 @@
 //! `MemberList`: the members of the live session for the right panel, in
-//! name order, with their groups (design UI-13, [`crate::member_groups`]).
+//! name order, with their groups (design UI-13, [`crate::people::groups`]).
 
 use std::sync::Arc;
 
-use crate::member_groups::{MemberGroup, group};
+use crate::people::groups::{MemberGroup, group};
 
 use owncord_client::types::{
     Delta, DeltaKind, MemberRow, MemberTimeout, PresenceRow, RoleRow, SessionId, UserId, UserStatus,

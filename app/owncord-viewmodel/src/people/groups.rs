@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use owncord_client::types::{RoleId, RoleRow};
 
-use crate::member_list::Member;
+use crate::people::members::Member;
 
 /// Which group.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

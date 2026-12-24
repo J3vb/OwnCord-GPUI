@@ -11,7 +11,7 @@ use owncord_client::types::{ChannelId, SessionId, UserId};
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::member_groups::MemberGroup;
+use crate::people::groups::MemberGroup;
 use crate::{ConnectionBadge, MemberList, ViewModels, now_unix_ms};
 
 /// `text` without case and accents.

@@ -11,8 +11,8 @@ use owncord_client::types::{ChannelId, ChannelRow, SessionId};
 use super::ViewModels;
 use crate::channels::activity::{Quiet, UnreadCounts};
 use crate::channels::notify_levels::NotifyLevels;
-use crate::member_list::Member;
-use crate::rights::Rights;
+use crate::people::members::Member;
+use crate::people::rights::Rights;
 
 impl ViewModels {
     /// The viewer's row in the member list on screen: the truth about their

@@ -10,9 +10,9 @@ use owncord_client::types::{
     ActionOutcome, ChannelId, ChannelKind, ClientMessageId, ForwardAction, MessageId, SessionId,
 };
 
-use crate::blocks::Blocks;
 use crate::channels::tree::ChannelGroup;
 use crate::direct::DmEntry;
+use crate::people::blocks::Blocks;
 
 /// The most targets of one run. The server takes one target per request.
 pub const MAX_FORWARD_TARGETS: usize = 5;
