@@ -11,6 +11,8 @@ use gpui::{
 };
 use owncord_client::profiles::name_is_address;
 
+use crate::components::body_text;
+use crate::rich_text::invite_text;
 use crate::theme::Theme;
 
 /// Whether streamer mode is on.
@@ -93,6 +95,17 @@ pub fn server_text(key: &str, name: &str, cx: &App) -> SharedString {
     }
 }
 
+/// A message as it was written, markup and all. An invite in it names no
+/// server while streaming, as in the message itself.
+#[must_use]
+pub fn written(text: &str, cx: &App) -> SharedString {
+    if on(cx) {
+        body_text(&owncord_text::replace_invites(text, &invite_text(None)))
+    } else {
+        body_text(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Context, Render, TestAppContext, VisualTestContext, Window};
@@ -126,6 +139,16 @@ mod tests {
         cx.update(|cx| set(true, cx));
         assert_eq!(text("chat.example:8443", cx), "••••••••");
         assert_eq!(text("Friends", cx), "Friends");
+    }
+
+    #[gpui::test]
+    fn an_invite_in_a_written_text_names_no_server(cx: &mut TestAppContext) {
+        crate::testing::init(cx);
+        let text = "||a|| owncord://invite/ab?host=chat.example\n**b**";
+        let reads = |cx: &mut TestAppContext| cx.read(|cx| written(text, cx));
+        assert_eq!(reads(cx), text);
+        cx.update(|cx| set(true, cx));
+        assert_eq!(reads(cx), "||a|| Join with an invite\n**b**");
     }
 
     /// The bar is as large as what it hides, which is not drawn at all.

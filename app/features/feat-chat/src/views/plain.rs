@@ -3,6 +3,7 @@
 
 use owncord_ui::{Key, RichText, Text, invite_text};
 use owncord_viewmodel::autocomplete::named_mentions;
+use owncord_viewmodel::search::plain_lines;
 use owncord_viewmodel::{Preview, StandIns, hit_preview, one_plain_line, plain_line};
 
 use super::rich::NameIndex;
@@ -28,6 +29,14 @@ pub(super) fn plain_text(content: &str, names: &NameIndex, streaming: bool) -> S
 /// `rich` as one line of words, its mentions not yet named.
 pub(super) fn one_line(rich: &RichText, streaming: bool) -> String {
     with_words(streaming, |words| one_plain_line(rich, words))
+}
+
+/// `content` (markup) as lines of words, without its spoilers.
+pub(super) fn lines(content: &str, streaming: bool) -> String {
+    with_words(streaming, |words| {
+        let spoiler = "";
+        plain_lines(content, StandIns { spoiler, ..words })
+    })
 }
 
 /// What a hit of the search shows of its message `content`.

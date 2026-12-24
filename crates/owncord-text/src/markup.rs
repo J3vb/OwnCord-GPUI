@@ -30,6 +30,7 @@ use owncord_proto::{RoleId, UserId};
 use scan::InlineStyle;
 use std::sync::Arc;
 use tokens::Piece;
+pub use tokens::replace_invites;
 
 /// The most UTF-16 code units of message text the parser reads (the current
 /// client's `MAX_INBOUND_TEXT_UNITS`: four times what a server stores).

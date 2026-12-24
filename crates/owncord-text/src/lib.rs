@@ -33,7 +33,7 @@ pub mod shortcodes;
 pub mod slash;
 pub mod username_input;
 
-pub use markup::{MAX_INBOUND_UNITS, parse, parse_cut, try_parse};
+pub use markup::{MAX_INBOUND_UNITS, parse, parse_cut, replace_invites, try_parse};
 pub use rich::{
     Block, BlockKind, HeadingLevel, Link, LinkForm, ListMarker, MAX_BLOCKS, MAX_LIST_LEVEL,
     MAX_QUOTE_DEPTH, MAX_RUNS, RichText, RichTextError, RichTextParts, Run, RunKind, Style,
