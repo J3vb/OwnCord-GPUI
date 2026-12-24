@@ -386,7 +386,7 @@ impl Conversation {
             .text_size(t.text.sm)
             .child(div().min_w_0().truncate().child(self.bar_label(bar, cx)))
             .child(
-                owncord_ui::pressable(div().id("unread-mark-read"), cx)
+                owncord_ui::pressable_on(div().id("unread-mark-read"), t.colors.on_accent)
                     .debug_selector(|| "unread-mark-read".into())
                     .flex_none()
                     .cursor_pointer()
@@ -460,7 +460,7 @@ impl Conversation {
             .flex()
             .justify_center()
             .child(
-                owncord_ui::pressable(div().id("jump-present"), cx)
+                owncord_ui::pressable_on(div().id("jump-present"), t.colors.on_accent)
                     .debug_selector(|| "jump-present".into())
                     .px(px(14.))
                     .py(px(6.))

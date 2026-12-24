@@ -303,7 +303,7 @@ impl VoicePanelView {
                     .child(format_call_timer(panel.elapsed)),
             )
             .child(
-                owncord_ui::pressable(div().id("voice-strip-leave"), cx)
+                owncord_ui::pressable_on(div().id("voice-strip-leave"), c.on_fill)
                     .debug_selector(|| "voice-strip-leave".into())
                     .flex_none()
                     .size(px(28.))

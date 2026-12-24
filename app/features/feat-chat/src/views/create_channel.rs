@@ -238,9 +238,10 @@ impl CreateChannel {
     }
 
     /// The cards that say what each type is for.
-    fn types(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn types(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let ring = owncord_ui::focus_ring(cx);
         let forums = self.models.read(cx).policies(self.session).forums;
         let shown = (TYPES.iter().zip(&self.cards))
             .filter(|((kind, ..), _)| forums || *kind != ChannelKind::Forum);
@@ -248,6 +249,7 @@ impl CreateChannel {
             let (kind, on) = (*kind, *kind == self.kind);
             let id = format!("channel-type-{id}");
             let selector = id.clone();
+            let ring = ring.clone();
             div()
                 .id(SharedString::from(id))
                 .debug_selector(move || selector)
@@ -262,11 +264,8 @@ impl CreateChannel {
                 .gap(t.space.s3)
                 .rounded(t.radius.md)
                 .border_1()
-                .border_color(match (on, focus.is_focused(window)) {
-                    (true, _) => c.accent,
-                    (false, true) => c.focus_ring,
-                    (false, false) => c.border_control,
-                })
+                .border_color(if on { c.accent } else { c.border_control })
+                .focus_visible(move |s| s.shadow(ring.clone()))
                 .cursor_pointer()
                 .when(on, |d| d.bg(c.accent.opacity(0.12)))
                 .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
@@ -529,7 +528,7 @@ impl Render for CreateChannel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let types = self.types(window, cx);
+        let types = self.types(cx);
         let tree = self.models.read(cx).tree_of(self.session, cx);
         let (groups, (own, at)) =
             tree.map_or_else(Default::default, |t| t.with_draft(&self.draft(cx)));

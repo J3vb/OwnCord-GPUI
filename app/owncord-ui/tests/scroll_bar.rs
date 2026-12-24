@@ -22,13 +22,18 @@ struct Page {
 }
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = div()
             .id("list")
             .debug_selector(|| "list".into())
             .overflow_y_scroll()
             .p(px(10.))
-            .children((0..self.rows).map(|_| div().h(px(40.)).flex_none()));
+            .children((0..self.rows).map(|i| {
+                owncord_ui::pressable(div().id(i), cx)
+                    .debug_selector(move || format!("row-{i}"))
+                    .h(px(40.))
+                    .flex_none()
+            }));
         let list = match self.at_most {
             Some(most) => list.max_h(most),
             None => list.flex_1().min_h_0(),
@@ -102,4 +107,28 @@ fn a_list_that_fits_has_no_bar_and_takes_no_more_room(cx: &mut TestAppContext) {
     let list = vcx.debug_bounds("list").unwrap();
     assert_eq!(list.size, size(px(200.), px(150.)));
     assert_eq!(vcx.debug_bounds("foot").unwrap().top(), list.bottom());
+}
+
+/// Tab goes on to a row under the edge: the list scrolls to it, and back up
+/// for one above.
+#[gpui::test]
+fn tab_brings_an_entry_into_view(cx: &mut TestAppContext) {
+    let (_, mut vcx) = open(cx, 20, None);
+    let seen = |vcx: &mut VisualTestContext, row: &'static str| {
+        let list = vcx.debug_bounds("list").unwrap();
+        let row = vcx.debug_bounds(row).unwrap();
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!seen(&mut vcx, "row-11"));
+    for _ in 0..12 {
+        vcx.simulate_keystrokes("tab");
+        vcx.run_until_parked();
+    }
+    assert!(seen(&mut vcx, "row-11"));
+    assert!(!seen(&mut vcx, "row-0"));
+    for _ in 0..11 {
+        vcx.simulate_keystrokes("shift-tab");
+        vcx.run_until_parked();
+    }
+    assert!(seen(&mut vcx, "row-0"));
 }

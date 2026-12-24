@@ -160,7 +160,7 @@ pub(crate) fn bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<
         )
         .child(shell.halted.timer())
         .child(
-            owncord_ui::pressable(div().id("ended-call-leave"), cx)
+            owncord_ui::pressable_on(div().id("ended-call-leave"), c.on_fill)
                 .debug_selector(|| "ended-call-leave".into())
                 .flex_none()
                 .w(px(38.))

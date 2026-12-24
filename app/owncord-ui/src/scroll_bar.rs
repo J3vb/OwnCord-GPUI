@@ -1,6 +1,8 @@
 //! The bar of a list that is longer than its room (design UI-176): always
 //! there, thin, and out of the way of what is in the list.
 
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Div, ElementId, InteractiveElement as _, IntoElement, Overflow, ParentElement as _,
@@ -59,13 +61,18 @@ pub fn scroll_bar<H: ScrollbarHandle + Clone>(
     )
 }
 
+/// Tab brings what it moves to into view in the list in `around`.
+fn follow_tab<H: ScrollbarHandle + Clone>(around: Div, scroll: &H) -> Div {
+    Scrollbar::bind_scroll_parent(around, Rc::new(scroll.clone()), ScrollbarAxis::Vertical)
+}
+
 /// A virtual list with its bar, as large as the room it gets.
 pub fn barred_list<L, H>(rows: L, state: &H, bar: Bar) -> Div
 where
     L: Styled + IntoElement,
     H: ScrollbarHandle + Clone,
 {
-    div()
+    follow_tab(div(), state)
         .relative()
         .size_full()
         .child(rows.size_full())
@@ -140,7 +147,7 @@ impl RenderOnce for Barred {
             y: Some(Overflow::Hidden),
         };
         let placed = outer.position.is_some();
-        let mut around = div().flex().flex_col();
+        let mut around = follow_tab(div(), &scroll).flex().flex_col();
         Refineable::refine(around.style(), &outer);
         around
             .when(!placed, |d| d.relative())

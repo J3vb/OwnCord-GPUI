@@ -20,6 +20,7 @@ use owncord_client::uploads::LONG_TEXT_FILE;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{
     Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme, over_picture, pressable,
+    pressable_on,
 };
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::slash::{self, SlashCommand, Slashed};
@@ -789,7 +790,7 @@ fn gif_chip(
         .text_size(t.text.xs)
         .font_weight(FontWeight::BOLD)
         .child(Text::new(Key::ComposerGif).resolve());
-    let remove = pressable(div().id("gif-chip-remove"), cx)
+    let remove = pressable_on(div().id("gif-chip-remove"), c.on_fill)
         .debug_selector(|| "gif-chip-remove".into())
         .absolute()
         .top(px(-8.))

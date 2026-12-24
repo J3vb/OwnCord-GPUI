@@ -23,7 +23,7 @@ name = "gpui-base"
 version = "1.0.0"
 sha256 = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
 licence = "Apache-2.0"
-reason = "IME: draw the caret where the input method put it inside the marked text"
+reason = "IME: draw the caret where the input method put it inside the marked text. Tab scrolls to focusable elements that are no controls of the kit"
 
 [[crate]]
 name = "gpui-component"

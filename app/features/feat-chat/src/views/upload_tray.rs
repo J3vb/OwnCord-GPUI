@@ -810,7 +810,8 @@ impl UploadTray {
             );
         let toggle = matches!(kind, FileKind::Image | FileKind::Video).then(|| {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            owncord_ui::pressable(div().id(id("spoiler")), cx)
+            let ring = if spoiler { c.on_accent } else { c.focus_ring };
+            owncord_ui::pressable_on(div().id(id("spoiler")), ring)
                 .debug_selector(selector("spoiler"))
                 .absolute()
                 .top(px(4.))
@@ -833,7 +834,7 @@ impl UploadTray {
         });
         let remove = {
             let (actions, file) = (Arc::clone(&desk.actions), file.id);
-            owncord_ui::pressable(div().id(id("remove")), cx)
+            owncord_ui::pressable_on(div().id(id("remove")), c.on_fill)
                 .debug_selector(selector("remove"))
                 .absolute()
                 .top(px(-8.))

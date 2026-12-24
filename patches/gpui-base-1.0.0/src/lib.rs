@@ -185,6 +185,8 @@ pub use resizable::{
     ResizeHandle, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, h_resizable,
     resizable_panel, resize_handle, v_resizable,
 };
+#[doc(hidden)]
+pub use reveal_tab_focus::revealed;
 pub use root::{Root, RootPlugin};
 pub use scroll_bounce::{ScrollBounce, ScrollBounceMotion};
 pub use scrollable_mask::{

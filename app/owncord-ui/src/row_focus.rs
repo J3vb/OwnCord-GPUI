@@ -70,14 +70,24 @@ pub fn pressable(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
     pressable_if(stops(), el, cx)
 }
 
+/// A [`pressable`] filled with a strong colour, whose ring is `ring`: the
+/// colour of its text, as on the kit's buttons.
+pub fn pressable_on(el: Stateful<Div>, ring: Hsla) -> Stateful<Div> {
+    pressable_with(stops(), el, focus_ring_in(ring))
+}
+
 /// A [`pressable`] that Tab stops at only if `stop`.
 pub(crate) fn pressable_if(stop: bool, el: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    pressable_with(stop, el, focus_ring(cx))
+}
+
+fn pressable_with(stop: bool, el: Stateful<Div>, ring: Vec<BoxShadow>) -> Stateful<Div> {
     let el = el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
     if !stop {
         return el;
     }
-    let ring = focus_ring(cx);
-    el.tab_index(0).focus_visible(move |s| s.shadow(ring))
+    // In a list Tab brings it into view.
+    gpui_kit::base::revealed(el.tab_index(0).focus_visible(move |s| s.shadow(ring)))
 }
 
 /// Which arrows go to another row.
