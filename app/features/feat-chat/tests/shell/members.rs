@@ -4,6 +4,11 @@ use owncord_client::types::{DeltaGroup, DeltaKind, PresenceRow, Rev, UserId, Use
 
 use super::*;
 
+#[path = "member_column.rs"]
+mod column;
+#[path = "member_keys.rs"]
+mod keyboard;
+
 fn presence(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, user: i64, row: PresenceRow) {
     let kind = DeltaKind::PresenceChanged {
         user: UserId::new(user).unwrap(),

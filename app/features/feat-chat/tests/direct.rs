@@ -441,6 +441,17 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
+    /// Presses `keys` one after the other. A click by key comes when the
+    /// key goes up.
+    fn press(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            self.vcx.simulate_keystrokes(key);
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            self.vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+            self.vcx.run_until_parked();
+        }
+    }
+
     fn nav<R>(&mut self, f: impl FnOnce(&mut owncord_viewmodel::Navigator) -> R) -> R {
         let navigator = self
             .vcx
@@ -1345,6 +1356,8 @@ mod heading;
 mod long_lists;
 #[path = "direct/new_message.rs"]
 mod new_message;
+#[path = "direct/partner.rs"]
+mod partner;
 #[path = "direct/people.rs"]
 mod people;
 #[path = "direct/requests.rs"]

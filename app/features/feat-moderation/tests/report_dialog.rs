@@ -12,14 +12,34 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::standing::{FakeStanding, One, SLOW};
 use feat_moderation::{ReportDialog, StandingActions};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{App, AppContext as _, Entity, Task, TestAppContext, VisualTestContext, px, size};
+use owncord_client::account::BoxFuture;
 use owncord_client::moderation::ModerationError;
+use owncord_client::standing::{MAX_REPORT_CHARS, StandingApi};
 use owncord_client::types::{MessageId, SessionId, UserId};
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::fixtures;
+
+/// [`One`], with a second before each answer.
+struct Slow(One);
+
+impl StandingActions for Slow {
+    fn standing(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn StandingApi>> {
+        self.0.standing(session, cx)
+    }
+
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
+        let run = cx.background_executor().clone();
+        run.clone().spawn(async move {
+            run.timer(Duration::from_secs(1)).await;
+            work.await;
+        })
+    }
+}
 
 struct Screen {
     api: Arc<FakeStanding>,
@@ -144,6 +164,96 @@ fn without_a_session_the_report_stays(cx: &mut TestAppContext) {
     s.click("report-reason-0");
     s.click("report-confirm");
     assert!(s.shows("report") && s.shows("report-error"));
+}
+
+/// Edge case: Escape closes the window with a half-written report. The next
+/// report of the same message goes on with it, one of another does not, and
+/// Cancel drops it.
+#[gpui::test]
+fn escape_does_not_lose_what_was_typed(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    let sent = |s: &mut Screen| {
+        s.click("report-reason-0");
+        s.click("report-confirm");
+        assert!(!s.shows("report"));
+        s.api.calls().pop().unwrap()
+    };
+    s.message(&[]);
+    s.click("report-detail");
+    s.vcx.simulate_input("a long story");
+    // A click beside it does nothing.
+    let beside = gpui::point(px(20.), px(780.));
+    s.vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert!(s.shows("report"));
+    s.vcx.simulate_keystrokes("escape");
+    assert!(!s.shows("report"));
+
+    let (host, actions) = (s.overlay.clone(), Rc::clone(&s.actions));
+    s.vcx.update(|w, cx| {
+        let (session, user) = (SessionId::new(1).unwrap(), UserId::new(9).unwrap());
+        ReportDialog::person(&host, actions, session, (user, "alex"), w, cx);
+    });
+    assert!(sent(&mut s).ends_with(" Spam "), "about somebody else");
+    s.message(&[]);
+    assert!(sent(&mut s).ends_with(" Spam a long story"));
+    s.message(&[]);
+    assert!(sent(&mut s).ends_with(" Spam "), "sent, so it is gone");
+
+    s.message(&[]);
+    s.click("report-detail");
+    s.vcx.simulate_input("never mind");
+    s.click("report-cancel");
+    s.message(&[]);
+    assert!(sent(&mut s).ends_with(" Spam "), "cancelled");
+}
+
+/// Edge case: the window is closed before the server refuses the report.
+#[gpui::test]
+fn a_late_refusal_is_told_and_keeps_the_text(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.actions = Rc::new(Slow(One(RefCell::new(Some(Arc::clone(&s.api))))));
+    let answered = |s: &mut Screen| {
+        s.vcx.executor().advance_clock(Duration::from_secs(1));
+        s.vcx.run_until_parked();
+        s.vcx.update(|_, cx| owncord_ui::toast::shown(cx).len())
+    };
+    s.message(&[]);
+    s.click("report-reason-0");
+    s.click("report-detail");
+    s.vcx.simulate_input("again");
+    s.api.refuse(Some(ModerationError::RateLimited));
+    s.click("report-confirm");
+    s.vcx.simulate_keystrokes("escape");
+    assert!(!s.shows("report"));
+    assert_eq!(answered(&mut s), 1);
+
+    s.api.refuse(None);
+    s.api.calls();
+    s.message(&[]);
+    s.click("report-reason-0");
+    s.click("report-confirm");
+    s.vcx.simulate_keystrokes("escape");
+    assert_eq!(answered(&mut s), 2, "sent after all");
+    assert!(s.api.calls()[0].ends_with(" again"));
+    s.message(&[]);
+    s.click("report-reason-0");
+    s.click("report-confirm");
+    answered(&mut s);
+    assert!(s.api.calls()[0].ends_with(" Spam "));
+}
+
+#[gpui::test]
+fn the_details_count_down_near_their_limit(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.message(&[]);
+    s.click("report-detail");
+    s.vcx.simulate_input("a");
+    assert!(!s.shows("report-room"));
+    let long = "a".repeat(MAX_REPORT_CHARS);
+    s.vcx
+        .write_to_clipboard(gpui::ClipboardItem::new_string(long));
+    s.vcx.simulate_keystrokes("ctrl-v");
+    assert!(s.shows("report-room"), "before anything is sent");
 }
 
 /// The window is closed while the report is on its way: a toast says how it

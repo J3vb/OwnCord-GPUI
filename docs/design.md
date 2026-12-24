@@ -196,8 +196,8 @@ minimise and close. One popup expanded at a time.
 Status: built as drawn: tabs, "+N" menu, Direct button, the panel with its
 DMs and People tabs (People: the server's members but you; "Online", "All",
 "In voice" and "Playing" chips with counts; a search by name or username; the
-voice channel a person is in, in green, with a "Join" button unless you are in
-it; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
+voice channel a person is in, in green, with a "Join" button where you can go
+there; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
 resized (380 x 470 by default, from its top edge, left edge or top-left
 corner, or with the arrow keys on a focused edge; Home or a double click resets; kept per server
 across restarts). No call button until DM calls exist. The Requests tab (D-136, a port of the
@@ -214,8 +214,9 @@ the DM in the main chat.
 Groups (D-133, also a port of the current client): a group's events are one-line
 rows (icon, sentence, time); with a group in the main pane the right panel lists
 its people (you first, a crown on the owner, Add people, the owner's "…" menu
-per member); a right click on a tab or a DMs row offers Rename group and Leave
-group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
+per member); a click on one of them opens their profile and a right click their
+menu. A right click on a tab or a DMs row offers Rename group and Leave group,
+or for a 1:1 DM the partner's Profile, Call, Block and user ID and Close DM. The popup has no member panel. A "+" in the
 Direct panel's header opens the new message picker (D-134): search, the
 server's members but you, one pick opens the DM, two to nine create a group (UI-55)
 (the name field and "Create group DM (n)" appear with the second pick); a
@@ -362,7 +363,8 @@ time, so the current client is also the reference for any state not drawn.
 - Fills the app window over a dark backdrop.
 - Top bar: author, file name, size and dimensions; zoom out, zoom level, zoom
   in, fit; copy, save, open original in the browser, close.
-- Previous and next arrows, a thumbnail strip with "3 of 5". Wheel or +/-
+- Previous and next arrows, a thumbnail strip with "3 of 5" that scrolls where
+  it does not fit and keeps the picture on show in view. Wheel or +/-
   zooms, drag pans, arrow keys step. Esc and a click beside the picture close
   it.
 
@@ -373,7 +375,7 @@ time, so the current client is also the reference for any state not drawn.
 - Files are picked with the "+" at the left of the message box (UI-104).
 - A tray above the message box with 96 px tiles: thumbnail or file icon, name,
   a round remove button, a spoiler toggle on images, a progress bar while
-  uploading.
+  uploading. Past two rows it scrolls, to a file that is added.
 - An error bar above the tray: "<name> is too large. The limit on this server is <n> MB."
   with Remove and dismiss.
 - Dragging files over the chat shows a dashed accent drop zone, "Drop to upload
@@ -488,7 +490,8 @@ time, so the current client is also the reference for any state not drawn.
   found, a card tops the server list: the servers found (first five, then
   +N), a line that trusted certificates and voice keys come along, a line
   that passwords are not copied, and Not now or Import.
-- Done: "N servers imported, M already here", each row marked, then Done.
+- Done: "N servers imported, M already here", each row marked, what came along
+  and what did not, then Done.
 - Not now hides the card; a link under Add server and an entry in Settings >
   Advanced offer the import again.
 - In Settings > Advanced the entry is a row with an Import… button; pressing it

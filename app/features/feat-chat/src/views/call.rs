@@ -10,16 +10,14 @@ use gpui::{
     ParentElement as _, Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
-use owncord_ui::{Theme, ThemeTokens};
-use owncord_viewmodel::VoiceParticipant;
+use owncord_ui::{Key, Theme, ThemeTokens};
+use owncord_viewmodel::{CallViewChoices, VoiceParticipant};
 
 use super::call_card::may_join;
+use super::column_edge::{ColumnEdge, Side};
 use super::shell::{Fold, ServerShell};
 use super::voice::CallButtons;
 use super::voice_gate::join_lock;
-use edge::Edge;
-
-mod edge;
 
 /// The least width of the chat beside the call.
 const CHAT_MIN: f32 = 240.;
@@ -27,6 +25,13 @@ const CHAT_MIN: f32 = 240.;
 const CALL_MIN: f32 = 360.;
 /// The chat's share of the height when it is below the call.
 const CHAT_BELOW: f32 = 0.42;
+/// The edge between the call and its chat.
+const EDGE: Side = Side {
+    id: "call-chat-edge",
+    label: Key::CallChatResize,
+    edge: |shell| shell.call.as_mut().map(|c| &mut c.edge),
+    keep: ServerShell::keep_chat_width,
+};
 
 /// Builds a view, once per window.
 pub type BuildView = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
@@ -83,7 +88,7 @@ pub(crate) struct CallSlots {
     mini: AnyView,
     /// The space for the call and its chat at the last frame.
     room: Rc<std::cell::Cell<Size<Pixels>>>,
-    edge: Edge,
+    edge: ColumnEdge,
     /// The call was in the main pane at the last frame.
     shown: bool,
     _grid: Subscription,
@@ -128,7 +133,7 @@ impl ServerShell {
             parts,
             view: None,
             room: Rc::default(),
-            edge: Edge::new(cx),
+            edge: ColumnEdge::new(cx),
             shown: false,
             // The first camera of a DM call opens it, the last one closes it.
             _grid: cx.observe(&grid, |this, _, cx| {
@@ -256,6 +261,48 @@ impl ServerShell {
             voice.update(cx, |v, _| v.watch_next(Some((session, channel, user))));
         }
     }
+
+    fn wanted_width(&self, cx: &App) -> f32 {
+        #[expect(clippy::cast_precision_loss, reason = "a width on the screen")]
+        let kept = self.models.read(cx).call_grid.read(cx).choices().chat_width as f32;
+        let live = self.call.as_ref().and_then(|c| c.edge.live());
+        live.unwrap_or(kept)
+    }
+
+    /// The height of the panel of a DM's call: at once in the view, then in
+    /// the settings. 0 is its own.
+    pub(super) fn keep_dm_height(&mut self, dm_height: u32, cx: &mut App) {
+        let models = self.models.clone();
+        let choices = CallViewChoices {
+            dm_height,
+            ..models.read(cx).call_grid.read(cx).choices()
+        };
+        models.update(cx, |m, cx| m.set_call_choices(choices, cx));
+        if let Some(slots) = &self.call {
+            let keep = Rc::clone(&slots.parts.keep_dm_height);
+            keep(dm_height, cx);
+        }
+    }
+
+    /// Keeps the chat's width at once in the view, then in the settings.
+    fn keep_chat_width(&mut self, width: Option<u32>, cx: &mut Context<Self>) {
+        let width = width.unwrap_or(CallViewChoices::default().chat_width);
+        let models = self.models.clone();
+        let choices = models.read(cx).call_grid.read(cx).choices();
+        models.update(cx, |m, cx| {
+            m.set_call_choices(
+                CallViewChoices {
+                    chat_width: width,
+                    ..choices
+                },
+                cx,
+            );
+        });
+        if let Some(slots) = &self.call {
+            let keep = Rc::clone(&slots.parts.keep_width);
+            keep(width, cx);
+        }
+    }
 }
 
 /// The call view with the chat beside it or below it.
@@ -263,7 +310,6 @@ pub(crate) fn call_pane(
     shell: &ServerShell,
     view: AnyView,
     chat: gpui::Div,
-    window: &Window,
     cx: &mut Context<ServerShell>,
 ) -> AnyElement {
     let c = Theme::of(cx).colors;
@@ -309,15 +355,20 @@ pub(crate) fn call_pane(
             )
             .into_any_element();
     };
+    let edge = EDGE
+        .handle(&slots.edge, width, (CHAT_MIN, room - CALL_MIN), cx)
+        .flex_none()
+        .h_full()
+        .border_l_1()
+        .border_color(c.border);
     pane.child(call)
-        .child(slots.edge.render(width, window, cx))
+        .child(edge)
         .child(
             chat.debug_selector(|| "call-chat-beside".into())
                 .flex_none()
                 .h_full()
                 .w(px(width)),
         )
-        .children(slots.edge.follow(cx))
         .into_any_element()
 }
 

@@ -3,6 +3,8 @@
 //! and buttons they share. The host traps Tab, takes Escape and a click on
 //! the scrim, and gives the focus back.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -24,6 +26,9 @@ use crate::toast::{Toast, ToastKind};
 /// key or a click meant for what was there before may land on it.
 pub const SETTLE: Duration = Duration::from_millis(500);
 
+/// From here on [`room_line`] counts down.
+const ROOM_SHOWN: i64 = 200;
+
 /// Shows `view` on `host` as a dialog that Escape and a click on the scrim
 /// close.
 pub fn present<V: Render>(
@@ -35,6 +40,19 @@ pub fn present<V: Render>(
     host.update(cx, |o, cx| {
         o.push(view.clone().into(), Some(Box::new(|_, _| {})), window, cx);
     });
+}
+
+/// [`present`] for a dialog the user types in: a click beside it leaves it
+/// open, since what was typed is worth more than a stray click. Escape
+/// closes it.
+pub fn present_form<V: Render>(
+    host: &Entity<OverlayHost>,
+    view: &Entity<V>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    present(host, view, window, cx);
+    host.update(cx, |o, _| o.keep_on_scrim());
 }
 
 /// Closes the dialog `view`, and that one only, once the current update is
@@ -151,6 +169,26 @@ pub fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
         .child(text.resolve())
 }
 
+/// Under a field that takes a limited number of characters, once `left` of
+/// them is few: how many still fit, or how many are too many.
+pub fn room_line(t: &ThemeTokens, id: &'static str, left: i64) -> Option<gpui::Div> {
+    let (key, color) = match left {
+        ..=-2 => (Key::ComposerTooLong, t.colors.text_danger),
+        -1 => (Key::ComposerTooLongOne, t.colors.text_danger),
+        1 => (Key::ComposerRoomOne, t.colors.text_muted),
+        0..=ROOM_SHOWN => (Key::ComposerRoom, t.colors.text_muted),
+        _ => return None,
+    };
+    let count = left.unsigned_abs().to_string();
+    let line = div()
+        .debug_selector(move || id.into())
+        .mt(t.space.s1)
+        .text_size(t.text.sm)
+        .text_color(color)
+        .child(Text::new(key).arg("count", count).resolve());
+    Some(line)
+}
+
 /// Cancel and the main button, right-aligned.
 pub fn buttons(
     t: &ThemeTokens,
@@ -177,7 +215,70 @@ pub fn buttons_of(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let labels = (Text::new(Key::Cancel), kind, confirm);
-    row(t, id, labels, (enabled, busy), None, on_cancel, on_confirm)
+    let how = How::default();
+    row(t, id, labels, (enabled, busy), how, on_cancel, on_confirm)
+}
+
+/// The button of a dialog that does something to somebody. Enter in a field
+/// gives it the keyboard and does nothing more, however long the key is held:
+/// the next press is the one that acts.
+#[derive(Clone, Debug)]
+pub struct ActButton {
+    focus: FocusHandle,
+    /// The Enter that left the field is still down.
+    down: Rc<Cell<bool>>,
+}
+
+impl ActButton {
+    /// The button of a new dialog.
+    pub fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            down: Rc::default(),
+        }
+    }
+
+    /// Enter was pressed in a field.
+    pub fn enter(&self, window: &mut Window, cx: &mut App) {
+        self.down.set(true);
+        window.focus(&self.focus, cx);
+    }
+
+    /// `dialog`, in which a held Enter does not press the button.
+    pub fn guard(&self, dialog: gpui::Div) -> gpui::Div {
+        let (down, up) = (Rc::clone(&self.down), Rc::clone(&self.down));
+        dialog
+            .capture_key_down(move |ev, _, cx| {
+                if ev.keystroke.key == "enter" && down.get() {
+                    cx.stop_propagation();
+                }
+            })
+            .capture_key_up(move |ev, _, _| {
+                if ev.keystroke.key == "enter" {
+                    up.set(false);
+                }
+            })
+    }
+}
+
+/// [`buttons_of`] with an [`ActButton`]. With `stays`, the dialog waits for
+/// its answer, so Cancel rests as well.
+pub fn buttons_of_act(
+    t: &ThemeTokens,
+    id: &'static str,
+    (kind, confirm): (ButtonKind, Text),
+    (busy, stays): (bool, bool),
+    act: &ActButton,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let labels = (Text::new(Key::Cancel), kind, confirm);
+    let how = How {
+        confirm_focus: Some(&act.focus),
+        cancel_off: busy && stays,
+        ..How::default()
+    };
+    row(t, id, labels, (true, busy), how, on_cancel, on_confirm)
 }
 
 /// [`buttons`] of a question that opens with the keyboard on Cancel, through
@@ -192,8 +293,11 @@ pub fn buttons_from_cancel(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let labels = (Text::new(Key::Cancel), ButtonKind::Primary, confirm);
-    let state = (enabled, busy);
-    row(t, id, labels, state, Some(cancel), on_cancel, on_confirm)
+    let how = How {
+        cancel_focus: Some(cancel),
+        ..How::default()
+    };
+    row(t, id, labels, (enabled, busy), how, on_cancel, on_confirm)
 }
 
 /// [`buttons`] with a name of its own for the first one too, such as Done
@@ -208,7 +312,16 @@ pub fn named_buttons(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let labels = (cancel, ButtonKind::Primary, confirm);
-    row(t, id, labels, (enabled, busy), None, on_cancel, on_confirm)
+    let how = How::default();
+    row(t, id, labels, (enabled, busy), how, on_cancel, on_confirm)
+}
+
+/// What is special about a pair of buttons.
+#[derive(Default)]
+struct How<'a> {
+    cancel_focus: Option<&'a FocusHandle>,
+    confirm_focus: Option<&'a FocusHandle>,
+    cancel_off: bool,
 }
 
 fn row(
@@ -216,7 +329,7 @@ fn row(
     id: &'static str,
     (cancel, kind, confirm): (Text, ButtonKind, Text),
     (enabled, busy): (bool, bool),
-    cancel_focus: Option<&FocusHandle>,
+    how: How<'_>,
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
@@ -230,13 +343,15 @@ fn row(
         .child(
             div().debug_selector(move || cancel_sel.clone()).child(
                 Button::new(SharedString::from(cancel_id), ButtonKind::Secondary, cancel)
-                    .when_some(cancel_focus, Button::track_focus)
+                    .when_some(how.cancel_focus, Button::track_focus)
+                    .disabled(how.cancel_off)
                     .on_click(on_cancel),
             ),
         )
         .child(
             div().debug_selector(move || confirm_sel.clone()).child(
                 Button::new(SharedString::from(confirm_id), kind, confirm)
+                    .when_some(how.confirm_focus, Button::track_focus)
                     .disabled(!enabled || busy)
                     .loading(busy)
                     .on_click(on_confirm),

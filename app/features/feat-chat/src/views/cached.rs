@@ -16,7 +16,7 @@ use super::panels;
 use super::search_panel::search_panel;
 use super::shell::ServerShell;
 
-type Draw = fn(&ServerShell, &mut Context<ServerShell>) -> AnyElement;
+type Draw = fn(&ServerShell, &mut Window, &mut Context<ServerShell>) -> AnyElement;
 
 /// What a part shows of the shell, as one value.
 type Shows<M> = fn(&ServerShell, &App) -> M;
@@ -97,7 +97,7 @@ impl CachedColumn {
         models: &Entity<ViewModels>,
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
-        let draw: Draw = |shell, cx| panels::sidebar(shell, cx).into_any_element();
+        let draw: Draw = |shell, _, cx| panels::sidebar(shell, cx).into_any_element();
         let shows = ServerShell::sidebar_shows;
         Self::new((models, Audience::Sidebar), shows, draw, cx)
     }
@@ -117,7 +117,8 @@ impl CachedColumn {
         cx: &mut Context<ServerShell>,
     ) -> Entity<Self> {
         let shows = ServerShell::search_shows;
-        Self::new((models, Audience::Messages), shows, search_panel, cx)
+        let draw: Draw = |shell, _, cx| search_panel(shell, cx);
+        Self::new((models, Audience::Messages), shows, draw, cx)
     }
 
     fn new<M: PartialEq + 'static>(
@@ -148,10 +149,12 @@ impl CachedColumn {
 }
 
 impl Render for CachedColumn {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draws += 1;
         let draw = self.draw;
-        let content = self.shell.update(cx, |shell, cx| draw(shell, cx)).ok();
+        let content = (self.shell)
+            .update(cx, |shell, cx| draw(shell, window, cx))
+            .ok();
         div().size_full().flex().children(content)
     }
 }

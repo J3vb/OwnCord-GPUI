@@ -52,7 +52,7 @@ fn add_items(
         .map(|s| {
             let name = streamer::server_text(&s.key, s.shown_name(), cx);
             let (models, server) = (models.clone(), Arc::<str>::from(s.key));
-            MenuItem::user(UserText::new(name), move |_, cx| {
+            MenuItem::user(UserText(name), move |_, cx| {
                 let server = Arc::clone(&server);
                 let to = OnConnect::SignIn(ComeBack { server, user: None });
                 go_to_connect(&models, to, cx);

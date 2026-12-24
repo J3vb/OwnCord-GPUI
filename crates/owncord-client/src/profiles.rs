@@ -509,7 +509,7 @@ impl ProfileStore {
                         remembered: None,
                         session_only: false,
                         auto_login: false,
-                        external_content: None,
+                        external_content: s.external_content,
                         own_name: String::new(),
                         icon: None,
                         epoch: None,

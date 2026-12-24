@@ -10,9 +10,8 @@
 //! - Windows: `GetLastInputInfo`.
 //! - Linux: over the session bus, GNOME's `org.gnome.Mutter.IdleMonitor`,
 //!   then `org.freedesktop.ScreenSaver.GetSessionIdleTime` (KDE on X11).
-//!   Both answer in milliseconds. Wayland desktops with neither answer
-//!   `None` (the current client also tries `ext-idle-notify-v1`; not here
-//!   yet).
+//!   Both answer in milliseconds. Last, the compositor's `ext-idle-notify-v1`
+//!   (KDE on Wayland and desktops built on wlroots).
 //! - Anything else: `None`.
 //!
 //! Runs on tokio (the Linux calls are bounded by a timeout).

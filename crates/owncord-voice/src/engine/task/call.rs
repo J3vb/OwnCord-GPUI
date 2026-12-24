@@ -289,7 +289,7 @@ pub(super) enum Done {
     /// A reading of room `id`'s counters ended.
     Counted {
         id: u64,
-        counters: Option<RoomCounters>,
+        counters: Option<Box<RoomCounters>>,
     },
     /// A reading of a camera or screen in room `id` ended.
     StreamRead {

@@ -12,7 +12,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Stops, Text, Theme};
 use owncord_viewmodel::{ForumFoot, ForumLayout, ForumPosts};
 
 use self::shapes::{older, press};
@@ -120,6 +120,18 @@ pub(crate) fn keys(
         ForumFoot::End => {}
     }
     keys
+}
+
+/// The posts the keyboard goes to, each with its row.
+pub(crate) fn stops(keys: &[RowKey]) -> Stops<ChannelId> {
+    let posts = |key: &RowKey| match key {
+        RowKey::Post(id) => vec![*id],
+        RowKey::Cards(ids) => ids.clone(),
+        RowKey::Older | RowKey::LeftOut(_) | RowKey::Foot(_) => Vec::new(),
+    };
+    (keys.iter().enumerate())
+        .flat_map(|(row, key)| posts(key).into_iter().map(move |id| (id, row)))
+        .collect()
 }
 
 /// A forum that shows no post.
@@ -245,7 +257,8 @@ impl ForumView {
         let open = self.models.read(cx).navigator.read(cx).thread_panel();
         let draw = |id: &ChannelId| -> Option<Stateful<Div>> {
             let post = self.post(*id, posts, cx)?;
-            Some(press(&post, open == Some(*id), shape, me, &t))
+            let row = self.keyboard.row(id, div().id(shapes::name(*id)), cx);
+            Some(press(row, &post, open == Some(*id), shape, me, &t))
         };
         match key {
             RowKey::Older => older(&t),

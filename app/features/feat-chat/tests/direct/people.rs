@@ -175,6 +175,78 @@ fn join_goes_to_the_persons_voice_channel(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-people-empty"));
 }
 
+/// There is no "Join" for a room that takes nobody more.
+#[gpui::test]
+fn a_full_room_has_no_join(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    in_voice(&mut r, &[(fixtures::LOUNGE, &[2, 3])]);
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    r.click("dm-people-voice");
+    assert!(r.drawn("dm-person-join-0"));
+    let full = (fixtures::channels().iter())
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.voice.max_users = 2;
+            std::sync::Arc::new(c)
+        })
+        .collect();
+    let kinds = vec![DeltaKind::ChannelTreeChanged { channels: full }];
+    r.apply(DeltaGroup::new(session(), Rev(60), kinds));
+    in_voice(&mut r, &[(fixtures::LOUNGE, &[2, 3])]);
+    assert!(r.drawn("dm-person-voice-0") && !r.drawn("dm-person-join-0"));
+}
+
+/// Before the members came the tab shows grey rows, not that nobody is there.
+#[gpui::test]
+fn the_people_tab_waits_for_the_members(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let members = std::sync::Arc::from([]);
+    let kinds = vec![DeltaKind::MembersSnapshot { members }];
+    r.apply(DeltaGroup::new(session(), Rev(60), kinds));
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    assert!(r.drawn("dm-people") && r.drawn("member-skeleton"));
+    assert!(!r.drawn("dm-people-empty"));
+}
+
+/// The people are one stop for Tab, with the buttons of that row after it.
+/// The keys reach those the list does not draw yet.
+#[gpui::test]
+fn the_keys_reach_everybody_of_the_people_tab(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.vcx
+        .update(|_, cx| fixtures::crowd(&r.models, session(), 60, 0, cx));
+    r.vcx.run_until_parked();
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    r.click("dm-people-all");
+    let count = people(&mut r).unwrap().1.len();
+    assert!(count > 40 && !r.drawn("dm-person-40"));
+    let asked = |r: &Rig| r.sent.2.borrow().last().map(|(_, user)| user.get());
+
+    r.click("dm-people-search");
+    r.press("tab enter");
+    let first = asked(&r).unwrap();
+    r.press("end enter");
+    let last = asked(&r).unwrap();
+    assert_ne!(last, first);
+    r.press("down enter up enter");
+    let before = asked(&r).unwrap();
+    assert_ne!(before, last);
+    r.press("home enter");
+    assert_eq!(asked(&r), Some(first));
+    // The call button of that person comes next, then Message.
+    r.press("tab enter");
+    assert_eq!(r.sent.19.borrow().last().map(|u| u.get()), Some(first));
+    let asks = r.sent.2.borrow().len();
+    r.press("tab enter");
+    assert_eq!(r.sent.2.borrow().len(), asks + 1);
+    assert_eq!(asked(&r), Some(first));
+}
+
 /// The list is kept between draws; what it says of a server is covered from
 /// the moment streamer mode goes on.
 #[gpui::test]

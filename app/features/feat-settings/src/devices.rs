@@ -59,6 +59,12 @@ impl SettingsWindow {
         all.find(|d| d.kind == kind && *d.id.0 == *id)
     }
 
+    /// The device the system uses for `kind` now.
+    pub(crate) fn default_of(&self, kind: DeviceKind) -> Option<&DeviceInfo> {
+        let mut all = self.devices.list.iter().flatten();
+        all.find(|d| d.kind == kind && d.is_default)
+    }
+
     /// Picks the device `id` (empty: the OS default) for `kind`.
     pub fn pick_device(&mut self, kind: DeviceKind, id: &str, cx: &mut Context<Self>) {
         let name = self.device(kind, id).map(|d| d.name.clone());
@@ -74,7 +80,7 @@ impl SettingsWindow {
     pub fn device_label(&self, kind: DeviceKind) -> SharedString {
         let (id, saved) = self.actions.store().device(kind);
         if id.is_empty() {
-            return Text::new(Key::SettingsDeviceDefault).resolve();
+            return self.default_device(kind).resolve();
         }
         if let Some(d) = self.device(kind, &id) {
             return SharedString::from(d.name.to_string());
@@ -102,7 +108,7 @@ impl SettingsWindow {
                 me.update(cx, |s, cx| s.pick_device(kind, &id, cx)).ok();
             }
         };
-        let default = Text::new(Key::SettingsDeviceDefault);
+        let default = self.default_device(kind);
         let all = self.devices.list.iter().flatten();
         std::iter::once(MenuItem::new(default, pick(String::new())))
             .chain(all.filter(|d| d.kind == kind).map(|d| {

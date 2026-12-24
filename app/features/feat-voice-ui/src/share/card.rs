@@ -234,7 +234,7 @@ fn pill(text: SharedString, good: bool, cx: &App) -> gpui::Div {
 fn heading(key: Key, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     div()
-        .text_size(px(11.))
+        .text_size(t.text.between(11.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(t.colors.text_muted)
         .child(words(key).to_uppercase())

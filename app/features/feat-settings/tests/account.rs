@@ -490,6 +490,35 @@ fn the_page_tells_about_a_new_sign_in_it_listed_first(cx: &mut TestAppContext) {
     assert!(p.drawn("account-end-all") && !p.drawn("account-device-new-2"));
 }
 
+/// Edge case: a form the user types in is not taken away for the devices
+/// list, which comes once the form is closed. An untouched one gives way.
+#[gpui::test]
+fn the_devices_list_waits_for_a_form_in_use(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| f.account.device(1, "owncord-native/0.1.0", true));
+    let review = |p: &mut Page| {
+        p.vcx.update(|_, cx| {
+            let navigator = p.models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                n.request_devices();
+                cx.notify();
+            });
+        });
+        p.vcx.run_until_parked();
+    };
+    p.click("account-password");
+    review(&mut p);
+    assert!(p.drawn("account-end-all"), "nothing was typed");
+
+    p.click("account-password");
+    p.type_in("account-field-password", "h");
+    review(&mut p);
+    p.vcx.simulate_keystrokes("backspace");
+    p.vcx.run_until_parked();
+    assert!(p.drawn("account-field-password"), "also when typed anew");
+    p.click("account-password");
+    assert!(p.drawn("account-end-all"));
+}
+
 /// A listing that answers after a switch waits for its own server.
 #[gpui::test]
 fn a_notice_waits_for_its_own_server(cx: &mut TestAppContext) {

@@ -673,7 +673,7 @@ pub fn progress_ring(
         .flex()
         .items_center()
         .justify_center()
-        // Four characters only just fit.
+        // The ring has a fixed size, and four characters only just fit.
         .text_size(px(if label.len() > 3 { 8.5 } else { 10. }))
         .text_color(text)
         // Its own element: a border is drawn over the children.
@@ -783,7 +783,11 @@ pub struct MemberRowView {
     on_join: Option<OnJoin>,
     picture: Option<AvatarPicture>,
     on_press: Option<OnPerson>,
+    keyboard: Option<OnRow>,
 }
+
+/// Gives a row its place in the keyboard's way through the list.
+type OnRow = Box<dyn FnOnce(Stateful<gpui::Div>, &App) -> Stateful<gpui::Div>>;
 
 /// What the Join on a member's row does.
 pub type OnJoin = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -802,7 +806,18 @@ impl MemberRowView {
             on_join: None,
             picture: None,
             on_press: None,
+            keyboard: None,
         }
+    }
+
+    /// Lets `f` give the row the focus of its list.
+    #[must_use]
+    pub fn keyboard(
+        mut self,
+        f: impl FnOnce(Stateful<gpui::Div>, &App) -> Stateful<gpui::Div> + 'static,
+    ) -> Self {
+        self.keyboard = Some(Box::new(f));
+        self
     }
 
     /// What a click on the row does (their profile opens).
@@ -874,6 +889,7 @@ impl RenderOnce for MemberRowView {
             .group(MEMBER_ROW)
             .relative()
             .when_some(self.on_press, opens_person)
+            .when_some(self.keyboard, |d, f| f(d, cx))
             .mx(t.space.s2)
             .px(t.space.s2)
             .py(px(6.))

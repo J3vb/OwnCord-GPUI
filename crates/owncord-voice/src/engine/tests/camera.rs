@@ -288,8 +288,8 @@ async fn another_camera_keeps_the_publication() {
     h.engine.close().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn vp8_is_sent_while_somebody_cannot_show_the_chosen_format() {
+/// A call whose camera is on in VP9, the format that was chosen.
+async fn in_vp9(a: VoiceOwner) -> Harness {
     let mut h = Harness::new();
     *h.script.encoders.lock().unwrap() = Encoders {
         vp9: true,
@@ -299,10 +299,16 @@ async fn vp8_is_sent_while_somebody_cannot_show_the_chosen_format() {
         format: Some(VideoFormat::Vp9),
         ..VideoSettings::default()
     }));
-    let a = owner(1);
     h.start(a, KeyRole::Holder);
     switch(&h, a, true);
     told(&mut h, a, "Camera(On)").await;
+    h
+}
+
+#[tokio::test(start_paused = true)]
+async fn vp8_is_sent_while_somebody_cannot_show_the_chosen_format() {
+    let a = owner(1);
+    let mut h = in_vp9(a).await;
     let vp9 = VideoSpec {
         format: VideoFormat::Vp9,
         ..SPEC
@@ -338,19 +344,8 @@ async fn idle(time: Duration) {
 /// again in another quality: the change is made with its first picture.
 #[tokio::test(start_paused = true)]
 async fn a_change_of_format_waits_for_the_camera_that_opens() {
-    let mut h = Harness::new();
-    *h.script.encoders.lock().unwrap() = Encoders {
-        vp9: true,
-        ..Encoders::default()
-    };
-    h.submit(VoiceDirective::SetVideo(VideoSettings {
-        format: Some(VideoFormat::Vp9),
-        ..VideoSettings::default()
-    }));
     let a = owner(1);
-    h.start(a, KeyRole::Holder);
-    switch(&h, a, true);
-    told(&mut h, a, "Camera(On)").await;
+    let mut h = in_vp9(a).await;
     h.submit(signal(a, VoiceInboundEvent::State(participant(3))));
     h.settle().await;
     h.cameras.stick(true);

@@ -79,6 +79,13 @@ fn warning(id: i64, more: &str) -> String {
     )
 }
 
+/// A timeout that ends at `ends`, a time as the server writes it.
+fn timeout(id: i64, ends: &str, more: &str) -> String {
+    format!(
+        r#"{{"id":{id},"kind":"timeout","reason":"","created_at":"2026-12-05 10:00:00","expires_at":"{ends}"{more}}}"#
+    )
+}
+
 /// Two servers signed in, neither connected yet.
 fn screen(cx: &mut TestAppContext) -> Screen {
     owncord_ui::testing::init(cx);
@@ -143,6 +150,14 @@ impl Screen {
 
     fn calls(&self) -> Vec<String> {
         self.one.calls()
+    }
+
+    /// The toasts on screen, the newest last.
+    fn toasts(&mut self) -> Vec<String> {
+        self.vcx.update(|_, cx| {
+            let shown = owncord_ui::toast::shown(cx);
+            shown.iter().map(|t| t.message.to_string()).collect()
+        })
     }
 
     fn wait(&mut self, seconds: u64) {
@@ -288,4 +303,47 @@ fn an_alarm_offers_a_lockdown_to_who_may_and_stays_until_dismissed(cx: &mut Test
     s.tell(2, alarm(true, 3));
     assert!(s.shows("alarm-2"), "the same numbers alarm again");
     assert!(!s.shows("alarm-lock-2"), "the server locked by itself");
+}
+
+/// A timeout is told once when it starts, with its end and the server.
+#[gpui::test]
+fn a_timeout_is_told_when_it_starts(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.two.history_is("");
+    s.changed(2, 1);
+    s.two.history_is(timeout(3, "2099-01-02 15:30:00", ""));
+    s.changed(2, 2);
+    let told = s.toasts();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("You're timed out on Two until "));
+    assert!(told[0].contains("15:30"), "{told:?}");
+    s.changed(2, 3);
+    assert_eq!(s.toasts().len(), 1, "once");
+
+    // With one server signed in its name says nothing.
+    s.changed(1, 1);
+    s.tell(2, DeltaKind::SessionEnded);
+    s.one.history_is(timeout(4, "2099-01-02 15:30:00", ""));
+    s.changed(1, 2);
+    let last = s.toasts().pop().unwrap();
+    assert!(last.starts_with("You're timed out until "), "{last}");
+}
+
+/// Edge case: the timeout ran before the app read anything, or it is over by
+/// the time the app hears of it.
+#[gpui::test]
+fn a_timeout_that_is_no_news_is_not_told(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    let before = timeout(3, "2099-01-02 15:30:00", "");
+    s.one.history_is(before.clone());
+    s.changed(1, 1);
+    let lifted = r#","lifted_at":"2026-12-05 11:00:00""#;
+    let rows = [
+        before,
+        timeout(4, "2020-01-02 15:30:00", ""),
+        timeout(5, "2099-01-02 15:30:00", lifted),
+    ];
+    s.one.history_is(rows.join(","));
+    s.changed(1, 2);
+    assert_eq!(s.toasts(), Vec::<String>::new());
 }

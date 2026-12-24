@@ -949,6 +949,8 @@ const fn finding(detail: StageDetail) -> Key {
         StageDetail::VoiceDisconnected => Key::DiagVoiceDisconnected,
         StageDetail::VoiceNoCall => Key::DiagVoiceNoCall,
         StageDetail::MediaHeard => Key::DiagMediaHeard,
+        StageDetail::MediaSeen => Key::DiagMediaSeen,
+        StageDetail::MediaHeardAndSeen => Key::DiagMediaHeardAndSeen,
         StageDetail::MediaQuiet => Key::DiagMediaQuiet,
         StageDetail::MediaCallChanged => Key::DiagMediaCallChanged,
         StageDetail::MediaNoCall => Key::DiagMediaNoCall,

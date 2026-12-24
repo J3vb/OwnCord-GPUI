@@ -183,6 +183,8 @@ pub struct AccountPage {
     awaits_secret: bool,
     /// Whose secret is on screen, known when it arrived.
     secret_of: SharedString,
+    /// The user typed in the open form.
+    typed: bool,
     /// What is wrong with the open form.
     problem: Option<Key>,
     /// The line under a row after its form did its work.
@@ -234,6 +236,8 @@ impl AccountPage {
                             // Clearing a field after a refusal keeps the reason.
                             FieldEvent::Changed if !field.value(cx).is_empty() => {
                                 this.problem = None;
+                                // The name's field starts with the name.
+                                this.typed |= *field.value(cx) != *this.own_name(cx);
                             }
                             FieldEvent::Changed => {}
                         }
@@ -259,6 +263,7 @@ impl AccountPage {
             busy: false,
             awaits_secret: false,
             secret_of: SharedString::default(),
+            typed: false,
             problem: None,
             done: None,
             done_count: 0,
@@ -505,6 +510,7 @@ impl AccountPage {
         for field in fields {
             field.set_value("", window, cx);
         }
+        self.typed = false;
         self.problem = None;
         self.revoke_tokens = true;
         self.show_link = false;

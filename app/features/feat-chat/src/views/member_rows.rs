@@ -6,20 +6,22 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div,
+    SharedString, Stateful, Styled as _, Window, div,
 };
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_services::{Person, Spot, avatar_picture, opens_profile, people_chat, person_menu};
-use owncord_ui::components::{MemberRowView, OnJoin, section_label};
+use owncord_ui::components::{MemberRowView, OnJoin};
 use owncord_ui::kit::{TextField, context_menu};
 use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::streamer;
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key as Words, Text, Theme, UserText};
+use owncord_ui::{Key as Words, ListFocus, RowFocus, Stops, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::{MemberList, ViewModels};
 
-use super::panels::{group_label, member_line};
+use super::column_edge::ColumnEdge;
+use super::member_column::{folded, group_header};
+use super::panels::member_line;
 use owncord_ui::VirtualRows;
 
 /// A row's identity: a header, or a member under it. Somebody who moves to
@@ -34,12 +36,32 @@ struct Key {
 /// A group's header, or the group's member at an index.
 type Place = (usize, Option<usize>);
 
-/// The groups the rows were made from, and where each row's words are.
-type Made = (Arc<[MemberGroup]>, Rc<[Place]>);
+/// What the keyboard goes to: the header of a group that folds, or somebody.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Stop {
+    Group(GroupKind),
+    Member(UserId),
+}
+
+/// The groups the rows were made from and which are folded (`None` in a
+/// search, where none is), where each row's words are, and the rows the
+/// keyboard goes to.
+#[derive(Clone)]
+struct Made {
+    of: Arc<[MemberGroup]>,
+    folded: Option<Rc<[bool]>>,
+    places: Rc<[Place]>,
+    stops: Stops<Stop>,
+}
 
 pub(crate) struct MemberRows {
     rows: VirtualRows<Key>,
     made: RefCell<Option<Made>>,
+    keys: ListFocus<Stop>,
+    /// The edge that resizes the column.
+    pub(super) edge: ColumnEdge,
+    /// The people of a group conversation, which stand in the same column.
+    pub(crate) group: RowFocus,
     /// The search in the title bar: its field, whether it is open, and the
     /// server it was typed for.
     search: TextField,
@@ -60,6 +82,9 @@ impl MemberRows {
         Self {
             rows: VirtualRows::new(),
             made: RefCell::new(None),
+            keys: ListFocus::new(cx),
+            edge: ColumnEdge::new(cx),
+            group: RowFocus::default(),
             search: TextField::new(Text::new(Words::MembersSearch), false, window, cx),
             open: false,
             searched: None,
@@ -94,6 +119,16 @@ impl MemberRows {
         !self.search.value(cx).trim().is_empty()
     }
 
+    /// Whether the keyboard is on a row, which takes no text.
+    pub(crate) fn has_keyboard(&self, window: &Window) -> bool {
+        self.keys.is_focused(window) || self.group.is_focused(window)
+    }
+
+    /// Down in the search goes to the first person it found.
+    pub(crate) fn leave_search_down(&self, window: &mut Window, cx: &mut App) {
+        self.keys.enter(window, cx);
+    }
+
     /// Another server's list starts whole.
     pub(crate) fn follow(&mut self, session: SessionId, window: &mut Window, cx: &mut App) {
         if self.searched.replace(session) != Some(session) {
@@ -121,51 +156,74 @@ impl MemberRows {
         groups
     }
 
-    fn sync(&self, members: &MemberList, cx: &App) -> Made {
-        let groups = &self.groups(members, cx);
-        if let Some((of, places)) = &*self.made.borrow()
-            && Arc::ptr_eq(of, groups)
-        {
-            return (Arc::clone(of), Rc::clone(places));
-        }
+    fn sync(&self, members: &MemberList, m: &ViewModels, cx: &App) -> Made {
+        let groups = self.groups(members, cx);
         let session = members.session();
-        let (mut keys, mut places) = (Vec::new(), Vec::new());
+        let folded = (!self.searching(cx)).then(|| folded(&groups, session, m, cx));
+        if let Some(made) = &*self.made.borrow()
+            && Arc::ptr_eq(&made.of, &groups)
+            && made.folded.as_deref() == folded.as_deref()
+        {
+            return made.clone();
+        }
+        let (mut keys, mut places, mut stops) = (Vec::new(), Vec::new(), Vec::new());
         for (g, group) in groups.iter().enumerate() {
             let key = |member| Key {
                 session,
                 group: group.kind.clone(),
                 member,
             };
+            if folded.is_some() {
+                stops.push((Stop::Group(group.kind.clone()), keys.len()));
+            }
             keys.push(key(None));
             places.push((g, None));
+            if folded.as_ref().is_some_and(|f| f.get(g) == Some(&true)) {
+                continue;
+            }
             for (e, entry) in group.entries.iter().enumerate() {
                 if let Some(member) = members.members().get(entry.index) {
+                    stops.push((Stop::Member(member.user), keys.len()));
                     keys.push(key(Some(member.user.get())));
                     places.push((g, Some(e)));
                 }
             }
         }
         self.rows.sync(keys);
-        let places: Rc<[Place]> = places.into();
-        *self.made.borrow_mut() = Some((Arc::clone(groups), Rc::clone(&places)));
-        (Arc::clone(groups), places)
+        let made = Made {
+            of: groups,
+            folded: folded.map(Into::into),
+            places: places.into(),
+            stops: stops.into(),
+        };
+        *self.made.borrow_mut() = Some(made.clone());
+        made
     }
 
     /// The list, `None` while there is nobody to show.
-    pub(crate) fn element(&self, models: &Entity<ViewModels>, cx: &App) -> Option<gpui::Div> {
+    pub(crate) fn element(
+        &self,
+        models: &Entity<ViewModels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Stateful<gpui::Div>> {
         let m = models.read(cx);
-        let members = m.shown_members();
+        let members = m.shown_members().clone();
         let rooms = m.shown_tree().read(cx).voice_places();
-        let (groups, places) = self.sync(members.read(cx), cx);
+        let made = self.sync(members.read(cx), m, cx);
+        let (groups, folded, places) = (made.of, made.folded, made.places);
         if places.is_empty() {
             return None;
         }
-        let (members, models) = (members.clone(), models.clone());
+        self.keys.begin(&made.stops, &self.rows.list(), window, cx);
+        let (keys, models) = (self.keys.clone(), models.clone());
         let rows = self.rows.element(move |ix, _, cx| {
             let row = places.get(ix).and_then(|&(g, e)| {
                 let group = groups.get(g)?;
                 let Some(e) = e else {
-                    return Some(section_label(group_label(group), cx).into_any_element());
+                    let fold = folded.as_ref().and_then(|f| f.get(g).copied());
+                    let session = members.read(cx).session();
+                    return Some(group_header(group, fold, session, &models, &keys, cx));
                 };
                 let entry = group.entries.get(e)?;
                 let member = members.read(cx).members().get(entry.index)?;
@@ -175,6 +233,7 @@ impl MemberRows {
                     entry.color.as_deref(),
                     rooms.get(&member.user).copied(),
                     models.read(cx),
+                    &keys,
                     cx,
                 ))
             });
@@ -185,7 +244,8 @@ impl MemberRows {
                 .into_any_element()
         });
         let rows = rows.pb(Theme::of(cx).space.s2);
-        Some(barred_list(rows, &self.rows.list(), Bar::List))
+        let rows = barred_list(rows, &self.rows.list(), Bar::List);
+        Some(self.keys.area(rows.id("member-rows")))
     }
 }
 
@@ -195,6 +255,7 @@ fn member_row(
     color: Option<&str>,
     room: Option<ChannelId>,
     m: &ViewModels,
+    keys: &ListFocus<Stop>,
     cx: &App,
 ) -> AnyElement {
     let person = session.map(|session| Person {
@@ -220,6 +281,10 @@ fn member_row(
     .phone(member.presence.mobile)
     .room(room, join.flatten())
     .on_press(person.map(opens_profile))
+    .keyboard({
+        let (keys, stop) = (keys.clone(), Stop::Member(member.user));
+        move |row, cx| keys.row(&stop, row, cx)
+    })
     .picture(
         session
             .zip(member.row.avatar.as_deref())

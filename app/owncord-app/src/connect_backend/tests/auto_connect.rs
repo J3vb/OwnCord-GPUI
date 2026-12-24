@@ -61,6 +61,30 @@ fn auto_connect_alone_keeps_the_session_and_no_password(cx: &mut TestAppContext)
     cx.run_until_parked();
 }
 
+/// A changed password that could not be saved is asked for at the next
+/// start, so the session lasts this run only.
+#[gpui::test]
+fn a_new_password_that_is_not_saved_leaves_no_session_behind(cx: &mut TestAppContext) {
+    let steps = FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]);
+    let s = setup(cx, steps);
+    let b = s.backend.clone();
+    let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx)) else {
+        panic!("not connected");
+    };
+    let hooks = b.account_hooks(info.session).unwrap();
+    *s.steps.locked.lock().unwrap() = true;
+    finish(cx, &b, async move {
+        hooks.password_changed(&SecretString::from("changed")).await;
+    });
+    let saved = b.saved_servers().remove(0);
+    assert_eq!((saved.remembered, saved.auto_login), (None, false));
+    assert!(kept(&s).is_empty());
+    let left = b.profiles.left_of(&saved.key, UserId::new(7).unwrap());
+    assert!(left.is_none(), "nothing is left to remove");
+    let run_only = s.steps.run_only.lock().unwrap().clone();
+    assert_eq!(run_only, [(saved.key, 7)]);
+}
+
 /// Edge case: the server ended the session meanwhile. The user signs in
 /// again, and what they chose stays.
 #[gpui::test]

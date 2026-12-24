@@ -395,6 +395,10 @@ impl Call {
             },
             moved: false,
         };
+        self.set_status(status);
+    }
+
+    fn set_status(&mut self, status: CallStatus) {
         self.vcx.update(|_, cx| {
             self.models.update(cx, |m, cx| {
                 m.set_call_status(status, std::time::Instant::now(), cx);
@@ -424,12 +428,7 @@ impl Call {
             },
             moved: false,
         };
-        self.vcx.update(|_, cx| {
-            self.models.update(cx, |m, cx| {
-                m.set_call_status(status, std::time::Instant::now(), cx);
-            });
-        });
-        self.vcx.run_until_parked();
+        self.set_status(status);
     }
 
     /// Lets `n` frames of every source through.

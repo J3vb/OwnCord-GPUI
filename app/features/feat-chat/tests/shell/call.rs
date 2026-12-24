@@ -306,6 +306,12 @@ fn the_edge_takes_keys_and_a_double_click(cx: &mut TestAppContext) {
     let at = bounds(&mut o.vcx, "call-chat-edge").center();
     o.vcx.simulate_click(at, none);
     assert_eq!(o.pressed.width.get(), None, "a press alone moves nothing");
+    let found = (0..40).any(|_| {
+        o.vcx.simulate_keystrokes("tab left");
+        o.pressed.width.get().is_some()
+    });
+    assert!(found, "Tab reaches the edge");
+    o.vcx.simulate_keystrokes("home");
     let mut keys = |keys: &str| {
         o.vcx.simulate_keystrokes(keys);
         let drawn = bounds(&mut o.vcx, "call-chat-beside").size.width;

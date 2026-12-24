@@ -1,8 +1,10 @@
 //! Long names, long lines and small windows: what does not fit is shortened
 //! or wraps, and nothing leaves the window.
 
+use gpui::Point;
 use owncord_client::types::{
-    Byline, ChatMessageKind, DeltaKind, GroupEvent, MessageRow, ReplyRef, ReplySnippet,
+    Byline, ChatMessageKind, DeltaKind, FailReason, GroupEvent, MessageKey, MessageRow, ReplyRef,
+    ReplySnippet, RowState,
 };
 use owncord_ui::theme::{Adjust, Density, Theme, ThemeTokens};
 
@@ -14,6 +16,16 @@ fn replace(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, r
     let window = WindowKey(ch(fixtures::GENERAL));
     let row = Arc::new(row);
     apply(models, vcx, rev, DeltaKind::MessageReplaced { window, row });
+}
+
+/// Turns the wheel over `at`.
+pub(super) fn scroll_by(vcx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
+    vcx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(by),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
 }
 
 /// The line of a pinned message goes on under itself; its time stays.
@@ -85,6 +97,54 @@ fn a_long_name_leaves_room_for_the_quoted_text(cx: &mut TestAppContext) {
         bounds(&mut vcx, "reply-author"),
     );
     assert!(name.size.width <= line.size.width / 2.);
+}
+
+/// Why a message was not sent goes on under itself; Retry and Delete stay.
+#[gpui::test]
+fn a_failed_send_wraps(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(480.)));
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 13)[12]).clone();
+    let id = ClientMessageId::new(1_800_000_000_000, [1; 16]).unwrap();
+    row.key = MessageKey::Local(id);
+    row.client_message_id = Some(id);
+    row.state = RowState::Failed(FailReason::Timeout);
+    append(&models, &mut vcx, 2, Arc::new(row));
+    let one = bounds(&mut vcx, "send-failed-why-12").size.height;
+    vcx.simulate_resize(size(px(320.), px(480.)));
+    vcx.run_until_parked();
+    let row = bounds(&mut vcx, "message-row-12");
+    let why = bounds(&mut vcx, "send-failed-why-12");
+    assert!(why.size.height >= one * 2., "two lines or more: {why:?}");
+    for name in ["send-failed-why-12", "send-retry-12", "send-delete-12"] {
+        let part = bounds(&mut vcx, name);
+        assert!(part.right() <= row.right(), "{name}: {part:?}");
+        assert!(part.bottom() <= row.bottom(), "{name}: {part:?}");
+    }
+}
+
+/// The hint of the message box ends in "…" where it does not fit, and is
+/// whole again where it does.
+#[gpui::test]
+fn a_long_hint_of_the_message_box_is_shortened(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(480.)));
+    let hint = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.read_entity(&shell, |s, cx| {
+            let b = s.composer();
+            [b.placeholder(cx), b.placeholder_drawn(cx)]
+        })
+    };
+    let [whole, drawn] = hint(&mut vcx);
+    assert_eq!(whole, drawn);
+    vcx.simulate_resize(size(px(320.), px(240.)));
+    // The reason of a locked box is longer than the channel's name.
+    posting(&models, &mut vcx, 2, (false, true), None);
+    let [whole, drawn] = hint(&mut vcx);
+    let start = drawn.strip_suffix('…').expect("it is shortened");
+    assert!(!start.is_empty() && whole.starts_with(start), "{drawn}");
+    vcx.simulate_resize(size(px(1280.), px(480.)));
+    let [whole, drawn] = hint(&mut vcx);
+    assert_eq!(whole, drawn);
 }
 
 /// At 200 % zoom the smallest window is 320 by 240.

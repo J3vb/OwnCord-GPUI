@@ -9,9 +9,9 @@
 //! identical repeat adds to a count instead of stacking.
 //!
 //! Any feature raises one with [`Toast::show`]. What the stack must stay
-//! clear of marks itself: the bottom bar with [`above_here`], the DM popup
-//! with [`beside_here`]. A mark lasts one frame, so whatever is not drawn any
-//! more no longer counts.
+//! clear of marks itself: the bottom bar and the cards in the corner with
+//! [`above_here`], the DM popup with [`beside_here`]. A mark lasts one frame,
+//! so whatever is not drawn any more no longer counts.
 
 mod call;
 mod marks;
@@ -573,13 +573,7 @@ impl Toasts {
             .text_size(t.text.md)
             .line_height(relative(1.4))
             .text_color(c.text_normal)
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(18.))
-                    .text_color(tint)
-                    .child(icon(glyph)),
-            )
+            .child(icon(glyph).flex_none().size(px(18.)).text_color(tint))
             .child(text)
             .children(count)
             .children(actions)
