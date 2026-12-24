@@ -2055,7 +2055,15 @@ fn utf16_prefix(s: &str, end: usize) -> &str {
 
 /// A tooltip builder for `.tooltip(...)` on an element: shows `text`.
 pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+    use gpui_kit::component::tooltip::Tooltip;
+    move |window, cx| {
+        let text = text.clone();
+        let shown = move |_: &mut Window, _: &mut App| {
+            let shown = div().debug_selector(|| "tooltip".into());
+            shown.child(text.clone())
+        };
+        Tooltip::element(shown).build(window, cx)
+    }
 }
 
 /// A turning wheel for work in progress.

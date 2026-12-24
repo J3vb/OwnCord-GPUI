@@ -44,6 +44,21 @@ fn the_pins_float_over_the_results(cx: &mut TestAppContext) {
     assert!(vcx.read_entity(&shell, |s, _| s.search_panel_open()));
 }
 
+/// In a narrow window the search is only a magnifier, which says what it is;
+/// a field shows that itself.
+#[gpui::test]
+fn the_folded_search_has_a_name_on_hover(cx: &mut TestAppContext) {
+    for (width, named) in [(800., true), (1280., false)] {
+        let (_, _, mut vcx) = open(cx, size(px(width), px(720.)));
+        let at = bounds(&mut vcx, "search").center();
+        vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("tooltip").is_some(), named, "{width}");
+    }
+}
+
 /// The member toggle over the results shows the member list at once: as an
 /// overlay in a medium window, and docked even when it was hidden before.
 #[gpui::test]

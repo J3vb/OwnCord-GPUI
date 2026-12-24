@@ -126,7 +126,7 @@ fn tell(why: SaveError, cx: &mut App) {
 
 /// The file is where the user asked for it: open it, or show where it is.
 /// A program is only shown, never started from here.
-fn saved(path: &Path, cx: &mut App) {
+pub(crate) fn saved(path: &Path, cx: &mut App) {
     let name = path.file_name().map_or_else(String::new, |n| {
         UserText::new(n.to_string_lossy().into_owned())
             .0

@@ -12,7 +12,7 @@ use gpui::{
 };
 use owncord_client::types::{PicturePlace, SessionId, UserId};
 use owncord_services::{Spot, banner_picture, change_picture, moving_picture, remove_picture};
-use owncord_ui::kit::icon;
+use owncord_ui::kit::{icon, tooltip};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Avatar, Banner, OverlayHost};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
@@ -216,6 +216,10 @@ impl ProfilePage {
                     SharedString::from(format!("settings-banner-{}", name.trim_start_matches('#')));
                 let sel = id.to_string();
                 let fill = color.as_deref().and_then(parse_hex);
+                let says = (color.clone()).map_or_else(
+                    || Text::new(Key::ProfileBannerNone).resolve(),
+                    SharedString::from,
+                );
                 let pick = color.clone();
                 div()
                     .id(id)
@@ -226,6 +230,7 @@ impl ProfilePage {
                     .track_focus(&focus)
                     .border_2()
                     .border_color(if on { c.header_primary } else { c.border })
+                    .tooltip(tooltip(says))
                     .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
                     .flex()
                     .items_center()

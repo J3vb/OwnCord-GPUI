@@ -23,7 +23,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, ChannelKind, SessionId, UserId};
 use owncord_ui::chrome::TopBarControl as _;
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
@@ -548,7 +548,8 @@ pub fn search_field(
         .relative()
         .map(|d| {
             if folded {
-                d.w(px(28.))
+                d.tooltip(tooltip(Text::new(Key::SearchJumpPlaceholder).resolve()))
+                    .w(px(28.))
                     .flex_none()
                     .overflow_hidden()
                     .pl(px(6.))

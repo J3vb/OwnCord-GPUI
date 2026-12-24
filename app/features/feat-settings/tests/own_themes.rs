@@ -10,6 +10,7 @@
 
 mod common;
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +18,7 @@ use std::time::Duration;
 use common::{Actions, bounds, click, open, open_tab, press};
 use feat_settings::SettingsWindow;
 use gpui::{TestAppContext, VisualTestContext, px, size};
+use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::themes::{MAX_THEMES, SavedTheme, ThemeStore};
 use owncord_services::ThemeDesk;
 use owncord_services::themes::{KEEP_SECONDS, css, tokens};
@@ -121,6 +123,42 @@ fn a_copied_theme_imports_as_it_looks(cx: &mut TestAppContext) {
         let hex = |c: &owncord_ui::theme::Colors| to_hex(c.named(name).unwrap());
         assert_eq!(hex(&a), hex(&b), "{name}");
     }
+}
+
+/// Edge case: a place that cannot be written to.
+#[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the file is written on real runtime threads, outside the test clock"
+)]
+fn an_exported_theme_says_where_it_went(cx: &mut TestAppContext) {
+    let (store, mut vcx) = page(cx);
+    vcx.executor().allow_parking();
+    vcx.update(|_, cx| Tokio::init(cx, RuntimeSlot::build().unwrap()));
+    let dir = std::env::temp_dir().join(format!("oc-theme-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut export = |to: PathBuf| {
+        let before = vcx.update(|_, cx| owncord_ui::toast::shown(cx).len());
+        click(&mut vcx, "own-theme-export-a");
+        vcx.simulate_new_path_selection(|_| Some(to));
+        for _ in 0..500 {
+            vcx.run_until_parked();
+            let shown = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+            if shown.len() > before {
+                return shown.last().unwrap().message.clone();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("nothing was said");
+    };
+    let file = dir.join("plum.css");
+    assert_eq!(export(file.clone()), "Saved plum.css");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(written, css(&store.list()[0]));
+    let nowhere = dir.join("none").join("plum.css");
+    assert_eq!(export(nowhere), "Could not save the theme file");
+    vcx.update(|_, cx| Tokio::shutdown(cx, Duration::from_secs(1)));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The text a field of the editor shows.

@@ -12,6 +12,7 @@
 mod common;
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use common::fake_updates::Host;
 use common::{bounds, click, open, open_now, open_tab};
@@ -267,6 +268,26 @@ fn the_search_keys(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-close");
     open_tab(&mut vcx, &models, SettingsTab::About);
     bounds(&mut vcx, "settings-tab-keybinds");
+}
+
+/// The dots of the banner say their colour, and the X that it takes it away.
+#[gpui::test]
+fn a_banner_colour_has_a_name_on_hover(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    assert!(vcx.debug_bounds("tooltip").is_none());
+    for dot in ["settings-banner-none", "settings-banner-6c5fc7"] {
+        let at = bounds(&mut vcx, dot).center();
+        vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tooltip").is_some(), "{dot}");
+        let away = point(px(1.), px(1.));
+        vcx.simulate_mouse_move(away, None, gpui::Modifiers::none());
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tooltip").is_none(), "{dot}");
+    }
 }
 
 /// Edge case: words typed while the profile has unsaved edits mark the
