@@ -5,6 +5,10 @@
 //! Windows nobody can write, move or delete it meanwhile, so what was
 //! checked is what runs.
 
+pub mod autostart;
+pub mod instance;
+pub mod scheme;
+
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
