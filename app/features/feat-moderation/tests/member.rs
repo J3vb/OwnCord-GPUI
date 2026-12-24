@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::members::FakeMembers;
+use common::{key_down, key_up, press};
 use feat_moderation::member::{ask_sign_out, ask_time_out, ask_warn, set_role};
 use feat_moderation::{BanDialog, Member, MemberActions, NicknameDialog, StandingActions};
 use gpui::{
@@ -297,4 +298,89 @@ fn signing_out_asks_first_and_a_role_does_not(cx: &mut TestAppContext) {
         .update(|_, cx| set_role(&actions, &alex(), role, false, cx));
     s.vcx.run_until_parked();
     assert_eq!(s.api.calls(), ["role 9 4 false"]);
+}
+
+/// Edge case: Enter in a field, also a held one, never acts on somebody. It
+/// goes to the button, where the next press does.
+#[gpui::test]
+fn enter_in_a_field_only_goes_to_the_button(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    type Open = fn(&mut Screen);
+    let windows: [(Open, &str); 3] = [
+        (|s| s.open(ask_warn), "warn 9 spam"),
+        (
+            |s| {
+                s.open(ask_time_out);
+                s.click("mod-length-6");
+                s.vcx.simulate_input("5");
+                key_down(&mut s.vcx, "enter");
+                key_up(&mut s.vcx, "enter");
+                assert!(s.api.calls().is_empty(), "nor in the length");
+                s.click("mod-act-reason");
+            },
+            "time out 9 300 spam",
+        ),
+        (|s| s.ban(false), "ban 9 None 0 spam"),
+    ];
+    for (open, call) in windows {
+        open(&mut s);
+        s.vcx.simulate_input("spam");
+        // Held: the system sends the key again and again.
+        for _ in 0..3 {
+            key_down(&mut s.vcx, "enter");
+        }
+        key_up(&mut s.vcx, "enter");
+        assert!(s.api.calls().is_empty(), "{call}");
+        press(&mut s.vcx, "enter");
+        assert_eq!(s.api.calls(), [call]);
+    }
+}
+
+/// A click beside a window somebody types in leaves it open.
+#[gpui::test]
+fn a_click_beside_a_window_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    let beside = gpui::point(px(20.), px(780.));
+    s.open(ask_warn);
+    s.vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert!(s.shows("mod-act"));
+    s.click("mod-act-cancel");
+    s.ban(false);
+    s.vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert!(s.shows("mod-ban"));
+    s.click("mod-ban-cancel");
+    s.open(|host, actions, member, w, cx| {
+        NicknameDialog::open(host, actions, member, None, w, cx);
+    });
+    s.vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert!(s.shows("mod-nickname"));
+}
+
+#[gpui::test]
+fn a_ban_says_for_how_long(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    for (length, said) in [
+        ("mod-ban-length-0", "Banned alex."),
+        ("mod-ban-length-3", "Banned alex for 7 days."),
+    ] {
+        s.ban(false);
+        s.click(length);
+        s.click("mod-ban-confirm");
+        let told = (s.vcx).update(|_, cx| owncord_ui::toast::shown(cx).pop().unwrap().message);
+        assert_eq!(told, said);
+    }
+}
+
+/// The lengths can be picked with the keyboard alone.
+#[gpui::test]
+fn a_length_is_picked_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.open(ask_time_out);
+    // From the reason back over the last length to the one before it.
+    for _ in 0..2 {
+        press(&mut s.vcx, "shift-tab");
+    }
+    press(&mut s.vcx, "space");
+    s.click("mod-act-confirm");
+    assert_eq!(s.api.calls(), ["time out 9 604800 "]);
 }

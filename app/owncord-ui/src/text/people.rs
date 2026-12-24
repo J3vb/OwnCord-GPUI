@@ -24,9 +24,11 @@ keys! {
     /// The empty note.
     PersonNotePlaceholder = "Click to add a note";
     /// Under the note when the server did not give it.
-    PersonNoteNotRead = "Note not loaded. Open the profile again to try once more.";
+    PersonNoteNotRead = "Couldn't load the note.";
     /// Under a note the server did not take.
-    PersonNoteNotSaved = "Note not saved";
+    PersonNoteNotSaved = "Couldn't save the note.";
+    /// The same once the profile is closed.
+    PersonNoteLost = "Couldn't save your note about {name}. Your last change is lost.";
     /// Under a note over the server's limit.
     PersonNoteTooLong = "A note can be at most {max} characters.";
     /// How long someone has been a member: "1 y 9 m".

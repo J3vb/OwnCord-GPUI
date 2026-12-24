@@ -384,3 +384,99 @@ fn closing_the_center_drops_what_it_read(cx: &mut TestAppContext) {
         .read_with(&s.vcx, |p, _| p.center().cloned().unwrap());
     assert_ne!(old.entity_id(), center.entity_id());
 }
+
+/// Escape closes the open report, and the center after that.
+#[gpui::test]
+fn escape_closes_the_report_and_then_the_center(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.open("mod-row-b");
+    assert!(s.shows("mod-title"));
+    common::press(&mut s.vcx, "escape");
+    assert!(!s.shows("mod-title") && s.shows("mod-row-b"));
+    // The keyboard is on the row it was: Enter opens it again.
+    common::press(&mut s.vcx, "enter");
+    assert!(s.shows("mod-title"));
+    assert_eq!(s.api.calls(), ["report b"]);
+    common::press(&mut s.vcx, "escape");
+    common::press(&mut s.vcx, "up");
+    common::press(&mut s.vcx, "enter");
+    assert_eq!(s.api.calls(), ["report a"], "the arrows go over the rows");
+    common::press(&mut s.vcx, "escape");
+    common::press(&mut s.vcx, "escape");
+    assert!(s.page.read_with(&s.vcx, |p, _| p.center().is_none()));
+}
+
+/// Edge case: a half-written note is asked about before Escape or the X
+/// drops it.
+#[gpui::test]
+fn a_half_written_note_is_not_dropped_unasked(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.open("mod-row-b");
+    s.click("mod-note");
+    s.vcx.simulate_input("half");
+    common::press(&mut s.vcx, "escape");
+    assert!(s.shows("mod-unsent-confirm") && s.shows("mod-title"));
+    s.click("mod-unsent-cancel");
+    s.click("mod-close");
+    s.click("mod-unsent-cancel");
+    s.click("mod-note-add");
+    assert_eq!(s.api.calls()[0], "note b half", "it is still there");
+
+    s.click("mod-note");
+    s.vcx.simulate_input("more");
+    common::press(&mut s.vcx, "escape");
+    s.click("mod-unsent-confirm");
+    assert!(!s.shows("mod-title") && s.shows("mod-row-b"));
+}
+
+/// Edge case: another moderator takes the item while a text for it is half
+/// written: the text stays, to read and copy.
+#[gpui::test]
+fn a_half_written_text_outlives_the_right_to_send_it(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.open("mod-row-b");
+    s.click("mod-note");
+    s.vcx.simulate_input("seen before");
+    s.api
+        .put(report("b", r#"{"state":"assigned","assignee_id":3}"#));
+    s.moved(1, 0);
+    assert!(s.shows("mod-note") && !s.shows("mod-note-add"));
+    s.click("mod-note");
+    s.vcx.simulate_input("!");
+    s.api
+        .put(report("b", r#"{"state":"assigned","assignee_id":2}"#));
+    s.moved(2, 0);
+    s.api.calls();
+    s.click("mod-note-add");
+    assert_eq!(s.api.calls()[0], "note b seen before", "as it was");
+
+    s.open("mod-tab-appeals");
+    s.open("mod-row-x");
+    s.click("mod-decision-note");
+    s.vcx.simulate_input("fair point");
+    s.api
+        .put_appeal(appeal("x", r#"{"state":"assigned","assignee_id":3}"#));
+    s.moved(2, 1);
+    assert!(s.shows("mod-decision-note") && !s.shows("mod-decide"));
+}
+
+/// The answer to a button far down in a report shows where the moderator
+/// looks: over the report, which scrolls under it.
+#[gpui::test]
+fn an_answer_shows_over_a_scrolled_report(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.vcx.simulate_resize(size(px(1100.), px(420.)));
+    s.open("mod-row-b");
+    let pane = s.vcx.debug_bounds("mod-pane").unwrap();
+    s.vcx.simulate_event(gpui::ScrollEvent {
+        position: pane.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    s.api.fail_write(Some(ModerationError::RateLimited));
+    s.click("mod-outcome-0");
+    s.click("mod-close-report");
+    let said = s.vcx.debug_bounds("mod-said").unwrap();
+    let pane = s.vcx.debug_bounds("mod-pane").unwrap();
+    assert!(said.top() > px(0.) && said.bottom() <= pane.top());
+}

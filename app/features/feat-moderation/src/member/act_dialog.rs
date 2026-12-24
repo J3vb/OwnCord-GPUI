@@ -4,19 +4,21 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::moderation::{Act, ActionKind, MAX_REASON_CHARS, TIMEOUT_SECONDS};
-use owncord_ui::dialog::{buttons_of, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{
+    ActButton, buttons_of_act, close_later, error_line, frame, help, present_form,
+};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField, Theme, Toast,
     ToastKind,
 };
 
-use crate::parts::{chips, field_label};
+use crate::parts::{OnPick, chips, field_label};
 
 /// The lengths to pick from, in seconds; the last choice is another length.
 const LENGTHS: [(Key, u32); 6] = [
@@ -71,9 +73,10 @@ pub struct ActDialog {
     reason: TextField,
     /// The place in [`LENGTHS`], or one past it for another length.
     length: usize,
-    length_focus: Vec<FocusHandle>,
     amount: TextField,
     unit: usize,
+    /// Where Enter in a field goes.
+    act: ActButton,
     busy: bool,
     error: Option<Text>,
     _fields: [Subscription; 2],
@@ -91,18 +94,18 @@ impl ActDialog {
         cx: &mut App,
     ) -> Option<Entity<Self>> {
         words(kind)?;
-        let optional = if kind == ActionKind::Warning {
-            Key::ModReason
+        let reason = if kind == ActionKind::Warning {
+            // It needs its reason, as the label over the field says.
+            TextField::bare(window, cx)
         } else {
-            Key::ModReasonOptional
+            TextField::new(Text::new(Key::ModReasonOptional), false, window, cx)
         };
-        let reason = TextField::new(Text::new(optional), false, window, cx);
         let amount = TextField::new(Text::new(Key::ModLengthNumber), false, window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let on_field =
                 |this: &mut Self, ev: &FieldEvent, window: &mut Window, cx: &mut Cx| match ev {
-                    FieldEvent::Submit => this.submit(window, cx),
+                    FieldEvent::Submit => this.act.enter(window, cx),
                     FieldEvent::Changed => {
                         if this.error.take().is_some() {
                             cx.notify();
@@ -125,17 +128,15 @@ impl ActDialog {
                 send,
                 reason,
                 length: FIRST,
-                length_focus: (0..=LENGTHS.len())
-                    .map(|_| cx.focus_handle().tab_stop(true))
-                    .collect(),
                 amount,
                 unit: 0,
+                act: ActButton::new(cx),
                 busy: false,
                 error: None,
                 _fields,
             }
         });
-        present(host, &dialog, window, cx);
+        present_form(host, &dialog, window, cx);
         dialog.update(cx, |d, cx| d.reason.focus(window, cx));
         Some(dialog)
     }
@@ -224,27 +225,19 @@ impl ActDialog {
         cx.notify();
     }
 
-    fn lengths(&self, window: &Window, cx: &mut Cx) -> impl IntoElement + use<> {
+    fn lengths(&self, cx: &mut Cx) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let mut labels: Vec<Key> = LENGTHS.iter().map(|(key, _)| *key).collect();
         labels.push(Key::ModLengthOther);
         let me = cx.weak_entity();
-        let pick = Rc::new(move |at, window: &mut Window, cx: &mut App| {
+        let pick: OnPick = Rc::new(move |at, window: &mut Window, cx: &mut App| {
             me.update(cx, |this, cx| this.pick_length(at, window, cx))
                 .ok();
         });
         div()
             .mb(t.space.s3)
             .child(field_label(Key::ModLength, cx))
-            .child(chips(
-                "mod-length",
-                &labels,
-                self.length,
-                &self.length_focus,
-                pick,
-                window,
-                cx,
-            ))
+            .child(chips("mod-length", &labels, self.length, &pick, cx))
             .when(self.length == LENGTHS.len(), |d| d.child(self.other(cx)))
     }
 
@@ -314,7 +307,7 @@ fn words(kind: ActionKind) -> Option<Words> {
 }
 
 impl Render for ActDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let t = *Theme::of(cx);
         let Some(w) = words(self.kind) else {
             return div();
@@ -330,9 +323,9 @@ impl Render for ActDialog {
         } else {
             ButtonKind::Primary
         };
-        let lengths = (self.kind == ActionKind::Timeout).then(|| self.lengths(window, cx));
+        let lengths = (self.kind == ActionKind::Timeout).then(|| self.lengths(cx));
         let title = Text::new(w.title).arg("name", self.name.clone());
-        frame(&t, title)
+        (self.act.guard(frame(&t, title)))
             .debug_selector(|| "mod-act".into())
             .child(help(&t, Text::new(w.body)))
             .children(lengths)
@@ -347,12 +340,12 @@ impl Render for ActDialog {
                     .clone()
                     .map(|e| error_line(&t, "mod-act-error", e)),
             )
-            .child(buttons_of(
+            .child(buttons_of_act(
                 &t,
                 "mod-act",
                 (style, Text::new(w.send)),
-                true,
-                self.busy,
+                (self.busy, false),
+                &self.act,
                 move |_, cx| {
                     cancel.update(cx, |d, cx| d.close(cx)).ok();
                 },

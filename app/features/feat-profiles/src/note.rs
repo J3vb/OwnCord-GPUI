@@ -1,5 +1,6 @@
 //! The viewer's own note about someone, as a field of the profile. It saves
-//! itself a moment after the last key and when the profile closes.
+//! itself a moment after the last key and when the profile closes. What
+//! failed is tried again once the server is back.
 //!
 //! The rules follow J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/profiles/userNotes.ts`.
@@ -8,14 +9,18 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Task, Window, div, px,
+    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use owncord_client::{MAX_NOTE_CHARS, PrivacyError};
 use owncord_services::Person;
-use owncord_ui::{ComposerEditor, ComposerEvent, Key, Text, Theme};
+use owncord_ui::{
+    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme, Toast, ToastKind,
+};
+use owncord_viewmodel::ViewModels;
 
 use crate::ProfileActions;
+use crate::layer::connected;
 
 /// The quiet time after the last key before the note is sent.
 const SAVE_AFTER: Duration = Duration::from_millis(600);
@@ -34,17 +39,21 @@ pub struct NoteField {
     saved: String,
     /// What went wrong last: reading or saving.
     problem: Option<Key>,
-    /// The profile is closed: what is too long is cut, not kept back.
-    closed: bool,
+    /// The profile is closed, and whose it was: what is too long is cut, not
+    /// kept back.
+    closed: Option<SharedString>,
+    /// Whether the server was connected when this last looked.
+    online: bool,
     /// Saves go out one after the other, the newest text last.
     saving: bool,
     due: Option<Task<()>>,
-    _read: Task<()>,
-    _typed: Subscription,
+    reading: Task<()>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl NoteField {
     pub(crate) fn new(
+        models: &Entity<ViewModels>,
         actions: Rc<dyn ProfileActions>,
         person: Person,
         window: &mut Window,
@@ -58,23 +67,50 @@ impl NoteField {
         });
         // Typing over a note that was not read yet would replace it.
         editor.set_locked(true, window, cx);
-        let note = actions.note(person, cx);
-        let read = cx.spawn_in(window, async move |this, cx| {
-            let note = note.await;
-            drop(this.update_in(cx, |this, window, cx| this.read(note, window, cx)));
+        let online = connected(models.read(cx), person, cx);
+        let (servers, models) = (models.read(cx).servers.clone(), models.downgrade());
+        let back = cx.observe_in(&servers, window, move |this, _, window, cx| {
+            let now = models.read_with(cx, |m, cx| connected(m, person, cx));
+            let before = std::mem::replace(&mut this.online, now.unwrap_or(false));
+            if this.online && !before {
+                this.again(window, cx);
+            }
         });
-        Self {
+        let mut this = Self {
             actions,
             person,
             editor,
             saved: String::new(),
             problem: None,
-            closed: false,
+            closed: None,
+            online,
             saving: false,
             due: None,
-            _read: read,
-            _typed: typed,
+            reading: Task::ready(()),
+            _subscriptions: [typed, back],
+        };
+        this.ask(window, cx);
+        this
+    }
+
+    /// Asks the server for the note.
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        let note = self.actions.note(self.person, cx);
+        self.reading = cx.spawn_in(window, async move |this, cx| {
+            let note = note.await;
+            drop(this.update_in(cx, |this, window, cx| this.read(note, window, cx)));
+        });
+    }
+
+    /// Tries again what failed: reading the note, or saving it.
+    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.problem {
+            Some(Key::PersonNoteNotRead) => self.ask(window, cx),
+            Some(_) => self.save(cx),
+            None => {}
         }
+        cx.notify();
     }
 
     /// The field itself.
@@ -120,13 +156,13 @@ impl NoteField {
         }
     }
 
-    fn too_long(&self, cx: &gpui::App) -> bool {
+    fn too_long(&self, cx: &App) -> bool {
         self.editor.value(cx).trim().chars().count() > MAX_NOTE_CHARS
     }
 
     /// The text to send, `None` when the server has it.
-    fn unsaved(&self, cx: &gpui::App) -> Option<String> {
-        if self.too_long(cx) && !self.closed {
+    fn unsaved(&self, cx: &App) -> Option<String> {
+        if self.too_long(cx) && self.closed.is_none() {
             return None;
         }
         let value = self.editor.value(cx);
@@ -159,6 +195,10 @@ impl NoteField {
                     if !failed {
                         cx.emit(NoteSaved(text.clone()));
                         this.saved = text;
+                    } else if let Some(name) = this.closed.clone() {
+                        // Nobody sees the line under the field any more.
+                        let why = Text::new(Key::PersonNoteLost).arg("name", name);
+                        Toast::new(ToastKind::Error, why).show(cx);
                     }
                     cx.notify();
                 });
@@ -171,9 +211,9 @@ impl NoteField {
         .detach();
     }
 
-    /// The profile closed: what was typed goes out now.
-    pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
-        self.closed = true;
+    /// The profile of `name` closed: what was typed goes out now.
+    pub(crate) fn closed(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        self.closed = Some(name);
         self.save(cx);
     }
 }
@@ -182,10 +222,27 @@ impl Render for NoteField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let problem = if self.too_long(cx) {
+        let too_long = self.too_long(cx);
+        let problem = if too_long {
             Some(Text::new(Key::PersonNoteTooLong).arg("max", MAX_NOTE_CHARS.to_string()))
         } else {
             self.problem.map(Text::new)
+        };
+        let retry = || {
+            let press = cx.listener(|this, (), window, cx| this.again(window, cx));
+            let button = Button::new(
+                "profile-note-retry",
+                ButtonKind::Secondary,
+                Text::new(Key::PrivacyRetry),
+            );
+            div()
+                .debug_selector(|| "profile-note-retry".into())
+                .flex_none()
+                .child(
+                    button
+                        .small()
+                        .on_click(move |window, cx| press(&(), window, cx)),
+                )
         };
         div()
             .debug_selector(|| "profile-note".into())
@@ -204,9 +261,13 @@ impl Render for NoteField {
             .children(problem.map(|text| {
                 div()
                     .debug_selector(|| "profile-note-problem".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .text_size(t.text.xs)
                     .text_color(c.text_danger)
-                    .child(text.resolve())
+                    .child(div().flex_1().min_w_0().child(text.resolve()))
+                    .children((!too_long).then(retry))
             }))
     }
 }

@@ -529,7 +529,15 @@ impl Standing {
                 answer
             })
         });
-        AppealDialog::open(&self.overlay, id, title, reason, send, window, cx);
+        AppealDialog::open(
+            &self.overlay,
+            (session, id),
+            title,
+            reason,
+            send,
+            window,
+            cx,
+        );
     }
 
     fn ask_withdraw(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {

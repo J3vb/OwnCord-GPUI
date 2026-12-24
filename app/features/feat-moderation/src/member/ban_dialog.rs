@@ -10,13 +10,15 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
     div, prelude::FluentBuilder as _,
 };
 use owncord_client::member_actions::{BAN_RETRY, Ban, MAX_BAN_REASON_CHARS, Purge};
 use owncord_client::moderation::ModerationError;
-use owncord_ui::dialog::{buttons_of, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{
+    ActButton, buttons_of_act, close_later, error_line, frame, help, present_form,
+};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::{
     Button, ButtonKind, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField, Theme, Toast,
@@ -27,7 +29,7 @@ use crate::MemberActions;
 use crate::StandingActions;
 use crate::actions::ask;
 use crate::member::{Member, refused};
-use crate::parts::{chips, field_label};
+use crate::parts::{OnPick, chips, field_label};
 
 /// The lengths to pick from, in hours.
 const LENGTHS: [(Key, Option<u32>); 5] = [
@@ -56,10 +58,11 @@ pub struct BanDialog {
     actions: Rc<dyn MemberActions>,
     member: Member,
     length: usize,
-    lengths: Vec<FocusHandle>,
     /// The place in [`DELETE`]; `None` for a user who may delete nothing.
     delete: Option<usize>,
     reason: TextField,
+    /// Where Enter in the reason goes.
+    act: ActButton,
     busy: bool,
     /// What Retry sends again, and when that ends.
     pending: Option<(Ban, Task<()>)>,
@@ -90,8 +93,8 @@ impl BanDialog {
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let _subscriptions = [
-                reason.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {
-                    FieldEvent::Submit => this.submit(cx),
+                reason.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
+                    FieldEvent::Submit => this.act.enter(window, cx),
                     FieldEvent::Changed => {
                         if this.pending.is_none() && this.error.take().is_some() {
                             cx.notify();
@@ -106,11 +109,9 @@ impl BanDialog {
                 actions,
                 member,
                 length: 0,
-                lengths: (LENGTHS.iter())
-                    .map(|_| cx.focus_handle().tab_stop(true))
-                    .collect(),
                 delete: deletes.then_some(0),
                 reason,
+                act: ActButton::new(cx),
                 busy: false,
                 pending: None,
                 since: None,
@@ -120,7 +121,7 @@ impl BanDialog {
                 _subscriptions,
             }
         });
-        present(host, &dialog, window, cx);
+        present_form(host, &dialog, window, cx);
         dialog.update(cx, |d, cx| d.reason.focus(window, cx));
     }
 
@@ -202,7 +203,7 @@ impl BanDialog {
             }
         };
         self.banned = true;
-        let name = self.member.name.clone();
+        let name = self.banned_name(&ban);
         let (kind, said) = match purge {
             // This server cannot delete along with a ban.
             None if deletes => (ToastKind::Warning, Text::new(Key::ModBannedKept)),
@@ -241,6 +242,19 @@ impl BanDialog {
     fn cancel(&self, cx: &mut Context<Self>) {
         if !self.busy {
             close_later(&self.host, cx.entity_id(), self.window, cx);
+        }
+    }
+
+    /// Who is banned and, unless it is forever, for how long.
+    fn banned_name(&self, ban: &Ban) -> SharedString {
+        let name = self.member.name.clone();
+        let length = LENGTHS.iter().find(|(_, hours)| *hours == ban.hours);
+        match length.filter(|(_, hours)| hours.is_some()) {
+            Some((length, _)) => Text::new(Key::ModBannedFor)
+                .arg("name", name)
+                .arg("length", Text::new(*length).resolve())
+                .resolve(),
+            None => name,
         }
     }
 
@@ -329,27 +343,20 @@ impl BanDialog {
 }
 
 impl Render for BanDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let (cancel, send, me) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let labels = LENGTHS.map(|(key, _)| key);
-        let lengths = chips(
-            "mod-ban-length",
-            &labels,
-            self.length,
-            &self.lengths,
-            Rc::new(move |at, _, cx| {
-                me.update(cx, |this, cx| {
-                    if !this.locked() {
-                        this.length = at;
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }),
-            window,
-            cx,
-        );
+        let pick: OnPick = Rc::new(move |at, _, cx| {
+            me.update(cx, |this, cx| {
+                if !this.locked() {
+                    this.length = at;
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        let lengths = chips("mod-ban-length", &labels, self.length, &pick, cx);
         let deleting = self.delete.map(|at| self.deleting(at, cx));
         let confirm = if self.pending.is_some() {
             Key::ModBanRetry
@@ -357,44 +364,42 @@ impl Render for BanDialog {
             Key::ModBan
         };
         let locked = self.locked();
-        frame(
-            &t,
-            Text::new(Key::ModBanTitle).arg("name", self.member.name.clone()),
-        )
-        .debug_selector(|| "mod-ban".into())
-        .child(help(&t, Text::new(Key::ModBanMemberBody)))
-        .child(
-            div()
-                .mb(t.space.s3)
-                .when(locked, |d| d.opacity(0.5))
-                .child(field_label(Key::ModBanLength, cx))
-                .child(lengths),
-        )
-        .children(deleting)
-        .child(field_label(Key::ModBanReason, cx))
-        .child(
-            div()
-                .debug_selector(|| "mod-ban-reason".into())
-                .when(locked, |d| d.opacity(0.5))
-                .child(self.reason.render("mod-ban-reason-field".into())),
-        )
-        .children(
-            self.error
-                .clone()
-                .map(|e| error_line(&t, "mod-ban-error", e)),
-        )
-        .child(buttons_of(
-            &t,
-            "mod-ban",
-            (ButtonKind::Danger, Text::new(confirm)),
-            true,
-            self.busy,
-            move |_, cx| {
-                cancel.update(cx, |d, cx| d.cancel(cx)).ok();
-            },
-            move |_, cx| {
-                send.update(cx, |d, cx| d.submit(cx)).ok();
-            },
-        ))
+        let title = Text::new(Key::ModBanTitle).arg("name", self.member.name.clone());
+        (self.act.guard(frame(&t, title)))
+            .debug_selector(|| "mod-ban".into())
+            .child(help(&t, Text::new(Key::ModBanMemberBody)))
+            .child(
+                div()
+                    .mb(t.space.s3)
+                    .when(locked, |d| d.opacity(0.5))
+                    .child(field_label(Key::ModBanLength, cx))
+                    .child(lengths),
+            )
+            .children(deleting)
+            .child(field_label(Key::ModBanReason, cx))
+            .child(
+                div()
+                    .debug_selector(|| "mod-ban-reason".into())
+                    .when(locked, |d| d.opacity(0.5))
+                    .child(self.reason.render("mod-ban-reason-field".into())),
+            )
+            .children(
+                self.error
+                    .clone()
+                    .map(|e| error_line(&t, "mod-ban-error", e)),
+            )
+            .child(buttons_of_act(
+                &t,
+                "mod-ban",
+                (ButtonKind::Danger, Text::new(confirm)),
+                (self.busy, true),
+                &self.act,
+                move |_, cx| {
+                    cancel.update(cx, |d, cx| d.cancel(cx)).ok();
+                },
+                move |_, cx| {
+                    send.update(cx, |d, cx| d.submit(cx)).ok();
+                },
+            ))
     }
 }

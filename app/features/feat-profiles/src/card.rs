@@ -12,12 +12,13 @@ mod rows;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnchoredPositionMode, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    anchored, deferred, div, prelude::FluentBuilder as _, px, size,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    WeakEntity, Window, anchored, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use owncord_services::{HidePanel, Person, Spot, banner_picture, moving_picture};
 use owncord_ui::components::status_label;
@@ -36,6 +37,7 @@ use crate::note::NoteField;
 const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
 pub const PANEL_WIDTH: Pixels = px(340.);
+const MINUTE: Duration = Duration::from_secs(60);
 const BANNER: Pixels = px(104.);
 const PICTURE: Pixels = px(76.);
 /// The picture's edge, in the card's colour.
@@ -64,6 +66,7 @@ pub struct ProfileCard {
     note: Option<Entity<NoteField>>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+    _minutes: Task<()>,
 }
 
 impl ProfileCard {
@@ -77,8 +80,22 @@ impl ProfileCard {
         cx: &mut Context<Self>,
     ) -> Self {
         let note = (!is_me(models.read(cx), person, cx))
-            .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
+            .then(|| cx.new(|cx| NoteField::new(&models, Rc::clone(&actions), person, window, cx)));
         let _subscriptions = ViewModels::observe_all(&models, cx, |_, cx| cx.notify());
+        // "for 23 min" goes on while the profile stands there.
+        let _minutes = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(MINUTE).await;
+                let there = this.update(cx, |this: &mut Self, cx| {
+                    if this.plays(cx) {
+                        cx.notify();
+                    }
+                });
+                if there.is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             models,
             actions,
@@ -90,6 +107,7 @@ impl ProfileCard {
             note,
             focus: cx.focus_handle(),
             _subscriptions,
+            _minutes,
         }
     }
 
@@ -107,9 +125,15 @@ impl ProfileCard {
     }
 
     pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
+        let name = (member(self.models.read(cx), self.person, cx))
+            .map_or_else(SharedString::default, |m| m.name.to_string().into());
         if let Some(note) = &self.note {
-            note.update(cx, NoteField::closed);
+            note.update(cx, |n, cx| n.closed(name, cx));
         }
+    }
+
+    fn plays(&self, cx: &App) -> bool {
+        member(self.models.read(cx), self.person, cx).is_some_and(|m| m.presence.activity.is_some())
     }
 
     /// What closes this profile.

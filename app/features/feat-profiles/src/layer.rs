@@ -85,11 +85,15 @@ pub(crate) fn is_me(models: &ViewModels, person: Person, cx: &App) -> bool {
     models.servers.read(cx).user(person.session) == Some(person.user)
 }
 
+/// Whether the server of `person` is connected.
+pub(crate) fn connected(models: &ViewModels, person: Person, cx: &App) -> bool {
+    (models.servers.read(cx).entry(person.session))
+        .is_some_and(|e| e.badge == ConnectionBadge::Connected)
+}
+
 /// Why `person` cannot be messaged or called now.
 pub(crate) fn talk_off(models: &ViewModels, person: Person, cx: &App) -> Option<Key> {
-    let connected = (models.servers.read(cx).entry(person.session))
-        .is_some_and(|e| e.badge == ConnectionBadge::Connected);
-    if !connected {
+    if !connected(models, person, cx) {
         Some(Key::PersonOffline)
     } else if (models.blocks.read(cx)).is_blocked(person.session, person.user) {
         Some(Key::PersonBlockedReason)

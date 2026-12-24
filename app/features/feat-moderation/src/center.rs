@@ -9,6 +9,7 @@ mod appeal_view;
 pub mod appeals;
 mod evidence;
 mod history;
+mod keys;
 mod list;
 pub(crate) mod page;
 pub mod queue;
@@ -28,7 +29,7 @@ use owncord_client::moderation::{Decision, ModerationApi, Outcome};
 use owncord_client::types::{ModerationChanges, SessionId, UserId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme,
+    Button, ButtonKind, ComposerEditor, ComposerEvent, Key, OverlayHost, RowFocus, Text, Theme,
 };
 use owncord_viewmodel::ViewModels;
 
@@ -84,6 +85,9 @@ pub struct ModerationCenter {
     pub(crate) missing: Option<Missing>,
     pub(crate) outcome_focus: Vec<FocusHandle>,
     pub(crate) decision_focus: Vec<FocusHandle>,
+    focus: FocusHandle,
+    /// The rows of the list that shows.
+    rows: RowFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -126,6 +130,7 @@ impl ModerationCenter {
         let mut subscriptions = vec![
             cx.observe(&models, |_, _, cx| cx.notify()),
             cx.observe(&queues, |this, _, cx| this.queues_moved(cx)),
+            cx.on_focus_lost(window, Self::keep_keyboard),
         ];
         subscriptions.extend(Self::follow_queue(&reports, window, cx));
         for field in [&note, &decision_note] {
@@ -137,9 +142,12 @@ impl ModerationCenter {
         }
         let seen = queues.read(cx).changes(session);
         let stops = |n| (0..n).map(|_| cx.focus_handle().tab_stop(true)).collect();
+        let focus = cx.focus_handle();
         Self {
             outcome_focus: stops(3),
             decision_focus: stops(2),
+            rows: RowFocus::within(focus.clone()),
+            focus,
             models,
             actions,
             overlay,
@@ -159,15 +167,18 @@ impl ModerationCenter {
         }
     }
 
-    /// Draws again with `queue` and clears what was typed for an item that
-    /// is not open any more.
+    /// Draws again with `queue`, clears what was typed for an item that is
+    /// not open any more, and locks what can't be sent any more.
     fn follow_queue<S: Drafts>(
         queue: &Entity<Queue<S>>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> [Subscription; 2] {
         [
-            cx.observe(queue, |_, _, cx| cx.notify()),
+            cx.observe_in(queue, window, |this, _, window, cx| {
+                S::lock(this, window, cx);
+                cx.notify();
+            }),
             cx.subscribe_in(queue, window, |this, _, event, window, cx| match event {
                 QueueEvent::Moved => S::forget(this, window, cx),
                 QueueEvent::Done(write) => S::sent(this, write, window, cx),
@@ -247,7 +258,7 @@ impl ModerationCenter {
 
     fn head(&self, cx: &Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
-        let close = Self::on_use(cx, |_, _, cx| cx.emit(Closed));
+        let close = Self::on_use(cx, |this, window, cx| this.close(window, cx));
         div()
             .flex_none()
             .h(t.layout.header_height)
@@ -328,6 +339,8 @@ impl Render for ModerationCenter {
         };
         div()
             .debug_selector(|| "mod-center".into())
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .flex_col()
