@@ -4,15 +4,33 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use owncord_crypto::{EphemeralPublic, KeySlot};
+use owncord_crypto::{EphemeralKey, EphemeralPublic, KeySlot};
 use owncord_proto::UserId;
-use owncord_voice_api::{KeyRole, PeerAnnounce, PeerSecurity};
+use owncord_voice_api::{E2eeFailure, KeyRole, OutboundSignal, PeerAnnounce, PeerSecurity};
 
 use super::{
     Action, E2eeMachine, KeySource, MAX_PEERS, Peer, enqueue, replaced_or_new, retire, trust,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
+    /// A new ephemeral key and the announce of it.
+    pub(super) fn new_announce(&mut self) -> Result<(EphemeralKey, OutboundSignal), E2eeFailure> {
+        let ephemeral = self.keys.ephemeral().map_err(|_| E2eeFailure::NoRoomKey)?;
+        let signature = self
+            .identity
+            .sign_announce(self.me, ephemeral.public())
+            .map_err(|_| E2eeFailure::BadFormat)?;
+        let announce = OutboundSignal::Announce {
+            public_key: Arc::from(ephemeral.public().to_base64()),
+            signature: Arc::from(signature.to_base64()),
+            identity_public_key: Arc::from(self.identity.public().to_base64()),
+            video_decode: self.video_decode.clone(),
+            key_slots: true,
+            bound_offers: true,
+        };
+        Ok((ephemeral, announce))
+    }
+
     pub(super) fn send_announce(&mut self, out: &mut Vec<Action>) {
         if let Some(j) = &self.join {
             out.push(Action::Send(j.announce.clone()));

@@ -216,6 +216,13 @@ pub(crate) fn angle_url(src: &str, i: usize) -> Option<(usize, &str)> {
     Some((url_end.saturating_add(1).saturating_sub(i), url))
 }
 
+/// Whether `src` ends inside what can be an [`angle_url`].
+pub(crate) fn angle_url_open(src: &str) -> bool {
+    src.rsplit_once('<').is_some_and(|(_, url)| {
+        url_start_len(url, 0).is_some() && !url.contains(|c| js::is_space(c) || c == '>')
+    })
+}
+
 /// Position of the delimiter run that closes `d`, searching from `from`.
 /// Escapes, code spans, angle URLs and bare URLs are skipped.
 pub(crate) fn scan_close(src: &str, from: usize, d: &Delim, memo: &mut CloseMemo) -> Option<usize> {

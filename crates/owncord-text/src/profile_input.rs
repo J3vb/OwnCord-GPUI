@@ -8,9 +8,7 @@
 //! Each check returns the text as it is to be sent, so what is checked is
 //! what is sent.
 
-use unicode_normalization::char::is_combining_mark;
-
-use crate::{is_bidi_control, is_zero_width};
+use crate::{is_bidi_control, is_stacking_mark, is_zero_width};
 
 /// Most characters in a display name, counted after runs of spaces collapse.
 pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
@@ -18,7 +16,7 @@ pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
 /// Most characters in the about text.
 pub const MAX_ABOUT_CHARS: usize = 300;
 
-/// Most combining marks the server accepts in a row.
+/// Most stacking marks the server accepts in a row.
 const MAX_COMBINING_RUN: usize = 2;
 
 /// Why a display name was refused.
@@ -80,7 +78,7 @@ pub fn check_display_name(input: &str) -> Result<String, DisplayNameError> {
             marks = 0;
         }
         pending_space = false;
-        if is_combining_mark(c) {
+        if is_stacking_mark(c) {
             marks = marks.saturating_add(1);
             if marks > MAX_COMBINING_RUN {
                 return Err(DisplayNameError::TooManyMarks);
@@ -174,6 +172,8 @@ mod tests {
             check_display_name("e\u{301}\u{302}\u{303}"),
             Err(DisplayNameError::TooManyMarks)
         );
+        // A Burmese syllable of three marks, two of them beside the letter.
+        assert!(check_display_name("\u{1010}\u{1031}\u{102c}\u{103a}").is_ok());
         // A base character between the marks resets the run.
         assert!(check_display_name("e\u{301}\u{302}e\u{301}\u{302}").is_ok());
     }

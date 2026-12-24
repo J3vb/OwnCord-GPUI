@@ -43,7 +43,7 @@ impl ModerationCenter {
         ];
         if !r.detail.is_empty() {
             out.push(heading(Key::ModReporterDetails, cx));
-            out.push(written(UserText::new(r.detail.clone()).0, cx));
+            out.push(written(&r.detail, cx));
         }
         out.push(heading(Key::ModEvidence, cx));
         out.push(self.evidence(&r, busy, cx));
@@ -122,7 +122,7 @@ impl ModerationCenter {
                     .arg("time", names.time(&n.created_at.0, cx));
                 div()
                     .mb(t.space.s2)
-                    .child(written(UserText::new(n.body.clone()).0, cx))
+                    .child(written(&n.body, cx))
                     .child(
                         div()
                             .text_size(t.text.xs)

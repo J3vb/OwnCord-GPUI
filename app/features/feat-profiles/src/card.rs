@@ -249,7 +249,7 @@ impl Render for ProfileCard {
                     .flex_col()
                     .gap(px(4.))
                     .child(eyebrow(Key::PersonAbout, &t))
-                    .child(div().child(words(about)))
+                    .child(div().child(body_text(about)))
             }))
             .children(self.note.clone().map(|note| {
                 div()

@@ -1,3 +1,6 @@
+// Modified for OwnCord-GPUI (see patches/README.md): links and paths that do
+// not open are not logged.
+
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
@@ -799,9 +802,7 @@ impl Platform for WindowsPlatform {
         let url_string = url.to_string();
         self.background_executor()
             .spawn(async move {
-                open_target(&url_string)
-                    .with_context(|| format!("Opening url: {}", url_string))
-                    .log_err();
+                open_target(&url_string).context("Opening a url").log_err();
             })
             .detach();
     }
@@ -852,7 +853,7 @@ impl Platform for WindowsPlatform {
         self.background_executor()
             .spawn(async move {
                 open_target_in_explorer(&path)
-                    .with_context(|| format!("Revealing path {} in explorer", path.display()))
+                    .context("Revealing a path in explorer")
                     .log_err();
             })
             .detach();
@@ -866,7 +867,7 @@ impl Platform for WindowsPlatform {
         self.background_executor()
             .spawn(async move {
                 open_target(&path)
-                    .with_context(|| format!("Opening {} with system", path.display()))
+                    .context("Opening a path with system")
                     .log_err();
             })
             .detach();

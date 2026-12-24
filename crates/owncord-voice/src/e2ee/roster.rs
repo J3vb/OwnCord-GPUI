@@ -7,7 +7,7 @@ use owncord_proto::UserId;
 use owncord_voice_api::KeyRole;
 
 use super::{
-    Action, E2eeMachine, KeySource, RESUME_CONFIRM_WAIT, cap_roster, lowest_id, retire, stand_down,
+    Action, E2eeMachine, KeySource, await_offer, cap_roster, lowest_id, retire, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
@@ -71,23 +71,20 @@ impl<K: KeySource> E2eeMachine<K> {
     ) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
+        if keyed_peer_left {
+            j.left = true;
+            j.asked_anew = false;
+        }
         match j.role {
             KeyRole::Member if j.snapshot_seen && lowest_id(j, me) == me => {
                 j.role = KeyRole::Holder;
                 self.rotate(now, out);
             }
             KeyRole::Holder if j.peers.keys().next().is_some_and(|user| *user < me) => {
-                stand_down(j);
+                stand_down(j, now);
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
-            KeyRole::Member if keyed_peer_left => {
-                // A check already waiting for this key keeps its time.
-                if let Some(room) = &j.room
-                    && j.confirm.is_none_or(|(_, serial)| serial != room.serial)
-                {
-                    j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
-                }
-            }
+            KeyRole::Member if keyed_peer_left => await_offer(j, now),
             KeyRole::Member | KeyRole::Holder => {}
         }
     }

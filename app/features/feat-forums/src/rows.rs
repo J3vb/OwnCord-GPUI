@@ -15,6 +15,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{ForumFoot, ForumLayout, ForumPosts};
 
+use crate::foot::{foot_row, left_out_row};
 use self::shapes::{foot_row, older, press};
 use crate::post::PostText;
 use crate::view::ForumView;
@@ -22,7 +23,7 @@ use crate::view::ForumView;
 /// The narrowest card.
 const CARD: f32 = 260.;
 /// The widest block of the feed.
-const FEED: f32 = 760.;
+pub(crate) const FEED: f32 = 760.;
 /// Under this width the table has no room for its columns.
 const TABLE: f32 = 460.;
 /// The columns of the table beside the post's own.
@@ -75,6 +76,8 @@ pub(crate) enum RowKey {
     Cards(Vec<ChannelId>),
     /// The heading over the archived ones.
     Older,
+    /// How many posts of blocked people are left out (UI-190).
+    LeftOut(usize),
     /// What stands under the posts.
     Foot(Foot),
 }
@@ -88,8 +91,13 @@ pub(crate) enum Foot {
     Failed,
 }
 
-/// The rows of `posts`.
-pub(crate) fn keys(posts: &ForumPosts, shape: Shape, foot: ForumFoot) -> Vec<RowKey> {
+/// The rows of `posts`, with the line for the `left_out` ones under them.
+pub(crate) fn keys(
+    posts: &ForumPosts,
+    left_out: usize,
+    shape: Shape,
+    foot: ForumFoot,
+) -> Vec<RowKey> {
     let half = |rows: &[Arc<ThreadRow>]| -> Vec<RowKey> {
         match shape {
             Shape::Cards(beside) => (rows.chunks(beside.max(1)))
@@ -102,6 +110,9 @@ pub(crate) fn keys(posts: &ForumPosts, shape: Shape, foot: ForumFoot) -> Vec<Row
     if !posts.archived.is_empty() {
         keys.push(RowKey::Older);
         keys.extend(half(&posts.archived));
+    }
+    if left_out > 0 {
+        keys.push(RowKey::LeftOut(left_out));
     }
     match foot {
         ForumFoot::Loading | ForumFoot::More => keys.push(RowKey::Foot(Foot::Loading)),
@@ -215,6 +226,7 @@ impl ForumView {
             t,
             session,
             board.as_deref(),
+            &self.without(cx),
             &self.names,
             &self.models,
             cx,
@@ -238,6 +250,7 @@ impl ForumView {
         match key {
             RowKey::Older => older(&t),
             RowKey::Foot(foot) => foot_row(*foot, me, &t),
+            RowKey::LeftOut(count) => left_out_row(*count, shape, me, cx),
             RowKey::Post(id) => div()
                 .when(shape == Shape::Feed, |d| {
                     d.w_full().max_w(px(FEED)).mx_auto().pt(t.space.s3)

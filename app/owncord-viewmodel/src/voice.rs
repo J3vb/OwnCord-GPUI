@@ -15,16 +15,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallMedia, CallStatus, CameraState, ChannelId, EngineState, ScreenShareState, SessionId,
-    SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow, VoiceWatching,
-    WsErrorCode,
+    CallMedia, CallStatus, CameraState, ChannelId, EngineState, RosterCounts, ScreenShareState,
+    SessionId, SharedSound, SoundShareState, UserId, VoiceError, VoiceQuality, VoiceStateRow,
+    VoiceWatching, WsErrorCode,
 };
 
 use crate::call_link::{CallLink, Pings};
 use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::identity::CallIdentity;
-use crate::voice_sounds::CallView;
+use crate::voice_sounds::{CallView, Others};
 
 /// One change of the user's own voice controls, sent to the client in
 /// order.
@@ -341,7 +341,7 @@ pub struct VoiceCall {
     moderation: Moderation,
     /// Everyone else in the call's channel, and how often the server sent
     /// that session's roster again as a whole.
-    others: (Arc<BTreeSet<UserId>>, u64),
+    others: Others,
     /// Everybody in the call's channel who shares a screen.
     sharing: Arc<BTreeSet<UserId>>,
     /// The user, while they are one of those.
@@ -452,11 +452,11 @@ impl VoiceCall {
     }
 
     /// Sets who else is in the call's channel; returns whether it changed.
-    pub fn set_others(&mut self, others: BTreeSet<UserId>, resyncs: u64) -> bool {
-        if *self.others.0 == others && self.others.1 == resyncs {
+    pub fn set_others(&mut self, others: Others) -> bool {
+        if self.others == others {
             return false;
         }
-        self.others = (Arc::new(others), resyncs);
+        self.others = others;
         true
     }
 
@@ -509,8 +509,7 @@ impl VoiceCall {
             ),
             connected: matches!(&self.status, CallStatus::Held { media, .. }
                 if matches!(media.state, Some(EngineState::Connected { .. }))),
-            others: Arc::clone(&self.others.0),
-            resyncs: self.others.1,
+            others: self.others.clone(),
             sharing: Arc::clone(&self.sharing),
             viewers: self.viewers(),
             muted: self.controls.muted(),
@@ -762,7 +761,7 @@ pub struct VoiceRoster {
     /// there (a counter).
     arrived: HashMap<UserId, (ChannelId, u64)>,
     next: u64,
-    resyncs: u64,
+    counts: RosterCounts,
 }
 
 impl VoiceRoster {
@@ -815,21 +814,24 @@ impl VoiceRoster {
         self.rows = rows;
     }
 
-    /// Notes how often the server sent the roster again as a whole.
-    pub fn set_resyncs(&mut self, resyncs: u64) {
-        self.resyncs = resyncs;
+    /// Notes what the roster went through.
+    pub fn set_counts(&mut self, counts: RosterCounts) {
+        self.counts = counts;
     }
 
-    /// Everyone but `me` in `channel`, and how often the whole roster came
-    /// again.
-    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> (BTreeSet<UserId>, u64) {
-        let others = self
+    /// Everyone but `me` in `channel`.
+    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> Others {
+        let users = self
             .rows
             .iter()
             .filter(|r| r.channel_id == channel && Some(r.user_id) != me)
             .map(|r| r.user_id)
             .collect();
-        (others, self.resyncs)
+        Others {
+            users: Arc::new(users),
+            joins: self.counts.joins_in(channel),
+            resyncs: self.counts.resyncs,
+        }
     }
 
     /// Forgets `session`'s roster.

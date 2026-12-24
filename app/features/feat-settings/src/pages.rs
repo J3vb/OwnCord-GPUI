@@ -164,6 +164,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [Setting] {
                 Setting::new("", Key::PrivacyAllowDms),
                 Setting::new("", Key::PrivacyRequests),
                 Setting::new("", Key::PrivacyBlockedHeading),
+                Setting::new("", Key::TrustedServers),
             ];
             ROWS
         }
@@ -531,8 +532,6 @@ mod tests {
         // The forum screen's own buttons.
         registry::FORUM_LAYOUT,
         registry::FORUM_GUIDELINES,
-        // Set in the file only, for development servers.
-        registry::ALLOW_PLAIN_LOOPBACK,
         // What the first start and an update show once.
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,

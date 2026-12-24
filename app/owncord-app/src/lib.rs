@@ -15,6 +15,7 @@ pub mod appearance;
 pub mod call;
 pub mod call_alerts;
 pub mod call_keys;
+mod certificates;
 pub mod chat;
 pub mod connect_backend;
 pub mod failure;

@@ -16,6 +16,7 @@ use owncord_client::platform::deep_link::invite_input;
 use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::IconName;
+use owncord_ui::streamer;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
     Theme, Toast, ToastKind, UserText,
@@ -51,7 +52,7 @@ fn add_items(
         .into_iter()
         .filter(|s| models.read(cx).session_of(&s.key, cx).is_none())
         .map(|s| {
-            let name = s.shown_name().to_owned();
+            let name = streamer::server_text(&s.key, s.shown_name(), cx);
             let (models, server) = (models.clone(), Arc::<str>::from(s.key));
             MenuItem::user(UserText::new(name), move |_, cx| {
                 let server = Arc::clone(&server);
@@ -249,12 +250,18 @@ pub(super) fn tab_items(
 }
 
 impl ServerShell {
-    /// The name of the server of `session`.
-    fn server_name(&self, session: SessionId, cx: &App) -> String {
+    /// The rows of the + menu (tests).
+    pub fn add_menu(shell: &Entity<Self>, cx: &App) -> Vec<MenuItem> {
+        let s = shell.read(cx);
+        add_items(&s.models, &s.chat, &shell.downgrade(), cx)
+    }
+
+    /// The name of the server of `session`, for a text.
+    fn server_name(&self, session: SessionId, cx: &App) -> SharedString {
         let servers = self.models.read(cx).servers.read(cx);
         servers
             .entry(session)
-            .map(|e| e.name.to_string())
+            .map(|e| streamer::server_text(&e.key, &e.name, cx))
             .unwrap_or_default()
     }
 
@@ -379,7 +386,8 @@ pub(crate) struct JoinDialog {
 impl JoinDialog {
     fn open(shell: &ServerShell, window: &mut Window, cx: &mut App) {
         let (models, host) = (shell.models.clone(), shell.overlay.clone());
-        let field = TextField::new(Text::new(Key::JoinPlaceholder), false, window, cx);
+        let field = TextField::new(Text::new(Key::JoinPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {

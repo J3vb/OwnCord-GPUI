@@ -7,13 +7,14 @@ our change:
 
 | Crate | Version | Licence | Change |
 | --- | --- | --- | --- |
-| `gpui` | 0.3.0 | Apache-2.0 | `Window::set_content_zoom` for the Zoom level setting (D-224): the scale factor, the viewport, input positions and what the input method and window manager are told. A `list` keeps its row heights as estimates when its width changes, so a wheel over rows not yet redrawn does not land on the first one. A `.hover()` style on an element without an id redraws its view, which a cached view needs (G-784). A press ends the wait for a tooltip (G-841). `NativeView::from_web_view` on Windows, and scrolling over it reaches what is behind it (D-455) |
-| `gpui_platform_linux` | 0.3.0 | Apache-2.0 | IME on X11 and Wayland: the caret inside a composition, Escape under IBus 1.5.29, the candidate popup after a window move, the text-input-v3 caret (G-240 to G-243). A window is activated with the token the desktop gave for a click elsewhere (D-235). The installed fonts are read on a thread of their own at the start (D-581) |
+| `gpui` | 0.3.0 | Apache-2.0 | `Window::set_content_zoom` for the Zoom level setting (D-224): the scale factor, the viewport, input positions and what the input method and window manager are told. A `list` keeps its row heights as estimates when its width changes, so a wheel over rows not yet redrawn does not land on the first one. A `.hover()` style on an element without an id redraws its view, which a cached view needs (G-784). A press ends the wait for a tooltip (G-841). A part of a line that has no colour, such as a closed spoiler, draws no colour glyphs (emoji) either, and in a right-to-left line each part keeps its own look. `NativeView::from_web_view` on Windows, and scrolling over it reaches what is behind it (D-455) |
+| `gpui_platform_linux` | 0.3.0 | Apache-2.0 | IME on X11 and Wayland: the caret inside a composition, Escape under IBus 1.5.29, the candidate popup after a window move, the text-input-v3 caret (G-240 to G-243). A window is activated with the token the desktop gave for a click elsewhere (D-235). The installed fonts are read on a thread of their own at the start (D-581). The programs that open links and files get no output stream of ours and no start-up id, and a dragged link is not logged |
 | `gpui-base` | 1.0.0 | Apache-2.0 | Draws the caret where the input method put it inside the marked text (G-244) |
 | `gpui-component` | 1.0.0 | Apache-2.0 | A context menu on an element with an id stays open when that element moves away from the place that was pressed, such as a message that a new one pushes up (G-575) |
 | `gpui_renderer_d3d11` | 0.3.0 | Apache-2.0 | `prefer_adapter`: the graphics card the windows are drawn with, and `preferred_adapter_failed` (D-284). Erases what lies over a native view, and presents to the window's topmost composition target (D-455) |
-| `gpui_platform_windows` | 0.3.0 | Apache-2.0 | Native views, which upstream has on macOS only: a WebView2 composition controller shows beneath the window's content and gets the mouse where nothing covers it (D-455) |
-| `livekit` | 0.13.0 | Apache-2.0 | Stereo sound for shared music and screens (D-291): `TrackPublishOptions::stereo` asks the server for it, the answer for received tracks says `stereo=1` with two peer connections too, and `LocalParticipant::renegotiate_publisher` asks for another negotiation. `LocalVideoTrack::change_sending` changes a published video's rates in place (D-293) |
+| `gpui_platform_windows` | 0.3.0 | Apache-2.0 | Native views, which upstream has on macOS only: a WebView2 composition controller shows beneath the window's content and gets the mouse where nothing covers it (D-455). A link or path that does not open is not logged |
+| `livekit` | 0.13.0 | Apache-2.0 | Stereo sound for shared music and screens (D-291): `TrackPublishOptions::stereo` asks the server for it, the answer for received tracks says `stereo=1` with two peer connections too, and `LocalParticipant::renegotiate_publisher` asks for another negotiation. `LocalVideoTrack::change_sending` changes a published video's rates in place (D-293). No data packet is taken from the room, as OwnCord sends none (D-501). With E2EE options every local track gets a frame cryptor, `E2eeManager::set_send_key_index` moves all of them to a key slot, and `sent_encrypted` says which publish of a track is encrypted. A received track gets its cryptor on the signalling thread as it arrives, before the answer that lets its packets in, and brings it along to the room (made for a key shared by all, `KeyProvider::with_shared_key`); no packet trailers are read from it, and its encryption type is the one it was published with. A message of the server with an id, a track or a description that cannot be read is left out, with a line in the log |
+| `image-webp` | 0.2.5 | MIT OR Apache-2.0 | A lossless image has no more groups of Huffman codes than blocks, and at most 4,096, which is about 90 MB of tables; libwebp makes at most 2,600 blocks (IMG-3). The second chunk of an animation's first frame is read where it starts, not inside the first one |
 | `gpui_renderer_wgpu` | 0.3.0 | Apache-2.0 | OpenGL is loaded only when Vulkan has no graphics card that can show the first window (D-582) |
 | `cosmic-text` | 0.19.0 | MIT or Apache-2.0 | Fonts are read when they are needed: the weight range only of the family that is asked for, and for a character no fallback list covers only a font that has it (D-581) |
 
@@ -44,8 +45,16 @@ upstream code.
   not in the package), so its change is checked by the app's tests and the
   IME runs. The zoom change in `gpui` is covered by
   `the_keys_zoom_the_window_and_clicks_still_land`, its hover redraw by the
-  shell tests (G-784). The card choice in `gpui_renderer_d3d11` needs a real
-  graphics card and is checked by hand.
+  shell tests (G-784), and what a line paints by `text_painting` in
+  `owncord-ui`. The changes in `image-webp` are covered by the `webp`
+  tests of `owncord-client`. The card choice in `gpui_renderer_d3d11` needs a
+  real graphics card and is checked by hand. The unit tests in `livekit` need
+  its dev-dependencies, which cargo takes only for a member of a workspace:
+  copy the crate and `Cargo.lock` out of the repository, take the `[[test]]`
+  and `[[example]]` tables out of its `Cargo.toml` and run `cargo test --lib`.
+  Those in `lifecycle_tests.rs` also need a media server: add
+  `--features __lk-e2e-test` and set `LIVEKIT_URL`, for example to that of a
+  `livekit-server --dev`.
 - cargo-deny matches advisories against crates.io packages, so it does not
   see these path crates. The nightly advisory job puts the published versions
   back in the runner and checks those; apply the fix of a listed advisory

@@ -5,7 +5,7 @@ use owncord_client::channel_media::{
     MediaKind, MediaOrder, MediaQuery,
 };
 use owncord_client::my_uploads::StorageUsage;
-use owncord_client::types::{Attachment, DeltaKind, MessageKey, UserId};
+use owncord_client::types::{Attachment, DeltaKind, MessageId, MessageKey, UserId};
 use owncord_viewmodel::SettingsTab;
 
 use super::*;
@@ -243,4 +243,94 @@ fn another_channel_closes_the_window(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
     assert!(!drawn(&mut vcx, "media-panel"));
+}
+
+/// A file's name reads as it is written, here as on its card.
+#[gpui::test]
+fn a_file_is_named_without_marks(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(800.)));
+    let files = [("photo\u{202e}gnp.exe", 9), ("SPOILER_a.png", 8)];
+    sent.media.answer(0, Some(page(&files, "")));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(names(&shell, &mut vcx), ["photognp.exe", "a.png"]);
+}
+
+fn block(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, users: &[i64]) {
+    let users = users.iter().map(|u| UserId::new(*u).unwrap()).collect();
+    vcx.update(|_, cx| fixtures::set_blocks(models, session(), users, cx));
+    vcx.run_until_parked();
+}
+
+/// A page of files in messages that are not loaded in the chat.
+fn older(files: &[(&str, usize)], next: &str) -> ChannelMediaPage {
+    let mut page = page(files, next);
+    for item in &mut page.items {
+        item.message_id = MessageId::new(item.message_id.get() + 100).unwrap();
+    }
+    page
+}
+
+/// The files of blocked people are left out and the header says so, in both
+/// tabs. With nothing else there the pages go on, and the channel does not
+/// read as an empty one (UI-190).
+#[gpui::test]
+fn files_of_blocked_people_are_left_out(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    block(&models, &mut vcx, &[2]);
+    sent.media.answer(0, Some(older(&[("a.png", 9)], "c1")));
+    sent.media.answer(0, Some(older(&[("b.png", 8)], "c2")));
+    let mut last = older(&[("c.png", 7), ("d.png", 7)], "");
+    last.items[0].user.id = UserId::new(3).unwrap();
+    sent.media.answer(0, Some(last));
+    sent.media.answer(0, Some(older(&[("e.zip", 6)], "")));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(sent.media.pages.borrow().len(), 3, "read on to the first");
+    assert_eq!(names(&shell, &mut vcx), ["c.png"]);
+    let (line, close) = (
+        bounds(&mut vcx, "left-out"),
+        bounds(&mut vcx, "media-panel-close"),
+    );
+    assert!(line.right() <= close.left() && line.left() > px(640.));
+
+    // A new block and an unblock count at once.
+    block(&models, &mut vcx, &[2, 3]);
+    assert_eq!(names(&shell, &mut vcx), Vec::<String>::new());
+    assert!(!drawn(&mut vcx, "media-empty"));
+    assert!(drawn(&mut vcx, "left-out"));
+    block(&models, &mut vcx, &[3]);
+    assert_eq!(names(&shell, &mut vcx), ["a.png", "b.png", "d.png"]);
+
+    // The other tab leaves out too, until Show, here pressed by keyboard.
+    block(&models, &mut vcx, &[2, 3]);
+    click(&mut vcx, "media-tab-files");
+    assert_eq!(names(&shell, &mut vcx), Vec::<String>::new());
+    assert!(!drawn(&mut vcx, "media-empty"));
+    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
+    assert_eq!(names(&shell, &mut vcx), ["e.zip"]);
+    assert!(drawn(&mut vcx, "media-panel") && !drawn(&mut vcx, "left-out"));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!drawn(&mut vcx, "media-panel"), "the keys go on working");
+
+    sent.media.answer(0, Some(older(&[("a.png", 9)], "")));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(names(&shell, &mut vcx), Vec::<String>::new());
+    assert!(drawn(&mut vcx, "left-out"), "Show was for that window");
+}
+
+/// A block that empties the list asks for the next page itself: no row is
+/// left that would.
+#[gpui::test]
+fn a_block_that_empties_the_window_reads_on(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    let many: Vec<_> = (0..80).map(|i| format!("{i}.png")).collect();
+    let many: Vec<_> = many.iter().map(|n| (n.as_str(), 9)).collect();
+    sent.media.answer(0, Some(older(&many, "c1")));
+    let mut next = older(&[("last.png", 8)], "");
+    next.items[0].user.id = UserId::new(3).unwrap();
+    sent.media.answer(0, Some(next));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(sent.media.pages.borrow().len(), 1, "its end is far");
+    block(&models, &mut vcx, &[2]);
+    assert_eq!(names(&shell, &mut vcx), ["last.png"]);
 }

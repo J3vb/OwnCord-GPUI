@@ -340,6 +340,10 @@ const REFRESH_BUSY: Duration = Duration::from_secs(1);
 /// How long after a resumed socket a `voice_leave` for this user counts as
 /// one the replay carried.
 const REPLAY_WINDOW: Duration = Duration::from_secs(5);
+
+/// How long after the server ended a call its `voice_moved` still belongs to
+/// that call. The current client's `CALL_ENDED_MOVE_WINDOW_MS`.
+const MOVE_WINDOW: Duration = Duration::from_secs(15);
 /// How long an earlier stay's `voice_leave` may trail the token of a later
 /// join (the current client's `joinRequest.ts`).
 const LEAVE_ECHO_WAIT: Duration = Duration::from_secs(10);
@@ -557,8 +561,9 @@ struct SessionVoice {
     /// `voice_leave`.
     leave_on_teardown: bool,
     /// The server ended the held call in this channel with a `voice_leave`
-    /// broadcast; a `voice_moved` that follows rejoins. Cleared by any join.
-    server_left: Option<ChannelId>,
+    /// broadcast; a `voice_moved` that follows within [`MOVE_WINDOW`]
+    /// rejoins. Cleared by any join.
+    server_left: Option<(ChannelId, Instant)>,
     /// A `voice_leave` found the command queue full and is still to be
     /// queued.
     leave_unsent: bool,
@@ -672,6 +677,13 @@ struct State {
 }
 
 impl SessionVoice {
+    /// Takes the channel the server just ended the call in, if that was not
+    /// longer than [`MOVE_WINDOW`] ago.
+    fn take_server_left(&mut self) -> Option<ChannelId> {
+        let (channel, at) = self.server_left.take()?;
+        (at.elapsed() <= MOVE_WINDOW).then_some(channel)
+    }
+
     /// Queues `cmd`, in `room` when one was reserved on this session.
     fn command(&self, room: Option<&mut CommandRoom<'_>>, cmd: SessionCommand) -> Result<(), Busy> {
         match room {
@@ -693,6 +705,12 @@ impl SessionVoice {
             return true;
         }
         false
+    }
+
+    /// The server may still be sending again what this client missed.
+    fn replays(&self, now: Instant) -> bool {
+        self.resumed_at
+            .is_some_and(|at| now.saturating_duration_since(at) < REPLAY_WINDOW)
     }
 
     /// Records the stay a join just queued asks for.
@@ -1987,7 +2005,7 @@ impl VoiceOrchestrator {
         self.rejoin(st, session, Some(owner), channel, JoinWhy::Lost);
         // A kick or a move told only now is about this call.
         if let Some(s) = st.sessions.get_mut(&session) {
-            s.server_left = Some(channel);
+            s.server_left = Some((channel, Instant::now()));
         }
     }
 
@@ -2411,17 +2429,15 @@ impl VoiceOrchestrator {
                     s.stays.clear();
                     s.spare = None;
                 }
+                // Without `complete`, the entry that could not be read may be
+                // the user's own: the call goes on, with the others listed.
                 if let Some(owner) = held_here
                     && !after_restart
+                    && complete
                     && !roster
                         .iter()
                         .any(|r| r.user_id == me && r.channel_id == owner.channel)
                 {
-                    if !complete {
-                        // The entry that could not be read may be the
-                        // user's own: the call goes on.
-                        return;
-                    }
                     // The server no longer has the call.
                     let elsewhere = roster.iter().any(|r| r.user_id == me);
                     if elsewhere {
@@ -2526,8 +2542,8 @@ impl VoiceOrchestrator {
                 }
             }
             VoiceSignal::State(row) => {
-                if let Some(owner) = held_here.filter(|_| st.lost.is_some())
-                    && self.lost_to_other_device(st, session, owner, &row)
+                if let Some(owner) = held_here
+                    && self.on_other_device(st, session, owner, &row)
                 {
                     return;
                 }
@@ -2602,7 +2618,7 @@ impl VoiceOrchestrator {
                 let left = st
                     .sessions
                     .get_mut(&session)
-                    .and_then(|s| s.server_left.take());
+                    .and_then(SessionVoice::take_server_left);
                 let outstanding = st
                     .sessions
                     .get(&session)
@@ -2637,7 +2653,7 @@ impl VoiceOrchestrator {
                 let left = st
                     .sessions
                     .get_mut(&session)
-                    .and_then(|s| s.server_left.take());
+                    .and_then(SessionVoice::take_server_left);
                 let Some(of) = held_here.map(|o| o.channel).or(left) else {
                     return;
                 };
@@ -2769,9 +2785,7 @@ impl VoiceOrchestrator {
         let mut switching = false;
         if let Some(s) = st.sessions.get_mut(&session) {
             me = s.me;
-            resumed = s
-                .resumed_at
-                .is_some_and(|at| now.saturating_duration_since(at) < REPLAY_WINDOW);
+            resumed = s.replays(now);
             switching = s.outstanding.is_some();
             let held = held_here.map(|o| o.request_id);
             if me == Some(user) && s.leave_ends_earlier_stay(channel, held, now) {
@@ -2805,7 +2819,7 @@ impl VoiceOrchestrator {
                 };
                 self.end_by_server(st, session, owner, reason, CallOwnership::None);
                 if let Some(s) = st.sessions.get_mut(&session) {
-                    s.server_left = Some(channel);
+                    s.server_left = Some((channel, now));
                 }
                 return;
             }
@@ -2829,9 +2843,11 @@ impl VoiceOrchestrator {
         }
     }
 
-    /// The user's own `row` came after the server let the held call go: the
-    /// account is in a call on another device, so this one is over.
-    fn lost_to_other_device(
+    /// The user's own `row` came after the server let the held call go, or
+    /// names another channel: the account is in a call on another device, so
+    /// this one is over. (For a switch the server sends the token before the
+    /// row, and what it sends again after a resume may be old.)
+    fn on_other_device(
         &self,
         st: &mut State,
         session: SessionId,
@@ -2841,8 +2857,12 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get(&session) else {
             return false;
         };
-        let own_join = s.outstanding.is_some_and(|o| o.channel == row.channel_id);
-        if s.me != Some(row.user_id) || own_join {
+        let goes_on = if st.lost.is_some() {
+            s.outstanding.is_some_and(|o| o.channel == row.channel_id)
+        } else {
+            row.channel_id == owner.channel || s.outstanding.is_some() || s.replays(Instant::now())
+        };
+        if s.me != Some(row.user_id) || goes_on {
             return false;
         }
         self.notify_user(VoiceNotice::Disconnected {

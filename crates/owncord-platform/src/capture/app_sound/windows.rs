@@ -21,7 +21,9 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
     WaitForSingleObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, IsWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GetClassNameW, GetShellWindow, IsWindow,
+};
 use windows::core::{BOOL, Error, PWSTR};
 
 use crate::com::{Com, Owned, pointer, process_of, size, written};
@@ -111,10 +113,18 @@ fn path_of(process: u32) -> Option<String> {
     path(&open(process, PROCESS_QUERY_LIMITED_INFORMATION)?)
 }
 
+/// The process of the desktop and the taskbar.
+fn shell() -> Option<u32> {
+    // SAFETY: a plain question; without a shell the window is null, which
+    // belongs to process 0.
+    let process = process_of(unsafe { GetShellWindow() });
+    (process != 0).then_some(process)
+}
+
 fn family(parents: &Parents) -> Family {
     // Each is asked once, and only those that count.
     let known: RefCell<HashMap<u32, Option<u64>>> = RefCell::default();
-    Family::of(std::process::id(), parents, |process| {
+    Family::of(std::process::id(), shell(), parents, |process| {
         let mut known = known.borrow_mut();
         *known.entry(process).or_insert_with(|| created(process))
     })

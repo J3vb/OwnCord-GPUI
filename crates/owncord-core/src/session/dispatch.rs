@@ -2,7 +2,7 @@
 
 use super::{
     AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
+    MAX_THREAD_FOCUS_WAIT, Phase, ROSTER_WAIT, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
     new_request_id, server_frames, write,
 };
 use crate::delta::WindowKey;
@@ -340,6 +340,18 @@ impl Task {
         }
     }
 
+    /// The server sends a `ready` once, right after an `auth_ok` without a
+    /// replay. Another one is not read: the next connection starts from a
+    /// `ready` of its own.
+    fn refuses_ready(&mut self, kind: ServerMsgType, ctx: &AttemptCtx) -> bool {
+        let refused = kind == ServerMsgType::Ready && !ctx.expect_ready && !ctx.source_unknown;
+        if refused {
+            bump(&self.counters.decode_failures);
+            self.full_state_owed = true;
+        }
+        refused
+    }
+
     pub(super) fn dispatch(
         &mut self,
         env: &Envelope<'_>,
@@ -350,6 +362,9 @@ impl Task {
             bump(&self.counters.unknown_types);
             return None;
         };
+        if self.refuses_ready(kind, ctx) {
+            return Some(AttemptEnd::Unreadable);
+        }
         let next = self.rev.next();
         let decoded = match kind {
             ServerMsgType::Ready => decode(env).map(|r: Ready| {
@@ -374,7 +389,7 @@ impl Task {
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
-                let d = self.domain.apply_ready_all(
+                let mut d = self.domain.apply_ready_all(
                     &r.channels,
                     r.capabilities,
                     &r.voice_states,
@@ -388,7 +403,6 @@ impl Task {
                     }),
                     Some(&r.dm_channels),
                 );
-                let mut d = d;
                 let wait_until = r
                     .new_member_wait_until
                     .as_deref()
@@ -436,7 +450,7 @@ impl Task {
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
                         me,
-                        roster: r.voice_states.to_vec(),
+                        roster: self.domain.voice_roster(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
                     });
@@ -650,12 +664,15 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
+                let mut quiet_until = Instant::now();
                 if self
                     .outstanding_join
                     .is_some_and(|(r, c)| Some(r) == env.id || c == t.channel_id)
                 {
                     self.outstanding_join = None;
+                    quiet_until += ROSTER_WAIT;
                 }
+                ctx.roster_due = Some((t.channel_id, quiet_until));
                 self.voice(VoiceSignal::Token {
                     channel: t.channel_id,
                     request: env.id,
@@ -665,15 +682,16 @@ impl Task {
                     key_holder: t.is_key_holder,
                 });
             }),
-            ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
-                self.voice_left_behind(&s.0);
-                if self.domain.apply_voice_state(&s.0) {
-                    self.roster_changed();
-                }
-                self.actions.voice_state_shown(&s.0);
-                self.voice(VoiceSignal::State(s.0));
-            }),
+            ServerMsgType::VoiceState => {
+                decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
+            }
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
+                // Who is listed there after it may be back: that is news.
+                if let Some((channel, quiet_until)) = ctx.roster_due.as_mut()
+                    && *channel == l.channel_id
+                {
+                    *quiet_until = Instant::now();
+                }
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
                     self.roster_changed();
                 }
@@ -693,27 +711,9 @@ impl Task {
                     bump(&self.counters.voice_frames_refused);
                 }
             }),
-            ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
-                // States, then keys, then watch sets (protocol.md
-                // `voice_roster`).
-                let mut changed = false;
-                for s in r.states {
-                    self.voice_left_behind(&s);
-                    changed |= self.domain.apply_voice_state(&s);
-                    self.voice(VoiceSignal::State(s));
-                }
-                if changed {
-                    self.domain.voice_resynced();
-                    self.roster_changed();
-                }
-                for a in r.keys {
-                    self.voice_announce(a);
-                }
-                for w in r.watching {
-                    self.domain.apply_voice_watching(w);
-                }
-                self.signal_watching();
-            }),
+            ServerMsgType::VoiceRoster => {
+                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r, ctx.roster_due))
+            }
             ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
                 self.domain.apply_voice_watching(w);
                 self.signal_watching();
@@ -732,6 +732,7 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceConfig => decode(env).map(|c: VoiceConfig| {
+                ctx.roster_due.take_if(|(due, _)| *due == c.channel_id);
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
@@ -831,6 +832,7 @@ impl Task {
             // (section 5.5).
             _ => Ok(()),
         };
+        self.signal_roster();
         if decoded.is_err() {
             // A known frame that fails typed decode: its seq is consumed by
             // the caller, full state is owed, and a gap resume is armed.

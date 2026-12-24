@@ -145,6 +145,17 @@ keys! {
     TrustedSitesEmpty = "No trusted sites yet. You can add one when a link asks before it opens.";
     /// Text & images settings: beside a trusted site.
     TrustedSitesRemove = "Remove";
+    /// Privacy & safety settings: the servers whose certificate the user
+    /// trusts.
+    TrustedServers = "Trusted servers";
+    /// Beside a server the user removed.
+    TrustedServerGone = "No longer in your list";
+    /// The button beside each.
+    TrustedServerForget = "Forget";
+    /// Asks before that.
+    TrustedServerTitle = "Forget this certificate?";
+    /// Under it.
+    TrustedServerBody = "The app asks you again whether you trust the certificate of {address}: at once if you are connected, or else the next time. Do this only when you are not sure you accepted the right one.";
     /// Accessibility settings.
     AccessReduceMotion = "Reduce motion";
     /// Accessibility settings.
@@ -449,7 +460,7 @@ keys! {
     ClearImages = "Clear image cache";
     /// What Clear image cache does.
     ClearImagesDesc =
-        "Remove cached images and link previews. They will be re-downloaded as needed.";
+        "Remove cached images, link previews and opened videos. They will be re-downloaded as needed.";
     /// Row label.
     ClearLogs = "Clear log files";
     /// What Clear log files does.
@@ -458,7 +469,7 @@ keys! {
     ClearAll = "Clear all cache & restart";
     /// What Clear all cache & restart does.
     ClearAllDesc =
-        "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
+        "Remove cached images, opened videos and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept.";
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.

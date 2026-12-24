@@ -26,6 +26,8 @@ pub enum TerminalReason {
     /// The first sign-in did not reach `auth_ok` within its deadline (20 s,
     /// restarted by each `SERVER_BUSY`, at most 70 s).
     SignInTimedOut,
+    /// The session task stopped by itself: a bug in this app.
+    Failed,
 }
 
 /// A session-level error (section 6.1).

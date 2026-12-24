@@ -359,3 +359,24 @@ fn escape_drops_a_reply_and_delete_asks_first(cx: &mut TestAppContext) {
         [(ch(fixtures::GENERAL), row_id(11), MessageAction::Delete)]
     );
 }
+
+/// The question about a message goes with its server: it closes when
+/// another one is shown, and deletes nothing there.
+#[gpui::test]
+fn a_server_switch_closes_the_delete_question(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-delete-11");
+    assert!(vcx.debug_bounds("delete-message-confirm").is_some());
+    let other = owncord_client::types::SessionId::new(4).unwrap();
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_server(other);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("delete-message-confirm").is_none());
+    assert!(sent.actions.borrow().is_empty());
+}

@@ -6,9 +6,11 @@
 //! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
 //! sounds when the call connects, never on the click; a switch to another
 //! channel sounds only there; push-to-talk ticks for the user's own presses
-//! only, never for a call that starts with the key up; a roster the server sent again as a whole
-//! makes no sound; a deafen owns its moment (the mute it implies is not
-//! heard), and while deafened nothing else is.
+//! only, never for a call that starts with the key up; whoever comes into the
+//! call is heard, but not who was there when the user joined; a leave out of
+//! a roster the server sent again as a whole makes no sound; a deafen owns
+//! its moment (the mute it implies is not heard), and while deafened nothing
+//! else is.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -31,6 +33,19 @@ pub const VIEWERS_SETTLE: Duration = Duration::from_secs(2);
 
 type Place = (SessionId, ChannelId);
 
+/// The others in the call's channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Others {
+    /// Who they are now.
+    pub users: Arc<BTreeSet<UserId>>,
+    /// Rises with each one who came in ([`RosterCounts::joins_in`]).
+    ///
+    /// [`RosterCounts::joins_in`]: owncord_client::types::RosterCounts::joins_in
+    pub joins: u64,
+    /// How often the server sent the roster again as a whole.
+    pub resyncs: u64,
+}
+
 /// The parts of the call an edge is measured on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallView {
@@ -41,9 +56,7 @@ pub struct CallView {
     /// The media connection is up.
     pub connected: bool,
     /// Everyone else in the call's channel.
-    pub others: Arc<BTreeSet<UserId>>,
-    /// How often the server sent the whole roster again.
-    pub resyncs: u64,
+    pub others: Others,
     /// Everyone in the channel who shares a screen, the user included.
     pub sharing: Arc<BTreeSet<UserId>>,
     /// Who watches the user's own screen; `None` while they share none.
@@ -108,7 +121,8 @@ impl VoiceSounds {
         let own = self.own_edge(&next, now);
         let back = self.link(&prev, &next, now);
         let tick = self.tick(&prev, &next);
-        if (next.connected && !prev.connected) || next.resyncs != prev.resyncs {
+        let resynced = next.others.resyncs != prev.others.resyncs;
+        if (next.connected && !prev.connected) || resynced {
             self.settling = Some(now + VIEWERS_SETTLE);
         }
         let settled = self.settling.is_none_or(|until| until <= now);
@@ -242,14 +256,15 @@ impl VoiceSounds {
     }
 }
 
-/// Someone else joined or left the channel the user stayed in.
+/// Someone else joined or left the channel the user stayed in. One who came
+/// and left between two looks is heard as a join. One nobody counted was
+/// there before the user.
 fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
-    if next.place.is_none() || next.resyncs != prev.resyncs {
-        return None;
-    }
-    if next.others.difference(&prev.others).next().is_some() {
+    let (was, now) = (&prev.others, &next.others);
+    next.place?;
+    if now.joins != was.joins {
         Some(AppSound::Join)
-    } else if prev.others.difference(&next.others).next().is_some() {
+    } else if now.resyncs == was.resyncs && was.users.difference(&now.users).next().is_some() {
         Some(AppSound::Leave)
     } else {
         None
@@ -259,7 +274,7 @@ fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
 /// A screen is shared, or no longer, in the channel the user stayed in.
 /// Somebody who joins or leaves while they share is only that.
 fn share_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
-    if next.resyncs != prev.resyncs {
+    if next.others.resyncs != prev.others.resyncs {
         None
     } else if next.sharing.difference(&prev.sharing).next().is_some() {
         Some(AppSound::StreamStart)
@@ -279,7 +294,10 @@ fn viewers_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
     let (before, now) = (prev.viewers.as_ref()?, next.viewers.as_ref()?);
     if now.difference(before).next().is_some() {
         Some(AppSound::ViewerJoin)
-    } else if before.difference(now).any(|u| next.others.contains(u)) {
+    } else if before
+        .difference(now)
+        .any(|u| next.others.users.contains(u))
+    {
         Some(AppSound::ViewerLeave)
     } else {
         None
@@ -304,9 +322,18 @@ mod tests {
     fn within(channel: i64, others: &[i64]) -> CallView {
         CallView {
             connected: true,
-            others: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+            others: Others {
+                users: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+                ..Others::default()
+            },
             ..joining(channel)
         }
+    }
+
+    /// `view` after `joins` joins of others.
+    fn after(joins: u64, mut view: CallView) -> CallView {
+        view.others.joins = joins;
+        view
     }
 
     /// Drives the rules and writes down what is heard.
@@ -424,7 +451,8 @@ mod tests {
         assert!(c.to(moved(joining(8))).is_empty());
         assert_eq!(c.to(moved(within(8, &[]))), [AppSound::Moved]);
         assert_eq!(c.rules.due(), None);
-        assert_eq!(c.to(moved(within(8, &[2]))), [AppSound::Join], "them");
+        let them = after(1, moved(within(8, &[2])));
+        assert_eq!(c.to(them), [AppSound::Join], "them");
 
         assert!(c.to(CallView::default()).is_empty());
         assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
@@ -436,19 +464,39 @@ mod tests {
     }
 
     #[test]
-    fn others_are_heard_but_not_a_roster_sent_again() {
+    fn others_are_heard_when_they_come_and_go() {
         let mut c = Call::new(within(7, &[2]));
-        assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
-        assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
-        let again = CallView {
-            resyncs: 1,
-            ..within(7, &[2, 3, 4])
-        };
-        assert!(c.to(again.clone()).is_empty());
-        assert!(c.to(again).is_empty());
+        assert_eq!(c.to(after(1, within(7, &[2, 3]))), [AppSound::Join]);
+        assert_eq!(c.to(after(1, within(7, &[3]))), [AppSound::Leave]);
+        // One who is gone again before the roster was looked at.
+        let passed = after(2, within(7, &[3]));
+        assert_eq!(c.to(passed.clone()), [AppSound::Join]);
+        assert!(c.to(passed).is_empty());
         // Nobody else is heard without a call.
         let mut c = Call::new(CallView::default());
-        assert!(c.to(CallView::default()).is_empty());
+        let mut elsewhere = CallView::default();
+        elsewhere.others.joins = 1;
+        assert!(c.to(elsewhere).is_empty());
+    }
+
+    /// Edge cases: the list of who was there when the user joined comes
+    /// after the join, and a roster sent again as a whole brings somebody.
+    #[test]
+    fn only_who_was_there_before_the_user_is_not_heard() {
+        let mut c = Call::new(CallView::default());
+        c.to(joining(7));
+        assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+        assert!(c.to(within(7, &[2, 3, 4])).is_empty());
+
+        let again = |joins, others: &[i64]| {
+            let mut view = after(joins, within(7, others));
+            view.others.resyncs = 1;
+            view
+        };
+        assert!(c.to(again(0, &[2, 3])).is_empty(), "gone, but not now");
+        assert_eq!(c.to(again(1, &[2, 3, 9])), [AppSound::Join]);
+        let mut c = Call::new(within(7, &[2]));
+        assert_eq!(c.to(again(1, &[2])), [AppSound::Join], "gone again");
     }
 
     fn ids(ids: &[i64]) -> BTreeSet<UserId> {
@@ -475,10 +523,8 @@ mod tests {
         assert_eq!(c.to(sharing(&[], &[], None)), [AppSound::Leave]);
         assert_eq!(c.to(sharing(&[3], &[3], None)), [AppSound::Join]);
         // The roster sent again as a whole.
-        let again = CallView {
-            resyncs: 1,
-            ..sharing(&[3, 4], &[4], None)
-        };
+        let mut again = sharing(&[3, 4], &[4], None);
+        again.others.resyncs = 1;
         assert!(c.to(again).is_empty());
         // Seen before the join is done.
         let mut c = Call::new(joining(7));
@@ -527,8 +573,9 @@ mod tests {
         assert_eq!(c.to(set(true, false, &[])), [AppSound::Mute]);
         assert_eq!(c.to(set(false, false, &[])), [AppSound::Unmute]);
         assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
-        assert!(c.to(set(true, true, &[2])).is_empty());
-        assert_eq!(c.to(set(false, false, &[2])), [AppSound::Undeafen]);
+        assert!(c.to(after(1, set(true, true, &[2]))).is_empty());
+        let back = after(1, set(false, false, &[2]));
+        assert_eq!(c.to(back), [AppSound::Undeafen]);
     }
 
     /// Edge case: a short drop, a long one, and one nobody heard.

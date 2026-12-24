@@ -160,6 +160,7 @@ impl Net {
         let mut keys = self.roster.iter().map(|id| {
             let n = &self.nodes[id];
             assert_eq!(n.failed, None, "{id:?} failed");
+            assert!(n.c.m.is_secured(), "{id:?} waits for a key");
             n.keys.sending().cloned().expect("a key")
         });
         let first = keys.next().unwrap();

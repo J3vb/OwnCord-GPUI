@@ -3,7 +3,7 @@
 //! hover toolbar by `message_actions`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use gpui::{
 };
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
-    SessionId, UserId,
+    SessionId, UserId, is_sticker_text,
 };
 use owncord_services::{Person, Spot, open_profile, opens_profile};
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
@@ -25,15 +25,16 @@ use owncord_ui::{
     JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
     time_text,
 };
-use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
     Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
-    call_channel, local_time, now_unix, parse_rfc3339, plain_line,
+    call_channel, local_time, now_unix, parse_rfc3339,
 };
 
 use super::blocked_run::blocked_line;
 use super::memo::Memo;
+use super::plain::{named, one_line};
 use super::reactors::{ChipTarget, WhoReacted};
+use super::revealed::Opened;
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
 
@@ -48,23 +49,13 @@ fn delivery(state: &RowState) -> Delivery {
     }
 }
 
-/// Spoilers the reader opened, per message; one open window's worth.
-pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
+/// What the reader uncovered, per message; one open window's worth.
+pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Opened>>>;
 
-/// Marks the ids of a message's pictures in [`Revealed`], apart from the
-/// spoilers in its text.
-const PICTURE_SPOILER: u32 = 1 << 31;
-/// The same for its videos.
-const VIDEO_SPOILER: u32 = PICTURE_SPOILER | 1 << 30;
-
-/// Opens spoiler `id` of message `key`.
-fn reveal(ctx: &RowContext, key: MessageKey, id: u32, window: &mut Window) {
-    let mut map = ctx.revealed.borrow_mut();
-    let set = map.entry(key).or_default();
-    if !set.contains(&id) {
-        Rc::make_mut(set).insert(id);
-        window.refresh();
-    }
+/// Uncovers something of message `key`.
+fn reveal(ctx: &RowContext, key: MessageKey, window: &mut Window, open: impl FnOnce(&mut Opened)) {
+    open(ctx.revealed.borrow_mut().entry(key).or_default());
+    window.refresh();
 }
 
 /// The side a server emoji's picture is decoded for, in points: a heading's
@@ -98,8 +89,9 @@ pub(crate) struct RowContext {
     pub(crate) plans: super::links::Plans,
 }
 
-/// A quoted text as one line, its mentions not yet named.
-pub(crate) type Quotes = Memo<String, Rc<str>>;
+/// A quoted text as one line, its mentions not yet named: by the text, and
+/// whether the viewer is streaming.
+pub(crate) type Quotes = Memo<(RichText, bool), Rc<str>>;
 
 /// A link that was right-clicked.
 #[derive(Debug, Clone)]
@@ -160,19 +152,6 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
-/// `content` (markup) as one line of words, with mentions by name.
-pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
-    named(&one_line(content), names)
-}
-
-fn one_line(content: &str) -> String {
-    plain_line(content, &Text::new(Key::NoticeSpoiler).resolve())
-}
-
-pub(super) fn named(line: &str, names: &NameIndex) -> String {
-    named_mentions(line, |token| names.token_name(token)).0
-}
-
 /// The colour of the author's name: the member's role colour, an imported
 /// author's own, none for a webhook.
 fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
@@ -188,14 +167,13 @@ fn live_quote(
     author: &str,
     byline: &Byline,
     picture: Option<AvatarPicture>,
-    text: &str,
+    text: &RichText,
     names: &NameIndex,
-    quotes: &Quotes,
+    (quotes, streaming): (&Quotes, bool),
 ) -> ReplyQuote {
-    let line = super::sticker::quoted(text).map_or_else(
-        || named(&quotes.get(text, |_| true, || one_line(text).into()), names),
-        |s| s.to_string(),
-    );
+    let key = (text.clone(), streaming);
+    let line = quotes.get(&key, |_| true, || one_line(text, streaming).into());
+    let line = super::sticker::quoted(&line).map_or_else(|| named(&line, names), |s| s.to_string());
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
@@ -213,7 +191,7 @@ fn reply_quote(
     row: &MessageRow,
     window: &MessageWindow,
     names: &NameIndex,
-    quotes: &Quotes,
+    quotes: (&Quotes, bool),
 ) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     let author = match &reply.snippet {
@@ -244,14 +222,10 @@ fn reply_quote(
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
             let p = &p.row;
             let picture = names.author_picture(p, spot);
-            live_quote(
-                &p.author_name,
-                &p.byline,
-                picture,
-                &p.content,
-                names,
-                quotes,
-            )
+            // As in a snippet: the name of a sticker is no markup.
+            let name = is_sticker_text(&p.content).then(|| RichText::plain(&p.content));
+            let text = name.as_ref().unwrap_or(&p.rich);
+            live_quote(&p.author_name, &p.byline, picture, text, names, quotes)
         }),
     })
 }
@@ -572,7 +546,10 @@ fn message(
         _ => time,
     };
     let key = r.row.key;
-    let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
+    let revealed = match ctx.revealed.borrow().get(&key) {
+        Some(opened) => opened.in_text(&r.row.rich),
+        None => Rc::default(),
+    };
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let shown = super::links::text(&r.row, link_cards, &ctx.plans, cx);
@@ -594,6 +571,7 @@ fn message(
             times: ctx.models.read(cx).times.read(cx),
             now: now_unix(),
             emoji: Some((cx, side)),
+            streaming: owncord_ui::streamer::on(cx),
             soonest: Cell::default(),
         };
         let view =
@@ -690,13 +668,13 @@ fn message(
     } else {
         Arc::clone(&r.row.attachments)
     };
-    let cover = |mark: u32, n: usize, a: &owncord_client::types::Attachment| {
-        let id = mark | u32::try_from(n).unwrap_or(0);
-        let open = (ctx.revealed.borrow().get(&key)).is_some_and(|set| set.contains(&id));
+    let cover = |a: &owncord_client::types::Attachment| {
+        let open = (ctx.revealed.borrow().get(&key)).is_some_and(|o| o.has_file(&a.id));
         (!open && owncord_client::uploads::is_spoiler_name(&a.filename)).then(|| {
-            let ctx = Rc::clone(ctx);
-            Rc::new(move |window: &mut Window, _: &mut App| reveal(&ctx, key, id, window))
-                as super::pictures::Reveal
+            let (ctx, id) = (Rc::clone(ctx), a.id.clone());
+            Rc::new(move |window: &mut Window, _: &mut App| {
+                reveal(&ctx, key, window, |o| o.open_file(&id));
+            }) as super::pictures::Reveal
         })
     };
     let previews = ctx.models.read(cx).picture_previews(ctx.session);
@@ -706,19 +684,12 @@ fn message(
         &stored,
         previews,
         &opener,
-        &|n, a| cover(PICTURE_SPOILER, n, a),
+        &cover,
         window,
         cx,
     );
     let place = (r.row.server_id()).map(|id| (ctx.window.read(cx).key().0, id));
-    let files = super::files::cards(
-        ctx.session,
-        place,
-        ix,
-        &stored,
-        &|n, a| cover(VIDEO_SPOILER, n, a),
-        cx,
-    );
+    let files = super::files::cards(ctx.session, place, ix, &stored, &cover, cx);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
         (models.read(cx).servers.read(cx))
@@ -885,7 +856,7 @@ fn message(
                         &r.row,
                         ctx.window.read(cx),
                         &ctx.names.borrow(),
-                        &ctx.quotes,
+                        (&ctx.quotes, owncord_ui::streamer::on(cx)),
                     )
                     .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
@@ -957,7 +928,7 @@ fn on_action(
     cx: &mut App,
 ) {
     match action {
-        RichAction::Spoiler(id) => reveal(ctx, key, id, window),
+        RichAction::Spoiler(id) => reveal(ctx, key, window, |o| o.open_spoiler(rich, id)),
         other => follow(&ctx.shell, &ctx.models, rich, other, window, cx),
     }
 }
@@ -1320,7 +1291,7 @@ pub fn main_pane(
                 ch.topic
                     .as_ref()
                     .filter(|t| !t.is_empty() && content.is_none())
-                    .map(|t| t.to_string().into()),
+                    .map(|t| owncord_ui::streamer::written(t, cx)),
             )
         });
     let call_button = (shell.models.read(cx).navigator.read(cx).session())
@@ -1508,7 +1479,8 @@ mod tests {
         use owncord_ui::message_row::ReplyQuote;
         use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
-        let rows = fixtures::messages(fixtures::GENERAL, 3);
+        let mut rows = fixtures::messages(fixtures::GENERAL, 3).to_vec();
+        Arc::make_mut(&mut rows[1]).set_content("[Sticker: _wave_]");
         let key = WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
         let mut w = MessageWindow::new(key, TimeZone::UTC);
         w.apply(&Delta {
@@ -1521,7 +1493,8 @@ mod tests {
         });
         let mut reply = (*rows[2]).clone();
         let names = super::NameIndex::default();
-        let quoted = |reply: &_| super::reply_quote(reply, &w, &names, &Default::default());
+        let quoted =
+            |reply: &_| super::reply_quote(reply, &w, &names, (&Default::default(), false));
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Blocked) => Some("blocked".into()),
@@ -1534,6 +1507,15 @@ mod tests {
             snippet: None,
         }));
         assert_eq!(quote(&reply).as_deref(), Some(&*rows[0].author_name));
+        // A sticker's quote has the name the sticker has.
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: rows[1].server_id().unwrap(),
+            snippet: None,
+        }));
+        let Some(ReplyQuote::Live { text, .. }) = quoted(&reply) else {
+            panic!("the original is loaded")
+        };
+        assert_eq!(text.unwrap().0, "Sticker: _wave_");
         // An original that is not loaded reads as deleted.
         reply.reply = Some(Arc::new(ReplyRef {
             id: owncord_client::types::MessageId::new(999_999).unwrap(),
@@ -1546,7 +1528,7 @@ mod tests {
             snippet: None,
         }));
         w.set_blocked(&[rows[0].author]);
-        let quoted = super::reply_quote(&reply, &w, &names, &Default::default());
+        let quoted = super::reply_quote(&reply, &w, &names, (&Default::default(), false));
         assert!(matches!(quoted, Some(ReplyQuote::Blocked)));
     }
 
@@ -1559,7 +1541,8 @@ mod tests {
         let key = WindowKey(owncord_client::types::ChannelId::new(1).unwrap());
         let w = MessageWindow::new(key, TimeZone::UTC);
         let names = super::NameIndex::for_tests(None, &[(1, "Ada L"), (2, "Bo")]);
-        let quote = |author: Option<UserId>, text: &str| {
+        let quotes = super::Quotes::default();
+        let quote_while = |streaming, author: Option<UserId>, text: &str| {
             let mut reply = (*fixtures::messages(fixtures::GENERAL, 1)[0]).clone();
             reply.reply = Some(Arc::new(ReplyRef {
                 id: MessageId::new(7).unwrap(),
@@ -1568,21 +1551,37 @@ mod tests {
                     author_name: Arc::from("ada"),
                     byline: owncord_client::types::Byline::Member,
                     avatar: None,
-                    text: Arc::from(text),
+                    text: owncord_client::types::rich_of(text),
                     has_attachments: false,
                 }),
             }));
-            match super::reply_quote(&reply, &w, &names, &Default::default()) {
+            match super::reply_quote(&reply, &w, &names, (&quotes, streaming)) {
                 Some(ReplyQuote::Live { author, text, .. }) => {
                     (author.0.to_string(), text.map(|t| t.0.to_string()))
                 }
                 _ => panic!("the original is live"),
             }
         };
+        let quote = |author, text: &str| quote_while(false, author, text);
         assert_eq!(
             quote(Some(u(1)), "**hi** <@2>\n||secret|| <@9>"),
             ("Ada L".into(), Some("hi @Bo Spoiler <@9>".into()))
         );
+        // Words in the form of a sticker's hide their spoiler too.
+        assert_eq!(
+            quote(Some(u(2)), "[Sticker: ||x||]").1.as_deref(),
+            Some("Sticker: Spoiler")
+        );
+        assert_eq!(
+            quote(Some(u(2)), "[Sticker: my_own-one 2]").1.as_deref(),
+            Some("Sticker: my_own-one 2")
+        );
+        // An invite names its server, until the viewer streams.
+        let invite = "at owncord://invite/ab?host=chat.example";
+        for (streaming, shown) in [(false, invite), (true, "at Join with an invite")] {
+            let (_, text) = quote_while(streaming, Some(u(2)), invite);
+            assert_eq!(text.as_deref(), Some(shown));
+        }
         // A webhook's or an import's name is its own; no words, no text.
         assert_eq!(quote(None, " \n "), ("ada".into(), None));
     }

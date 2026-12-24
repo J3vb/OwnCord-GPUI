@@ -112,6 +112,7 @@ impl ServerSession {
             counters: Arc::clone(&counters),
         };
         let kill = CancellationToken::new();
+        let watch = FailureWatch::new(state_tx.clone());
         let task = Task::new(
             params,
             cmd_rx,
@@ -124,7 +125,10 @@ impl ServerSession {
             handle,
             stop,
             kill,
-            task: Some(tokio::spawn(task.run())),
+            task: Some(tokio::spawn(async move {
+                let _watch = watch;
+                task.run().await
+            })),
         }
     }
 

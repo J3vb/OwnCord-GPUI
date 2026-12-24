@@ -96,8 +96,12 @@ impl EngineTask {
                 }
                 Action::ClearKeys => call.keys = [None, None],
                 Action::Secured => {
-                    call.secured = true;
+                    self.set_secured(true).await;
                     self.join_if_due();
+                }
+                Action::Unsecured => {
+                    tracing::warn!(target: "owncord_voice", "no new key after somebody left: nothing is sent");
+                    self.set_secured(false).await;
                 }
                 Action::Peer(peer) => self.emit(owner, VoiceOutputKind::Peer(peer)).await,
                 Action::PeerGone(user) => {
@@ -109,6 +113,27 @@ impl EngineTask {
                 Action::Failed(why) => return self.fail_closed(why).await,
             }
         }
+    }
+
+    /// Notes whether the call has a key to send with. A live room sends this
+    /// client's media only while it does.
+    async fn set_secured(&mut self, secured: bool) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.secured = secured;
+        let owner = call.owner;
+        if let Media::Live {
+            room, restoring, ..
+        } = &call.media
+        {
+            room.hold(!secured);
+            if restoring.is_none() {
+                self.state(owner, EngineState::Connected { secured }).await;
+            }
+        }
+        self.publish_if_due(false);
+        self.ring(false).await;
     }
 
     pub(super) async fn fail_closed(&mut self, why: E2eeFailure) {

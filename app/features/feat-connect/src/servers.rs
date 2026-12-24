@@ -284,7 +284,8 @@ impl Render for RemoveServerDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let body = Text::new(Key::ServersRemoveBody).arg("name", self.name.clone());
+        let name = owncord_ui::streamer::server_text(&self.key, &self.name, cx);
+        let body = Text::new(Key::ServersRemoveBody).arg("name", name);
         card(&t)
             .child(title(&t, Text::new(Key::ServersRemoveTitle)))
             .child(

@@ -528,16 +528,24 @@ async fn a_kick_met_after_a_drop_ends_the_rejoin() {
 
 /// While the socket was away the user moved the call to another device: the
 /// replay brings the `voice_leave` first. It is not taken back, whether the
-/// other device's `voice_state` or the notice of the move follows.
+/// other device's `voice_state` or the notice of the move follows. Without
+/// the leave that `voice_state` ends the call too, but not one sent again.
 #[tokio::test(start_paused = true)]
 async fn a_call_moved_to_another_device_during_a_drop_is_not_taken_back() {
-    for told in [false, true] {
+    for (left, told) in [(true, false), (true, true), (false, false)] {
         let server = server();
         let (client, engine) = start(ClientTimings::default());
         let h = client.handle();
         let sid = held(&server, &h).await;
+        let me = json!({"channel_id": 11, "user_id": 7, "username": "me"});
         server.cut_token(A);
-        server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        if left {
+            server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+        } else {
+            server.broadcast("voice_state", me.clone());
+            tokio::time::sleep(LOST_SETTLE * 10).await;
+            assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+        }
         if told {
             until("resumed", || server.auth_count() == 2).await;
             server.inject_to(
@@ -547,10 +555,7 @@ async fn a_call_moved_to_another_device_during_a_drop_is_not_taken_back() {
                 .to_string(),
             );
         } else {
-            server.broadcast(
-                "voice_state",
-                json!({"channel_id": 11, "user_id": 7, "username": "me"}),
-            );
+            server.broadcast("voice_state", me);
         }
         let channel = ch(if told { 10 } else { 11 });
         let elsewhere = CallOwnership::ElsewhereOnAccount { channel };
@@ -1020,54 +1025,8 @@ async fn the_access_token_of_a_held_call_is_refreshed() {
     h.shutdown().await;
 }
 
-/// A server move (a `voice_leave` for the user, then `voice_moved`) rejoins
-/// the new channel with one ordinary `voice_join`.
-#[tokio::test(start_paused = true)]
-async fn a_server_move_rejoins_the_new_channel_once() {
-    let server = server();
-    let (client, engine) = start(ClientTimings::default());
-    let h = client.handle();
-    let sid = held(&server, &h).await;
-    server.script(|s| s.hold_voice_tokens = true);
-    server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
-    server.inject(
-        &json!({"type": "voice_moved", "payload": {"to_channel_id": 12, "by_user_id": 3}})
-            .to_string(),
-    );
-    let moving = CallStatus::Joining {
-        session: sid,
-        channel: ch(12),
-        moved: true,
-        resumes: Default::default(),
-    };
-    until("joining 12", || *h.call_status().borrow() == moving).await;
-    server.release_voice_tokens();
-    until(
-        "held in 12",
-        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(12)),
-    )
-    .await;
-    assert!(matches!(
-        *h.call_status().borrow(),
-        CallStatus::Held { moved: true, .. }
-    ));
-    let joins = server.client_frames_of(A, "voice_join");
-    assert_eq!(joins.len(), 2);
-    assert_eq!(joins[1]["payload"]["channel_id"], 12);
-    assert!(joins[1]["payload"].get("user_initiated").is_none());
-    assert!(server.client_frames_of(A, "voice_leave").is_empty());
-    assert_eq!(connects(&engine), 2);
-    assert_eq!(
-        notices(&h),
-        [VoiceNotice::Moved {
-            session: sid,
-            to: ch(12),
-            by: Some(uid(3)),
-            afk: false
-        }]
-    );
-    h.shutdown().await;
-}
+#[path = "client/moves.rs"]
+mod moves;
 
 /// A join-to-create hub is answered with `voice_moved` (reason
 /// `temp_room`) and no token: the client joins the room with one ordinary
@@ -1563,7 +1522,10 @@ async fn sign_out_and_forget_remove_the_account_data() {
         let [_, idle] = paths.account_dirs("aa", 9).unwrap();
         std::fs::create_dir_all(idle.join("blobs")).unwrap();
         std::fs::write(idle.join("blobs").join("f-9"), b"picture").unwrap();
+        std::fs::create_dir_all(idle.join("opened")).unwrap();
+        std::fs::write(idle.join("opened").join("a1-clip.mp4"), b"video").unwrap();
         assert!(h.clear_image_cache(Some(&paths)));
+        assert!(!idle.join("opened").exists());
         assert!(!idle.join("blobs").join("f-9").exists());
         assert_eq!(blobs.get("f-1"), None, "a live session's pictures go");
         blobs.put("f-1", b"picture").unwrap();
@@ -3690,22 +3652,38 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
 }
 
 /// A `ready` whose roster could not be read in full and does not list the
-/// user says nothing about the call held here.
+/// user says nothing about the call held here. The engine hears of it all the
+/// same: who else is not in it has left.
 #[tokio::test(start_paused = true)]
 async fn an_incomplete_roster_does_not_end_the_call() {
     let server = server();
-    let (client, _engine) = start(ClientTimings::default());
+    let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let sid = held(&server, &h).await;
-    let ready = |complete| VoiceSignal::Ready {
+    let row = |user: i64| -> VoiceStateRow {
+        serde_json::from_value(json!({"channel_id": 10, "user_id": user, "username": "u"})).unwrap()
+    };
+    let ready = |complete, roster| VoiceSignal::Ready {
         me: uid(7),
-        roster: Vec::new(),
+        roster,
         after_restart: false,
         complete,
     };
-    h.voice().on_signal(sid, ready(false));
+    h.voice().on_signal(sid, VoiceSignal::State(row(2)));
+    h.voice().on_signal(sid, VoiceSignal::State(row(9)));
+    engine.take_directives();
+    h.voice().on_signal(sid, ready(false, vec![row(2)]));
+    let told = engine.take_directives();
+    let roster = told.iter().find_map(|d| match d {
+        VoiceDirective::Signal { event, .. } => Some(event),
+        _ => None,
+    });
+    assert!(
+        matches!(roster, Some(VoiceInboundEvent::Roster { participants, .. })
+            if participants.iter().map(|p| p.user).eq([uid(2)]))
+    );
     assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
-    h.voice().on_signal(sid, ready(true));
+    h.voice().on_signal(sid, ready(true, Vec::new()));
     assert_eq!(h.ownership(sid), CallOwnership::None);
     h.shutdown().await;
 }

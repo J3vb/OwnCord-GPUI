@@ -42,6 +42,7 @@ second launch touches no file of the primary and exits in milliseconds.
 | | Linux | Windows |
 | --- | --- | --- |
 | Lock | `flock(LOCK_EX \| LOCK_NB)` on `instance.lock` in the instance dir | named mutex `Local\com.owncord.native.<user SID>` |
+| Data lock | `data.lock` in the data folder, locked for the same time (`File::try_lock`); left out where the file system has no locks | the same |
 | Held | the lock fd lives until process exit (never dropped with the listener) | the mutex handle lives until process exit |
 | Instance dir | `$XDG_RUNTIME_DIR/com.owncord.native/` (0700); without `XDG_RUNTIME_DIR`, the owner-only data dir; refused unless a real directory owned by the user with mode 0700; the socket path must fit 108 bytes | none |
 | Channel | Unix socket `instance.sock`, a file-path name (never an abstract name), mode 0600; bound only by the lock holder after unlinking a stale file | pipe `\\.\pipe\com.owncord.native.<user SID>.<session id>` (pipe names are machine-wide, the mutex is per session) with an explicit DACL for the user's SID only; remote clients rejected; up to 6 instances (4 busy, 1 refused, 1 waiting) |
@@ -74,12 +75,16 @@ wait, so two launches during one quit end in one primary. Reply `1` or `3`,
 or no answer: exit 0 (no answer logs to stderr). It never runs beside a
 live primary. The primary switches to reply `2` when the quit sequence
 starts, on every quit path (`Quit::on_start`), and keeps the lock until the
-log is flushed. On Windows the lock and channel are per logon session:
-the same user signed in to two sessions at once (only where Windows allows
-several sessions per user) gets one instance per session, sharing the data
-directory; a machine-wide name would let another user hold it first and
-stop this user's app from starting. Accept failures (no descriptors or pipe instances left) back
+log is flushed. On Windows the lock and channel are per logon session; a
+machine-wide name would let another user hold it first and stop this user's
+app from starting. Accept failures (no descriptors or pipe instances left) back
 off and retry; the listener never stops on its own.
+
+Two launches can miss each other's instance lock: the same user signed in to
+two Windows sessions at once (only where Windows allows several sessions per
+user), or a Linux start without `XDG_RUNTIME_DIR` (`su`, some `ssh -X`
+set-ups). Both would write the same files from their own memory, so the lock on
+the data folder decides then: the later launch gets no answer and does not run.
 
 Command line: `owncord-native` (activate), `owncord-native -- <url>`, or
 `owncord-native --minimized` from the login entry (section 4, D-361).

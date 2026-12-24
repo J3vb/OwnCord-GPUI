@@ -1,10 +1,12 @@
-// Modified for OwnCord-GPUI: the text system is made on a thread of its own
-// (D-581).
+// Modified for OwnCord-GPUI (see patches/README.md): the text system is made on
+// a thread of its own (D-581), the programs that open links and files get no
+// stream of ours, and a dragged link is not logged.
 
 use std::{
     cell::RefCell,
     env,
     path::{Path, PathBuf},
+    process::Stdio,
     rc::Rc,
     sync::Arc,
 };
@@ -27,6 +29,8 @@ use ashpd::{
 use calloop::{EventLoop, LoopHandle, LoopSignal, channel::Sender};
 use futures::channel::oneshot;
 use gpui_util::{ResultExt as _, new_std_command};
+#[cfg(any(feature = "wayland", feature = "x11"))]
+use smallvec::SmallVec;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use xkbcommon::xkb::{self, Keycode, Keysym, State};
 
@@ -957,6 +961,11 @@ impl Platform for LinuxPlatform {
             .spawn(async move {
                 let mut command = new_std_command("xdg-open");
                 command.arg(path);
+                // What it starts runs on, so it does not write to our streams.
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
                 if let Some(environment) = environment {
                     environment.apply_to(&mut command);
                 }
@@ -1195,13 +1204,30 @@ async fn run_open_commands(
     activation_token: Option<&str>,
     environment: &GraphicalEnvironment,
 ) -> bool {
-    for mut command in open::commands(target) {
+    run_until_opened(open::commands(target), activation_token, environment).await
+}
+
+/// Runs `commands` until one succeeds. What they start runs on, so they do not write to our
+/// streams.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+async fn run_until_opened(
+    commands: Vec<std::process::Command>,
+    activation_token: Option<&str>,
+    environment: &GraphicalEnvironment,
+) -> bool {
+    for mut command in commands {
         environment.apply_to(&mut command);
         if let Some(token) = activation_token {
             command.env("XDG_ACTIVATION_TOKEN", token);
         }
         let program = format!("{:?}", command.get_program());
-        match smol::process::Command::from(command).spawn() {
+        // Set on this one: it would replace what the other says about streams.
+        let spawned = smol::process::Command::from(command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match spawned {
             Ok(mut child) => match child.status().await {
                 Ok(status) if status.success() => return true,
                 Ok(status) => log::error!("Command {} exited with status: {}", program, status),
@@ -1211,6 +1237,22 @@ async fn run_open_commands(
         }
     }
     false
+}
+
+/// The files in a `text/uri-list` that another program offers. Its other links are left out, and
+/// not logged: they are that program's.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn paths_in_uri_list(list: &str) -> SmallVec<[PathBuf; 2]> {
+    list.lines()
+        .filter_map(|uri| url::Url::parse(uri).log_err())
+        .filter_map(|url| {
+            let path = url.to_file_path();
+            if path.is_err() {
+                log::info!("a dragged link is not a file");
+            }
+            path.ok()
+        })
+        .collect()
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -2028,6 +2070,75 @@ mod tests {
             writer.join().unwrap();
             assert_eq!(bytes, payload);
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "wayland", feature = "x11")))]
+mod other_programs_tests {
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Lines;
+
+    impl log::Log for Lines {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            LINES.lock().unwrap().push(record.args().to_string());
+        }
+
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn a_dragged_link_is_neither_taken_nor_logged() {
+        log::set_logger(&Lines).unwrap();
+        log::set_max_level(log::LevelFilter::Trace);
+        let list = "file:///home/me/a%20b.txt\r\n\
+                    https://chat.example.org/invite/ABCD1234?token=x\r\n\
+                    sftp://me:ABCD1234@example.org/f\r\nABCD1234\r\n";
+        let paths = paths_in_uri_list(list);
+        assert_eq!(paths.as_slice(), [PathBuf::from("/home/me/a b.txt")]);
+        let lines = LINES.lock().unwrap();
+        assert!(lines.iter().any(|line| line.contains("not a file")));
+        assert!(
+            !lines.iter().any(|line| line.contains("ABCD1234")),
+            "{lines:?}"
+        );
+    }
+
+    /// Runs itself again, to see everything that is written.
+    #[test]
+    fn what_opens_a_link_does_not_write_to_our_streams() {
+        const CHILD: &str = "GPUI_LINUX_OPEN_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            let mut command = Command::new("sh");
+            command.args(["-c", "echo from-child; echo from-child >&2"]);
+            let environment = GraphicalEnvironment::detect();
+            let opened = run_until_opened(vec![command], None, &environment);
+            assert!(smol::block_on(opened));
+            return;
+        }
+        let name = "linux::platform::other_programs_tests::\
+                    what_opens_a_link_does_not_write_to_our_streams";
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let written = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(written.contains("1 passed"), "{written}");
+        assert!(!written.contains("from-child"), "{written}");
     }
 }
 

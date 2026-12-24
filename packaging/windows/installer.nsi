@@ -324,8 +324,11 @@ Section "Uninstall"
     DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
     DeleteRegValue HKCU "${APPROVED_KEY}" "${RUN_VALUE}"
   ${EndIf}
-  DeleteRegKey HKCU "Software\Classes\AppUserModelId\${APP_ID}"
-  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $0 == "$INSTDIR"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\${APP_ID}"
+    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ${EndIf}
 
   ${If} $Forget = 1
     RMDir /r "$APPDATA\${DATA_FOLDER}"

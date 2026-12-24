@@ -143,7 +143,9 @@ impl ConnectView {
             .sensitive(window, cx);
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
-        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
+        // A recovery code is typed here too.
+        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let on_form = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| {
             if ev == FieldEvent::Submit {
                 this.submit(window, cx);
@@ -581,9 +583,10 @@ impl ConnectView {
         if username.is_empty() || username.eq_ignore_ascii_case(user) {
             return None;
         }
+        let server = streamer::server_text(&entry.key, &entry.name, cx);
         Some(
             Text::new(Key::ErrorOpenAsAnother)
-                .arg("server", UserText::new(entry.name.to_string()).0)
+                .arg("server", UserText::new(server).0)
                 .arg("user", UserText::new(user.to_owned()).0)
                 .resolve(),
         )
@@ -692,7 +695,8 @@ impl ConnectView {
     /// The server the user came from: the active one of those signed in to.
     fn way_back(&self, cx: &App) -> Option<(SessionId, SharedString)> {
         let entry = self.models.read(cx).servers.read(cx).active()?;
-        Some((entry.session?, entry.name.to_string().into()))
+        let name = streamer::server_text(&entry.key, &entry.name, cx);
+        Some((entry.session?, name))
     }
 
     /// The Remember password and Auto connect tick boxes (tests).
@@ -1114,6 +1118,11 @@ impl ConnectView {
             let task = self.backend.recover(form, cx);
             self.run(task, window, cx);
         }
+    }
+
+    /// The field for the sign-in code (tests).
+    pub fn code_field_for_test(&self) -> TextField {
+        self.code.clone()
     }
 
     /// Replaces the code field's text (tests).
@@ -1596,12 +1605,7 @@ impl ConnectView {
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
         // A server without a name goes by its address.
-        let shown = UserText::new(name.clone()).0;
-        let shown = if name == server.address {
-            streamer::cover(shown, cx)
-        } else {
-            shown.into_any_element()
-        };
+        let shown = streamer::server_name(&server.key, UserText::new(name.clone()).0, cx);
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (auto, change) = (cx.entity().downgrade(), cx.entity().downgrade());
         let [k1, k2, k3, k4] = std::array::from_fn(|_| server.key.clone());
@@ -2318,7 +2322,8 @@ pub(crate) fn put_in_tab(
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
     // After the switch: leaving a server clears the messages about it.
-    let (notes, name) = (info.notes, name.to_owned());
+    let notes = info.notes;
+    let name = streamer::server_text(&info.server, name, cx);
     cx.defer(move |cx| {
         for note in notes {
             note.toast(&name).show(cx);

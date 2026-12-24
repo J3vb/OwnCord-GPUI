@@ -9,7 +9,7 @@ use gpui::{
 };
 use owncord_client::moderation::QueueState;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use owncord_ui::moderation_words::state_key;
 
@@ -71,13 +71,14 @@ pub(crate) fn wrong(id: &'static str, text: Text, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Text somebody wrote, as they wrote it: nothing in it is a link.
-pub(crate) fn written(text: SharedString, cx: &App) -> AnyElement {
+/// Text somebody wrote, as they wrote it ([`streamer::written`]): nothing in it
+/// is a link.
+pub(crate) fn written(text: &str, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     div()
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
-        .child(text)
+        .child(streamer::written(text, cx))
         .into_any_element()
 }
 

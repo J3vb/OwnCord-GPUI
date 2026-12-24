@@ -52,9 +52,8 @@ impl ModerationCenter {
         let what = Text::new(Key::ModHistoryAction)
             .arg("name", names.short(a.actor_id, cx))
             .arg("action", Text::new(kind_key(a.kind)).resolve());
-        let reason = (!a.reason.is_empty()).then(|| {
-            Text::new(Key::ModHistoryReason).arg("reason", UserText::new(a.reason.clone()).0)
-        });
+        let reason = (!a.reason.is_empty())
+            .then(|| Text::new(Key::ModHistoryReason).arg("reason", body_text(&a.reason)));
         let end = match (&a.lifted_at, &a.expires_at) {
             (Some(at), _) => Some((Key::ModHistoryLifted, at)),
             (None, Some(at)) => Some((Key::ModHistoryUntil, at)),

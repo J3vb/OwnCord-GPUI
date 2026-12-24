@@ -8,7 +8,8 @@
 
 use super::js::{self, SPACE_CLASS};
 use owncord_proto::{ChannelId, MessageId};
-use regex::Regex;
+use regex::{NoExpand, Regex};
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 fn compile(pattern: &str) -> Regex {
@@ -33,6 +34,12 @@ static NAME_MENTION: LazyLock<Regex> =
 static CHANNEL_NAME: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_-]{1,64})"));
 static EMOJI: LazyLock<Regex> = LazyLock::new(|| compile(r":([A-Za-z0-9_]{2,32}):"));
+
+/// `text` as it was written, with `word` for each pasted invite in it: such a
+/// link can name its server.
+pub fn replace_invites<'a>(text: &'a str, word: &str) -> Cow<'a, str> {
+    INVITE_LINK.replace_all(text, NoExpand(word))
+}
 
 /// What a piece of a text run is, before ids become typed values.
 #[derive(Debug, Clone, PartialEq, Eq)]

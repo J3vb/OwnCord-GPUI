@@ -22,13 +22,19 @@ impl<K: KeySource> E2eeMachine<K> {
     ) {
         let Some(j) = self.join.as_mut() else { return };
         j.serial += 1;
+        // Before there is a key to send with, a new one is used at once.
+        let used = Placement {
+            stage: placement.stage && j.secured,
+            ..placement
+        };
         j.slots
-            .install(now, FrameKey(key.frame_key_material()), placement, out);
+            .install(now, FrameKey(key.frame_key_material()), used, out);
         j.room = Some(Room {
             key,
             placement,
             serial: j.serial,
         });
+        j.left = false;
         j.wait = None;
         j.stale_at = Some(now + KEY_STALE_AFTER);
         if !j.secured {

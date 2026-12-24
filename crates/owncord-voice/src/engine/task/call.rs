@@ -67,6 +67,12 @@ impl LiveRoom {
         }
     }
 
+    fn hold(&self, hold: bool) {
+        if let Some(r) = &self.0 {
+            r.hold(hold);
+        }
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.0.is_some()
     }
@@ -204,7 +210,7 @@ impl Call {
     /// This client's speaking ring now.
     pub(super) fn ring_state(&self) -> Option<bool> {
         self.verdict
-            .map(|v| v && !self.mic_muted() && !self.listen_only)
+            .map(|v| v && self.secured && !self.mic_muted() && !self.listen_only)
     }
 
     pub(super) fn slot_keys(&self) -> Vec<SlotKey> {

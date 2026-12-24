@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, div, px,
 };
-use owncord_ui::components::{status_color, status_label};
+use owncord_ui::components::{body_text, status_color, status_label};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Key, Text, UserText};
 use owncord_viewmodel::profile::Joined;

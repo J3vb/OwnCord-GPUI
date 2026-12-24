@@ -21,6 +21,11 @@ pub(super) enum Log {
         room: u64,
         slot: KeySlot,
     },
+    /// This client's media is held back, or no longer.
+    Hold {
+        room: u64,
+        hold: bool,
+    },
     Close {
         room: u64,
     },
@@ -308,6 +313,13 @@ impl MediaRoom for FakeRoom {
         self.script.push(Log::SendWith {
             room: self.room,
             slot,
+        });
+    }
+
+    fn hold(&self, hold: bool) {
+        self.script.push(Log::Hold {
+            room: self.room,
+            hold,
         });
     }
 
@@ -640,7 +652,7 @@ pub(super) fn remote_sound(
     (
         RoomSignal::RemoteAudio(RemoteAudio {
             sid: Arc::from(sid),
-            user: UserId::new(user),
+            user: uid(user),
             sound,
             pcm: Box::pin(pcm),
         }),
@@ -871,7 +883,11 @@ pub(super) struct Holder {
 
 impl Holder {
     pub(super) fn new() -> Self {
-        let m = E2eeMachine::new(&test_security(uid(1)), Vec::new(), SystemKeys).unwrap();
+        Self::at(1)
+    }
+
+    fn at(user: i64) -> Self {
+        let m = E2eeMachine::new(&test_security(uid(user)), Vec::new(), SystemKeys).unwrap();
         let mut h = Self {
             m,
             frames: Vec::new(),

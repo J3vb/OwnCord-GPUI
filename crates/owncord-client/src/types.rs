@@ -27,9 +27,9 @@ pub use owncord_core::{
     GameActivity, HistoryEdge, InboxState, IncomingCall, JumpLanding, ListeningActivity, LiveAlert,
     MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, ModerationChanges, OutgoingCall,
     PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
-    RequestSender, Rev, RingPhase, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest,
-    SearchSort, SharedAccumulator, StickerRow, TerminalReason, UnreadRow, VisiblePanes, VoiceRoom,
-    VoiceRules, WindowKey, rich_of,
+    RequestSender, Rev, RingPhase, RoleRow, RosterCounts, RowState, SEARCH_PAGE, SearchFailure,
+    SearchRequest, SearchSort, SharedAccumulator, StickerRow, TerminalReason, UnreadRow,
+    VisiblePanes, VoiceRoom, VoiceRules, WindowKey, is_sticker_text, rich_of,
 };
 pub use owncord_core::{
     CategoryRow, ChannelCategory, ChannelChanges, ChannelOp, ChannelPassword, ChannelPlace,
@@ -55,8 +55,8 @@ pub use owncord_proto::{
     SessionId, TagId, UserId, WsErrorCode,
 };
 pub use owncord_transport::{
-    AddrError, PendingCert, PicturePlace, PinStore, ServerAddr, ServerKey, Unreached, UploadError,
-    VoiceNote,
+    AddrError, PendingCert, PicturePlace, PinSnapshot, PinStore, ServerAddr, ServerKey, Unreached,
+    UploadError, VoiceNote,
 };
 pub use owncord_voice_api::{
     AppIcon, Arrived, CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId,

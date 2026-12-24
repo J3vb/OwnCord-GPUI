@@ -29,8 +29,9 @@ use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
 
 /// Runs `step` on the runtime and tells the user what it found about the
-/// server `name`.
+/// server `key`, shown as `name`.
 fn show_notes(
+    key: String,
     name: String,
     step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
     cx: &mut App,
@@ -41,6 +42,7 @@ fn show_notes(
             return;
         };
         cx.update(|cx| {
+            let name = owncord_ui::streamer::server_text(&key, &name, cx);
             for note in notes {
                 note.toast(&name).show(cx);
             }
@@ -154,10 +156,11 @@ impl ClientConnect {
     /// Logs out of `session` (UI-17); see [`SignIns::log_out`]. Returns
     /// whether the session ends now; `false` when it does already.
     pub fn log_out(&self, session: SessionId, cx: &mut App) -> bool {
+        let key = self.sign_ins.server_of(session).unwrap_or_default();
         let Some((name, end)) = self.sign_ins.log_out(session) else {
             return false;
         };
-        show_notes(name, end, cx);
+        show_notes(key, name, end, cx);
         true
     }
 
@@ -166,7 +169,8 @@ impl ClientConnect {
         self.sign_ins.end_run_sessions().await;
     }
 
-    /// Removes what earlier log outs could not, once per start.
+    /// Removes what earlier log outs, removed servers and replaced accounts
+    /// left, at the start.
     pub fn retry_removals(&self, cx: &mut App) {
         if let Some(removals) = self.sign_ins.retry_removals() {
             spawn_tokio(cx, removals).detach();
@@ -211,11 +215,12 @@ impl ClientConnect {
     /// Clears what was kept for `server`, which left the saved list.
     fn clear_server(&self, server: SavedServer, cx: &mut App) {
         ServerPictures::remove(&server.key, cx);
+        crate::alerts::server_removed(&server.key, cx);
         if let Some(hash) = server.icon.clone() {
             self.drop_icon(&server.key, hash, cx);
         }
-        let name = server.shown_name().to_owned();
-        show_notes(name, self.sign_ins.forget_server(server), cx);
+        let (key, name) = (server.key.clone(), server.shown_name().to_owned());
+        show_notes(key, name, self.sign_ins.forget_server(server), cx);
     }
 
     fn blocked(&self) -> bool {
@@ -590,10 +595,10 @@ mod tests {
     use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
 
-    use owncord_client::flow::{KeepChoice, StepFuture};
+    use owncord_client::flow::{KeepChoice, Removed, StepFuture};
     use owncord_client::types::ServerInfo;
     use owncord_client::{
-        ClientError, ClientHandle, Connected, FlowError, RegisterStep, Retry, SavedPassword,
+        ClientError, ClientHandle, Connected, FlowError, Parts, RegisterStep, Retry, SavedPassword,
         ServerHealth, SignInFlow, SignInStep, SignedIn, Target, TotpChallenge,
     };
 
@@ -962,14 +967,20 @@ mod tests {
             })
         }
 
-        fn forget_token<'a>(&'a self, _key: &'a str, _user: UserId) -> StepFuture<'a, bool> {
-            Box::pin(std::future::ready(true))
-        }
+        fn drop_held(&self, _key: &str, _user: UserId) {}
 
-        fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
-            let mut run_only = self.run_only.lock().unwrap();
-            run_only.push((key.to_owned(), user.get()));
-            Box::pin(std::future::ready(()))
+        fn remove_login<'a>(
+            &'a self,
+            key: &'a str,
+            user: UserId,
+            live: bool,
+        ) -> StepFuture<'a, Removed> {
+            let account = (key.to_owned(), user.get());
+            self.kept.lock().unwrap().remove(&account);
+            if live {
+                self.run_only.lock().unwrap().push(account);
+            }
+            Box::pin(std::future::ready(Removed::All))
         }
 
         fn end_run_sessions(&self) -> StepFuture<'_, ()> {
@@ -981,22 +992,24 @@ mod tests {
             Box::pin(std::future::ready(()))
         }
 
-        fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-            let mut removed = self.removed.lock().unwrap();
-            removed.push((key.to_owned(), user.get()));
-            Box::pin(std::future::ready(true))
+        fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, Removed> {
+            let account = (key.to_owned(), user.get());
+            self.kept.lock().unwrap().remove(&account);
+            self.removed.lock().unwrap().push(account);
+            Box::pin(std::future::ready(Removed::All))
         }
 
         fn forget_accounts<'a>(
             &'a self,
             key: &'a str,
             users: &'a [UserId],
-        ) -> StepFuture<'a, bool> {
-            self.forgotten
-                .lock()
-                .unwrap()
-                .push((key.to_owned(), users.iter().map(|u| u.get()).collect()));
-            Box::pin(std::future::ready(true))
+        ) -> StepFuture<'a, Removed> {
+            let users: Vec<i64> = users.iter().map(|u| u.get()).collect();
+            for &user in &users {
+                self.kept.lock().unwrap().remove(&(key.to_owned(), user));
+            }
+            self.forgotten.lock().unwrap().push((key.to_owned(), users));
+            Box::pin(std::future::ready(Removed::All))
         }
 
         fn health<'a>(&'a self, _: &'a str) -> StepFuture<'a, (ServerHealth, Option<ServerInfo>)> {
@@ -1046,14 +1059,6 @@ mod tests {
             );
             Box::pin(std::future::ready(true))
         }
-
-        fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
-            self.kept
-                .lock()
-                .unwrap()
-                .remove(&(key.to_owned(), user.get()));
-            Box::pin(std::future::ready(true))
-        }
     }
 
     struct Setup {
@@ -1063,6 +1068,10 @@ mod tests {
     }
 
     fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
+        setup_over(cx, steps, owncord_client::test_support::saved_profiles())
+    }
+
+    fn setup_over(cx: &mut TestAppContext, steps: Arc<FakeSteps>, profiles: ProfileStore) -> Setup {
         // Real runtime threads wake test tasks: allowed once parking is.
         cx.executor().allow_parking();
         let slot = RuntimeSlot::build().unwrap();
@@ -1073,8 +1082,8 @@ mod tests {
             Client::start(engine, outputs, ClientTimings::default(), || {}).unwrap()
         };
         cx.update(|cx| Tokio::init(cx, slot));
-        let profiles = Arc::new(ProfileStore::new(None));
-        let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _, profiles);
+        let (client_handle, profiles) = (client.handle(), Arc::new(profiles));
+        let backend = ClientConnect::with_steps(client_handle, steps.clone() as _, profiles);
         Setup {
             backend,
             steps,
@@ -1596,15 +1605,33 @@ mod tests {
         assert_eq!(*s.steps.remembered.lock().unwrap(), [false, true]);
     }
 
+    /// Edge case: the list of servers cannot be saved (a newer version wrote
+    /// its file). Nothing could remove a remembered sign-in later, so it
+    /// lasts for this run, and the user hears that.
+    #[gpui::test]
+    fn without_a_saved_list_the_sign_in_lasts_this_run(cx: &mut TestAppContext) {
+        let steps = FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]);
+        let s = setup_over(cx, steps, ProfileStore::new(None));
+        let b = s.backend.clone();
+        let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx))
+        else {
+            panic!("not connected");
+        };
+        assert!(info.notes.contains(&SignInNote::PasswordNotSaved));
+        assert_eq!(*s.steps.remembered.lock().unwrap(), [false]);
+        assert!(kept(&s).is_empty());
+        assert_eq!(s.backend.saved_servers()[0].remembered, None);
+    }
+
     #[gpui::test]
     fn a_log_out_left_over_is_removed_at_the_next_start(cx: &mut TestAppContext) {
         let s = setup(cx, FakeSteps::new(Vec::new(), Vec::new()));
         let user = UserId::new(7).unwrap();
         let key = s.backend.profiles.add("Chat", "chat.example").unwrap();
-        s.backend.profiles.set_unremoved(&key, user, true).unwrap();
+        s.backend.profiles.leave(&key, user, Parts::SIGN_IN);
         let b = s.backend.clone();
         cx.update(|cx| b.retry_removals(cx));
-        wait_for(cx, |_| s.backend.saved_servers()[0].unremoved.is_empty());
+        wait_for(cx, |_| s.backend.profiles.leftovers().is_empty());
         assert_eq!(*s.steps.removed.lock().unwrap(), [(key, 7)]);
     }
 
@@ -2258,6 +2285,31 @@ mod tests {
         assert!(s.backend.saved_servers().is_empty());
     }
 
+    #[derive(Default)]
+    struct TakenBack(std::sync::Mutex<Vec<Arc<str>>>);
+
+    impl owncord_client::platform::Notifier for TakenBack {
+        fn show(&self, _: owncord_client::platform::Notice) {}
+        fn withdraw(&self, _: &owncord_client::platform::NoticeTag) {}
+        fn withdraw_server(&self, server: &Arc<str>) {
+            self.0.lock().unwrap().push(Arc::clone(server));
+        }
+    }
+
+    /// Edge case: nobody signed in to it in this run.
+    #[gpui::test]
+    fn a_removed_server_takes_its_notices_along(cx: &mut TestAppContext) {
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let taken = Arc::new(TakenBack::default());
+        let notifier = Arc::clone(&taken);
+        cx.update(|cx| crate::alerts::install(notifier, cx));
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        cx.update(|cx| s.backend.forget_server("other.example", cx));
+        assert!(taken.0.lock().unwrap().is_empty(), "not in the list");
+        cx.update(|cx| s.backend.forget_server(&key, cx));
+        assert_eq!(*taken.0.lock().unwrap(), [Arc::from(key)]);
+    }
+
     /// A certificate accepted while signed in is pinned as it was shown; a
     /// session that is gone by then is left alone.
     #[gpui::test]
@@ -2559,7 +2611,6 @@ mod tests {
             username: String::new(),
             last_connected: None,
             accounts: Vec::new(),
-            unremoved: Vec::new(),
             remembered: None,
             auto_login: false,
             external_content: None,

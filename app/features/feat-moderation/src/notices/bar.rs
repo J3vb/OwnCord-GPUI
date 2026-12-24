@@ -9,6 +9,7 @@ use gpui::{
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::OwnAction;
 use owncord_client::types::{JoinAlarm, SessionId};
+use owncord_ui::components::body_text;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, ThemeTokens, UserText, time_text};
 use owncord_viewmodel::server_time_label;
@@ -36,7 +37,7 @@ impl Notices {
         let reason = if warning.reason.is_empty() {
             Text::new(Key::StandNoReason)
         } else {
-            Text::new(Key::StandReason).arg("reason", UserText::new(warning.reason.clone()).0)
+            Text::new(Key::StandReason).arg("reason", body_text(&warning.reason))
         };
         let sending = self.sending.contains(&(session, id));
         let refused = self.refused.contains(&(session, id));

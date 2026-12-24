@@ -5,10 +5,10 @@
 //! `Client/src/features/forums/forumModel.ts`.
 
 use super::*;
-use crate::rows::{clean_name, rich_of};
+use crate::rows::clean_name;
 use owncord_proto::payloads::{ForumBlock, PostInfo, WireForumTag};
 use owncord_proto::{ChannelId, MessageId, TagId, UserId};
-use owncord_text::RichText;
+use owncord_text::{RichText, parse_cut};
 use std::fmt;
 use std::sync::Arc;
 
@@ -62,6 +62,10 @@ impl ForumBoard {
     }
 }
 
+/// The server cuts the preview of a post's opening message to this many
+/// characters.
+pub const POST_PREVIEW_CHARS: usize = 200;
+
 /// A post's opening message, as the post list shows it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Opening {
@@ -105,7 +109,7 @@ impl PostRow {
             opening: p.first_message.as_ref().map(|m| Opening {
                 message: m.id,
                 author: m.author_id,
-                preview: rich_of(&m.preview),
+                preview: Arc::new(parse_cut(&m.preview, POST_PREVIEW_CHARS)),
                 deleted: m.deleted,
                 has_files: m.has_attachments,
             }),

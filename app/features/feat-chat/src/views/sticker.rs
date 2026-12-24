@@ -11,7 +11,7 @@ use gpui::{
 use owncord_client::images::{ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{MessageSticker, SessionId};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, UserText};
 
 use super::gif;
 use super::pictures::unavailable;
@@ -82,7 +82,7 @@ pub(crate) fn body(
     shown
         .id(ElementId::NamedInteger("sticker".into(), row as u64))
         .debug_selector(move || format!("sticker-{row}"))
-        .tooltip(tooltip(SharedString::from(sticker.name.clone())))
+        .tooltip(tooltip(UserText::new(sticker.name.clone()).0))
         .when_some(gif, |d, gif| {
             d.on_hover(move |on, _, cx| gif.update(cx, |g, cx| g.set_hovered(*on, cx)))
         })
@@ -106,7 +106,7 @@ fn deleted(row: usize, name: &str, cx: &App) -> AnyElement {
                 .italic()
                 .child(
                     Text::new(Key::StickerDeleted)
-                        .arg("name", name.to_string())
+                        .arg("name", UserText::new(name.to_owned()).0)
                         .resolve(),
                 ),
         )
@@ -114,13 +114,13 @@ fn deleted(row: usize, name: &str, cx: &App) -> AnyElement {
 }
 
 /// What a quote of a sticker message says: a snippet carries only the
-/// server's fallback `[Sticker: name]`, so the name is read back from it.
-/// `None` for any other text.
-pub(crate) fn quoted(content: &str) -> Option<SharedString> {
-    let name = content.strip_prefix("[Sticker: ")?.strip_suffix(']')?;
+/// server's fallback `[Sticker: name]`, so the name is read back from the
+/// quoted `line`. `None` for any other text.
+pub(crate) fn quoted(line: &str) -> Option<SharedString> {
+    let name = line.strip_prefix("[Sticker: ")?.strip_suffix(']')?;
     (!name.is_empty() && !name.contains('\n')).then(|| {
         Text::new(Key::StickerQuote)
-            .arg("name", name.to_string())
+            .arg("name", UserText::new(name.to_owned()).0)
             .resolve()
     })
 }

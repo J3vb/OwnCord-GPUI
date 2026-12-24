@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: no data packets are taken. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -49,9 +50,9 @@ use crate::{
     options::TrackPublishOptions,
     prelude::TrackKind,
     room::{
-        e2ee::manager::E2eeManager,
+        e2ee::manager::{E2eeManager, ReceiverCryptor},
         participant::{configure_sender, prepare_publish},
-        DisconnectReason,
+        publication, DisconnectReason,
     },
     rtc_engine::{
         lk_runtime::LkRuntime,
@@ -200,6 +201,8 @@ pub enum SessionEvent {
         track: MediaStreamTrack,
         stream: MediaStream,
         transceiver: RtpTransceiver,
+        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+        cryptor: Option<ReceiverCryptor>,
     },
     SpeakersChanged {
         speakers: Vec<proto::SpeakerInfo>,
@@ -687,9 +690,9 @@ impl RtcSession {
         };
 
         // Forward events received inside the signaling thread to our rtc channel
-        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone());
+        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone(), e2ee_manager.clone());
         if let Some(ref mut sub_pc) = subscriber_pc {
-            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone());
+            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone(), e2ee_manager.clone());
         }
         rtc_events::forward_dc_events(&mut lossy_dc, DataPacketKind::Lossy, rtc_emitter.clone());
         rtc_events::forward_dc_events(&mut reliable_dc, DataPacketKind::Reliable, rtc_emitter);
@@ -1270,7 +1273,12 @@ impl SessionInner {
                     key.0,
                     key.1
                 );
-                let _ = self.emitter.send(SessionEvent::MediaTrack { stream, track, transceiver });
+                let _ = self.emitter.send(SessionEvent::MediaTrack {
+                    stream,
+                    track,
+                    transceiver,
+                    cryptor: None,
+                });
             }
         }
     }
@@ -1581,8 +1589,7 @@ impl SessionInner {
                 self.max_message_size.store(max_message_size, Ordering::Release);
                 log::debug!("negotiated data channel max message size: {} bytes", max_message_size);
 
-                let answer =
-                    SessionDescription::parse(&answer.sdp, answer.r#type.parse().unwrap()).unwrap(); // Unwrap is ok, the server shouldn't give us an invalid sdp
+                let answer = parse_description(&answer)?;
                 self.publisher_pc.set_remote_description(answer).await?;
                 let _ = self.emitter.send(SessionEvent::RefreshPublishingLayers);
 
@@ -1607,8 +1614,7 @@ impl SessionInner {
 
                 // Dual PC mode: handle offer on subscriber PC
                 log::debug!("received subscriber offer: {:?}", offer);
-                let offer_sdp =
-                    SessionDescription::parse(&offer.sdp, offer.r#type.parse().unwrap()).unwrap();
+                let offer_sdp = parse_description(&offer)?;
 
                 let answer = self
                     .subscriber_pc
@@ -1629,10 +1635,10 @@ impl SessionInner {
             proto::signal_response::Message::Trickle(trickle) => {
                 let target = trickle.target();
                 let ice_candidate = {
-                    let json =
-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init).unwrap();
+                    let json = serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
+                        .map_err(|err| not_readable("ice candidate", err))?;
                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
-                        .unwrap()
+                        .map_err(|err| not_readable("ice candidate", err))?
                 };
 
                 log::debug!("remote ice_candidate {:?} {:?}", ice_candidate, target);
@@ -1693,12 +1699,16 @@ impl SessionInner {
             proto::signal_response::Message::TrackPublished(publish_res) => {
                 let mut pending_tracks = self.pending_tracks.lock();
                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
-                    let _ = tx.send(Ok(publish_res.track.unwrap()));
+                    let track = publish_res.track.filter(|t| publication::sid_of(t).is_some());
+                    let track =
+                        track.ok_or_else(|| not_readable("published track", publish_res.cid));
+                    let _ = tx.send(track);
                 }
             }
             proto::signal_response::Message::RoomUpdate(room_update) => {
-                let _ =
-                    self.emitter.send(SessionEvent::RoomUpdate { room: room_update.room.unwrap() });
+                if let Some(room) = room_update.room {
+                    let _ = self.emitter.send(SessionEvent::RoomUpdate { room });
+                }
             }
             proto::signal_response::Message::RoomMoved(room_moved) => {
                 let _ = self.emitter.send(SessionEvent::RoomMoved { moved: room_moved });
@@ -1884,7 +1894,7 @@ impl SessionInner {
                     }))
                     .await;
             }
-            RtcEvent::Track { mut streams, track, transceiver, target: _ } => {
+            RtcEvent::Track { mut streams, track, transceiver, cryptor, target: _ } => {
                 if !streams.is_empty() {
                     let stream = streams.remove(0);
                     let mid = transceiver.mid().unwrap_or_default();
@@ -1895,6 +1905,7 @@ impl SessionInner {
                             stream,
                             track,
                             transceiver,
+                            cryptor,
                         });
                     }
                 }
@@ -3024,6 +3035,17 @@ impl SessionInner {
     }
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+fn not_readable(what: &str, why: impl Debug) -> EngineError {
+    EngineError::Internal(format!("{what} of the server not readable: {why:?}").into())
+}
+
+fn parse_description(from: &proto::SessionDescription) -> EngineResult<SessionDescription> {
+    let kind = from.r#type.parse().map_err(|err| not_readable("session description", err))?;
+    SessionDescription::parse(&from.sdp, kind)
+        .map_err(|err| not_readable("session description", err))
+}
+
 /// Parses the `a=max-message-size` attribute (RFC 8841) from an SDP, returning
 /// the value in bytes. Returns `None` when the attribute is absent or invalid.
 fn parse_sdp_max_message_size(sdp: &str) -> Option<u64> {
@@ -3074,6 +3096,9 @@ async fn cancel_on_close<T>(
 
 /// Emit incoming data track packets as session events.
 pub fn handle_remote_dt_packets(dc: &DataChannel, emitter: WeakUnboundedSender<SessionEvent>) {
+    if !rtc_events::TAKES_DATA {
+        return;
+    }
     let on_message: libwebrtc::data_channel::OnMessage = Box::new(move |buffer: DataBuffer| {
         if !buffer.binary {
             log::error!("Received non-binary message");

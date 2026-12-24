@@ -10,15 +10,18 @@ use std::time::Duration;
 
 use opus_pure::OpusDecoder;
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::probe::{Hint, Probe};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::TimeBase;
+use symphonia::default::formats::{MkvReader, MpaReader, OggReader, WavReader};
+
+use super::{vorbis, webm};
 
 /// The most samples (all channels) a decoded clip may hold: 32 MiB of
 /// 16-bit samples, almost 3 minutes of 48 kHz stereo. The buffer grows in
@@ -74,7 +77,7 @@ impl Clip {
 
     /// How long the clip plays.
     pub fn duration(&self) -> Duration {
-        Duration::from_secs_f64(self.frames() as f64 / f64::from(self.rate))
+        super::length(self.frames(), self.rate)
     }
 }
 
@@ -93,13 +96,17 @@ pub enum ClipError {
     Cancelled,
 }
 
-/// A file's bytes, read from several places at once.
+/// A file's bytes, read from several places at once; of a WebM only what its
+/// sound needs.
 #[derive(Clone)]
 pub(super) struct SharedBytes(Arc<Vec<u8>>);
 
 impl SharedBytes {
-    pub(super) fn new(bytes: Vec<u8>) -> Self {
-        Self(Arc::new(bytes))
+    pub(super) fn new(mut bytes: Vec<u8>) -> Result<Self, ClipError> {
+        if webm::is_webm(&bytes) {
+            bytes = webm::sound_only(bytes)?;
+        }
+        Ok(Self(Arc::new(bytes)))
     }
 }
 
@@ -125,7 +132,7 @@ pub fn decode_clip(
     cancel: &AtomicBool,
 ) -> Result<Clip, ClipError> {
     catch_unwind(AssertUnwindSafe(|| {
-        decode(SharedBytes::new(bytes), extension, cancel)
+        decode(SharedBytes::new(bytes)?, extension, cancel)
     }))
     .unwrap_or(Err(ClipError::Corrupt))
 }
@@ -175,6 +182,15 @@ pub(super) struct Reader {
 
 impl Reader {
     pub(super) fn open(bytes: SharedBytes, extension: Option<&str>) -> Result<Self, ClipError> {
+        // A WebM is one from its first byte, or else it kept what it had.
+        let mut probe = Probe::default();
+        if webm::is_webm(bytes.as_ref()) {
+            probe.register_format::<MkvReader<'_>>();
+        } else {
+            probe.register_format::<MpaReader<'_>>();
+            probe.register_format::<WavReader<'_>>();
+            probe.register_format::<OggReader<'_>>();
+        }
         let stream = MediaSourceStream::new(
             Box::new(Cursor::new(bytes)),
             MediaSourceStreamOptions::default(),
@@ -183,7 +199,7 @@ impl Reader {
         if let Some(ext) = extension {
             hint.with_extension(ext);
         }
-        let format = symphonia::default::get_probe()
+        let format = probe
             .probe(
                 &hint,
                 stream,
@@ -334,6 +350,11 @@ impl Decoder {
     fn new(params: &AudioCodecParameters) -> Result<Self, ClipError> {
         if params.codec == CODEC_ID_OPUS {
             return Self::opus(params);
+        }
+        if params.codec == CODEC_ID_VORBIS
+            && !vorbis::tables_fit(params.extra_data.as_deref().unwrap_or_default())
+        {
+            return Err(ClipError::Unsupported);
         }
         symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())

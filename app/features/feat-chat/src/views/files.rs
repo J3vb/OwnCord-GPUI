@@ -31,13 +31,13 @@ use owncord_services::clips::{ClipPlace, ClipView, Clips};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
-/// `cover` gives what reveals the n-th file while it is a covered spoiler.
+/// `cover` gives what reveals a file while it is a covered spoiler.
 pub(crate) fn cards(
     session: SessionId,
     place: Option<ClipPlace>,
     row: usize,
     attachments: &Arc<[Attachment]>,
-    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
+    cover: &dyn Fn(&Attachment) -> Option<Reveal>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let files: Vec<&Attachment> = attachments
@@ -53,7 +53,7 @@ pub(crate) fn cards(
             voice_message::card((session, place), a, &clip, (row, ix), cx)
         } else if !is_video(a) {
             card((session, place), a, (row, ix), cx)
-        } else if let Some(reveal) = cover(ix, a) {
+        } else if let Some(reveal) = cover(a) {
             covered_poster((row, ix), reveal, cx)
         } else {
             poster(session, a, (row, ix), cx)
@@ -107,7 +107,9 @@ fn card(
                     div()
                         .id(id("name"))
                         .debug_selector(move || format!("file-name-{row}-{ix}"))
+                        // The end says what kind of file it is.
                         .truncate()
+                        .text_ellipsis_middle()
                         .text_color(c.text_link)
                         .cursor_pointer()
                         .hover(|s| s.underline())
@@ -264,6 +266,7 @@ fn poster(
                         .text_size(t.text.xs)
                         .text_color(c.text_normal)
                         .truncate()
+                        .text_ellipsis_middle()
                         .child(UserText::new(label).0),
                 )
                 .when_some(failed, |d, failed| {

@@ -10,7 +10,7 @@ use owncord_proto::UserId;
 use owncord_voice_api::{KeyRole, OutboundSignal, PeerAnnounce, PeerSecurity};
 
 use super::slots::Slots;
-use super::{MAX_PEERS, MAX_RETIRED_KEYS};
+use super::{MAX_PEERS, MAX_RETIRED_KEYS, RESUME_CONFIRM_WAIT};
 
 pub(super) struct Peer {
     pub(super) verified: VerifiedPeer,
@@ -39,6 +39,15 @@ pub(super) struct Wait {
     pub(super) retried: bool,
 }
 
+/// A member's wait for an offer after the key `serial`.
+#[derive(Clone, Copy)]
+pub(super) struct Confirm {
+    pub(super) due: Instant,
+    pub(super) serial: u64,
+    /// This wait follows an announce that asked for the key again.
+    pub(super) asked: bool,
+}
+
 pub(super) struct Join {
     pub(super) ephemeral: EphemeralKey,
     pub(super) announce: OutboundSignal,
@@ -53,6 +62,11 @@ pub(super) struct Join {
     pub(super) made: VecDeque<String>,
     pub(super) room: Option<Room>,
     pub(super) serial: u64,
+    /// Somebody who has the key in `room` left: a holder makes a new one, a
+    /// member stops sending when none comes.
+    pub(super) left: bool,
+    /// `ephemeral` was made after that, so only an answer to it opens.
+    pub(super) asked_anew: bool,
     pub(super) epoch: Epoch,
     pub(super) slots: Slots,
     pub(super) queue: VecDeque<Queued>,
@@ -61,7 +75,7 @@ pub(super) struct Join {
     /// The last rotation as this holder; a next one waits for the switch.
     pub(super) rotated_at: Option<Instant>,
     pub(super) wait: Option<Wait>,
-    pub(super) confirm: Option<(Instant, u64)>,
+    pub(super) confirm: Option<Confirm>,
     pub(super) stale_at: Option<Instant>,
     pub(super) secured: bool,
 }
@@ -82,11 +96,30 @@ pub(super) fn lowest_id(j: &Join, me: UserId) -> UserId {
         .unwrap_or(me)
 }
 
-pub(super) fn stand_down(j: &mut Join) {
+pub(super) fn stand_down(j: &mut Join, now: Instant) {
     j.role = KeyRole::Member;
     j.rotation_due = None;
     j.rotated_at = None;
     j.queue.clear();
+    if j.left {
+        // The key this holder still had to make comes from the next one.
+        await_offer(j, now);
+    }
+}
+
+/// Has a member wait for an offer after the key it has. A wait for one that
+/// runs already keeps its time.
+pub(super) fn await_offer(j: &mut Join, now: Instant) {
+    let Some(serial) = j.room.as_ref().map(|room| room.serial) else {
+        return;
+    };
+    if j.confirm.is_none_or(|c| c.serial != serial) {
+        j.confirm = Some(Confirm {
+            due: now + RESUME_CONFIRM_WAIT,
+            serial,
+            asked: false,
+        });
+    }
 }
 
 /// What is kept of a key to know it again.

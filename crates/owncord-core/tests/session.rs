@@ -14,6 +14,8 @@
 )]
 
 mod common;
+#[path = "session/certificate.rs"]
+mod certificate;
 #[path = "session/connection.rs"]
 mod connection;
 #[path = "session/outbox.rs"]

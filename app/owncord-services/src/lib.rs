@@ -49,7 +49,10 @@ pub use recording::{
 };
 pub use support::{SupportDesk, init_support};
 pub use themes::{ThemeDesk, init_themes};
-pub use trusted::{init_trusted_sites, trusted_sites};
+pub use trusted::{
+    TrustedServer, TrustedServers, init_trusted_servers, init_trusted_sites, trusted_servers,
+    trusted_sites,
+};
 pub use updates::{Updates, init_updates};
 pub use uploads::{UploadActions, init_uploads};
 pub use youtube::{YouTube, init_youtube};

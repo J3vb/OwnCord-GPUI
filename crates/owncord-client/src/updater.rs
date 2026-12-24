@@ -8,6 +8,7 @@
 //! package's size, hash and own signature. Until all of that holds, the only
 //! thing written is the downloaded file itself.
 
+mod first_answer;
 mod keys;
 mod manifest;
 #[cfg(feature = "release-tool")]
@@ -254,24 +255,33 @@ impl Updater {
             tokio::time::sleep(self.setup.ask_again).await;
             manifest = self.manifest().await;
         }
-        let manifest = manifest.map_err(|e| match (e, seen) {
-            // Not only now: there should have been an answer before.
-            (UpdateError::Network, Some(seen)) if seen.expires <= now.as_second() => {
-                UpdateError::Expired
+        let sequence = seen.map_or(0, |seen| seen.sequence);
+        let accepted =
+            manifest.and_then(|m| verdict::accept(&m, CHANNEL, now, sequence).map(|()| m));
+        let manifest = match accepted {
+            Ok(manifest) => manifest,
+            // Whatever is wrong now: there should have been a good answer
+            // before.
+            Err(UpdateError::Expired) => return Err(UpdateError::Expired),
+            Err(e) => {
+                let until = match seen {
+                    Some(seen) => seen.expires,
+                    None => self.first_answer_by(state, now).await?,
+                };
+                let late = until <= now.as_second();
+                return Err(if late { UpdateError::Expired } else { e });
             }
-            _ => e,
-        })?;
-        let seen = seen.map_or(0, |seen| seen.sequence);
-        verdict::accept(&manifest, CHANNEL, now, seen)?;
+        };
 
         let known = state.value.install_id.is_some();
         let id = state.value.install_id.get_or_insert_with(new_id).clone();
-        if manifest.sequence > seen || !known {
+        if manifest.sequence > sequence || !known {
             let newest = SeenManifest {
                 sequence: manifest.sequence,
                 expires: manifest.expires.as_second(),
             };
             state.value.channels.insert(CHANNEL.to_owned(), newest);
+            state.value.asking_since = None;
             // Before anything is offered: an answer that is not remembered
             // could be followed by an older one.
             blocking(move || state.save().map_err(state_error)).await?;
@@ -282,7 +292,7 @@ impl Updater {
             target: self.target(),
             id: &id,
         };
-        Ok(verdict::judge(manifest, &install, servers, asked))
+        Ok(verdict::judge(manifest, &install, servers, asked, now))
     }
 
     /// The channel's manifest, once its signature was checked.

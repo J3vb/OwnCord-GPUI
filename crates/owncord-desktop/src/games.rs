@@ -41,6 +41,7 @@ mod process;
 mod steam;
 #[cfg(test)]
 mod tests;
+mod vdf;
 #[cfg(any(target_os = "linux", test))]
 mod wine;
 

@@ -2,7 +2,7 @@
 //!
 //! Values are checked against the [`registry`](super::registry). One `watch`
 //! per key group carries the group's effective values (the user's value, or
-//! the default); typed views (voice devices, network) have their own
+//! the default); typed views (voice devices, video) have their own
 //! `watch` for the consumers that predate the registry.
 //!
 //! Saving: after every change the store hands its saved values to a
@@ -23,13 +23,6 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 
 use super::registry::{self, SettingDef, SettingGroup, SettingValue};
-
-/// Network settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct NetworkSettings {
-    /// Developer setting (NET-2): allow `http://` to a loopback address.
-    pub allow_plain_loopback: bool,
-}
 
 /// Why a change was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -126,7 +119,6 @@ pub struct SettingsStore {
     voice: watch::Sender<DeviceSelection>,
     processing: watch::Sender<AudioProcessing>,
     video: watch::Sender<VideoSettings>,
-    network: watch::Sender<NetworkSettings>,
 }
 
 impl std::fmt::Debug for SettingsStore {
@@ -188,12 +180,6 @@ fn video_view(group: &GroupValues) -> VideoSettings {
     }
 }
 
-fn network_view(group: &GroupValues) -> NetworkSettings {
-    NetworkSettings {
-        allow_plain_loopback: group.bool(registry::ALLOW_PLAIN_LOOPBACK),
-    }
-}
-
 fn publish<T: PartialEq>(tx: &watch::Sender<T>, value: T) {
     tx.send_if_modified(|v| {
         let changed = *v != value;
@@ -211,14 +197,12 @@ impl SettingsStore {
         let voice = voice_view(&state.group(SettingGroup::Voice));
         let processing = processing_view(&state.group(SettingGroup::Voice));
         let video = video_view(&state.group(SettingGroup::Voice));
-        let network = network_view(&state.group(SettingGroup::Network));
         Self {
             state: Mutex::new(state),
             groups,
             voice: watch::Sender::new(voice),
             processing: watch::Sender::new(processing),
             video: watch::Sender::new(video),
-            network: watch::Sender::new(network),
         }
     }
 
@@ -237,7 +221,6 @@ impl SettingsStore {
                     publish(&self.processing, processing_view(&values));
                     publish(&self.video, video_view(&values));
                 }
-                SettingGroup::Network => publish(&self.network, network_view(&values)),
                 SettingGroup::Appearance
                 | SettingGroup::TextImages
                 | SettingGroup::Notifications
@@ -451,27 +434,6 @@ impl SettingsStore {
             (registry::CAMERA_DEVICE, id(&value.camera)),
         ])
     }
-
-    /// The network group.
-    #[must_use]
-    pub fn network(&self) -> NetworkSettings {
-        *self.network.borrow()
-    }
-
-    /// Follows the network group.
-    #[must_use]
-    pub fn subscribe_network(&self) -> watch::Receiver<NetworkSettings> {
-        self.network.subscribe()
-    }
-
-    /// Replaces the network group.
-    pub fn set_network(&self, value: NetworkSettings) {
-        // A bool is always valid for this key.
-        let _ = self.set(
-            registry::ALLOW_PLAIN_LOOPBACK,
-            SettingValue::Bool(value.allow_plain_loopback),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -498,14 +460,16 @@ mod tests {
     #[test]
     fn unchanged_values_do_not_notify() {
         let s = SettingsStore::new();
-        let rx = s.subscribe_network();
-        s.set_network(NetworkSettings::default());
+        let rx = s.subscribe_voice();
+        s.set_voice(&DeviceSelection::default()).unwrap();
         assert!(!rx.has_changed().unwrap_or(true));
-        s.set_network(NetworkSettings {
-            allow_plain_loopback: true,
-        });
+        let chosen = DeviceSelection {
+            input: Some(DeviceId(Arc::from("mic"))),
+            ..DeviceSelection::default()
+        };
+        s.set_voice(&chosen).unwrap();
         assert!(rx.has_changed().unwrap_or(false));
-        assert!(s.network().allow_plain_loopback);
+        assert_eq!(s.voice(), chosen);
     }
 
     #[test]

@@ -26,8 +26,8 @@ use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
-    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter,
+    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_time,
+    is_searchable, remove_filter,
 };
 
 use super::memo::Memo;
@@ -69,7 +69,7 @@ pub(crate) struct SearchPanel {
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// Each hit's preview, by its text and the words searched for.
-    previews: Memo<(String, Vec<String>), Rc<owncord_viewmodel::Preview>>,
+    previews: Memo<(String, Vec<String>, bool), Rc<owncord_viewmodel::Preview>>,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -1045,15 +1045,10 @@ fn hit_list(
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let key = (content.to_owned(), terms.to_vec());
-            let preview = panel.previews.get(
-                &key,
-                |_| true,
-                || {
-                    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-                    Rc::new(hit_preview(content, terms, &spoiler))
-                },
-            );
+            let streaming = owncord_ui::streamer::on(cx);
+            let key = (content.to_owned(), terms.to_vec(), streaming);
+            let line = || Rc::new(super::plain::hit_line(content, terms, streaming));
+            let preview = panel.previews.get(&key, |_| true, line);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()

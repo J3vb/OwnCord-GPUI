@@ -3,13 +3,14 @@
 //! shows the author, the date, Unpin (where the viewer
 //! may pin) and the text. The list is read when the panel opens, again on
 //! every pin change in the channel and after a reconnect. A thread's pinned
-//! messages drop down over the thread (UI-76), with the same cards.
+//! messages drop down over the thread (UI-76), with the same cards. Both leave
+//! out the messages of blocked people and say so (UI-190).
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -19,12 +20,14 @@ use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, Popout, ShownAgain, local_time, now_unix, parse_rfc3339};
 
 use super::messages::EMOJI_DECODE;
 use super::popout::{Frame, popout};
 use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
+
+mod blocked;
 
 /// A list of pinned messages being shown.
 pub(crate) struct PinsList {
@@ -32,6 +35,8 @@ pub(crate) struct PinsList {
     channel: ChannelId,
     /// `None` until the first read lands.
     rows: Option<Vec<Arc<MessageRow>>>,
+    /// The blocked people whose messages show all the same.
+    shown_again: ShownAgain,
     /// The last read failed.
     failed: bool,
     /// The channel's pin change count the last read started at.
@@ -192,14 +197,16 @@ impl ServerShell {
             .ok();
         });
         let list = self.slot(slot);
-        let rows = list
+        let (rows, shown_again) = list
             .take()
             .filter(|p| p.session == session && p.channel == channel)
-            .and_then(|p| p.rows);
+            .map(|p| (p.rows, p.shown_again))
+            .unwrap_or_default();
         *list = Some(PinsList {
             session,
             channel,
             rows,
+            shown_again,
             failed: false,
             seen,
             connected,
@@ -225,24 +232,25 @@ pub(crate) fn pins_popout(
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let list = shell.pins.as_ref()?;
-    let body = cards(shell, list, window.scale_factor(), cx);
+    let (body, count) = cards(shell, Slot::Channel, list, window.scale_factor(), cx);
     let frame = Frame {
         id: "pins-panel",
         icon: IconName::Pin,
         title: Key::PinsTitle,
         close: Key::PinsClose,
-        count: list.rows.as_ref().map(Vec::len),
+        count: list.rows.as_ref().map(|_| count),
     };
     Some(popout(shell, frame, body, window, cx))
 }
 
-/// The cards of `list`, or the line that stands for them.
+/// The cards of `list`, or the line that stands for them, and how many cards.
 fn cards(
     shell: &ServerShell,
+    slot: Slot,
     list: &PinsList,
     scale: f32,
     cx: &mut Context<ServerShell>,
-) -> Vec<AnyElement> {
+) -> (Vec<AnyElement>, usize) {
     let t = *Theme::of(cx);
     let c = t.colors;
     let note = |key: Key, id: &'static str| {
@@ -255,16 +263,18 @@ fn cards(
             .child(Text::new(key).resolve())
             .into_any_element()
     };
-    match &list.rows {
-        Some(rows) if !rows.is_empty() => rows
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| card(shell, row, ix, scale, cx))
-            .collect(),
-        Some(_) => vec![note(Key::PinsEmpty, "pins-empty")],
-        None if list.failed => vec![note(Key::PinsLoadFailed, "pins-failed")],
-        None => Vec::new(),
+    let none = match &list.rows {
+        Some(rows) if rows.is_empty() => Some(note(Key::PinsEmpty, "pins-empty")),
+        None if list.failed => Some(note(Key::PinsLoadFailed, "pins-failed")),
+        _ => None,
+    };
+    let (rows, count) = list.shown(shell.models.read(cx).blocks.read(cx));
+    let mut body: Vec<_> = none.into_iter().collect();
+    for (ix, row) in rows.iter().enumerate() {
+        body.push(card(shell, row, ix, scale, cx));
     }
+    body.extend(blocked::line(slot, count, cx));
+    (body, rows.len())
 }
 
 /// The open thread's pinned messages, dropped down under its header over the
@@ -277,7 +287,7 @@ pub(crate) fn thread_pins(
     let list = shell.thread_pins.as_ref()?;
     let t = *Theme::of(cx);
     let c = t.colors;
-    let body = cards(shell, list, scale, cx);
+    let (body, _) = cards(shell, Slot::Thread, list, scale, cx);
     let title = Text::new(Key::ThreadPins).resolve().to_uppercase();
     Some(
         div()
@@ -330,6 +340,15 @@ pub(crate) fn thread_pins(
     )
 }
 
+/// When `row` was written, in full.
+fn date(shell: &ServerShell, row: &MessageRow, cx: &App) -> String {
+    let m = shell.models.read(cx);
+    parse_rfc3339(&row.timestamp)
+        .and_then(|unix| local_time(unix, m.tz()))
+        .map(|local| m.times.read(cx).full_date_time(local))
+        .unwrap_or_default()
+}
+
 fn card(
     shell: &ServerShell,
     row: &Arc<MessageRow>,
@@ -339,12 +358,7 @@ fn card(
 ) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let m = shell.models.read(cx);
-    let (tz, times) = (m.tz().clone(), m.times.read(cx));
-    let date = parse_rfc3339(&row.timestamp)
-        .and_then(|unix| local_time(unix, &tz))
-        .map(|local| times.full_date_time(local))
-        .unwrap_or_default();
+    let (date, tz) = (date(shell, row, cx), shell.models.read(cx).tz().clone());
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
     let resolve = ChatResolve {
@@ -353,6 +367,7 @@ fn card(
         times: shell.models.read(cx).times.read(cx),
         now: now_unix(),
         emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+        streaming: owncord_ui::streamer::on(cx),
         soonest: std::cell::Cell::default(),
     };
     let text = RichTextView::new(

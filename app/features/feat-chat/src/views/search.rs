@@ -181,7 +181,7 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             continue;
         }
         let item = JumpItem {
-            label: SharedString::from(e.name.to_string()),
+            label: owncord_ui::streamer::server_text(&e.key, &e.name, cx),
             detail: None,
             unread: e.unread,
             mentions: e.mentions,

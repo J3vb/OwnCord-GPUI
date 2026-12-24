@@ -54,10 +54,16 @@ impl Task {
             // Cancel safety: dropping the dial future closes the half-open
             // connection; nothing is lost.
             let connector = Arc::clone(&self.connector);
+            self.cert_forgotten = false;
             let Some((dialled, redial)) = self.serve_dial(connector.connect()).await else {
                 return self.drain(None).await;
             };
             let socket = match dialled {
+                // Checked against what was trusted before: nothing goes out.
+                Ok(_) if self.cert_forgotten => {
+                    wait = Wait::Now;
+                    continue;
+                }
                 Ok(s) => {
                     self.unreached = None;
                     s

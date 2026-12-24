@@ -50,7 +50,7 @@ impl ModerationCenter {
             if a.body.is_empty() {
                 hint_key(Key::ModAppealNoStatement, cx)
             } else {
-                written(UserText::new(a.body.clone()).0, cx)
+                written(&a.body, cx)
             },
         ];
         if let Some(report) = a.report_id.clone() {
@@ -115,7 +115,7 @@ impl ModerationCenter {
         let reason: SharedString = if a.reason.is_empty() {
             Text::new(Key::ModAppealNoReason).resolve()
         } else {
-            UserText::new(a.reason.clone()).0
+            body_text(&a.reason)
         };
         let mut all = vec![
             (Key::ModAppealActionBy, names.short(a.actor_id, cx)),
@@ -247,7 +247,7 @@ fn decided(a: &AppealDetail, decision: Decision, cx: &App) -> AnyElement {
         Text::new(Key::ModDecisionNoNote).resolve()
     } else {
         Text::new(Key::ModDecisionSent)
-            .arg("note", UserText::new(note.to_owned()).0)
+            .arg("note", body_text(note))
             .resolve()
     };
     let effect = overturn_key(a.action.kind).filter(|_| decision == Decision::Overturn);
@@ -256,7 +256,7 @@ fn decided(a: &AppealDetail, decision: Decision, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(t.space.s1)
-        .child(written(Text::new(decision_key(decision)).resolve(), cx))
+        .child(written(&Text::new(decision_key(decision)).resolve(), cx))
         .when_some(effect, |d, key| d.child(hint_key(key, cx)))
         .child(hint(told, cx))
         .into_any_element()

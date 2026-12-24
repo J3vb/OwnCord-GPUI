@@ -16,15 +16,14 @@ use super::super::{
     WantedSounds, WantedVideo, receive_sound, stats, stereo, video_track::LiveKitVideo,
 };
 use super::{
-    CLOSE_TIMEOUT, COUNTERS_TIMEOUT, Checked, LiveKitMic, LiveKitSound, Receivers, SendSlot,
-    SourceSink, mic_encoding, publish, set_key, sound_options, use_slot,
+    CLOSE_TIMEOUT, COUNTERS_TIMEOUT, Checked, Gate, LiveKitMic, LiveKitSound, Receivers, SourceSink,
+    mic_encoding, publish, set_key, sound_options, use_slot,
 };
 use crate::audio::SAMPLE_RATE;
 
 pub(super) struct LiveKitRoom {
     pub(super) room: Arc<Room>,
     pub(super) provider: KeyProvider,
-    pub(super) send: Arc<SendSlot>,
     pub(super) checked: Checked,
     pub(super) receivers: Arc<Receivers>,
     pub(super) forward: Mutex<Option<JoinHandle<()>>>,
@@ -45,17 +44,18 @@ impl MediaRoom for LiveKitRoom {
     }
 
     fn send_with(&self, slot: KeySlot) {
-        self.send.apply(Some(slot), |slot| {
-            use_slot(&self.room, &self.provider, slot)
-        });
+        use_slot(&self.room, &self.provider, slot);
+    }
+
+    fn hold(&self, hold: bool) {
+        self.checked.hold(hold);
     }
 
     fn publish_microphone(
         &self,
         bitrate: Option<u32>,
     ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
-        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
-        let checked = self.checked.clone();
+        let (room, checked) = (self.room.clone(), self.checked.clone());
         Box::pin(async move {
             // Unbuffered (queue 0): the sender hands over whole 10 ms frames
             // and `capture_frame` completes at once.
@@ -71,15 +71,12 @@ impl MediaRoom for LiveKitRoom {
                 ..TrackPublishOptions::default()
             };
             let audio = LocalTrack::Audio(track.clone());
-            publish(&room, &provider, &send, &checked, audio, options).await?;
+            publish(&room, &checked, audio, options).await?;
+            let gate = Gate::new(&room, checked, track.rtc_track().id());
             Ok(Box::new(LiveKitMic {
                 room,
-                track: track.clone(),
-                sink: Arc::new(SourceSink {
-                    track,
-                    source,
-                    checked,
-                }),
+                track,
+                sink: Arc::new(SourceSink { source, gate }),
             }) as Box<dyn LocalMic>)
         })
     }
@@ -88,12 +85,11 @@ impl MediaRoom for LiveKitRoom {
         &self,
         spec: VideoSpec,
     ) -> BoxFuture<Result<Box<dyn LocalVideo>, PublishFailed>> {
-        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
-        let checked = self.checked.clone();
+        let (room, checked) = (self.room.clone(), self.checked.clone());
         Box::pin(async move {
             let (track, source) = spec.track();
             let video = LocalTrack::Video(track.clone());
-            publish(&room, &provider, &send, &checked, video, spec.options()).await?;
+            publish(&room, &checked, video, spec.options()).await?;
             let video = LiveKitVideo::new(room, track, source, checked);
             Ok(Box::new(video) as Box<dyn LocalVideo>)
         })
@@ -103,8 +99,7 @@ impl MediaRoom for LiveKitRoom {
         &self,
         sound: SharedSound,
     ) -> BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>> {
-        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
-        let checked = self.checked.clone();
+        let (room, checked) = (self.room.clone(), self.checked.clone());
         Box::pin(async move {
             // Unbuffered, as the microphone: the capture paces it.
             let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 2, 0);
@@ -113,15 +108,13 @@ impl MediaRoom for LiveKitRoom {
                 RtcAudioSource::Native(source.clone()),
             );
             let audio = LocalTrack::Audio(track.clone());
-            publish(&room, &provider, &send, &checked, audio, sound_options()).await?;
+            publish(&room, &checked, audio, sound_options()).await?;
             stereo::watch(room.local_participant(), track.sid());
+            let gate = Gate::new(&room, checked, track.rtc_track().id());
             Ok(Box::new(LiveKitSound {
                 room,
-                sink: Arc::new(SourceSink {
-                    track,
-                    source,
-                    checked,
-                }),
+                track,
+                sink: Arc::new(SourceSink { source, gate }),
             }) as Box<dyn LocalSound>)
         })
     }

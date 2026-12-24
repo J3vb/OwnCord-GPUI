@@ -18,6 +18,7 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, Key, OverlayHost, Text, Theme, Toast, ToastKind, UserText,
 };
 
+use crate::words::file_name;
 use crate::StandingActions;
 use crate::actions::ask;
 
@@ -65,7 +66,7 @@ impl ReportDialog {
         let whole = Text::new(Key::ReportThisMessage).resolve();
         let mut subjects = vec![(Reported::Message(message), whole)];
         subjects.extend(files.into_iter().map(|(id, name)| {
-            let name = Text::new(Key::ReportFile).arg("name", UserText::new(name).0);
+            let name = Text::new(Key::ReportFile).arg("name", file_name(&name));
             (Reported::File(id), name.resolve())
         }));
         let title = Text::new(Key::ReportMessageTitle);

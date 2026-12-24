@@ -13,14 +13,29 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs b/gpui_platform
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-0.3.0/src/linux/platform.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/platform.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs
-@@ -1,3 +1,6 @@
-+// Modified for OwnCord-GPUI: the text system is made on a thread of its own
-+// (D-581).
+@@ -1,7 +1,12 @@
++// Modified for OwnCord-GPUI (see patches/README.md): the text system is made on
++// a thread of its own (D-581), the programs that open links and files get no
++// stream of ours, and a dragged link is not logged.
 +
  use std::{
      cell::RefCell,
      env,
-@@ -125,7 +128,7 @@
+     path::{Path, PathBuf},
++    process::Stdio,
+     rc::Rc,
+     sync::Arc,
+ };
+@@ -25,6 +30,8 @@
+ use futures::channel::oneshot;
+ use gpui_util::{ResultExt as _, new_std_command};
+ #[cfg(any(feature = "wayland", feature = "x11"))]
++use smallvec::SmallVec;
++#[cfg(any(feature = "wayland", feature = "x11"))]
+ use xkbcommon::xkb::{self, Keycode, Keysym, State};
+ 
+ use crate::linux::{
+@@ -125,7 +132,7 @@
          let (power_sender, power_receiver) = calloop::channel::channel();
  
          #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -29,6 +44,150 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
          #[cfg(not(any(feature = "wayland", feature = "x11")))]
          let text_system = Arc::new(gpui::NoopTextSystem::new());
  
+@@ -954,6 +961,11 @@
+             .spawn(async move {
+                 let mut command = new_std_command("xdg-open");
+                 command.arg(path);
++                // What it starts runs on, so it does not write to our streams.
++                command
++                    .stdin(Stdio::null())
++                    .stdout(Stdio::null())
++                    .stderr(Stdio::null());
+                 if let Some(environment) = environment {
+                     environment.apply_to(&mut command);
+                 }
+@@ -1192,13 +1204,30 @@
+     activation_token: Option<&str>,
+     environment: &GraphicalEnvironment,
+ ) -> bool {
+-    for mut command in open::commands(target) {
++    run_until_opened(open::commands(target), activation_token, environment).await
++}
++
++/// Runs `commands` until one succeeds. What they start runs on, so they do not write to our
++/// streams.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++async fn run_until_opened(
++    commands: Vec<std::process::Command>,
++    activation_token: Option<&str>,
++    environment: &GraphicalEnvironment,
++) -> bool {
++    for mut command in commands {
+         environment.apply_to(&mut command);
+         if let Some(token) = activation_token {
+             command.env("XDG_ACTIVATION_TOKEN", token);
+         }
+         let program = format!("{:?}", command.get_program());
+-        match smol::process::Command::from(command).spawn() {
++        // Set on this one: it would replace what the other says about streams.
++        let spawned = smol::process::Command::from(command)
++            .stdin(Stdio::null())
++            .stdout(Stdio::null())
++            .stderr(Stdio::null())
++            .spawn();
++        match spawned {
+             Ok(mut child) => match child.status().await {
+                 Ok(status) if status.success() => return true,
+                 Ok(status) => log::error!("Command {} exited with status: {}", program, status),
+@@ -1210,6 +1239,22 @@
+     false
+ }
+ 
++/// The files in a `text/uri-list` that another program offers. Its other links are left out, and
++/// not logged: they are that program's.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(super) fn paths_in_uri_list(list: &str) -> SmallVec<[PathBuf; 2]> {
++    list.lines()
++        .filter_map(|uri| url::Url::parse(uri).log_err())
++        .filter_map(|url| {
++            let path = url.to_file_path();
++            if path.is_err() {
++                log::info!("a dragged link is not a file");
++            }
++            path.ok()
++        })
++        .collect()
++}
++
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(super) fn open_uri_internal(
+     executor: BackgroundExecutor,
+@@ -2028,6 +2073,75 @@
+     }
+ }
+ 
++#[cfg(all(test, any(feature = "wayland", feature = "x11")))]
++mod other_programs_tests {
++    use std::process::Command;
++    use std::sync::Mutex;
++
++    use super::*;
++
++    static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
++
++    struct Lines;
++
++    impl log::Log for Lines {
++        fn enabled(&self, _: &log::Metadata) -> bool {
++            true
++        }
++
++        fn log(&self, record: &log::Record) {
++            LINES.lock().unwrap().push(record.args().to_string());
++        }
++
++        fn flush(&self) {}
++    }
++
++    #[test]
++    fn a_dragged_link_is_neither_taken_nor_logged() {
++        log::set_logger(&Lines).unwrap();
++        log::set_max_level(log::LevelFilter::Trace);
++        let list = "file:///home/me/a%20b.txt\r\n\
++                    https://chat.example.org/invite/ABCD1234?token=x\r\n\
++                    sftp://me:ABCD1234@example.org/f\r\nABCD1234\r\n";
++        let paths = paths_in_uri_list(list);
++        assert_eq!(paths.as_slice(), [PathBuf::from("/home/me/a b.txt")]);
++        let lines = LINES.lock().unwrap();
++        assert!(lines.iter().any(|line| line.contains("not a file")));
++        assert!(
++            !lines.iter().any(|line| line.contains("ABCD1234")),
++            "{lines:?}"
++        );
++    }
++
++    /// Runs itself again, to see everything that is written.
++    #[test]
++    fn what_opens_a_link_does_not_write_to_our_streams() {
++        const CHILD: &str = "GPUI_LINUX_OPEN_TEST";
++        if std::env::var_os(CHILD).is_some() {
++            let mut command = Command::new("sh");
++            command.args(["-c", "echo from-child; echo from-child >&2"]);
++            let environment = GraphicalEnvironment::detect();
++            let opened = run_until_opened(vec![command], None, &environment);
++            assert!(smol::block_on(opened));
++            return;
++        }
++        let name = "linux::platform::other_programs_tests::\
++                    what_opens_a_link_does_not_write_to_our_streams";
++        let output = Command::new(std::env::current_exe().unwrap())
++            .args(["--exact", name, "--nocapture"])
++            .env(CHILD, "1")
++            .output()
++            .unwrap();
++        let written = format!(
++            "{}{}",
++            String::from_utf8_lossy(&output.stdout),
++            String::from_utf8_lossy(&output.stderr)
++        );
++        assert!(written.contains("1 passed"), "{written}");
++        assert!(!written.contains("from-child"), "{written}");
++    }
++}
++
+ #[cfg(test)]
+ mod display_mode_tests {
+     use std::{cell::Cell, process::Command};
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/text_system.rs b/gpui_platform_linux-0.3.0/src/linux/text_system.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/text_system.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/text_system.rs
@@ -204,15 +363,42 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/text_system.rs b/gpui_platform_l
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
-@@ -1,3 +1,7 @@
+@@ -1,3 +1,8 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
 +// preedit caret is placed at cursor_end; a new window uses an activation
-+// token another process handed over.
++// token another process handed over; a dragged link is not logged; programs
++// we start do not get the X11 start-up id either.
 +
  use std::{
      cell::{RefCell, RefMut},
      hash::Hash,
-@@ -562,7 +566,9 @@
+@@ -22,7 +27,6 @@
+ use filedescriptor::Pipe;
+ use gpui_util::{ResultExt as _, collections::FxHashMap};
+ use http_client::Url;
+-use smallvec::SmallVec;
+ use wayland_backend::client::ObjectId;
+ use wayland_backend::protocol::WEnum;
+ use wayland_client::event_created_child;
+@@ -91,7 +95,7 @@
+     DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
+     capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
+     keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
+-    open_uri_internal, read_fd_with_timeout, reveal_path_internal,
++    open_uri_internal, paths_in_uri_list, read_fd_with_timeout, reveal_path_internal,
+     wayland::{
+         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
+         cursor::Cursor,
+@@ -206,6 +210,8 @@
+     // Per the xdg-activation spec, so that programs we launch don't inherit the token.
+     // SAFETY: `LinuxPlatform::new` calls this before it starts any threads.
+     unsafe { std::env::remove_var(XDG_ACTIVATION_TOKEN_ENV_VAR) };
++    // SAFETY: as above.
++    unsafe { std::env::remove_var("DESKTOP_STARTUP_ID") };
+     token
+ }
+ 
+@@ -562,7 +568,9 @@
  
  impl WaylandClientState {
      fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
@@ -223,7 +409,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
              return;
          };
          let Some(activation) = self.globals.activation.as_ref() else {
-@@ -2333,8 +2339,11 @@
+@@ -2333,8 +2341,11 @@
                  cursor_end,
              } => {
                  state.composing = true;
@@ -235,6 +421,34 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
                  });
                  state.ime_pre_edit = text;
              }
+@@ -2965,17 +2976,7 @@
+                                 }
+                             };
+ 
+-                            let paths: SmallVec<[_; 2]> = file_list
+-                                .lines()
+-                                .filter_map(|path| Url::parse(path).log_err())
+-                                .filter_map(|url| match url.to_file_path() {
+-                                    Ok(url) => Some(url),
+-                                    Err(()) => {
+-                                        log::error!("Failed turn {url:?} into a file path");
+-                                        None
+-                                    }
+-                                })
+-                                .collect();
++                            let paths = paths_in_uri_list(&file_list);
+                             let position = Point::new(x.into(), y.into());
+ 
+                             // Prevent dropping text from other programs.
+@@ -3346,7 +3347,7 @@
+             data_offer,
+             window,
+             Point::default(),
+-            gpui::ExternalPaths(SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
++            gpui::ExternalPaths(smallvec::SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
+         )
+     }
+ 
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
@@ -260,14 +474,33 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platfor
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
-@@ -1,3 +1,7 @@
+@@ -1,3 +1,8 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): XIM preedit events carry
 +// the caret, the IME spot is re-sent when the window moves while composing,
-+// and Escape presses are reported to the XIM handler.
++// Escape presses are reported to the XIM handler, and a dragged link is not
++// logged.
 +
  use anyhow::{Context as _, anyhow};
  use ashpd::WindowIdentifier;
  use calloop::{
+@@ -10,9 +15,7 @@
+     ResultExt as _,
+     collections::{FxHashMap, FxHashSet},
+ };
+-use http_client::Url;
+ use log::Level;
+-use smallvec::SmallVec;
+ use std::{
+     cell::{RefCell, RefMut},
+     collections::BTreeMap,
+@@ -54,6 +57,7 @@
+     DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
+     is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
+     log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
++    paths_in_uri_list,
+     platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
+     reveal_path_internal,
+     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 @@ -226,6 +230,7 @@
      pub(crate) compose_state: Option<xkbc::compose::State>,
      pub(crate) pre_edit_text: Option<String>,
@@ -295,7 +528,26 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
                  ximc.reset_ic(xim_handler.im_id, xim_handler.ic_id).ok();
              } else {
                  log::error!("bug: xim handler not set in reset_ime");
-@@ -1057,6 +1065,16 @@
+@@ -1021,17 +1029,7 @@
+                     return Some(());
+                 };
+                 if let Ok(file_list) = str::from_utf8(&reply.value) {
+-                    let paths: SmallVec<[_; 2]> = file_list
+-                        .lines()
+-                        .filter_map(|path| Url::parse(path).log_err())
+-                        .filter_map(|url| match url.to_file_path() {
+-                            Ok(url) => Some(url),
+-                            Err(()) => {
+-                                log::error!("Failed turn {url:?} into a file path");
+-                                None
+-                            }
+-                        })
+-                        .collect();
++                    let paths = paths_in_uri_list(file_list);
+                     let input = PlatformInput::FileDrop(FileDropEvent::Entered {
+                         position: state.xdnd_state.position,
+                         paths: gpui::ExternalPaths(paths),
+@@ -1057,6 +1055,16 @@
                      .set_bounds(bounds)
                      .context("X11: Failed to set window bounds")
                      .log_err();
@@ -312,7 +564,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
              }
              Event::PropertyNotify(event) => {
                  let window = self.get_window(event.window)?;
-@@ -1070,8 +1088,10 @@
+@@ -1070,8 +1078,10 @@
                  window.set_active(true);
                  let mut state = self.0.borrow_mut();
                  state.keyboard_focused_window = Some(event.event);
@@ -323,7 +575,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
                  }
                  drop(state);
                  self.enable_ime();
-@@ -1186,7 +1206,7 @@
+@@ -1186,7 +1196,7 @@
                                  let pre_edit =
                                      state.pre_edit_text.clone().unwrap_or(String::default());
                                  drop(state);
@@ -332,7 +584,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
                                  state = self.0.borrow_mut();
                              }
                              xkbc::Status::Cancelled => {
-@@ -1196,7 +1216,7 @@
+@@ -1196,7 +1206,7 @@
                                      window.handle_ime_commit(pre_edit);
                                  }
                                  if let Some(current_key) = keystroke_underlying_dead_key(keysym) {
@@ -341,7 +593,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
                                  }
                                  state = self.0.borrow_mut();
                                  compose_state.feed(keysym);
-@@ -1525,8 +1545,8 @@
+@@ -1525,8 +1535,8 @@
              XimCallbackEvent::XimCommitEvent(window, text) => {
                  self.xim_handle_commit(window, text);
              }
@@ -352,7 +604,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
              }
          };
      }
-@@ -1540,9 +1560,15 @@
+@@ -1540,9 +1550,15 @@
                      state.modifiers,
                      event.detail.into(),
                  ));
@@ -368,7 +620,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
                  ximc.forward_event(
                      xim_handler.im_id,
                      xim_handler.ic_id,
-@@ -1574,43 +1600,52 @@
+@@ -1574,43 +1590,52 @@
          Some(())
      }
  

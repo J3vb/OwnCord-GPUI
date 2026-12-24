@@ -23,6 +23,64 @@ fn roster_of(kind: &DeltaKind) -> Vec<VoiceStateRow> {
     roster.to_vec()
 }
 
+/// Only the last roster of a batch is looked at: one who came and left
+/// within it still shows in the count of the channel.
+#[test]
+fn a_join_counts_for_its_channel() {
+    let (here, other) = (10, 11);
+    let joins = |s: &DomainState| match s.voice_roster_changed() {
+        DeltaKind::VoiceRosterChanged { counts, .. } => {
+            [here, other].map(|c| counts.joins_in(ChannelId::new(c).unwrap()))
+        }
+        other => panic!("{other:?}"),
+    };
+    let mut s = state();
+    let me = s.me().unwrap().id.get();
+    s.apply_voice_state(&voice_row(me, here, false));
+    s.list_voice_state(&voice_row(50, here, false));
+    let nobody = joins(&s);
+    assert_eq!(nobody, [0, 0], "the user, and who was there");
+    let roster = roster_of(&s.voice_roster_changed());
+    s.apply_voice_state(&voice_row(99, here, false));
+    s.apply_voice_left(ChannelId::new(here).unwrap(), UserId::new(99).unwrap());
+    assert_eq!(roster_of(&s.voice_roster_changed()), roster);
+    let once = joins(&s);
+    assert!(once[0] > 0 && once[1] == 0, "{once:?}");
+    // A mute is no join, nor is a join elsewhere one here. Where the
+    // user is does not matter; a move here is a join.
+    s.apply_voice_state(&voice_row(50, here, true));
+    s.apply_voice_state(&voice_row(me, other, false));
+    s.apply_voice_state(&voice_row(99, other, false));
+    let moved = joins(&s);
+    assert!(moved[0] == once[0] && moved[1] > 0, "{moved:?}");
+    s.apply_voice_state(&voice_row(99, here, false));
+    assert!(joins(&s)[0] > moved[0]);
+    // A `ready` counts only who was not there before it.
+    let before = joins(&s);
+    let mut ready = |rows: &[VoiceStateRow]| {
+        s.apply_ready(&[], Capabilities::default(), rows, None);
+        joins(&s)
+    };
+    let all = [50, 99].map(|user| voice_row(user, here, false));
+    assert_eq!(ready(&all), before);
+    assert_eq!(ready(&all[..1]), before);
+    assert!(ready(&all)[0] > before[0]);
+}
+
+/// The count of a channel rises with each join however many other
+/// channels are joined around it.
+#[test]
+fn joins_in_many_channels_hide_none() {
+    let mut counts = RosterCounts::default();
+    let ch = |id| ChannelId::new(id).unwrap();
+    for _ in 0..3 {
+        let before = counts.joins_in(ch(1));
+        counts.joined(ch(1));
+        (2..200).for_each(|id| counts.joined(ch(id)));
+        assert!(counts.joins_in(ch(1)) > before);
+    }
+}
+
 /// The roster delta goes out for a change only: a new or changed row,
 /// the leave of a user from the channel they are in, a `ready` with
 /// another roster; never for the same row again or a leave of another

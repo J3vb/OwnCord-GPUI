@@ -3,7 +3,9 @@
 
 use feat_chat::CallParts;
 use gpui::{AnyView, IntoElement as _, Render, point};
-use owncord_client::types::{CallStatus, DeltaGroup, DeltaKind, Rev, ServerPolicies, VoiceOwner};
+use owncord_client::types::{
+    CallStatus, DeltaGroup, DeltaKind, Rev, RosterCounts, ServerPolicies, VoiceOwner,
+};
 use owncord_viewmodel::CallViewChoices;
 
 use super::*;
@@ -389,7 +391,7 @@ fn a_dm_call_opens_with_its_first_video(cx: &mut TestAppContext) {
             Rev(61),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: roster.into(),
-                resyncs: 0,
+                counts: RosterCounts::default(),
             }],
         );
         o.vcx.update(|_, cx| {

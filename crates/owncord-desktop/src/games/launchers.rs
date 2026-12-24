@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use owncord_platform::launchers::{RegKey, game_keys};
@@ -44,7 +45,13 @@ pub(super) fn read_capped(path: &Path, max: u64) -> Option<String> {
     if !meta.is_file() || meta.len() > max {
         return None;
     }
-    let bytes = fs::read(path).ok()?;
+    // It may have grown since.
+    let mut bytes = Vec::new();
+    let mut file = fs::File::open(path).ok()?.take(max + 1);
+    file.read_to_end(&mut bytes).ok()?;
+    if u64::try_from(bytes.len()).ok()? > max {
+        return None;
+    }
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 

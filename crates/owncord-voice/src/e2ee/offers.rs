@@ -9,7 +9,7 @@ use owncord_crypto::{OfferVersion, Placement, WrappedOffer};
 use owncord_voice_api::{E2eeFailure, KeyRole, OutboundSignal, PeerOffer};
 
 use super::{
-    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Wait, digest,
+    Action, E2eeMachine, KeySource, OFFER_BUDGET, OFFER_WINDOW, RETRY_OFFER_WAIT, Room, Wait, digest,
     lowest_id, stand_down,
 };
 
@@ -61,6 +61,12 @@ impl<K: KeySource> E2eeMachine<K> {
             return;
         }
         peer.high_water = Some(opened.epoch);
+        // After a leave the key this member has counts again only when the
+        // holder says so now: an offer of it may be from before the leave.
+        let has_it = |room: &Room| digest(&room.key) == digest(&opened.room_key);
+        if j.left && !j.asked_anew && j.room.as_ref().is_some_and(has_it) {
+            return;
+        }
         let placement = if j.room.is_none() {
             Placement {
                 slot: opened.placement.slot,
@@ -70,7 +76,7 @@ impl<K: KeySource> E2eeMachine<K> {
             opened.placement
         };
         if j.role == KeyRole::Holder {
-            stand_down(j);
+            stand_down(j, now);
         }
         self.install(now, opened.room_key, placement, out);
     }
@@ -104,7 +110,11 @@ impl<K: KeySource> E2eeMachine<K> {
             j.sent.pop_front();
         }
         while j.sent.len() < OFFER_BUDGET {
-            let Some(q) = j.queue.pop_front() else { break };
+            // Only to somebody the roster shows; else once it does.
+            let shown = j.queue.iter().position(|q| j.roster.contains(&q.target));
+            let Some(q) = shown.and_then(|i| j.queue.remove(i)) else {
+                break;
+            };
             if j.role != KeyRole::Holder {
                 continue;
             }

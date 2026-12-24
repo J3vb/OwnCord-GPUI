@@ -16,9 +16,10 @@ use gpui::{
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{
-    ActionOutcome, MessageId, PollAction, PollAnswerRow, PollRow, SessionId, TimeLeft, WsErrorCode,
+    ActionOutcome, MAX_POLL_QUESTION_CHARS, MessageId, PollAction, PollAnswerRow, PollRow,
+    SessionId, TimeLeft, WsErrorCode,
 };
-use owncord_ui::components::{emoji_or_text, label_text};
+use owncord_ui::components::{emoji_or_text, label_text, line_text};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
@@ -251,7 +252,7 @@ pub(super) fn poll_card(
                 .text_size(t.text.md)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_primary)
-                .child(label_text(&poll.question)),
+                .child(question_text(&poll.question)),
         )
         .children(hint.map(|key| {
             div()
@@ -588,9 +589,25 @@ fn foot(
 /// What a link at the foot does.
 type Act = Box<dyn Fn(&mut ServerShell, &mut Window, &mut Context<ServerShell>)>;
 
+/// The whole question, on one line. Nothing else on the card shows what
+/// would be cut.
+fn question_text(question: &str) -> SharedString {
+    line_text(question, MAX_POLL_QUESTION_CHARS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_question_is_shown_whole() {
+        let longest: String = "Shall we go? ".chars().cycle().take(300).collect();
+        assert_eq!(question_text(&longest), longest);
+        let turned = question_text("one\n\u{202e}two");
+        assert_eq!(turned, "one two");
+        assert_eq!(question_text("တော် ညား? ញ៉ាំ?"), "တော် ညား? ញ៉ាំ?");
+        assert_eq!(question_text(&longest.repeat(2)).chars().count(), 300);
+    }
 
     #[test]
     fn a_vote_that_failed_says_why_and_the_words_count() {

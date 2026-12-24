@@ -12,6 +12,7 @@ fn options() -> InstanceOptions {
     let name = format!("com.owncord.native.test-{}-{n}", std::process::id());
     InstanceOptions {
         dir: Some(std::env::temp_dir().join(&name)),
+        data: None,
         name,
         connect_wait: Duration::from_millis(500),
         reply_wait: Duration::from_secs(2),
@@ -130,6 +131,28 @@ fn a_lock_without_a_listener_is_no_answer_not_a_second_instance() {
     };
     let got = second(&opts, activate());
     assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
+}
+
+/// Launches that look in different places still meet at the files they would
+/// both write.
+#[test]
+fn one_data_folder_has_one_instance_wherever_its_lock_is() {
+    let data = std::env::temp_dir().join(format!("oc-data-{}", std::process::id()));
+    let elsewhere = || InstanceOptions {
+        data: Some(data.clone()),
+        shutdown_wait: Duration::from_millis(300),
+        ..options()
+    };
+    let Startup::Primary(first) = start(elsewhere(), &activate()).unwrap() else {
+        panic!("first launch");
+    };
+    let late = elsewhere();
+    let got = second(&late, activate());
+    assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
+    drop(first);
+    let got = second(&late, activate()).unwrap();
+    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
+    std::fs::remove_dir_all(&data).unwrap();
 }
 
 /// A primary that stops listening (it is past its quit step, or died)

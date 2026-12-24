@@ -290,38 +290,3 @@ pub(super) fn older(t: &ThemeTokens) -> AnyElement {
         .child(Text::new(Key::ForumOlder).resolve().to_uppercase())
         .into_any_element()
 }
-
-pub(super) fn foot_row(foot: Foot, me: &WeakEntity<ForumView>, t: &ThemeTokens) -> AnyElement {
-    let (key, name) = match foot {
-        Foot::Loading => (Key::ForumLoading, "forum-loading"),
-        Foot::Failed => (Key::ForumFailed, "forum-failed"),
-    };
-    let me = me.clone();
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(t.space.s2)
-        .p(t.space.s3)
-        .child(
-            div()
-                .debug_selector(move || name.into())
-                .text_size(t.text.sm)
-                .text_color(t.colors.text_muted)
-                .child(Text::new(key).resolve()),
-        )
-        .when(foot == Foot::Failed, |d| {
-            d.child(
-                div().debug_selector(|| "forum-retry".into()).child(
-                    Button::new(
-                        "forum-retry",
-                        ButtonKind::Secondary,
-                        Text::new(Key::ForumRetry),
-                    )
-                    .small()
-                    .on_click(move |_, cx| drop(me.update(cx, |v, cx| v.retry(cx)))),
-                ),
-            )
-        })
-        .into_any_element()
-}

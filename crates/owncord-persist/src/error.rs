@@ -74,6 +74,15 @@ pub(crate) fn file_name(path: &std::path::Path) -> String {
 pub(crate) fn io_err(path: &std::path::Path) -> impl FnOnce(io::Error) -> PersistError + '_ {
     move |source| PersistError::Io {
         file: file_name(path),
-        source,
+        source: without_path(source),
     }
+}
+
+/// The error without the path that `tempfile` adds to the system's: its kind
+/// is what is left then.
+fn without_path(e: io::Error) -> io::Error {
+    if e.raw_os_error().is_none() && e.get_ref().is_some() {
+        return e.kind().into();
+    }
+    e
 }

@@ -83,6 +83,7 @@ fn offer(version: &str) -> Offer {
             sha256: String::new(),
         }),
         until: 0,
+        strangers: Vec::new(),
     }
 }
 
@@ -126,6 +127,31 @@ fn it_looks_soon_after_the_start_then_every_four_hours(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn an_offer_taken_back_goes_unless_the_user_asked_for_it(cx: &mut TestAppContext) {
+    for asked in [false, true] {
+        let (host, updates) = start(cx);
+        let found = || Ok(Verdict::Offer(offer("1.1.0")));
+        if asked {
+            host.checks.borrow_mut().push_back(found());
+            updates.update(cx, |u, cx| u.check_now(cx));
+            cx.run_until_parked();
+        }
+        let rounds = [found(), Ok(Verdict::LaterInRollout)];
+        host.checks.borrow_mut().extend(rounds);
+        updates.update(cx, |u, cx| u.set_background(true, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(10 * 60));
+        cx.run_until_parked();
+        assert_eq!(offered(&updates, cx).as_deref(), Some("1.1.0"));
+        cx.executor()
+            .advance_clock(Duration::from_secs(4 * 60 * 60));
+        cx.run_until_parked();
+        assert!(host.checks.borrow().is_empty());
+        assert_eq!(offered(&updates, cx).is_some(), asked);
+    }
+}
+
+#[gpui::test]
 fn a_failed_check_takes_nothing_away(cx: &mut TestAppContext) {
     let (host, updates) = start(cx);
     let check = |verdict, cx: &mut TestAppContext| {
@@ -143,13 +169,6 @@ fn a_failed_check_takes_nothing_away(cx: &mut TestAppContext) {
     assert_eq!(check(Ok(Verdict::UpToDate), cx), Answer::Done);
     assert!(!updates.read_with(cx, |u, _| u.overdue()));
     assert_eq!(offered(&updates, cx), None);
-    let waits = Verdict::WaitsForServers {
-        offer: offer("2.0.0"),
-        servers: vec!["Home".into()],
-    };
-    check(Ok(waits), cx);
-    let servers = updates.read_with(cx, |u, _| u.waits().map(|w| w.servers.clone()));
-    assert_eq!(servers, Some(vec!["Home".into()]));
 }
 
 #[gpui::test]

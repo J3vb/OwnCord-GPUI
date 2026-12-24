@@ -5,7 +5,7 @@
 //! through the reducer functions here, which return the deltas the change
 //! produced. Nothing here does I/O or awaits.
 
-use crate::delta::{HistoryEdge, WindowKey};
+use crate::delta::{HistoryEdge, RosterCounts, WindowKey};
 use crate::outbox::Outbox;
 use crate::rows::{ChannelRow, MessageRow};
 use owncord_proto::payloads::{Capabilities, VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching};
@@ -185,8 +185,7 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
-    /// How often the server sent the whole roster again.
-    voice_resyncs: u64,
+    voice_counts: RosterCounts,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
