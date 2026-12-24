@@ -38,7 +38,43 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      }
  
      /// Register to e2ee state changes
-@@ -162,9 +174,8 @@
+@@ -108,6 +120,23 @@
+         self.inner.lock().options.is_some()
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    /// Called by the room as soon as a track arrives, so that no frame of it is taken before
++    /// there is a cryptor: `on_track_subscribed` waits for the publication. The room removes it
++    /// again when that never comes.
++    pub(crate) fn on_media_track(
++        &self,
++        identity: ParticipantIdentity,
++        sid: TrackSid,
++        receiver: RtpReceiver,
++    ) {
++        if self.initialized() {
++            let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
++            self.setup_cryptor(&frame_cryptor);
++            self.inner.lock().frame_cryptors.insert((identity, sid), frame_cryptor);
++        }
++    }
++
+     pub(crate) fn on_track_subscribed(
+         &self,
+         track: RemoteTrack,
+@@ -147,6 +176,11 @@
+         if !self.initialized() || publication.encryption_type() == EncryptionType::None {
+             return;
+         }
++        // The one of `on_media_track` stays, unless the handler above took its place.
++        let key = (identity.clone(), publication.sid());
++        if packet_trailer_handler.is_none() && self.inner.lock().frame_cryptors.contains_key(&key) {
++            return;
++        }
+ 
+         let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
+         if let Some(handler) = packet_trailer_handler.as_ref() {
+@@ -162,9 +196,8 @@
          &self,
          track: LocalTrack,
          publication: LocalTrackPublication,
@@ -49,7 +85,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          let sender = track.transceiver().unwrap().sender();
  
          let packet_trailer_handler = if let LocalTrack::Video(video_track) = &track {
-@@ -187,7 +198,8 @@
+@@ -187,7 +220,8 @@
              None
          };
  
@@ -59,7 +95,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
              return;
          }
  
-@@ -198,6 +210,10 @@
+@@ -198,6 +232,10 @@
          self.setup_cryptor(&frame_cryptor);
  
          let mut inner = self.inner.lock();
@@ -70,7 +106,7 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
          inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
      }
  
-@@ -216,9 +232,27 @@
+@@ -216,9 +254,27 @@
          publication: LocalTrackPublication,
          participant: LocalParticipant,
      ) {
@@ -98,7 +134,20 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
      /// Called by the room
      pub(crate) fn on_track_unsubscribed(
          &self,
-@@ -356,7 +390,61 @@
+@@ -301,7 +357,11 @@
+         frame_cryptor
+     }
+ 
+-    fn remove_frame_cryptor(&self, participant_identity: ParticipantIdentity, track_sid: TrackSid) {
++    pub(crate) fn remove_frame_cryptor(
++        &self,
++        participant_identity: ParticipantIdentity,
++        track_sid: TrackSid,
++    ) {
+         log::debug!("removing frame cryptor for {}", participant_identity);
+ 
+         let mut inner = self.inner.lock();
+@@ -356,7 +416,61 @@
  
  #[cfg(test)]
  mod tests {
@@ -160,6 +209,49 @@ diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2
  
      #[test]
      fn receiver_packet_trailer_handler_is_skipped_without_features() {
+diff -ruN a/livekit-0.13.0/src/room/lifecycle_tests.rs b/livekit-0.13.0/src/room/lifecycle_tests.rs
+--- a/livekit-0.13.0/src/room/lifecycle_tests.rs
++++ b/livekit-0.13.0/src/room/lifecycle_tests.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a test of server input. See patches/README.md.
+ // Copyright 2026 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -182,3 +183,34 @@
+     }
+     room.close().await.unwrap();
+ }
++
++/// What the server sends and the SDK cannot hold is left out; the rest of the message counts.
++#[tokio::test]
++async fn server_input_that_does_not_fit_is_left_out() {
++    let (room, _events) = test_room().await;
++    let inner = &room.inner;
++    let mut odd = remote_info();
++    odd.sid = "remote".into();
++    let mut mixed = remote_info();
++    let video = mixed.tracks[0].clone();
++    let data = proto::TrackType::Data as i32;
++    mixed.tracks.push(proto::TrackInfo { sid: "TR_data".into(), r#type: data, ..video.clone() });
++    mixed.tracks.push(proto::TrackInfo { sid: "video".into(), ..video });
++    inner.handle_participant_update(vec![odd, mixed]);
++    let remote = room.remote_participants().into_values().collect::<Vec<_>>();
++    assert_eq!(remote.len(), 1);
++    let tracks = remote[0].track_publications().into_keys().collect::<Vec<_>>();
++    assert_eq!(tracks, ["TR_video".to_owned().try_into().unwrap()]);
++
++    let speaker = |sid: &str, level| proto::SpeakerInfo { sid: sid.into(), level, active: true };
++    let local = room.local_participant().sid();
++    inner.handle_speakers_changed(vec![
++        speaker("speaker", 1.0),
++        speaker("PA_remote", f32::NAN),
++        speaker(local.as_str(), 0.5),
++    ]);
++    assert!(remote[0].is_speaking() && room.local_participant().is_speaking());
++    inner.handle_connection_quality_update(vec![proto::ConnectionQualityInfo::default()]);
++    inner.handle_track_subscribed("track".into());
++    room.close().await.unwrap();
++}
 diff -ruN a/livekit-0.13.0/src/room/mod.rs b/livekit-0.13.0/src/room/mod.rs
 --- a/livekit-0.13.0/src/room/mod.rs
 +++ b/livekit-0.13.0/src/room/mod.rs
@@ -168,7 +260,31 @@ diff -ruN a/livekit-0.13.0/src/room/mod.rs b/livekit-0.13.0/src/room/mod.rs
  // Copyright 2025 LiveKit, Inc.
  //
  // Licensed under the Apache License, Version 2.0 (the "License");
-@@ -742,7 +743,7 @@
+@@ -709,7 +710,13 @@
+             key_provider.set_sif_trailer(join_response.sif_trailer);
+         }
+ 
+-        let pi = join_response.participant.unwrap();
++        let local_sid = join_response.participant.as_ref().and_then(|pi| participant_sid(&pi.sid));
++        let (Some(pi), Some(local_sid), Some(room_info)) =
++            (join_response.participant, local_sid, join_response.room)
++        else {
++            rtc_engine.close(DisconnectReason::ClientInitiated).await;
++            return Err(RoomError::Internal("the server's join response is not complete".into()));
++        };
+         let pi_kind = pi.kind().into();
+         let pi_kind_details = crate::utils::convert_kind_details(&pi.kind_details);
+         let pi_state = pi.state().into();
+@@ -717,7 +724,7 @@
+             rtc_engine.clone(),
+             pi_kind,
+             pi_kind_details,
+-            pi.sid.try_into().unwrap(),
++            local_sid,
+             pi.identity.into(),
+             pi.name,
+             pi_state,
+@@ -742,7 +749,7 @@
                      publication: publication.clone(),
                      track: track.clone(),
                  };
@@ -177,6 +293,150 @@ diff -ruN a/livekit-0.13.0/src/room/mod.rs b/livekit-0.13.0/src/room/mod.rs
                  dispatcher.dispatch(&event);
              }
          });
+@@ -834,7 +841,6 @@
+             ds::incoming::Manager::new(options.data_stream.max_payload_byte_length);
+         let (outgoing_stream_manager, packet_rx) = ds::outgoing::Manager::new();
+ 
+-        let room_info = join_response.room.unwrap();
+         let inner = Arc::new(RoomSession {
+             sid_promise: Promise::new(),
+             info: RwLock::new(RoomInfo {
+@@ -901,6 +907,7 @@
+         });
+ 
+         for pi in join_response.other_participants {
++            let Some(sid) = participant_sid(&pi.sid) else { continue };
+             let participant = {
+                 let pi = pi.clone();
+                 let pi_kind = pi.kind().into();
+@@ -909,7 +916,7 @@
+                 inner.create_participant(
+                     pi_kind,
+                     pi_kind_details,
+-                    pi.sid.try_into().unwrap(),
++                    sid,
+                     pi.identity.into(),
+                     pi.name,
+                     pi_state,
+@@ -1473,7 +1480,7 @@
+         // only update non-disconnected participants to refresh info
+         let mut participants: Vec<Participant> = Vec::new();
+         for pi in updates {
+-            let participant_sid = pi.sid.clone().try_into().unwrap();
++            let Some(participant_sid) = participant_sid(&pi.sid) else { continue };
+             let participant_identity: ParticipantIdentity = pi.identity.clone().into();
+ 
+             if participant_sid == self.local_participant.sid()
+@@ -1522,7 +1529,7 @@
+                     self.create_participant(
+                         pi_kind,
+                         pi_kind_details,
+-                        pi.sid.try_into().unwrap(),
++                        participant_sid,
+                         pi.identity.into(),
+                         pi.name,
+                         pi_state,
+@@ -1606,7 +1613,7 @@
+             );
+         }
+ 
+-        let participant_sid: ParticipantSid = participant_sid.to_owned().try_into().unwrap();
++        let Some(participant_sid) = self::participant_sid(participant_sid) else { return };
+         let track_id: TrackSid = match track_id.to_owned().try_into() {
+             Ok(track_id) => track_id,
+             Err(err) => {
+@@ -1628,8 +1635,16 @@
+             .cloned();
+ 
+         if let Some(remote_participant) = remote_participant {
++            let identity = remote_participant.identity();
++            let (e2ee_manager, sid) = (self.e2ee_manager.clone(), track_id.clone());
++            e2ee_manager.on_media_track(identity.clone(), sid.clone(), transceiver.receiver());
+             tokio::spawn(async move {
+-                remote_participant.add_subscribed_media_track(track_id, track, transceiver).await;
++                if !remote_participant
++                    .add_subscribed_media_track(track_id, track, transceiver)
++                    .await
++                {
++                    e2ee_manager.remove_frame_cryptor(identity, sid);
++                }
+             });
+         } else {
+             // The server should send participant updates before sending a new offer, this should
+@@ -1644,7 +1659,7 @@
+         let mut speakers = Vec::new();
+ 
+         for speaker in speakers_info {
+-            let sid: ParticipantSid = speaker.sid.try_into().unwrap();
++            let Some(sid) = participant_sid(&speaker.sid) else { continue };
+             let participant = {
+                 if sid == self.local_participant.sid() {
+                     Participant::Local(self.local_participant.clone())
+@@ -1663,7 +1678,7 @@
+             }
+         }
+ 
+-        speakers.sort_by(|a, b| a.audio_level().partial_cmp(&b.audio_level()).unwrap());
++        speakers.sort_by(|a, b| a.audio_level().total_cmp(&b.audio_level()));
+         *self.active_speakers.write() = speakers.clone();
+ 
+         self.dispatcher.dispatch(&RoomEvent::ActiveSpeakersChanged { speakers });
+@@ -1674,7 +1689,7 @@
+     fn handle_connection_quality_update(&self, updates: Vec<proto::ConnectionQualityInfo>) {
+         for update in updates {
+             let quality: ConnectionQuality = update.quality().into();
+-            let sid: ParticipantSid = update.participant_sid.try_into().unwrap();
++            let Some(sid) = participant_sid(&update.participant_sid) else { continue };
+             let participant = {
+                 if sid == self.local_participant.sid() {
+                     Participant::Local(self.local_participant.clone())
+@@ -1726,10 +1741,10 @@
+     /// Pass this event forward
+     fn handle_track_subscribed(&self, track_sid: String) {
+         let publications = self.local_participant.track_publications().clone();
+-        let publication = publications.get(&track_sid.to_owned().try_into().unwrap());
+-        if let Some(publication) = publication {
+-            self.dispatcher
+-                .dispatch(&RoomEvent::LocalTrackSubscribed { track: publication.track().unwrap() });
++        let track_sid = TrackSid::try_from(track_sid).ok();
++        let publication = track_sid.and_then(|sid| publications.get(&sid));
++        if let Some(track) = publication.and_then(|publication| publication.track()) {
++            self.dispatcher.dispatch(&RoomEvent::LocalTrackSubscribed { track });
+         }
+     }
+ 
+@@ -2055,10 +2070,14 @@
+         join_response: proto::JoinResponse,
+         tx: oneshot::Sender<()>,
+     ) {
+-        self.local_participant.update_info(join_response.participant.unwrap()); // The sid may have changed
++        if let Some(participant) = join_response.participant {
++            self.local_participant.update_info(participant); // The sid may have changed
++        }
+ 
+         self.handle_participant_update(join_response.other_participants);
+-        self.handle_room_update(join_response.room.unwrap());
++        if let Some(room) = join_response.room {
++            self.handle_room_update(room);
++        }
+ 
+         let _ = tx.send(());
+     }
+@@ -2794,6 +2813,14 @@
+     }
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// The participant id in a message of the server; none, with a line in the log, for what is no
++/// such id.
++fn participant_sid(sid: &str) -> Option<ParticipantSid> {
++    let parsed = ParticipantSid::try_from(sid.to_owned());
++    parsed.inspect_err(|sid| log::error!("not a participant id: {sid:?}")).ok()
++}
++
+ fn unpack_stream_id(stream_id: &str) -> Option<(&str, &str)> {
+     let split: Vec<&str> = stream_id.split('|').collect();
+     if split.len() == 2 {
 diff -ruN a/livekit-0.13.0/src/room/options.rs b/livekit-0.13.0/src/room/options.rs
 --- a/livekit-0.13.0/src/room/options.rs
 +++ b/livekit-0.13.0/src/room/options.rs
@@ -251,6 +511,135 @@ diff -ruN a/livekit-0.13.0/src/room/participant/local_participant.rs b/livekit-0
      /// Finishes publishing `track` once its sender is attached and the server has confirmed it
      /// with `track_info`: registers the publication and notifies listeners.
      pub(crate) fn complete_publish(
+diff -ruN a/livekit-0.13.0/src/room/participant/mod.rs b/livekit-0.13.0/src/room/participant/mod.rs
+--- a/livekit-0.13.0/src/room/participant/mod.rs
++++ b/livekit-0.13.0/src/room/participant/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -238,7 +239,9 @@
+     info.disconnect_reason = new_info.disconnect_reason().into();
+     info.kind = new_info.kind().into();
+     info.kind_details = crate::utils::convert_kind_details(&new_info.kind_details);
+-    info.sid = new_info.sid.try_into().unwrap();
++    if let Some(sid) = crate::room::participant_sid(&new_info.sid) {
++        info.sid = sid;
++    }
+     info.identity = new_info.identity.into();
+     info.joined_at = new_info.joined_at_ms;
+ 
+diff -ruN a/livekit-0.13.0/src/room/participant/remote_participant.rs b/livekit-0.13.0/src/room/participant/remote_participant.rs
+--- a/livekit-0.13.0/src/room/participant/remote_participant.rs
++++ b/livekit-0.13.0/src/room/participant/remote_participant.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -154,12 +155,13 @@
+         move || inner.upgrade().is_none() && remote.upgrade().is_none()
+     }
+ 
++    /// Whether it is a subscription now.
+     pub(crate) async fn add_subscribed_media_track(
+         &self,
+         sid: TrackSid,
+         media_track: MediaStreamTrack,
+         transceiver: RtpTransceiver,
+-    ) {
++    ) -> bool {
+         let wait_publication = {
+             let participant = self.clone();
+             let sid = sid.clone();
+@@ -181,7 +183,7 @@
+         if let Ok(Some(remote_publication)) = timeout(ADD_TRACK_TIMEOUT, wait_publication).await {
+             let closed = self.remote.closed.lock();
+             if *closed {
+-                return;
++                return false;
+             }
+             let track = match remote_publication.kind() {
+                 TrackKind::Audio => {
+@@ -193,7 +195,8 @@
+                         );
+                         RemoteTrack::Audio(audio_track)
+                     } else {
+-                        unreachable!();
++                        log::error!("track {sid:?} was published as audio and is not");
++                        return false;
+                     }
+                 }
+                 TrackKind::Video => {
+@@ -205,7 +208,8 @@
+                         );
+                         RemoteTrack::Video(video_track)
+                     } else {
+-                        unreachable!()
++                        log::error!("track {sid:?} was published as video and is not");
++                        return false;
+                     }
+                 }
+             };
+@@ -227,10 +231,11 @@
+ 
+             remote_publication.set_track(Some(track)); // This will fire TrackSubscribed on the
+                                                        // publication
++            true
+         } else {
+             let closed = self.remote.closed.lock();
+             if *closed {
+-                return;
++                return false;
+             }
+             log::error!("could not find published track with sid: {:?}", sid);
+ 
+@@ -243,6 +248,7 @@
+                     TrackError::TrackNotFound(sid),
+                 );
+             }
++            false
+         }
+     }
+ 
+@@ -280,7 +286,7 @@
+ 
+         let mut valid_tracks = HashSet::<TrackSid>::new();
+         for track in info.tracks {
+-            let track_sid = track.sid.clone().try_into().unwrap();
++            let Some(track_sid) = crate::room::publication::sid_of(&track) else { continue };
+             if let Some(publication) = self.get_track_publication(&track_sid) {
+                 publication.update_info(track.clone());
+             } else {
+diff -ruN a/livekit-0.13.0/src/room/publication/mod.rs b/livekit-0.13.0/src/room/publication/mod.rs
+--- a/livekit-0.13.0/src/room/publication/mod.rs
++++ b/livekit-0.13.0/src/room/publication/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -124,6 +125,19 @@
+     info.simulcast || info.layers.len() > 1 || info.codecs.iter().any(|c| c.layers.len() > 1)
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// The id of a track in a message of the server; none, with a line in the log, for what is no
++/// audio or video track.
++pub(crate) fn sid_of(info: &proto::TrackInfo) -> Option<TrackSid> {
++    let sid = TrackSid::try_from(info.sid.clone()).ok();
++    let sid = sid.filter(|_| TrackKind::try_from(info.r#type()).is_ok());
++    if sid.is_none() {
++        log::error!("not a media track: {:?}, {:?}", info.sid, info.r#type());
++    }
++    sid
++}
++
++/// `info` is one that [`sid_of`] takes.
+ pub(super) fn new_inner(
+     info: proto::TrackInfo,
+     track: Option<Track>,
 diff -ruN a/livekit-0.13.0/src/room/track/local_video_track.rs b/livekit-0.13.0/src/room/track/local_video_track.rs
 --- a/livekit-0.13.0/src/room/track/local_video_track.rs
 +++ b/livekit-0.13.0/src/room/track/local_video_track.rs
@@ -460,7 +849,85 @@ diff -ruN a/livekit-0.13.0/src/rtc_engine/rtc_session.rs b/livekit-0.13.0/src/rt
  // Copyright 2025 LiveKit, Inc.
  //
  // Licensed under the Apache License, Version 2.0 (the "License");
-@@ -3074,6 +3075,9 @@
+@@ -51,6 +52,7 @@
+     room::{
+         e2ee::manager::E2eeManager,
+         participant::{configure_sender, prepare_publish},
++        publication,
+         DisconnectReason,
+     },
+     rtc_engine::{
+@@ -1581,8 +1583,7 @@
+                 self.max_message_size.store(max_message_size, Ordering::Release);
+                 log::debug!("negotiated data channel max message size: {} bytes", max_message_size);
+ 
+-                let answer =
+-                    SessionDescription::parse(&answer.sdp, answer.r#type.parse().unwrap()).unwrap(); // Unwrap is ok, the server shouldn't give us an invalid sdp
++                let answer = parse_description(&answer)?;
+                 self.publisher_pc.set_remote_description(answer).await?;
+                 let _ = self.emitter.send(SessionEvent::RefreshPublishingLayers);
+ 
+@@ -1607,8 +1608,7 @@
+ 
+                 // Dual PC mode: handle offer on subscriber PC
+                 log::debug!("received subscriber offer: {:?}", offer);
+-                let offer_sdp =
+-                    SessionDescription::parse(&offer.sdp, offer.r#type.parse().unwrap()).unwrap();
++                let offer_sdp = parse_description(&offer)?;
+ 
+                 let answer = self
+                     .subscriber_pc
+@@ -1630,9 +1630,10 @@
+                 let target = trickle.target();
+                 let ice_candidate = {
+                     let json =
+-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init).unwrap();
++                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
++                            .map_err(|err| not_readable("ice candidate", err))?;
+                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
+-                        .unwrap()
++                        .map_err(|err| not_readable("ice candidate", err))?
+                 };
+ 
+                 log::debug!("remote ice_candidate {:?} {:?}", ice_candidate, target);
+@@ -1693,12 +1694,15 @@
+             proto::signal_response::Message::TrackPublished(publish_res) => {
+                 let mut pending_tracks = self.pending_tracks.lock();
+                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
+-                    let _ = tx.send(Ok(publish_res.track.unwrap()));
++                    let track = publish_res.track.filter(|t| publication::sid_of(t).is_some());
++                    let track = track.ok_or_else(|| not_readable("published track", publish_res.cid));
++                    let _ = tx.send(track);
+                 }
+             }
+             proto::signal_response::Message::RoomUpdate(room_update) => {
+-                let _ =
+-                    self.emitter.send(SessionEvent::RoomUpdate { room: room_update.room.unwrap() });
++                if let Some(room) = room_update.room {
++                    let _ = self.emitter.send(SessionEvent::RoomUpdate { room });
++                }
+             }
+             proto::signal_response::Message::RoomMoved(room_moved) => {
+                 let _ = self.emitter.send(SessionEvent::RoomMoved { moved: room_moved });
+@@ -3024,6 +3028,17 @@
+     }
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++fn not_readable(what: &str, why: impl Debug) -> EngineError {
++    EngineError::Internal(format!("{what} of the server not readable: {why:?}").into())
++}
++
++fn parse_description(from: &proto::SessionDescription) -> EngineResult<SessionDescription> {
++    let kind = from.r#type.parse().map_err(|err| not_readable("session description", err))?;
++    SessionDescription::parse(&from.sdp, kind)
++        .map_err(|err| not_readable("session description", err))
++}
++
+ /// Parses the `a=max-message-size` attribute (RFC 8841) from an SDP, returning
+ /// the value in bytes. Returns `None` when the attribute is absent or invalid.
+ fn parse_sdp_max_message_size(sdp: &str) -> Option<u64> {
+@@ -3074,6 +3089,9 @@
  
  /// Emit incoming data track packets as session events.
  pub fn handle_remote_dt_packets(dc: &DataChannel, emitter: WeakUnboundedSender<SessionEvent>) {

@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -154,12 +155,13 @@ impl RemoteParticipant {
         move || inner.upgrade().is_none() && remote.upgrade().is_none()
     }
 
+    /// Whether it is a subscription now.
     pub(crate) async fn add_subscribed_media_track(
         &self,
         sid: TrackSid,
         media_track: MediaStreamTrack,
         transceiver: RtpTransceiver,
-    ) {
+    ) -> bool {
         let wait_publication = {
             let participant = self.clone();
             let sid = sid.clone();
@@ -181,7 +183,7 @@ impl RemoteParticipant {
         if let Ok(Some(remote_publication)) = timeout(ADD_TRACK_TIMEOUT, wait_publication).await {
             let closed = self.remote.closed.lock();
             if *closed {
-                return;
+                return false;
             }
             let track = match remote_publication.kind() {
                 TrackKind::Audio => {
@@ -193,7 +195,8 @@ impl RemoteParticipant {
                         );
                         RemoteTrack::Audio(audio_track)
                     } else {
-                        unreachable!();
+                        log::error!("track {sid:?} was published as audio and is not");
+                        return false;
                     }
                 }
                 TrackKind::Video => {
@@ -205,7 +208,8 @@ impl RemoteParticipant {
                         );
                         RemoteTrack::Video(video_track)
                     } else {
-                        unreachable!()
+                        log::error!("track {sid:?} was published as video and is not");
+                        return false;
                     }
                 }
             };
@@ -227,10 +231,11 @@ impl RemoteParticipant {
 
             remote_publication.set_track(Some(track)); // This will fire TrackSubscribed on the
                                                        // publication
+            true
         } else {
             let closed = self.remote.closed.lock();
             if *closed {
-                return;
+                return false;
             }
             log::error!("could not find published track with sid: {:?}", sid);
 
@@ -243,6 +248,7 @@ impl RemoteParticipant {
                     TrackError::TrackNotFound(sid),
                 );
             }
+            false
         }
     }
 
@@ -280,7 +286,7 @@ impl RemoteParticipant {
 
         let mut valid_tracks = HashSet::<TrackSid>::new();
         for track in info.tracks {
-            let track_sid = track.sid.clone().try_into().unwrap();
+            let Some(track_sid) = crate::room::publication::sid_of(&track) else { continue };
             if let Some(publication) = self.get_track_publication(&track_sid) {
                 publication.update_info(track.clone());
             } else {

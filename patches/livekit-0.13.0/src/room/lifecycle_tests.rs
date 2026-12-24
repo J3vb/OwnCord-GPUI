@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: a test of server input. See patches/README.md.
 // Copyright 2026 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -180,5 +181,36 @@ async fn reconnect_claim_respects_explicit_unpublish() {
         assert_eq!(unpublished.sid(), sid);
         assert_eq!(unpublished.was_unpublished_for_republish(), for_republish);
     }
+    room.close().await.unwrap();
+}
+
+/// What the server sends and the SDK cannot hold is left out; the rest of the message counts.
+#[tokio::test]
+async fn server_input_that_does_not_fit_is_left_out() {
+    let (room, _events) = test_room().await;
+    let inner = &room.inner;
+    let mut odd = remote_info();
+    odd.sid = "remote".into();
+    let mut mixed = remote_info();
+    let video = mixed.tracks[0].clone();
+    let data = proto::TrackType::Data as i32;
+    mixed.tracks.push(proto::TrackInfo { sid: "TR_data".into(), r#type: data, ..video.clone() });
+    mixed.tracks.push(proto::TrackInfo { sid: "video".into(), ..video });
+    inner.handle_participant_update(vec![odd, mixed]);
+    let remote = room.remote_participants().into_values().collect::<Vec<_>>();
+    assert_eq!(remote.len(), 1);
+    let tracks = remote[0].track_publications().into_keys().collect::<Vec<_>>();
+    assert_eq!(tracks, ["TR_video".to_owned().try_into().unwrap()]);
+
+    let speaker = |sid: &str, level| proto::SpeakerInfo { sid: sid.into(), level, active: true };
+    let local = room.local_participant().sid();
+    inner.handle_speakers_changed(vec![
+        speaker("speaker", 1.0),
+        speaker("PA_remote", f32::NAN),
+        speaker(local.as_str(), 0.5),
+    ]);
+    assert!(remote[0].is_speaking() && room.local_participant().is_speaking());
+    inner.handle_connection_quality_update(vec![proto::ConnectionQualityInfo::default()]);
+    inner.handle_track_subscribed("track".into());
     room.close().await.unwrap();
 }

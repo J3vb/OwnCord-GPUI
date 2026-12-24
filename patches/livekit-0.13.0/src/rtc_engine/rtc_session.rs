@@ -52,6 +52,7 @@ use crate::{
     room::{
         e2ee::manager::E2eeManager,
         participant::{configure_sender, prepare_publish},
+        publication,
         DisconnectReason,
     },
     rtc_engine::{
@@ -1582,8 +1583,7 @@ impl SessionInner {
                 self.max_message_size.store(max_message_size, Ordering::Release);
                 log::debug!("negotiated data channel max message size: {} bytes", max_message_size);
 
-                let answer =
-                    SessionDescription::parse(&answer.sdp, answer.r#type.parse().unwrap()).unwrap(); // Unwrap is ok, the server shouldn't give us an invalid sdp
+                let answer = parse_description(&answer)?;
                 self.publisher_pc.set_remote_description(answer).await?;
                 let _ = self.emitter.send(SessionEvent::RefreshPublishingLayers);
 
@@ -1608,8 +1608,7 @@ impl SessionInner {
 
                 // Dual PC mode: handle offer on subscriber PC
                 log::debug!("received subscriber offer: {:?}", offer);
-                let offer_sdp =
-                    SessionDescription::parse(&offer.sdp, offer.r#type.parse().unwrap()).unwrap();
+                let offer_sdp = parse_description(&offer)?;
 
                 let answer = self
                     .subscriber_pc
@@ -1631,9 +1630,10 @@ impl SessionInner {
                 let target = trickle.target();
                 let ice_candidate = {
                     let json =
-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init).unwrap();
+                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
+                            .map_err(|err| not_readable("ice candidate", err))?;
                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
-                        .unwrap()
+                        .map_err(|err| not_readable("ice candidate", err))?
                 };
 
                 log::debug!("remote ice_candidate {:?} {:?}", ice_candidate, target);
@@ -1694,12 +1694,15 @@ impl SessionInner {
             proto::signal_response::Message::TrackPublished(publish_res) => {
                 let mut pending_tracks = self.pending_tracks.lock();
                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
-                    let _ = tx.send(Ok(publish_res.track.unwrap()));
+                    let track = publish_res.track.filter(|t| publication::sid_of(t).is_some());
+                    let track = track.ok_or_else(|| not_readable("published track", publish_res.cid));
+                    let _ = tx.send(track);
                 }
             }
             proto::signal_response::Message::RoomUpdate(room_update) => {
-                let _ =
-                    self.emitter.send(SessionEvent::RoomUpdate { room: room_update.room.unwrap() });
+                if let Some(room) = room_update.room {
+                    let _ = self.emitter.send(SessionEvent::RoomUpdate { room });
+                }
             }
             proto::signal_response::Message::RoomMoved(room_moved) => {
                 let _ = self.emitter.send(SessionEvent::RoomMoved { moved: room_moved });
@@ -3023,6 +3026,17 @@ impl SessionInner {
         let _guard = PendingResponseGuard::new(&self.pending_store_data_blob_requests, request_id);
         rx.await.expect("store data blob response sender dropped")
     }
+}
+
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+fn not_readable(what: &str, why: impl Debug) -> EngineError {
+    EngineError::Internal(format!("{what} of the server not readable: {why:?}").into())
+}
+
+fn parse_description(from: &proto::SessionDescription) -> EngineResult<SessionDescription> {
+    let kind = from.r#type.parse().map_err(|err| not_readable("session description", err))?;
+    SessionDescription::parse(&from.sdp, kind)
+        .map_err(|err| not_readable("session description", err))
 }
 
 /// Parses the `a=max-message-size` attribute (RFC 8841) from an SDP, returning

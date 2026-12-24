@@ -120,6 +120,23 @@ impl E2eeManager {
         self.inner.lock().options.is_some()
     }
 
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    /// Called by the room as soon as a track arrives, so that no frame of it is taken before
+    /// there is a cryptor: `on_track_subscribed` waits for the publication. The room removes it
+    /// again when that never comes.
+    pub(crate) fn on_media_track(
+        &self,
+        identity: ParticipantIdentity,
+        sid: TrackSid,
+        receiver: RtpReceiver,
+    ) {
+        if self.initialized() {
+            let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
+            self.setup_cryptor(&frame_cryptor);
+            self.inner.lock().frame_cryptors.insert((identity, sid), frame_cryptor);
+        }
+    }
+
     pub(crate) fn on_track_subscribed(
         &self,
         track: RemoteTrack,
@@ -157,6 +174,11 @@ impl E2eeManager {
         }
 
         if !self.initialized() || publication.encryption_type() == EncryptionType::None {
+            return;
+        }
+        // The one of `on_media_track` stays, unless the handler above took its place.
+        let key = (identity.clone(), publication.sid());
+        if packet_trailer_handler.is_none() && self.inner.lock().frame_cryptors.contains_key(&key) {
             return;
         }
 
@@ -335,7 +357,11 @@ impl E2eeManager {
         frame_cryptor
     }
 
-    fn remove_frame_cryptor(&self, participant_identity: ParticipantIdentity, track_sid: TrackSid) {
+    pub(crate) fn remove_frame_cryptor(
+        &self,
+        participant_identity: ParticipantIdentity,
+        track_sid: TrackSid,
+    ) {
         log::debug!("removing frame cryptor for {}", participant_identity);
 
         let mut inner = self.inner.lock();
