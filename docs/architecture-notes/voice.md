@@ -268,7 +268,7 @@ the engine's, as it needs state.
 
 ## Video (D-280, D-281)
 
-- `VideoViews` and `VideoStage` (`owncord-voice-api/src/video.rs`) are the two
+- `VideoViews` and `VideoStage` (`owncord-voice-api/src/video/`) are the two
   ends of one shared state behind a short lock: open views with their size
   and next picture, the feed of each source, refused sources. Sources are
   keyed by session, since user ids are per server.

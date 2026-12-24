@@ -2,11 +2,11 @@
 //! client, view-model, UI and feature tests (section 2.4: no test outside
 //! `owncord-voice` links libwebrtc).
 
+use crate::devices::{DeviceInfo, MicLevel, TalkGate};
+use crate::directive::VoiceDirective;
 use crate::engine::{EngineBusy, OutputClosed, VoiceEngine, VoiceOutputSender};
-use crate::types::{
-    CallSecurity, DeviceInfo, IdentitySecret, MicLevel, PinBook, PinRead, PinWrite, TalkGate,
-    VoiceDirective, VoiceOutput,
-};
+use crate::output::VoiceOutput;
+use crate::security::{CallSecurity, IdentitySecret, PinBook, PinRead, PinWrite};
 use owncord_proto::UserId;
 use secrecy::SecretSlice;
 use std::collections::{HashMap, VecDeque};
@@ -222,8 +222,10 @@ pub fn test_security(me: UserId) -> CallSecurity {
 )]
 mod tests {
     use super::*;
+    use crate::call::{EngineState, JoinAttempt, VoiceOwner};
+    use crate::devices::DeviceSelection;
     use crate::engine::output_channel;
-    use crate::types::{DeviceSelection, EngineState, JoinAttempt, VoiceOutputKind, VoiceOwner};
+    use crate::output::VoiceOutputKind;
     use owncord_proto::{ChannelId, RequestId, SessionId};
 
     fn owner() -> VoiceOwner {

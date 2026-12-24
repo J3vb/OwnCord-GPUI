@@ -9,9 +9,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Design: section
 //! 9.2 (call ownership and routing), section 3.3 (queues), D-13.
 //!
-//! This is a frozen interface (section 14, step 1): a change is a small
-//! separate PR reviewed for architecture. Enums that will grow with the voice
-//! lane are `#[non_exhaustive]`, so adding a variant does not break callers.
+//! Enums that will grow with the voice lane are `#[non_exhaustive]`, so adding
+//! a variant does not break callers.
 //!
 //! Data flow (section 9.2):
 //!
@@ -25,14 +24,31 @@
 //! The client's router drops every inbound event and output that does not
 //! match the current [`VoiceOwner`].
 
+mod call;
+mod camera;
+mod devices;
+mod directive;
 mod engine;
 #[cfg(any(test, feature = "test-support"))]
 mod fake;
 #[cfg(any(test, feature = "test-support"))]
 mod fake_video;
-mod types;
+mod output;
+mod screen;
+mod security;
+mod sound;
 mod video;
 
+pub use call::{
+    CallOwnership, DisconnectReason, EngineState, JoinAttempt, KeyRole, Traffic, VoiceOwner,
+    VoiceParticipant, VoiceStats, VoiceToken,
+};
+pub use camera::{CameraProblem, CameraQuality, CameraState, VideoFormat, VideoSettings};
+pub use devices::{
+    AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
+    MicLevel, Sensitivity, TalkGate,
+};
+pub use directive::{VoiceDirective, VoiceInbound, VoiceInboundEvent};
 pub use engine::{
     EngineBusy, OutputClosed, VOICE_QUEUE_CAPACITY, VoiceEngine, VoiceOutputReceiver,
     VoiceOutputSender, output_channel,
@@ -41,16 +57,18 @@ pub use engine::{
 pub use fake::{FakeVoiceEngine, MemoryPinBook, TEST_IDENTITY_PUBLIC, test_security};
 #[cfg(any(test, feature = "test-support"))]
 pub use fake_video::FakePictures;
-pub use types::{
-    AppIcon, AudioProcessing, CallOwnership, CallSecurity, CameraProblem, CameraQuality,
-    CameraState, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole, MicLevel,
-    OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
-    PinWrite, ScreenPreview, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource,
-    Sensitivity, ShareMode, ShareQuality, ShareableScreen, SharedSound, SoundApp, SoundAppId,
-    SoundShareProblem, SoundShareState, SoundSource, SoundTarget, TalkGate, Traffic, VideoFormat,
-    VideoSettings, VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput,
-    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
+pub use output::{OutboundSignal, VoiceError, VoiceOutput, VoiceOutputKind};
+pub use screen::{
+    ScreenPreview, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode,
+    ShareQuality, ShareableScreen,
+};
+pub use security::{
+    CallSecurity, E2eeFailure, IdentitySecret, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust,
+    PinBook, PinRead, PinWrite,
+};
+pub use sound::{
+    AppIcon, PeerVolume, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundShareState,
+    SoundSource, SoundTarget,
 };
 pub use video::{
     Arrived, Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,
