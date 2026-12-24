@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 
 use super::{DmDone, Live, Task};
 use crate::error::ApiError;
-use crate::subscriptions::VisiblePanes;
+use crate::session::VisiblePanes;
 
 /// The server answered a change of the viewer's consent.
 pub(super) struct ConsentWritten {

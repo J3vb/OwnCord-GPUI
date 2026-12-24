@@ -13,7 +13,7 @@
 pub mod app_sound;
 pub mod audio;
 pub mod camera;
-pub mod e2ee;
+mod e2ee;
 mod engine;
 mod outlets;
 mod room;

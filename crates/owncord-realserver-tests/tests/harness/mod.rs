@@ -2,7 +2,13 @@
 //! directory, seeds it through its own first-run setup and REST API, and
 //! drives `owncord-client` against it over real TLS sockets.
 
+mod device;
+mod livekit;
 pub mod raw;
+
+pub use device::Device;
+pub use livekit::LiveKit;
+use livekit::{dump, show_logs};
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -11,18 +17,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, KeyInit, Mac};
-use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
-use owncord_core::{
-    ConnectionState, DeltaGroup, DeltaView, SessionHandle, VisiblePanes, WindowKey,
-};
-use owncord_core::{MessageRow, RowState};
-use owncord_proto::{ChannelId, SessionId, UserId};
+
+use owncord_proto::ChannelId;
 use owncord_transport::{
     AddrPolicy, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
 };
-use owncord_voice_api::{
-    CallOwnership, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
-};
+
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -90,91 +90,6 @@ fn fresh_dir(kind: &str) -> PathBuf {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// A `livekit-server` of this test only, on its own loopback ports. No
-/// client joins its rooms (the engine is `FakeVoiceEngine`), so it opens no
-/// media ports; OwnCord checks its health and issues tokens for it.
-pub struct LiveKit {
-    child: Child,
-    dir: PathBuf,
-    port: u16,
-    log: Arc<Mutex<Vec<String>>>,
-}
-
-impl Drop for LiveKit {
-    fn drop(&mut self) {
-        let _ = self.child.start_kill();
-        if show_logs() {
-            dump("livekit", &self.log);
-        }
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-impl LiveKit {
-    async fn start() -> Self {
-        let bin = std::env::var(LIVEKIT_BIN_ENV).unwrap_or_else(|_| {
-            panic!("{LIVEKIT_BIN_ENV} is not set: run scripts/realserver.sh test")
-        });
-        let dir = fresh_dir("livekit");
-        let (port, tcp) = (free_port(), free_port());
-        // Media ports are only bound when a participant joins, which never
-        // happens here; spread the ranges anyway.
-        let udp = 40_000 + (port % 200) * 50;
-        let config = format!(
-            r#"port: {port}
-bind_addresses: ["127.0.0.1"]
-rtc:
-  tcp_port: {tcp}
-  port_range_start: {udp}
-  port_range_end: {}
-  use_external_ip: false
-  node_ip: 127.0.0.1
-keys:
-  {LIVEKIT_KEY}: {LIVEKIT_SECRET}
-"#,
-            udp + 49
-        );
-        std::fs::write(dir.join("livekit.yaml"), config).unwrap();
-        let (child, log) = spawn_logged(&bin, &["--config", "livekit.yaml"], &dir);
-        let mut lk = Self {
-            child,
-            dir,
-            port,
-            log,
-        };
-        let end = Instant::now() + Duration::from_secs(30);
-        while !lk
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.contains("starting LiveKit server"))
-        {
-            if let Ok(Some(status)) = lk.child.try_wait() {
-                panic!("livekit-server exited at start: {status}");
-            }
-            assert!(Instant::now() < end, "livekit-server did not start in 30 s");
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        lk
-    }
-}
-
-/// Logs are printed when a test fails, or always with
-/// `OWNCORD_REALSERVER_LOGS=1`.
-fn show_logs() -> bool {
-    std::thread::panicking() || std::env::var_os("OWNCORD_REALSERVER_LOGS").is_some()
-}
-
-fn dump(what: &str, log: &Mutex<Vec<String>>) {
-    let log = log.lock().unwrap();
-    let skip = log.len().saturating_sub(400);
-    eprintln!("---- {what} log (last {} lines) ----", log.len() - skip);
-    for line in &log[skip..] {
-        eprintln!("{line}");
-    }
 }
 
 /// One running server, killed and its directory removed on drop.
@@ -497,194 +412,6 @@ pub async fn until(what: &str, mut f: impl FnMut() -> bool) {
     while !f() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// One desktop client: its own `Client`, fake voice engine and the
-/// reference view of what its UI would show.
-pub struct Device {
-    pub name: &'static str,
-    pub client: Client,
-    pub engine: Arc<FakeVoiceEngine>,
-    pub view: DeltaView,
-    pub groups: Vec<DeltaGroup>,
-    pub sid: Option<SessionId>,
-}
-
-impl Device {
-    /// A client with default timings.
-    pub fn new(name: &'static str) -> Self {
-        let (tx, rx) = output_channel();
-        let engine = Arc::new(FakeVoiceEngine::new(tx));
-        let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
-        Self {
-            name,
-            client,
-            engine,
-            view: DeltaView::default(),
-            groups: Vec::new(),
-            sid: None,
-        }
-    }
-
-    pub fn h(&self) -> ClientHandle {
-        self.client.handle()
-    }
-
-    pub fn sid(&self) -> SessionId {
-        self.sid.unwrap()
-    }
-
-    pub fn session(&self) -> SessionHandle {
-        self.h().session(self.sid()).unwrap()
-    }
-
-    /// Connects over `t` with `token`, shows `channel` in the main pane and
-    /// waits until connected.
-    pub async fn connect(&mut self, t: Arc<Transport>, token: SecretString, channel: ChannelId) {
-        let h = self.h();
-        let me: Value =
-            serde_json::from_slice(&t.get("/api/v1/auth/me", Some(&token), None).await.unwrap())
-                .unwrap();
-        let me = UserId::new(me["id"].as_i64().unwrap()).unwrap();
-        let profile = format!("{}/{}", t.addr().key(), self.name);
-        let sid = h
-            .connect(ConnectParams::over_transport(profile, t, token))
-            .await
-            .unwrap();
-        self.sid = Some(sid);
-        h.set_voice_security(sid, test_security(me)).unwrap();
-        h.navigate(VisiblePanes {
-            session_id: Some(sid),
-            main_channel: Some(channel),
-            window_focused: true,
-            main_at_bottom: true,
-            ..VisiblePanes::default()
-        });
-        self.wait_connected().await;
-    }
-
-    pub fn state(&self) -> ConnectionState {
-        self.h()
-            .connection_state(self.sid())
-            .unwrap()
-            .borrow()
-            .clone()
-    }
-
-    pub fn connected(&self) -> bool {
-        matches!(self.state(), ConnectionState::Connected { .. })
-    }
-
-    pub async fn wait_connected(&self) {
-        let st = self.h().connection_state(self.sid()).unwrap();
-        let name = self.name;
-        until(&format!("{name} connected"), || {
-            let s = st.borrow().clone();
-            assert!(
-                !matches!(s, ConnectionState::Terminal(_) | ConnectionState::Paused(_)),
-                "{name}: {s:?}"
-            );
-            matches!(s, ConnectionState::Connected { .. })
-        })
-        .await;
-    }
-
-    /// Applies every pending delta group to the view.
-    pub fn pump(&mut self) {
-        let groups = self.h().deltas().take_all();
-        self.view.apply_all(groups.iter());
-        self.groups.extend(groups);
-    }
-
-    /// The rows of a channel's window.
-    pub fn rows(&mut self, channel: ChannelId) -> Vec<Arc<MessageRow>> {
-        self.pump();
-        self.view
-            .windows
-            .get(&WindowKey(channel))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// The server ids of a channel's delivered rows.
-    pub fn ids(&mut self, channel: ChannelId) -> Vec<i64> {
-        self.pump();
-        self.view.server_ids(WindowKey(channel))
-    }
-
-    /// The rows whose text is `content`.
-    pub fn with_content(&mut self, channel: ChannelId, content: &str) -> Vec<Arc<MessageRow>> {
-        self.rows(channel)
-            .into_iter()
-            .filter(|r| &*r.content == content)
-            .collect()
-    }
-
-    /// Waits until a delivered row with `content` is in the window.
-    pub async fn wait_delivered(&mut self, channel: ChannelId, content: &str) {
-        let end = Instant::now() + WAIT;
-        loop {
-            if self
-                .with_content(channel, content)
-                .iter()
-                .any(|r| r.state == RowState::Delivered && r.server_id().is_some())
-            {
-                return;
-            }
-            assert!(
-                Instant::now() < end,
-                "{}: timed out waiting for {content:?}",
-                self.name
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-
-    /// Sends a message and waits until the outbox accepted it.
-    pub async fn send(&self, channel: ChannelId, content: &str) -> owncord_proto::ClientMessageId {
-        let ticket = self
-            .h()
-            .send_message(self.sid(), channel, content.to_owned())
-            .unwrap();
-        ticket.result.await.unwrap().unwrap()
-    }
-
-    pub fn ownership(&self) -> CallOwnership {
-        self.h().ownership(self.sid())
-    }
-
-    /// `Connect` directives the engine received.
-    pub fn engine_connects(&self) -> usize {
-        self.engine
-            .directives()
-            .iter()
-            .filter(|d| matches!(d, VoiceDirective::Connect { .. }))
-            .count()
-    }
-
-    /// No frame failed typed decode and no frame type was unknown: the
-    /// client and the server agree on the protocol for everything seen.
-    pub fn assert_protocol_clean(&self) {
-        let c = self.session();
-        let c = c.counters();
-        assert_eq!(
-            c.decode_failures.load(Ordering::Relaxed),
-            0,
-            "{}: frames failed typed decode",
-            self.name
-        );
-        assert_eq!(
-            c.unknown_types.load(Ordering::Relaxed),
-            0,
-            "{}: frames of an unknown type",
-            self.name
-        );
-    }
-
-    pub async fn shutdown(self) {
-        let report = self.h().shutdown().await;
-        assert!(!report.aborted, "{}: shutdown aborted tasks", self.name);
     }
 }
 

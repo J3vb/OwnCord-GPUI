@@ -7014,6 +7014,7 @@ dependencies = [
  "jiff 1.1.1",
  "owncord-persist",
  "owncord-proto",
+ "owncord-testserver",
  "owncord-text",
  "owncord-transport",
  "proptest",
@@ -7136,7 +7137,6 @@ dependencies = [
 name = "owncord-proto"
 version = "0.1.0"
 dependencies = [
- "owncord-testutil",
  "secrecy",
  "serde",
  "serde_json",
@@ -7180,23 +7180,15 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.1.0"
 dependencies = [
- "jiff 1.1.1",
  "owncord-core",
- "owncord-persist",
  "owncord-proto",
  "owncord-transport",
  "rcgen",
- "secrecy",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
 ]
-
-[[package]]
-name = "owncord-testutil"
-version = "0.1.0"
 
 [[package]]
 name = "owncord-text"

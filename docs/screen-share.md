@@ -136,7 +136,7 @@ after three in a minute no new one is started (section 6).
 
 ### 4.2 `owncord-voice`
 
-- `room/publish.rs`: a second way to publish, `NativeVideoSource::new_encoded`
+- `room/video_track.rs`: a second way to publish, `NativeVideoSource::new_encoded`
   with `VideoEncoderBackend::PreEncoded` and `simulcast: false`.
 - `engine/task/share_screen.rs`, beside `camera.rs`: wanted state, and later the
   lane choice. Both use `publish_video.rs`: format choice from the same `Viewers`,

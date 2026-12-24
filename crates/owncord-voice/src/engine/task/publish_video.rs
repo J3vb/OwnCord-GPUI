@@ -12,8 +12,8 @@ use owncord_voice_api::{PictureSize, VideoFormat};
 use tokio::time::Instant;
 use tokio_util::sync::DropGuard;
 
-use super::super::format::{FormatPick, Viewers};
 use super::super::video::Own;
+use super::super::video_format::{FormatPick, Viewers};
 use super::{Call, Done, EngineTask, MAX_PUBLISH_TRIES, Media, retry_delay};
 use crate::outlets::PictureSink;
 use crate::room::{LocalVideo, PublishFailed, VideoSpec};

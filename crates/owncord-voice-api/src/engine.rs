@@ -1,9 +1,10 @@
 //! The engine trait and its output queue (sections 3.3 and 9.2).
 
-use crate::types::{
-    DeviceInfo, MicLevel, ScreenPreview, ScreenShareProblem, ScreenSource, ShareableScreen,
-    SoundApp, SoundShareProblem, TalkGate, VoiceDirective, VoiceOutput,
-};
+use crate::devices::{DeviceInfo, MicLevel, TalkGate};
+use crate::directive::VoiceDirective;
+use crate::output::VoiceOutput;
+use crate::screen::{ScreenPreview, ScreenShareProblem, ScreenSource, ShareableScreen};
+use crate::sound::{SoundApp, SoundShareProblem};
 use crate::video::{PictureSize, VideoViews, video_channel};
 use std::future::Future;
 use std::pin::Pin;

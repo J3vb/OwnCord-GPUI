@@ -93,48 +93,14 @@
 "crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
 "crates/owncord-client/src/voice.rs" = 3150
-"crates/owncord-core/src/accumulator.rs" = 800
-"crates/owncord-core/src/actions.rs" = 550
-"crates/owncord-core/src/outbox.rs" = 1000
-"crates/owncord-core/src/presence.rs" = 550
-"crates/owncord-core/src/read_state.rs" = 700
-"crates/owncord-core/src/rows.rs" = 1400
-"crates/owncord-core/src/session.rs" = 650
-"crates/owncord-core/src/session/attempt.rs" = 900
-"crates/owncord-core/src/session/command.rs" = 550
-"crates/owncord-core/src/session/commands.rs" = 600
-"crates/owncord-core/src/session/dispatch.rs" = 1100
-"crates/owncord-core/src/session/handle.rs" = 550
-"crates/owncord-core/src/session/history_fetch.rs" = 650
-"crates/owncord-core/src/state.rs" = 2700
-"crates/owncord-core/src/threads.rs" = 550
-"crates/owncord-desktop/src/games.rs" = 600
-"crates/owncord-desktop/src/games/libraries.rs" = 550
-"crates/owncord-desktop/src/games/wine.rs" = 550
-"crates/owncord-desktop/src/notify.rs" = 600
-"crates/owncord-platform/src/global_keys/portal.rs" = 550
-"crates/owncord-platform/src/screen.rs" = 550
-"crates/owncord-platform/src/screen/windows/encoder.rs" = 800
-"crates/owncord-testserver/src/server.rs" = 2450
-"crates/owncord-testserver/src/server/groups.rs" = 700
-"crates/owncord-voice-api/src/types.rs" = 1250
-"crates/owncord-voice-api/src/video.rs" = 550
-"crates/owncord-voice/src/audio/mixer.rs" = 550
-"crates/owncord-voice/src/audio/process.rs" = 550
-"crates/owncord-voice/src/audio/system.rs" = 1000
-"crates/owncord-voice/src/e2ee.rs" = 950
-"crates/owncord-voice/src/engine/task.rs" = 1850
-"crates/owncord-voice/src/room/livekit.rs" = 950
-"crates/owncord-voice/src/screen.rs" = 600
+"crates/owncord-core/src/session/dispatch.rs" = 1050
+"crates/owncord-platform/src/capture/screen.rs" = 550
 
 [test-files]
 "app/features/feat-connect/tests/connect.rs" = 2550
 "app/owncord-app/src/connect_backend.rs" = 2050
 "crates/owncord-client/tests/client.rs" = 4400
-"crates/owncord-testserver/tests/session.rs" = 3100
 "crates/owncord-voice/src/audio/tests.rs" = 1600
-"crates/owncord-voice/src/e2ee/tests.rs" = 1900
-"crates/owncord-voice/src/engine/tests.rs" = 2700
 
 [function-lines]
 "app/features/feat-chat CallCard::render" = 120

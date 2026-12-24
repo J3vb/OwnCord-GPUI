@@ -19,6 +19,10 @@ use owncord_platform::launchers::{RegKey, game_keys};
 use serde_json::Value;
 
 use super::libraries::GameDir;
+#[cfg(any(target_os = "linux", test))]
+use super::lutris::{lutris_dirs, read_lutris};
+#[cfg(any(target_os = "linux", test))]
+use super::wine::{heroic_wine_prefixes, prefix_candidates, read_prefix};
 use super::{GameSource, path_key};
 
 /// The biggest JSON file read from a launcher.
@@ -406,7 +410,23 @@ pub(super) fn load_launcher_games() -> Vec<GameDir> {
     games.extend(registry_games(&game_keys(), &[]));
     #[cfg(target_os = "linux")]
     if let Some(home) = &home {
-        games.extend(super::wine::read_linux(home, &heroics));
+        games.extend(read_linux(home, &heroics));
+    }
+    games
+}
+
+/// Standalone Legendary, Lutris games, and every Wine prefix those and Heroic
+/// point at (plus the well-known prefix folders).
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn read_linux(home: &Path, heroic_roots: &[PathBuf]) -> Vec<GameDir> {
+    let mut games = read_legendary(&home.join(".config/legendary/installed.json"));
+    let (lutris, mut prefixes) = read_lutris(&lutris_dirs(home), home);
+    games.extend(lutris);
+    for root in heroic_roots {
+        prefixes.extend(heroic_wine_prefixes(root));
+    }
+    for prefix in prefix_candidates(home, &prefixes) {
+        games.extend(read_prefix(&prefix));
     }
     games
 }
