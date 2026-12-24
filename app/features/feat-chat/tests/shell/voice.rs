@@ -228,6 +228,32 @@ fn the_volume_menu_turns_a_person_up_down_and_off(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("volume-menu").is_none());
 }
 
+/// In a low window the volume menu stays inside it, and scrolls.
+#[gpui::test]
+fn the_volume_menu_fits_a_low_window(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, _models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let row = bounds(&mut vcx, "participant-2").center();
+    vcx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    vcx.run_until_parked();
+    let whole = bounds(&mut vcx, "volume-menu").size.height;
+    let low = whole - px(40.);
+    vcx.simulate_resize(size(px(1280.), low));
+    vcx.run_until_parked();
+    let menu = bounds(&mut vcx, "volume-menu");
+    assert!(menu.top() >= px(0.) && menu.bottom() <= low, "{menu:?}");
+    let before = bounds(&mut vcx, "volume-mute");
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    let after = bounds(&mut vcx, "volume-mute");
+    assert!(after.top() < before.top(), "{before:?} {after:?}");
+    assert!(after.bottom() <= menu.bottom(), "{after:?} in {menu:?}");
+}
+
 /// UI-59: a refused join asks for the channel's password; a wrong one is
 /// said in the dialog, the right one closes it, and so does Escape.
 #[gpui::test]
