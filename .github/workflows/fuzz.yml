@@ -1,6 +1,6 @@
 name: Fuzz
 
-# The fuzz targets, each from its seeds, for 25 minutes a night
+# The fuzz targets, each from its seeds, for 35 minutes a night
 # (docs/architecture.md section 12). Their corpus is replayed on every PR as a
 # normal test. Nothing here gates a merge.
 
@@ -63,7 +63,7 @@ jobs:
         run: |
           crates/owncord-text/fuzz/seed.sh
           fuzz/seed.sh
-      - name: Fuzz (25 minutes)
+      - name: Fuzz (35 minutes)
         run: |
           failed=0
           run_target() {
@@ -74,6 +74,9 @@ jobs:
           run_target crates/owncord-text/fuzz markup -- -dict=markup.dict -max_total_time=600
           run_target fuzz frames -- -dict=frames.dict -max_total_time=300
           run_target fuzz images -- -max_len=4096 -max_total_time=480
+          run_target fuzz clip -- -max_len=16384 -timeout=10 -max_total_time=300
+          run_target fuzz page -- -max_len=8192 -max_total_time=180
+          run_target fuzz theme -- -max_len=8192 -max_total_time=120
           run_target fuzz deep_link -- -max_total_time=120
           if [ "$failed" != 0 ]; then
             echo "A fuzz target failed. Run the targets locally (D-461)."

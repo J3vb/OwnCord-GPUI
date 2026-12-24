@@ -112,7 +112,7 @@ impl ConnectView {
         self.servers
             .iter()
             .any(|s| s.key == key && s.remembered.is_some())
-            || self.models.read(cx).session_of(key, cx).is_some()
+            || self.models.read(cx).signed_in_to(key, cx).is_some()
     }
 
     /// Turns Auto connect on or off for a saved server (row menu).

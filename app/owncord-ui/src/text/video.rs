@@ -13,14 +13,20 @@ keys! {
     CameraStopped = "The camera was unplugged or stopped.";
     /// Why there is no camera.
     CameraFailed = "Couldn't open the camera. Check that it is plugged in, then try again.";
-    /// Why there is no camera.
-    CameraNotAllowed = "You may not show your camera in this channel.";
+    /// Why there is no camera; the camera button without the right.
+    CameraNotAllowed = "You don't have permission to use video here.";
     /// Why there is no camera.
     CameraNotSent = "Couldn't send your camera to the call. Turn it on again.";
+    /// The camera picked during a call does not work.
+    CameraKept = "Couldn't use that camera. Still using the previous one.";
     /// The preview until its first picture.
     CameraOpening = "Opening the camera\u{2026}";
     /// The channel shows as many videos as it takes.
     CameraLimit = "This channel has reached its video limit.";
+    /// The server did not take the camera: a timeout runs.
+    CameraTimedOut = "You're timed out and can't turn on your camera right now.";
+    /// The server did not take the camera: the new-member wait runs.
+    CameraNewMember = "New members can't turn on their camera yet.";
     /// The server did not take the camera.
     CameraRefused = "The server did not turn your camera on.";
     /// Camera section of Voice & video.

@@ -20,7 +20,7 @@ use owncord_client::types::{
 };
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::{DmCallView, ViewModels, call_channel, title_of};
+use owncord_viewmodel::{DmCallView, ViewModels, call_channel};
 
 use crate::alerts::ModelView;
 use crate::sounds;
@@ -225,7 +225,7 @@ fn dm_name(
     cx: &App,
 ) -> Option<gpui::SharedString> {
     let dm = m.direct.read(cx).entry(session, dm)?;
-    Some(UserText::new(title_of(&dm.row).to_string()).0)
+    Some(UserText::new(dm.title.to_string()).0)
 }
 
 /// Whether the DM's conversation is what the user looks at.

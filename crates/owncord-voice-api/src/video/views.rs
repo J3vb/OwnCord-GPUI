@@ -63,8 +63,8 @@ impl VideoViews {
 /// One place on the screen that shows a source; dropping it closes it.
 #[derive(Debug)]
 pub struct VideoView {
-    shared: Arc<Shared>,
-    id: u64,
+    pub(super) shared: Arc<Shared>,
+    pub(super) id: u64,
     wake: Arc<Notify>,
 }
 

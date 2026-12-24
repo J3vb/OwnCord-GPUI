@@ -50,7 +50,7 @@ impl ConnectView {
         let Some(key) = server_key_of(&address) else {
             return;
         };
-        let open = self.models.read(cx).session_of(key.as_str(), cx);
+        let open = self.models.read(cx).signed_in_to(key.as_str(), cx);
         if open.is_some() || self.sign_in_blocked() || self.flow.stage() != &Stage::Form {
             return;
         }

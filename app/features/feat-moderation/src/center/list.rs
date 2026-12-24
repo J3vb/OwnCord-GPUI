@@ -217,8 +217,8 @@ pub(crate) trait Drafts: Source {
         window: &Window,
         cx: &mut Context<ModerationCenter>,
     ) -> Vec<AnyElement>;
-    /// Another item is open: what was typed goes.
-    fn forget(
+    /// Another item is open: its fields hold what was typed for it.
+    fn moved(
         center: &mut ModerationCenter,
         window: &mut Window,
         cx: &mut Context<ModerationCenter>,
@@ -226,6 +226,8 @@ pub(crate) trait Drafts: Source {
     /// The open item was read: what was typed for it can be changed only
     /// while the user may send it.
     fn lock(center: &mut ModerationCenter, window: &mut Window, cx: &mut Context<ModerationCenter>);
+    /// Whether `write` sends what was typed for the item.
+    fn takes_note(write: &Self::Write) -> bool;
     /// `write` worked: its own fields are empty again.
     fn sent(
         center: &mut ModerationCenter,

@@ -19,6 +19,7 @@ libfuzzer-sys = "=0.4.13"
 owncord-client = { path = "../crates/owncord-client" }
 owncord-proto = { path = "../crates/owncord-proto" }
 owncord-text = { path = "../crates/owncord-text" }
+owncord-transport = { path = "../crates/owncord-transport" }
 
 [[bin]]
 name = "frames"
@@ -37,6 +38,27 @@ bench = false
 [[bin]]
 name = "deep_link"
 path = "fuzz_targets/deep_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clip"
+path = "fuzz_targets/clip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "page"
+path = "fuzz_targets/page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "theme"
+path = "fuzz_targets/theme.rs"
 test = false
 doc = false
 bench = false

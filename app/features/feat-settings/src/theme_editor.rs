@@ -34,17 +34,18 @@ const COLORS: [(&str, &str, Key); PICKED.len()] = [
     (PICKED[7], "own-theme-links", Key::ThemeColorLinks),
 ];
 
-/// A theme left unsaved when the settings window went away without being
-/// left, as when it goes to the tray. It lives as long as the app.
-pub(crate) struct Unsaved {
-    start: SavedTheme,
-    draft: SavedTheme,
-}
-
-impl gpui::Global for Unsaved {}
-
 /// The editor is done: saved or cancelled.
 pub(crate) struct EditorClosed;
+
+/// Changes that were not saved yet when the window closed to the tray.
+pub(crate) struct ThemeDraft {
+    /// The theme as it was opened.
+    start: SavedTheme,
+    /// As it was then, with the name typed.
+    edited: SavedTheme,
+}
+
+impl gpui::Global for ThemeDraft {}
 
 pub(crate) struct ThemeEditor {
     desk: Entity<ThemeDesk>,
@@ -73,42 +74,26 @@ impl ThemeEditor {
             base: base_now(cx),
             ..SavedTheme::default()
         });
-        let this = Self::on(desk, start.clone(), start, window, cx);
+        let edited = start.clone();
+        let this = Self::resume(desk, ThemeDraft { start, edited }, window, cx);
         this.name.focus(window, cx);
         this
     }
 
-    /// Goes on with the theme the last window left unsaved.
+    /// Goes on with what a closed window left.
     pub(crate) fn resume(
         desk: Entity<ThemeDesk>,
-        kept: Unsaved,
+        kept: ThemeDraft,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::on(desk, kept.start, kept.draft, window, cx)
-    }
-
-    /// What was changed and not saved.
-    pub(crate) fn unsaved(&self, cx: &App) -> Option<Unsaved> {
-        self.dirty(cx).then(|| Unsaved {
-            start: self.start.clone(),
-            draft: SavedTheme {
-                name: self.name.value(cx).to_string(),
-                ..self.draft.clone()
-            },
-        })
-    }
-
-    fn on(
-        desk: Entity<ThemeDesk>,
-        start: SavedTheme,
-        mut draft: SavedTheme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+        let ThemeDraft { start, edited } = kept;
         let name = TextField::new(Text::new(Key::ThemeName), false, window, cx);
-        let typed = std::mem::replace(&mut draft.name, start.name.clone());
-        name.set_value(typed, window, cx);
+        name.set_value(edited.name.clone(), window, cx);
+        let draft = SavedTheme {
+            name: start.name.clone(),
+            ..edited
+        };
         let mut subs = vec![
             name.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
                 this.error = None;
@@ -155,6 +140,17 @@ impl ThemeEditor {
     /// Whether leaving now would lose something.
     pub(crate) fn dirty(&self, cx: &App) -> bool {
         self.draft != self.start || self.name.value(cx).trim() != self.start.name
+    }
+
+    /// What to go on with later; `None` without changes.
+    pub(crate) fn kept(&self, cx: &App) -> Option<ThemeDraft> {
+        self.dirty(cx).then(|| ThemeDraft {
+            start: self.start.clone(),
+            edited: SavedTheme {
+                name: self.name.value(cx).to_string(),
+                ..self.draft.clone()
+            },
+        })
     }
 
     /// The part with the picture.

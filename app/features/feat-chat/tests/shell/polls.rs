@@ -355,3 +355,13 @@ fn a_picked_answer_outlives_a_closed_window(cx: &mut TestAppContext) {
     click(&mut vcx, "poll-vote-11");
     assert_eq!(*sent.polls.borrow(), [vote(&[2]), vote(&[2])]);
 }
+
+/// A box that takes no messages offers no poll either.
+#[gpui::test]
+fn a_locked_box_offers_no_poll(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    bounds(&mut vcx, "plus");
+    posting(&models, &mut vcx, 2, (false, true), None);
+    assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
+}

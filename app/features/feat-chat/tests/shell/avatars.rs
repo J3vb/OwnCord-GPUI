@@ -1,4 +1,4 @@
-//! People's own pictures in the places that list them.
+//! People's own pictures and names in the places that show them.
 
 use super::*;
 use owncord_client::types::{DeltaKind, MemberRow, UserId};
@@ -148,4 +148,34 @@ fn a_picture_changed_while_it_loads_shows_the_new_one(cx: &mut TestAppContext) {
     assert!(drawn_soon(&mut vcx, "avatar-member-2"));
     let last = asked(&pics).pop().unwrap();
     assert!(last.starts_with("/api/v1/files/new/thumb"), "{last}");
+}
+
+/// The name a member has now stands on their pinned message, on the first
+/// message of a thread and on the reply to them, as it does in the chat.
+#[gpui::test]
+fn a_new_name_shows_wherever_their_message_does(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.pins.borrow_mut() = vec![pinned(3)];
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    click(&mut vcx, "toggle-pins");
+    let mut widths = |rev, name: &str| {
+        let row = MemberRow::new(pinned(3).author, "ann").with_display_name(Some(name));
+        let row = Arc::new(row);
+        apply(&models, &mut vcx, rev, DeltaKind::MemberChanged { row });
+        let thread = bounds(&mut vcx, "thread-starter-author").size.width;
+        let pin = bounds(&mut vcx, "pin-author-0").size.width;
+        let reply = vcx.update(|w, cx| {
+            shell.update(cx, |s, cx| {
+                s.start_reply(&pinned(3), w, cx);
+                s.replying(cx)
+            })
+        });
+        let reply = reply.expect("a reply").name;
+        (thread, pin, reply)
+    };
+    let short = widths(90, "Al");
+    let long = widths(91, "Alexandra");
+    assert!(long.0 > short.0 && long.1 > short.1, "{short:?} {long:?}");
+    assert_eq!((&*short.2, &*long.2), ("Al", "Alexandra"));
 }

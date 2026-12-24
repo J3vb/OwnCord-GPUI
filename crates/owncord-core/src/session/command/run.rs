@@ -2,7 +2,7 @@
 
 use crate::outbox::Delivery;
 use crate::session::{
-    Live, MAX_PINGS, OwnVideo, SessionCommand, Task, VoiceFrame, VoiceSignal, bump, new_request_id,
+    Live, MAX_PINGS, OwnVideo, SessionCommand, Task, VoiceFrame, bump, new_request_id,
     random_bytes, write,
 };
 use crate::state::{JumpStart, PageDir};
@@ -220,13 +220,10 @@ impl Task {
                     self.outstanding_join = Some((request, channel));
                     self.last_join = Some(request);
                 } else {
-                    self.voice(VoiceSignal::JoinFailed {
-                        request,
-                        code: None,
-                    });
+                    self.join_not_sent(request);
                 }
             }
-            SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
+            SessionCommand::VoiceLeave { reply } => self.leave_call(live, reply),
             SessionCommand::VoiceResync => self.owe_voice_resync(),
             SessionCommand::Ping { reply } => {
                 if let Some(live) = live

@@ -15,6 +15,10 @@ keys! {
     MutedByModerator = "You were muted by a moderator";
     /// The mic button in the AFK channel.
     MicAfkLocked = "You can't speak in the AFK channel.";
+    /// The mic button without the right to speak in the channel.
+    MicNotAllowed = "You don't have permission to speak here.";
+    /// The mic button while no microphone works.
+    MicListenOnly = "Listening only: no microphone access";
     /// The mic button while push-to-talk keeps the microphone closed.
     MicWaitsForKey = "Push to talk: hold your key to talk";
     /// The toast in a call whose push-to-talk has no key that can be seen.
@@ -50,14 +54,50 @@ keys! {
     VoiceJoinForbidden = "You don't have permission to join that voice channel.";
     /// A refused join, for any other reason.
     VoiceJoinRefused = "Couldn't join voice. Try again.";
+    /// A refused join: a timeout runs.
+    VoiceTimedOut = "You're timed out and can't join voice right now.";
+    /// The same, when the client knows until when.
+    VoiceTimedOutUntil = "You can't join voice until {time}.";
+    /// A refused join: the new-member wait runs.
+    VoiceNewMember = "New members can't join voice yet.";
+    /// The same, when the client knows until when.
+    VoiceNewMemberUntil = "New members can join voice at {time}.";
+    /// A refused join, camera or share: the server's voice is off or down.
+    VoiceUnavailable = "Voice is not available on this server right now.";
+    /// The channel is no longer there, or takes nobody in any more.
+    VoiceChannelGone = "This voice channel was deleted or archived.";
     /// A join refused because the keyring did not give the identity key.
     VoiceIdentityUnavailable =
         "Couldn't get your voice key from your system's password store. Unlock it, then join again.";
+    /// The dialog of a join on a PC without a password store (UI-185).
+    CallKeyTitle = "A key for your calls";
+    /// Why it asks.
+    CallKeyWhy =
+        "Calls are encrypted with a key of your own. This PC has no password store to keep it in.";
+    /// What can be done about it, and what that means.
+    CallKeyFile =
+        "OwnCord can keep it in a locked file instead. Anyone who can open your files could then open it.";
+    /// Its button that chooses the file; the join goes on.
+    CallKeyKeep = "Keep it in a file and join";
+    /// The file could not be made.
+    CallKeyFailed = "Couldn't make the file. Try again.";
     /// A join refused because the saved identity key does not parse.
     VoiceIdentityDamaged =
         "Your saved voice key is damaged. Remove this server and add it again to get a new one.";
     /// The server ended the call.
-    VoiceKicked = "You were disconnected from voice";
+    VoiceKicked = "You were disconnected from voice.";
+    /// A moderator ended the call.
+    VoiceKickedByModerator = "You were disconnected from voice by a moderator.";
+    /// The user lost the right to be in the channel of the call.
+    VoiceNoLongerAllowed = "You no longer have permission to be in that voice channel.";
+    /// A call lost with the connection found its channel full.
+    VoiceLostFull = "You were disconnected from voice, and the channel is full now.";
+    /// A call lost with the connection found a password on its channel.
+    VoiceLostPassword =
+        "You were disconnected from voice. The channel asks for a password now: join it again.";
+    /// The connection was away for too long, or the PC slept.
+    VoiceEndedAway =
+        "You left the voice channel because you were offline for more than 5 minutes.";
     /// The call goes on on another device of the account.
     VoiceElsewhere = "Your call moved to another device.";
     /// Moved to `{channel}` for being idle.
@@ -175,6 +215,15 @@ keys! {
     RoomInfoUsers = "Users";
     /// People in a channel with a limit: `{count}`, `{max}`.
     RoomInfoUsersOf = "{count} / {max}";
+    /// How many are in a voice channel with a limit, on hover: `{connected}`,
+    /// `{max}`.
+    RoomCountTip = "{connected} of {max} connected";
+    /// The time on a voice channel's row, on hover.
+    RoomTimerTip = "Time since someone joined this channel";
+    /// Why a voice channel cannot be joined: no connection.
+    VoiceNotConnected = "Not connected";
+    /// The channel's name in the voice panel, on hover.
+    VoiceGoToCall = "Go to the call";
     /// The row of the microphone's sound.
     RoomInfoAudio = "Audio";
     /// The server's name for the least data.

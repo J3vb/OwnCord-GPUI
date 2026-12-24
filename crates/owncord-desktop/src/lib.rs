@@ -9,6 +9,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Platform
 //! integration design: `docs/architecture-notes/platform.md`.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 pub mod badge;
 pub mod event;
 pub mod games;

@@ -19,10 +19,11 @@ use gpui::{
 };
 use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
-pub use owncord_ui::voice::{PhaseTone, phase_text, tone_color};
+pub use owncord_ui::voice::{PhaseTone, extra_text, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{
-    CallQuality, PanelPhase, ViewModels, VoicePanel, format_call_timer, now_unix_ms,
+    CallExtra, CallQuality, PanelPhase, ViewModels, VoicePanel, WhyOff, format_call_timer,
+    now_unix_ms,
 };
 
 use super::connection_card::ConnectionCard;
@@ -30,12 +31,16 @@ use super::ping::quality_look;
 use super::voice_rooms::each_second;
 use crate::ChatActions;
 
+mod link;
+mod strip;
+
 /// What the panel shows apart from the timer, to redraw only on change.
 type Shown = Option<(
     VoicePanel,
     Option<Arc<str>>,
     (CameraState, ScreenShareState, SoundShareState),
-    (bool, Option<CallQuality>),
+    [Option<WhyOff>; 3],
+    Option<CallQuality>,
 )>;
 
 /// The buttons and the bar of calls with video, from the feature that draws
@@ -60,7 +65,7 @@ pub enum CallLook {
     /// The sidebar's three rows (UI-11).
     Panel,
     /// The narrow layout's one line in the bottom bar (UI-10): state dot,
-    /// channel, lock, timer, leave.
+    /// channel, lock, timer, what the user shares, leave.
     Strip,
 }
 
@@ -90,7 +95,8 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
             },
             call.channel_name(),
             (call.camera(), call.screen(), call.music()),
-            (call.held(), call.ping().map(|p| p.quality)),
+            CallExtra::ALL.map(|what| call.why_off(what)),
+            call.ping().map(|p| p.quality),
         )
     })
 }
@@ -253,6 +259,8 @@ impl VoicePanelView {
             .bg(c.bg_secondary)
             .border_1()
             .border_color(c.border)
+            .relative()
+            .child(strip::accent_edge(cx))
             .text_size(t.text.sm)
             .child(
                 div()
@@ -295,6 +303,7 @@ impl VoicePanelView {
                     .text_color(c.text_muted)
                     .child(format_call_timer(panel.elapsed)),
             )
+            .children(self.strip_shares(cx))
             .child(
                 owncord_ui::pressable_on(div().id("voice-strip-leave"), c.on_fill)
                     .debug_selector(|| "voice-strip-leave".into())
@@ -374,10 +383,10 @@ fn panel_button(
 }
 
 /// The button that shares a screen or music: lit while that is shared,
-/// dimmed until the call is held.
+/// dimmed while it is `off`.
 fn share_button(
     (id, glyph, label): (&'static str, IconName, Key),
-    (on, held): (bool, bool),
+    (on, off): (bool, bool),
     press: super::call::Press,
     cx: &App,
 ) -> AnyElement {
@@ -390,15 +399,14 @@ fn share_button(
                 .hover(move |s| s.bg(c.accent).opacity(0.9))
         })
         .map(|d| {
-            // One that is on stops also while a lost call is joined again.
-            if held || on {
-                d.cursor_pointer()
-            } else {
+            if off {
                 d.opacity(0.4)
+            } else {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| press(window, cx))
             }
         })
         .tooltip(tooltip(Text::new(label).resolve()))
-        .on_click(move |_, window, cx| press(window, cx))
         .into_any_element()
 }
 
@@ -427,12 +435,9 @@ impl Render for VoicePanelView {
         if let Some(CallButtons { camera, arrow, .. }) = &self.calls {
             let press = Rc::clone(camera);
             let call = self.models.read(cx).voice.read(cx);
-            let (on, held) = (call.camera() != CameraState::Off, call.held());
-            let label = if on {
-                Key::CallCameraOff
-            } else {
-                Key::CallCameraOn
-            };
+            let on = call.camera() != CameraState::Off;
+            let off = call.why_off(CallExtra::Camera);
+            let label = extra_text(CallExtra::Camera, on, off);
             let (fill, ink) = if on {
                 (c.accent, c.on_accent)
             } else {
@@ -442,9 +447,11 @@ impl Render for VoicePanelView {
                 .border_0()
                 .bg(fill)
                 .text_color(ink)
-                .when(held, |d| d.cursor_pointer())
-                .tooltip(tooltip(Text::new(label).resolve()))
-                .on_click(move |_, window, cx| press(window, cx));
+                .when(off.is_none(), |d| {
+                    d.cursor_pointer()
+                        .on_click(move |_, window, cx| press(window, cx))
+                })
+                .tooltip(tooltip(Text::new(label).resolve()));
             buttons.push(
                 div()
                     .flex_1()
@@ -454,7 +461,7 @@ impl Render for VoicePanelView {
                     .rounded(t.radius.md)
                     .bg(fill)
                     .text_color(ink)
-                    .when(!held, |d| d.opacity(0.4))
+                    .when(off.is_some(), |d| d.opacity(0.4))
                     .child(button)
                     .child(div().w(px(1.)).h(px(18.)).bg(ink.opacity(0.3)))
                     .child(arrow())
@@ -464,14 +471,11 @@ impl Render for VoicePanelView {
         if let Some(press) = self.calls.as_ref().and_then(|c| c.screen.clone()) {
             let call = self.models.read(cx).voice.read(cx);
             let on = call.screen() != ScreenShareState::Off;
-            let label = if on {
-                Key::ShareButtonOn
-            } else {
-                Key::ShareButton
-            };
+            let off = call.why_off(CallExtra::Screen);
+            let label = extra_text(CallExtra::Screen, on, off);
             buttons.push(share_button(
                 ("voice-screen", IconName::Monitor, label),
-                (on, call.held()),
+                (on, off.is_some()),
                 press,
                 cx,
             ));
@@ -479,10 +483,11 @@ impl Render for VoicePanelView {
         if let Some(press) = self.calls.as_ref().map(|c| Rc::clone(&c.music)) {
             let call = self.models.read(cx).voice.read(cx);
             let on = call.music() != SoundShareState::Off;
-            let label = if on { Key::MusicStop } else { Key::MusicShare };
+            let off = call.why_off(CallExtra::Music);
+            let label = extra_text(CallExtra::Music, on, off);
             buttons.push(share_button(
                 ("voice-music", IconName::Music, label),
-                (on, call.held()),
+                (on, off.is_some()),
                 press,
                 cx,
             ));
@@ -505,20 +510,7 @@ impl Render for VoicePanelView {
             .bg(c.bg_tertiary)
             .border_1()
             .border_color(c.border)
-            // The accent edge of layout D's panel.
-            .child(
-                // G-370: an overlay whose only border is its top one, so
-                // the accent follows the rounded corners.
-                div()
-                    .absolute()
-                    .top(px(-1.))
-                    .left(px(-1.))
-                    .right(px(-1.))
-                    .bottom(px(-1.))
-                    .rounded(t.radius.lg)
-                    .border_t_2()
-                    .border_color(c.accent),
-            )
+            .child(strip::accent_edge(cx))
             .child(
                 div()
                     .debug_selector(|| "voice-status".into())
@@ -565,15 +557,7 @@ impl Render for VoicePanelView {
                     .flex()
                     .items_center()
                     .gap(t.space.s2)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.text.md)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(name),
-                    )
+                    .child(self.call_link(name, cx))
                     .when(panel.secured, |d| {
                         d.child(secured_chip("voice-secured", cx))
                     })

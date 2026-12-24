@@ -97,12 +97,13 @@ impl ServerShell {
         if m.shift {
             return false;
         }
-        let row = Arc::clone(&p.row);
-        let to = {
+        let (row, to) = {
             let shown = p.shown.list.read(cx).window().read(cx);
             let rows = shown.rows();
             let last = rows.len().saturating_sub(1);
-            let here = rows.iter().position(|r| r.row.key == row.key);
+            let here = rows.iter().position(|r| r.row.key == p.row.key);
+            // The row as it is now: it may have changed since it was picked.
+            let row = here.and_then(|at| rows.get(at)).map_or(&p.row, |r| &r.row);
             // A folded message is not drawn; the line above it is.
             let to = match (k.key.as_str(), here) {
                 ("up", Some(at)) => Some(shown.drawn_row(at.saturating_sub(1))),
@@ -111,7 +112,8 @@ impl ServerShell {
                 ("end", _) => Some(shown.drawn_row(last)),
                 _ => None,
             };
-            to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row))
+            let to = to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row));
+            (Arc::clone(row), to)
         };
         let on_part = !p.focus.is_focused(window);
         if let Some(to) = to {
@@ -321,8 +323,8 @@ impl ServerShell {
     /// Ends the pick and puts the keyboard in the message box.
     fn leave_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(p) = &self.picked {
-            let composer = p.shown.message_box.read(cx).composer.clone();
-            composer.focus(window, cx);
+            let message_box = p.shown.message_box.clone();
+            message_box.update(cx, |b, cx| b.focus_box(window, cx));
         }
         self.end_pick(cx);
     }

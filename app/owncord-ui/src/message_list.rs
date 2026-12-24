@@ -32,7 +32,7 @@ use gpui::{
     px,
 };
 use owncord_client::types::{HistoryEdge, JumpLanding, MessageId, MessageKey};
-use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
+use owncord_viewmodel::{Anchor, ListChange, MessageWindow, WindowRow};
 
 use crate::kit::spinner;
 use crate::text::{Key, Text};
@@ -143,15 +143,6 @@ pub enum Page {
     Older,
     /// Down, to newer messages.
     Newer,
-}
-
-/// Where the reader is, by message rather than by index or pixel.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Anchor {
-    /// The row at the top of the viewport.
-    pub key: MessageKey,
-    /// How far into that row the viewport starts.
-    pub offset: Pixels,
 }
 
 /// One conversation's message list.

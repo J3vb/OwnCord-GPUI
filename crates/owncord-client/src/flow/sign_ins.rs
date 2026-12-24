@@ -8,7 +8,10 @@
 //! reaches the form.
 
 mod keeping;
+mod notes;
 mod phone;
+
+pub use notes::SignInNote;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -101,25 +104,6 @@ impl From<FailureKind> for StepFailure {
     fn from(kind: FailureKind) -> Self {
         Self { kind, said: None }
     }
-}
-
-/// What the user should know after a sign-in or a log out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SignInNote {
-    /// A recovery code was used; so many are left.
-    RecoveryCodesLeft(u32),
-    /// The password was to be remembered and could not be saved.
-    PasswordNotSaved,
-    /// The session was to be kept for the next start and could not be saved.
-    SessionNotKept,
-    /// The system keychain did not open.
-    NoKeychain,
-    /// A log out left something in the keychain or on disk.
-    LogOutNotRemoved,
-    /// The server did not get the log out.
-    LogOutNotTold,
-    /// A removed server left something behind on this PC.
-    ServerNotCleared,
 }
 
 /// Where a step led.
@@ -1439,6 +1423,7 @@ impl SignIns {
                 if !done.has_keychain {
                     notes.push(SignInNote::NoKeychain);
                 }
+                notes.extend(done.unsent_trouble.map(SignInNote::from));
                 self.client.note_sign_in(
                     done.session,
                     Live {

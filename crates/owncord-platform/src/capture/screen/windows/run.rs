@@ -17,11 +17,11 @@ use super::duplication::Duplication;
 use super::encoder::{Encoder, Input, Want};
 use super::gpu::{Gpu, Picture, Scaler, size_of_texture};
 use super::read::{About, Reader};
-use super::{failed, monitor_of, noted};
+use super::{failed, hidden, monitor_of, noted};
 use crate::com::Com;
 use crate::media_foundation;
 use crate::screen::pace::{Due, Pace};
-use crate::screen::rules::{Sizes, Tries, fit};
+use crate::screen::rules::{Hidden, LOOK, Sizes, Tries, reason};
 use crate::screen::{
     Event, Link, Method, Output, Request, ScreenProblem, Shape, Sink, Size, SourceId, Started,
 };
@@ -33,8 +33,6 @@ const NAP: Duration = Duration::from_millis(250);
 const FIRST: Duration = Duration::from_secs(5);
 /// Between a failure and the next try.
 const BREATH: Duration = Duration::from_millis(500);
-/// How often the graphics card is asked whether it is still there.
-const LOOK: Duration = Duration::from_secs(1);
 /// Between two looks at a picture the card copies.
 const READ: Duration = Duration::from_millis(2);
 
@@ -60,7 +58,8 @@ pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
     // SAFETY: a plain call about this thread.
     let _ = unsafe { SetThreadPriority(own, THREAD_PRIORITY_HIGHEST) };
     let mut tries = Tries::default();
-    while let Err(problem) = session(&mut request, link, &mut sink) {
+    let mut duplicated = false;
+    while let Err(problem) = session(&mut request, link, &mut sink, &mut duplicated) {
         tracing::info!(target: "owncord_platform", %problem, "the screen share stopped");
         let over = matches!(problem, ScreenProblem::Unsupported | ScreenProblem::Gone);
         if over || !tries.again(problem, Instant::now()) {
@@ -78,8 +77,14 @@ pub(super) fn run(mut request: Request, link: &Arc<Link>, mut sink: Sink) {
     }
 }
 
-/// Captures until the owner ends it.
-fn session(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(), ScreenProblem> {
+/// Captures until the owner ends it. `duplicated` says whether Desktop
+/// Duplication worked, now or in a session before.
+fn session(
+    request: &mut Request,
+    link: &Arc<Link>,
+    sink: &mut Sink,
+    duplicated: &mut bool,
+) -> Result<(), ScreenProblem> {
     let monitor = monitor_of(request.source);
     if monitor.is_none() {
         return Err(ScreenProblem::Gone);
@@ -100,7 +105,7 @@ fn session(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(
         noted("graphics card", problem)(e)
     })?;
     let gpu = Arc::new(gpu);
-    Session::new(request, &gpu, link, scales)?
+    Session::new(request, &gpu, link, scales, duplicated)?
         .run(link, sink)
         // Everything fails once the driver was restarted: that is no reason
         // to give up on the window or the encoder.
@@ -125,7 +130,12 @@ enum Pictures {
 }
 
 impl Pictures {
-    fn start(request: &Request, gpu: &Arc<Gpu>, link: &Arc<Link>) -> Result<Self, ScreenProblem> {
+    fn start(
+        request: &Request,
+        gpu: &Arc<Gpu>,
+        link: &Arc<Link>,
+        duplicated: bool,
+    ) -> Result<Self, ScreenProblem> {
         let screen = matches!(request.source, SourceId::Screen { .. });
         match (request.method, screen) {
             (Method::Duplication, false) => Err(ScreenProblem::Unsupported),
@@ -135,7 +145,7 @@ impl Pictures {
                 Err(problem) if !screen || problem == ScreenProblem::Gone => Err(problem),
                 Err(problem) => Duplication::start(gpu, link)
                     .map(Self::Duplication)
-                    .map_err(|_| problem),
+                    .map_err(|other| reason(problem, other, duplicated)),
             },
         }
     }
@@ -171,6 +181,7 @@ struct Session<'a> {
     scaler: Option<Scaler>,
     /// The size last told.
     told: Option<Size>,
+    duplicated: &'a mut bool,
     skipped: u64,
     captured: u64,
     begun: Instant,
@@ -182,9 +193,13 @@ impl<'a> Session<'a> {
         gpu: &'a Arc<Gpu>,
         link: &Arc<Link>,
         scales: bool,
+        duplicated: &'a mut bool,
     ) -> Result<Self, ScreenProblem> {
+        let pictures = Pictures::start(request, gpu, link, *duplicated)?;
+        *duplicated |= matches!(pictures, Pictures::Duplication(_));
         Ok(Self {
-            pictures: Pictures::start(request, gpu, link)?,
+            pictures,
+            duplicated,
             pace: Pace::new(request.shape.fps),
             sizes: Sizes::new(request.shape.max),
             request,
@@ -204,6 +219,7 @@ impl<'a> Session<'a> {
 
     fn run(&mut self, link: &Arc<Link>, sink: &mut Sink) -> Result<(), ScreenProblem> {
         let mut looked = Instant::now();
+        let mut tray = Hidden::default();
         loop {
             link.alive();
             let wishes = link.take();
@@ -212,6 +228,12 @@ impl<'a> Session<'a> {
             }
             if let Some(shape) = wishes.shape {
                 self.reshape(shape);
+            }
+            if let Some(cursor) = wishes.cursor {
+                self.request.cursor = cursor;
+                if let Pictures::Capture(capture) = &self.pictures {
+                    capture.set_cursor(cursor);
+                }
             }
             self.pace.set_rest(wishes.rest);
             if wishes.key {
@@ -230,6 +252,9 @@ impl<'a> Session<'a> {
             if looked.elapsed() > LOOK {
                 looked = Instant::now();
                 self.gpu.check().map_err(failed("graphics card lost"))?;
+                if tray.gone(hidden(self.request.source), looked) {
+                    return Err(ScreenProblem::Gone);
+                }
             }
             // Nothing rings when a copy is done.
             let copying = self.reader.as_ref().is_some_and(Reader::busy);
@@ -291,6 +316,7 @@ impl<'a> Session<'a> {
             tracing::info!(target: "owncord_platform", "no pictures; trying desktop duplication");
             let other = Duplication::start(self.gpu, link).map_err(|_| ScreenProblem::Failed)?;
             self.pictures = Pictures::Duplication(other);
+            *self.duplicated = true;
             self.begun = Instant::now();
         }
         Ok(())
@@ -307,12 +333,11 @@ impl<'a> Session<'a> {
         let Some(grab) = &self.held else {
             return Ok(());
         };
+        let size = self.sizes.of(grab.content, now);
         if !self.scales {
             let (texture, content) = (grab.texture.clone(), grab.content);
-            let size = fit(content, self.request.shape.max);
             return self.read(&texture, content, size, repeat, sink);
         }
-        let size = self.sizes.of(grab.content, now);
         let (fps, bitrate) = (self.request.shape.fps, self.request.shape.bitrate);
         let picture = match self.scaled.take().filter(|_| self.scaled_fits(size)) {
             Some(picture) => picture,

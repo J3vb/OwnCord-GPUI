@@ -1,7 +1,9 @@
 //! The engine's state handling against a scripted room (no LiveKit server).
 
 mod camera;
+mod camera_switch;
 mod closing;
+mod engine_panic;
 mod harness;
 mod heard_sounds;
 mod joining;
@@ -9,8 +11,14 @@ mod microphone;
 mod playout;
 mod queue;
 mod rejoining;
+mod rights;
+mod share_change;
+mod share_minimised;
+mod share_pointer;
 mod share_screen;
 mod share_sound;
+mod stream_info;
+mod switch_call;
 mod video;
 
 use std::collections::{HashMap, VecDeque};
@@ -25,8 +33,8 @@ use owncord_transport::{AddrPolicy, ServerAddr};
 use owncord_voice_api::{
     DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, EngineBusy,
     EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume,
-    PictureSize, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource, VideoState,
-    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    PictureSize, ShareRights, SharedSound, VOICE_QUEUE_CAPACITY, VideoKind, VideoSource,
+    VideoState, VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
     VoiceOutputReceiver, VoiceOwner, VoiceParticipant, VoiceToken, test_security,
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -49,7 +57,7 @@ use crate::outlets::PictureSink;
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    VideoSignal, VideoSpec, WantedSounds, WantedVideo,
+    StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
 use crate::video::Encoders;
 

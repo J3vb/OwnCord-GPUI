@@ -120,7 +120,7 @@ pub fn tell_once(cx: &mut App) {
 
 /// The tray's words, from the app text table.
 pub fn text() -> TrayText {
-    let raw = |key| Text::new(key).resolve().to_string();
+    let raw = |key| Text::new(key).template().to_owned();
     TrayText {
         item: |command| {
             let key = match command {

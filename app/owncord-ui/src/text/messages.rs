@@ -48,6 +48,8 @@ keys! {
     ReactionChannelLocked = "You can't add reactions in this channel.";
     /// "You can't add reactions until {time}.".
     ReactionTimedOut = "You can't add reactions until {time}.";
+    /// While the server's wait for new members runs.
+    ReactionNewMember = "New members can add reactions at {time}.";
     /// "You're marking messages too fast. Try again in a moment."
     MarkUnreadSlowDown = "You're marking messages too fast. Try again in a moment.";
     /// "Couldn't mark it as unread. Try again."

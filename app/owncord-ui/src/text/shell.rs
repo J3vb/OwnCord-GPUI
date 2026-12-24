@@ -73,6 +73,13 @@ keys! {
     StatusEmoji = "Add an emoji to your custom status";
     /// A custom status past the limit: `{max}`.
     StatusTooLong = "At most {max} characters";
+    /// The server did not take the custom status.
+    CustomStatusRefused = "Couldn't set your custom status. Try again.";
+    /// The same, during a moderator's timeout.
+    CustomStatusTimedOut = "You can't set a custom status while you are timed out.";
+    /// The same, during the server's wait for new members.
+    CustomStatusNewMember =
+        "New members wait a few minutes before they can set a custom status.";
     /// When the custom status goes away by itself.
     StatusClearAfter = "Clear after";
     /// "Today": at midnight.

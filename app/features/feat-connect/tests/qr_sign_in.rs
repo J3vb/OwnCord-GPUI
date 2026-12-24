@@ -30,7 +30,8 @@ use owncord_viewmodel::{TimeZone, ViewModels};
 
 type Reply = Result<BackendStep, StepFailure>;
 
-/// Answers each step a second after it was asked.
+/// Answers each step a second after it was asked. The last one too: a step
+/// that waits keeps the app's models, also after the test.
 #[derive(Default)]
 struct Fake {
     calls: RefCell<Vec<String>>,
@@ -42,9 +43,8 @@ struct Fake {
 impl Fake {
     fn step(&self, call: &str, cx: &App) -> StepTask {
         self.calls.borrow_mut().push(call.to_owned());
-        let Some(reply) = self.replies.borrow_mut().pop_front() else {
-            return cx.background_executor().spawn(std::future::pending());
-        };
+        let reply = self.replies.borrow_mut().pop_front();
+        let reply = reply.expect("the test has an answer to each step");
         let timer = cx.background_executor().timer(Duration::from_secs(1));
         cx.background_executor().spawn(async move {
             timer.await;
@@ -67,6 +67,10 @@ impl ConnectBackend for Shared {
     }
     fn abandon(&self, _: &mut App) {
         self.0.calls.borrow_mut().push("abandon".into());
+    }
+    fn close_ended(&self, session: SessionId, _: &mut App) {
+        let id = session.get();
+        self.0.calls.borrow_mut().push(format!("close {id}"));
     }
     fn cancel(&self, _: &mut App) -> bool {
         self.0.calls.borrow_mut().push("cancel".into());
@@ -262,10 +266,13 @@ fn an_old_code_gives_way_to_a_new_one(cx: &mut TestAppContext) {
     let codes = s.calls().iter().filter(|c| c.starts_with("code")).count();
     assert_eq!(codes, usize::from(MAX_CODES));
     // The count starts afresh with the user.
-    s.fake.replies.borrow_mut().extend([code(), over(), code()]);
+    let refused = Err(FailureKind::NotApproved.into());
+    (s.fake.replies.borrow_mut()).extend([code(), over(), code(), refused]);
     s.press();
     s.wait(3);
     assert!(s.drawn("qr-card"));
+    s.wait(1);
+    assert!(s.on_form());
 }
 
 /// Each end names its reason on the form.
@@ -345,7 +352,10 @@ fn the_certificate_comes_first(cx: &mut TestAppContext) {
         fingerprint: "aa:bb".into(),
         previous: None,
     });
-    let mut s = Screen::start(cx, [Ok(prompt), code()]);
+    let mut s = Screen::start(
+        cx,
+        [Ok(prompt), code(), Err(FailureKind::NotApproved.into())],
+    );
     s.wait(1);
     assert!(s.on_form());
     let view = s.view.clone();
@@ -354,6 +364,8 @@ fn the_certificate_comes_first(cx: &mut TestAppContext) {
     s.wait(1);
     assert!(s.drawn("qr-card"));
     assert_eq!(s.calls(), ["code chat.example:8443", "trust", "wait"]);
+    s.wait(1);
+    assert!(s.on_form());
 }
 
 #[gpui::test]
@@ -362,4 +374,27 @@ fn an_empty_address_is_asked_for(cx: &mut TestAppContext) {
     s.press();
     assert_eq!(s.error(), line(Key::HostRequired));
     assert!(s.calls().is_empty());
+}
+
+/// A session that ended for good leaves only its tab: the phone signs in to
+/// that server, which closes it.
+#[gpui::test]
+fn an_ended_session_makes_room_for_the_phone(cx: &mut TestAppContext) {
+    use owncord_client::types::{ConnectionState, TerminalReason};
+    let mut s = Screen::open(cx, []);
+    let session = SessionId::new(7).unwrap();
+    let models = s.models.clone();
+    s.vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |servers, _| {
+            servers.signed_in("chat.example:8443", "Home", session);
+            let ended = ConnectionState::Terminal(TerminalReason::SessionReplaced);
+            servers.set_state(session, &ended);
+        });
+    });
+    s.vcx.simulate_input("chat.example:8443");
+    s.press();
+    assert_eq!(
+        *s.fake.calls.borrow(),
+        ["close 7", "code chat.example:8443"]
+    );
 }

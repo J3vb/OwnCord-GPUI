@@ -14,6 +14,7 @@
 //! ```
 
 mod backend;
+mod beside;
 mod capture;
 mod denoise;
 mod device_thread;
@@ -21,12 +22,17 @@ mod frames;
 mod gate;
 mod host;
 mod lane;
+mod lookahead;
+mod loudness;
 mod mixer;
 mod noise_floor;
 mod outside_call;
+mod pace;
 mod process;
 mod processing;
+mod reopen;
 mod resample;
+mod start;
 mod system;
 mod talk;
 #[cfg(test)]

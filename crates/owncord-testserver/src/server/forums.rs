@@ -151,6 +151,13 @@ impl FakeServer {
         self.lock().threads.remove(&post);
     }
 
+    /// Archives a thread while nobody hears of it.
+    pub fn archive_quietly(&self, thread: i64) {
+        if let Some(t) = self.lock().threads.get_mut(&thread) {
+            t["archived"] = json!(true);
+        }
+    }
+
     /// The titles of the posts of `forum`, in the order they were made.
     pub fn post_titles(&self, forum: i64) -> Vec<String> {
         (self.lock().threads.values())

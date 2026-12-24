@@ -55,6 +55,7 @@ const NAMES: &[&str] = &[
     "Discord",
     "GitHub",
     "Klipy",
+    "Mbps",
     "YouTube",
     "Studio",
     "Streamlabs",

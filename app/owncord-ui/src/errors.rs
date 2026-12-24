@@ -18,7 +18,14 @@ pub fn refusal(code: Option<WsErrorCode>, own: &[(WsErrorCode, Key)], general: K
 }
 
 fn shared(code: WsErrorCode) -> Option<Key> {
-    (code == WsErrorCode::RateLimited).then_some(Key::ErrorRateLimited)
+    match code {
+        WsErrorCode::RateLimited => Some(Key::ErrorRateLimited),
+        WsErrorCode::NewMemberWait => Some(Key::ErrorNewMember),
+        WsErrorCode::TimedOut => Some(Key::ErrorTimedOut),
+        WsErrorCode::MentionLimit => Some(Key::ErrorMentions),
+        WsErrorCode::RequestTimeout => Some(Key::ErrorTookTooLong),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -37,6 +44,14 @@ mod tests {
             refusal(limited, &[], Key::ThreadEditFailed),
             Key::ErrorRateLimited
         );
+        for (code, key) in [
+            (WsErrorCode::NewMemberWait, Key::ErrorNewMember),
+            (WsErrorCode::TimedOut, Key::ErrorTimedOut),
+            (WsErrorCode::MentionLimit, Key::ErrorMentions),
+            (WsErrorCode::RequestTimeout, Key::ErrorTookTooLong),
+        ] {
+            assert_eq!(refusal(Some(code), &own, Key::ThreadEditFailed), key);
+        }
         let other = Some(WsErrorCode::Forbidden);
         assert_eq!(
             refusal(other, &own, Key::SendFailRejected),

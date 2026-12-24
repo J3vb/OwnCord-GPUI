@@ -20,6 +20,7 @@ use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
 use crate::scroll_bar::{Bar, WithBar as _};
 use crate::text::{Key, Text};
 use crate::theme::ThemeTokens;
+use crate::toast::{Toast, ToastKind};
 
 /// The button that goes ahead does nothing this soon after a dialog opened: a
 /// key or a click meant for what was there before may land on it.
@@ -68,6 +69,14 @@ pub fn close_later(
             drop(host.update(cx, |o, cx| o.close(view, window, cx)));
         }));
     });
+}
+
+/// Says a refusal as a toast when the dialog that asked was closed before the
+/// answer came (`told`, the update of its entity, failed): nothing else does.
+pub fn tell_if_closed<T>(told: &gpui::Result<T>, refusal: Option<Text>, cx: &mut App) {
+    if let (Err(_), Some(why)) = (told, refusal) {
+        Toast::new(ToastKind::Error, why).show(cx);
+    }
 }
 
 /// `body` over the whole window, for what is drawn outside an

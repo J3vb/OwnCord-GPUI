@@ -39,6 +39,12 @@ pub use menu_mark::MenuMark;
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::base::input::Paste;
 pub use gpui_kit::base::{FocusTrapElement, Root};
+pub use menu_wrap::MenuWrap;
+pub use over_picture::on_dark_fill;
+
+mod menu_slider;
+mod menu_wrap;
+mod over_picture;
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
@@ -1265,6 +1271,7 @@ struct ServerRow {
 enum EntryKind {
     Action(MenuHandler),
     Submenu(Vec<MenuItem>),
+    Slider(menu_slider::MenuSlider),
     /// What the menu is about, above the entries: its kind ("CHANNEL"), with
     /// the name in the label.
     Header(SharedString),
@@ -1364,26 +1371,6 @@ impl MenuItem {
     /// A line between groups of entries.
     pub fn separator() -> Self {
         Self::labelled(SharedString::default(), EntryKind::Separator)
-    }
-
-    /// Runs `first` before the entry's own action, and before those of the
-    /// entries it opens.
-    #[must_use]
-    pub fn after(mut self, first: &MenuHandler) -> Self {
-        self.kind = match self.kind {
-            EntryKind::Action(run) => {
-                let first = Rc::clone(first);
-                EntryKind::Action(Rc::new(move |window, cx| {
-                    first(window, cx);
-                    run(window, cx);
-                }))
-            }
-            EntryKind::Submenu(items) => {
-                EntryKind::Submenu(items.into_iter().map(|i| i.after(first)).collect())
-            }
-            kind => kind,
-        };
-        self
     }
 
     /// Draws the entry in the danger colour (remove, delete).
@@ -1589,6 +1576,7 @@ fn fill_menu(
         let label = item.label.clone();
         menu = match &item.kind {
             EntryKind::Separator => menu.separator(),
+            EntryKind::Slider(s) => menu.item(s.entry(label, item.icon, icons, window, cx)),
             EntryKind::Header(kind) => {
                 let kind = kind.clone();
                 let row = PopupMenuItem::element(move |_, cx| {
@@ -1634,6 +1622,7 @@ fn fill_menu(
             }
         };
     }
+    menu_slider::slider_keys(items, window, cx);
     menu_keys(items, window, cx);
     remember_menu(cx);
     menu

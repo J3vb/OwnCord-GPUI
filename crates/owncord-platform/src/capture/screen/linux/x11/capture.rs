@@ -1,7 +1,7 @@
 //! The pictures of one screen or window on X11: read when the server says
 //! that it changed, with the mouse pointer drawn in.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
@@ -18,6 +18,7 @@ use x11rb::protocol::xproto::{
 use super::super::{Pictures, Shown, noted};
 use super::shm::Memory;
 use super::{Lost, Server};
+use crate::screen::rules::{Hidden, LOOK};
 use crate::screen::{ScreenProblem, Size, SourceId};
 
 /// What is shared.
@@ -52,7 +53,7 @@ enum Bytes {
 pub(in crate::capture::screen::linux) struct Capture {
     server: Server,
     of: Of,
-    /// `None` while a window is minimised.
+    /// `None` while a window is minimised or hidden.
     area: Option<Area>,
     /// The size or place changed: look again before the next picture.
     moved: bool,
@@ -64,6 +65,9 @@ pub(in crate::capture::screen::linux) struct Capture {
     /// Of the picture read last.
     size: Option<Size>,
     fps: u32,
+    hidden: Hidden,
+    /// When [`Self::withdrawn`] was asked last.
+    looked: Instant,
 }
 
 impl Capture {
@@ -98,6 +102,8 @@ impl Capture {
             bytes: Bytes::Sent(Vec::new()),
             size: None,
             fps,
+            hidden: Hidden::default(),
+            looked: Instant::now(),
         };
         this.listen()?;
         Ok(this)
@@ -153,11 +159,9 @@ impl Capture {
                 self.damage = Some(damage);
             }
         }
-        if self.cursor {
-            let shapes = CursorNotifyMask::DISPLAY_CURSOR;
-            x.xfixes_select_cursor_input(root, shapes)
-                .map_err(Lost::from)?;
-        }
+        let shapes = CursorNotifyMask::DISPLAY_CURSOR;
+        x.xfixes_select_cursor_input(root, shapes)
+            .map_err(Lost::from)?;
         Ok(())
     }
 
@@ -166,7 +170,8 @@ impl Capture {
         let lost = noted("X11 events", ScreenProblem::Failed);
         while let Some(event) = self.server.x.poll_for_event().map_err(&lost)? {
             match event {
-                Event::DamageNotify(_) | Event::XfixesCursorNotify(_) => self.changed = true,
+                Event::DamageNotify(_) => self.changed = true,
+                Event::XfixesCursorNotify(_) => self.changed |= self.cursor,
                 Event::DestroyNotify(e) if matches!(self.of, Of::Window(w) if w == e.window) => {
                     return Err(ScreenProblem::Gone);
                 }
@@ -211,6 +216,17 @@ impl Capture {
             }
             Of::Window(window) => Ok(self.look_at(window)?),
         }
+    }
+
+    /// Whether the window is hidden, and the desktop has it no more. One that
+    /// is minimised or on another desktop stays in its list.
+    fn withdrawn(&self) -> Result<bool, Lost> {
+        let (Of::Window(window), None) = (self.of, self.area) else {
+            return Ok(false);
+        };
+        let list = self.server.atoms._NET_CLIENT_LIST_STACKING;
+        let windows = (self.server).numbers(self.server.root, list, AtomEnum::WINDOW)?;
+        Ok(!windows.contains(&window))
     }
 
     fn look_at(&self, window: Window) -> Result<Option<Area>, Lost> {
@@ -337,6 +353,14 @@ impl Capture {
 impl Pictures for Capture {
     fn changed(&mut self) -> Result<bool, ScreenProblem> {
         self.hear()?;
+        let now = Instant::now();
+        if now.duration_since(self.looked) >= LOOK {
+            self.looked = now;
+            let hidden = self.withdrawn()?;
+            if self.hidden.gone(hidden, now) {
+                return Err(ScreenProblem::Gone);
+            }
+        }
         if self.cursor {
             let x = &self.server.x;
             let asked = x.query_pointer(self.server.root).map_err(Lost::from)?;
@@ -392,8 +416,14 @@ impl Pictures for Capture {
         })
     }
 
-    fn set_fps(&mut self, fps: u32) {
+    fn set_fps(&mut self, fps: u32) -> Result<(), ScreenProblem> {
         self.fps = fps;
+        Ok(())
+    }
+
+    fn set_cursor(&mut self, on: bool) {
+        self.cursor = on;
+        self.changed = true;
     }
 
     /// The server does not ring, so it is asked a few times for each picture.

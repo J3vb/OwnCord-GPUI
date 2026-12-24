@@ -52,6 +52,38 @@ impl Task {
         }
     }
 
+    /// Tells the orchestrator when somebody watches or hears something else.
+    pub(in crate::session) fn signal_watching(&mut self) {
+        let watching = self.domain.voice_watching();
+        if watching != self.watching {
+            self.watching = Arc::clone(&watching);
+            self.voice(VoiceSignal::Watching(watching));
+        }
+    }
+
+    /// Tells the orchestrator when the server's video limit changed.
+    pub(in crate::session) fn signal_video_cap(&mut self) {
+        let cap = self.domain.server().policies().max_video_bitrate;
+        if cap != self.video_cap {
+            self.video_cap = cap;
+            self.voice(VoiceSignal::VideoCap(cap));
+        }
+    }
+
+    pub(in crate::session) fn signal_resumed(&mut self) {
+        if let Some(me) = self.domain.me().map(|m| m.id) {
+            let after_restart = std::mem::take(&mut self.restart_recovery);
+            self.domain.forget_voice_watching();
+            self.signal_watching();
+            let away = self.away();
+            self.voice(VoiceSignal::Resumed {
+                me,
+                after_restart,
+                away,
+            });
+        }
+    }
+
     /// Never waits. When the queue is full, a signal a roster can rebuild
     /// is dropped and a resync is owed, one worth nothing late
     /// ([`VoiceSignal::Speaking`]) is dropped; any other is parked and sent,

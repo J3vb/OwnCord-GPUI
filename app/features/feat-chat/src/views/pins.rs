@@ -20,9 +20,9 @@ use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout, local_time, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, Popout};
 
-use super::messages::Revealed;
+use super::messages::{Revealed, author_names};
 use super::popout::{Body, Frame, most_height, popout};
 use super::shell::ServerShell;
 
@@ -392,13 +392,10 @@ fn card(
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let date = parse_rfc3339(&row.timestamp)
-        .and_then(|unix| local_time(unix, m.tz()))
-        .map(|local| m.times.read(cx).full_date_time(local))
-        .unwrap_or_default();
+    let date = card_text::written_at(row, m, cx);
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
-    let author = super::messages::author_names(row, &index).0;
+    let author = author_names(row, &index).0;
     let text = card_text::card_text(shell, list, row, ix, scale, cx);
     let jump = row.server_id().map(|message| {
         let (me, channel) = (cx.entity().downgrade(), row.channel);
@@ -468,6 +465,7 @@ fn card(
                                 .gap(t.space.s1)
                                 .child(
                                     div()
+                                        .debug_selector(move || format!("pin-author-{ix}"))
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c.header_primary)

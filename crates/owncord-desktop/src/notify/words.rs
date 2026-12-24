@@ -2,8 +2,6 @@
 
 use std::sync::Arc;
 
-use owncord_proto::UserId;
-
 use owncord_text::{RichText, RunKind, sanitize_plain};
 
 use super::{
@@ -249,16 +247,13 @@ impl NoticeWords {
 }
 
 /// The visible words of a message for a notice: each spoiler is its label
-/// (once per spoiler), a user mention is `@name` (the run text when the
-/// name is unknown), blocks are joined by a space and whitespace is
+/// (once per spoiler), a mention or a time is what `token` says (the run
+/// text without an answer), blocks are joined by a space and whitespace is
 /// collapsed.
 pub fn plain_body(
     rich: &RichText,
     spoiler_label: &str,
-    user_name: &dyn Fn(UserId) -> Option<String>,
+    token: &dyn Fn(&RunKind) -> Option<String>,
 ) -> String {
-    rich.one_line(spoiler_label, |run| match &run.kind {
-        RunKind::UserMention(Some(id)) => user_name(*id).map(|n| format!("@{n}")),
-        _ => None,
-    })
+    rich.one_line(spoiler_label, |run| token(&run.kind))
 }

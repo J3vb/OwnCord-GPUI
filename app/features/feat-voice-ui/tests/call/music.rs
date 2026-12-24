@@ -95,7 +95,7 @@ impl Call {
         self.vcx.run_until_parked();
     }
 
-    fn press(&mut self, keys: &str) {
+    pub(super) fn press(&mut self, keys: &str) {
         self.vcx.simulate_keystrokes(keys);
         self.vcx.run_until_parked();
     }

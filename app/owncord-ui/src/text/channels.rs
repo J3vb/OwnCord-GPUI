@@ -132,6 +132,10 @@ keys! {
     ThreadEditGone = "This thread no longer exists.";
     /// Anything else.
     ThreadEditFailed = "Couldn't change the thread. It is as it was. Try again.";
+    /// The thread is locked.
+    ThreadEditLocked = "This thread is locked, so its settings can't be changed.";
+    /// A change of tags the server does not take.
+    ThreadEditBadTags = "Check the tags, then try again.";
     /// A pin card's Unpin.
     PinsUnpin = "Unpin message";
     /// A pinned message's Jump button.
@@ -170,8 +174,8 @@ keys! {
     ThreadCreateRateLimited = "You're creating threads too fast. Try again in a few minutes.";
     /// Create refused: the name.
     ThreadCreateBadRequest = "Check the thread name, then try again.";
-    /// Create refused: the server timed out.
-    ThreadCreateTimedOut = "The server took too long. Try again in a moment.";
+    /// Create refused: the viewer is timed out.
+    ThreadCreateTimedOut = "You're timed out.";
     /// No answer came.
     ThreadCreateUnconfirmed = "No answer from the server. Check your connection and try again.";
     /// Any other refusal.

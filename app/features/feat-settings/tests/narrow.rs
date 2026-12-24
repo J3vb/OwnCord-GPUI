@@ -1,5 +1,5 @@
 //! The settings in a window with no room for the menu beside the page
-//! (UI-180): the menu folds into a row, and every control has a place.
+//! (UI-186): the menu folds into a row, and every control has a place.
 
 #![allow(
     clippy::unwrap_used,

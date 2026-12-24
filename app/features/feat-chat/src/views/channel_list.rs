@@ -436,7 +436,7 @@ fn person_row(
         let keys = &shell.channel_rows.keys;
         row = row.focus(keys.drawn_row(ix, person_key(p.user), cx));
     }
-    if p.camera || p.live || p.music {
+    if shell.click_shows(id, p, cx) {
         let (me, user) = (me.clone(), p.user);
         row = row.on_click(move |_, cx| {
             me.update(cx, |s, cx| s.click_participant(id, user, cx))

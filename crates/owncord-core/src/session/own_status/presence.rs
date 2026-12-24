@@ -428,15 +428,18 @@ impl PresenceOut {
 
     /// An error answered `id`. A rate-limited frame of ours waits for the
     /// next window; any other refusal is final, and the status the server
-    /// holds is shown again. Returns whether `id` was ours.
-    pub fn refused(&mut self, id: RequestId, code: Option<WsErrorCode>, now: Instant) -> bool {
-        let Some(sent) = self.sent.take_if(|s| s.id == id) else {
-            return false;
-        };
+    /// holds is shown again. `None` when `id` was not ours, else whether a
+    /// custom status the viewer typed is lost with it.
+    pub fn refused(
+        &mut self,
+        id: RequestId,
+        code: Option<WsErrorCode>,
+        now: Instant,
+    ) -> Option<bool> {
+        let sent = self.sent.take_if(|s| s.id == id)?;
         self.clears = sent.cleared;
         let status = sent.waiting.change.status;
         let newest = status.is_some() && self.pending_status().is_none();
-        let chosen = !sent.waiting.auto;
         let text = sent.waiting.change.custom_status.is_some();
         if code == Some(WsErrorCode::RateLimited) {
             self.last_sent = Some(now);
@@ -446,13 +449,11 @@ impl PresenceOut {
             if status.is_some() || text {
                 self.requeue(sent.waiting);
             }
-            return true;
-        }
-        if chosen && (newest || text) {
-            self.chosen.tell();
+            return Some(false);
         }
         if newest {
-            if chosen {
+            if !sent.waiting.auto {
+                self.chosen.tell();
                 let until_ms = self.timer.map(|t| t.until_ms);
                 (self.chosen).refused(status == Some(UserStatus::Dnd), until_ms);
             }
@@ -460,7 +461,7 @@ impl PresenceOut {
             self.idle_chosen &= self.server == Some(UserStatus::Idle);
             self.timer = (self.timer_before.take()).filter(|t| self.server == Some(t.status));
         }
-        true
+        Some(text)
     }
 
     /// The connection ended: a frame the server has not answered may never

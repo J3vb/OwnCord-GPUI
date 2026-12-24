@@ -198,17 +198,26 @@ impl DeviceThread {
 
     /// Brings both streams to the wanted state. `follow` also moves a
     /// running stream to the device its selection resolves to now (a new
-    /// choice, a moved default, a chosen device that came back).
+    /// choice, a moved default, a chosen device that came back). The output
+    /// first: a microphone that does not answer takes five seconds. The
+    /// device a stream leaves is noted, for [`Self::opened_on`]: one that was
+    /// unplugged need not have reported it, as a sound server moves the
+    /// stream to another device without a word.
     fn apply(&mut self, follow: bool, now: Instant) {
-        for direction in [Direction::Input, Direction::Output] {
+        for direction in [Direction::Output, Direction::Input] {
             let wanted = self.want(direction);
             let open = self.lane(direction).open.as_ref().map(|o| o.device.clone());
             match (wanted, open) {
-                (false, Some(_)) => self.lane(direction).open = None,
+                (false, Some(on)) => {
+                    let lane = self.lane(direction);
+                    lane.open = None;
+                    lane.left = Some(on);
+                }
                 (true, None) => self.open(direction, now),
                 (true, Some(on))
                     if follow && self.target(direction).is_some_and(|(t, _)| t != on) =>
                 {
+                    self.lane(direction).left = Some(on);
                     self.open(direction, now);
                 }
                 _ => {}
@@ -233,7 +242,7 @@ impl DeviceThread {
                 continue;
             };
             lane.open = None;
-            lane.lost = Some(device.clone());
+            lane.left = Some(device.clone());
             if lane.broke_on.as_ref() != Some(&device) {
                 lane.broke_on = Some(device.clone());
                 lane.breaks.clear();
@@ -302,7 +311,7 @@ impl DeviceThread {
         };
         let call = self.wanted.call;
         let lane = self.lane(direction);
-        lane.lost = None;
+        lane.left = None;
         if !std::mem::replace(&mut lane.reported, true) {
             self.shared.report(call, kind_of(direction), status);
         }
@@ -310,7 +319,8 @@ impl DeviceThread {
 
     /// Takes note that `direction` now plays on `device`, and tells the
     /// engine when that is not the user's doing: the device before went
-    /// away or was given up, or the chosen one does not open (said once).
+    /// away or was given up and this one was not chosen, or the chosen one
+    /// does not open (said once).
     /// A lane that had failed is reported working instead, later.
     fn opened_on(&mut self, direction: Direction, device: &DeviceId) {
         let usable = |lane: &Lane, listed: &[DeviceInfo], d: &DeviceId| {
@@ -324,10 +334,9 @@ impl DeviceThread {
                 &mut self.output,
             ),
         };
-        let gone = lane
-            .lost
-            .take()
-            .is_some_and(|d| d != *device && !usable(lane, listed, &d));
+        let gone = lane.left.take().is_some_and(|d| {
+            d != *device && selected.as_ref() != Some(device) && !usable(lane, listed, &d)
+        });
         let passed_over = selected
             .clone()
             .filter(|s| s != device && lane.refused.contains(s));

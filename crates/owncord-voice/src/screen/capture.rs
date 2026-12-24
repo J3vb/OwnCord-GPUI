@@ -11,7 +11,7 @@ use owncord_voice_api::{PictureSize, ScreenShare};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::picture::i420;
+use super::picture::{black, i420};
 use super::rates::request;
 use super::{RunningScreen, Screens};
 use crate::outlets::{Outlets, PictureSink};
@@ -35,12 +35,17 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// a second.
 const HANGS_AFTER: Duration = Duration::from_secs(4);
 
+/// A window that gave no picture for so long gives none before the user opens
+/// it: it is minimised.
+const SHOWS_WITHIN: Duration = Duration::from_secs(3);
+
 /// A running capture of one source.
 pub(crate) struct ScreenCapture {
     request: Option<Request>,
     state: Arc<Mutex<CaptureState>>,
     outlets: Arc<Outlets>,
     running: Option<Box<dyn RunningScreen>>,
+    started: Instant,
     /// When its thread is looked at next.
     look: Instant,
     /// It was silent at the last look. One silent look can be the computer
@@ -118,6 +123,7 @@ impl ScreenCapture {
             state,
             outlets,
             running,
+            started: Instant::now(),
             look: Instant::now() + LOOK_EVERY,
             silent: false,
         }
@@ -125,36 +131,39 @@ impl ScreenCapture {
 
     /// Goes on with `share`; `false` when that needs another capture.
     pub(crate) fn follow(&mut self, share: &ScreenShare, rests: bool) -> bool {
-        let new = request(share, rests);
-        if new == self.request {
-            return true;
-        }
-        let (Some(new), Some(old)) = (new, &mut self.request) else {
-            return false;
+        let same = match (request(share, rests), self.request) {
+            (Some(new), Some(old)) => {
+                let changed = Request {
+                    shape: new.shape,
+                    cursor: new.cursor,
+                    ..old
+                };
+                new == changed
+            }
+            (new, old) => new == old,
         };
-        if new
-            != (Request {
-                shape: new.shape,
-                ..*old
-            })
-        {
-            return false;
+        if same {
+            self.reshape(share, rests);
         }
-        old.shape = new.shape;
-        if let Some(running) = &self.running {
-            running.set_shape(new.shape);
-        }
-        true
+        same
     }
 
-    /// Goes on with the size and rate of `share`, whatever that shares.
+    /// Goes on with the size, rate and pointer of `share`, whatever that
+    /// shares.
     pub(crate) fn reshape(&mut self, share: &ScreenShare, rests: bool) {
-        if let (Some(new), Some(old)) = (request(share, rests), &mut self.request)
-            && new.shape != old.shape
-        {
+        let (Some(new), Some(old)) = (request(share, rests), &mut self.request) else {
+            return;
+        };
+        if new.shape != old.shape {
             old.shape = new.shape;
             if let Some(running) = &self.running {
                 running.set_shape(new.shape);
+            }
+        }
+        if new.cursor != old.cursor {
+            old.cursor = new.cursor;
+            if let Some(running) = &self.running {
+                running.set_cursor(new.cursor);
             }
         }
     }
@@ -165,15 +174,19 @@ impl ScreenCapture {
         if let (Some(request), Some(next)) = (&mut self.request, next.request) {
             *request = Request {
                 shape: request.shape,
+                cursor: request.cursor,
                 ..next
             };
         }
     }
 
-    /// The desktop asks the user what to share, and has no answer yet.
-    pub(crate) fn asks(&self) -> bool {
-        let desktop = |r: &Request| matches!(r.source, SourceId::Portal { .. });
-        self.request.as_ref().is_some_and(desktop) && self.state() == CaptureState::Starting
+    /// When it counts as a window that shows nothing, unless a picture comes
+    /// before. The desktop's own dialog may be open for longer.
+    pub(crate) fn dark_at(&self) -> Option<Instant> {
+        let window = |r: &Request| matches!(r.source, SourceId::Window { .. });
+        let waits =
+            self.request.as_ref().is_some_and(window) && self.state() == CaptureState::Starting;
+        waits.then(|| self.started + SHOWS_WITHIN)
     }
 
     pub(crate) fn state(&self) -> CaptureState {
@@ -210,13 +223,13 @@ impl ScreenCapture {
     /// Black goes out, unless this capture gave a picture already.
     pub(crate) fn blank(&self, size: PictureSize) {
         if self.state() == CaptureState::Starting {
-            let mut black = I420Buffer::new(size.width, size.height);
-            let (y, u, v) = black.data_mut();
-            y.fill(16);
-            u.fill(128);
-            v.fill(128);
-            self.outlets.give(black);
+            self.outlets.give(black(size.width, size.height));
         }
+    }
+
+    /// The pictures go nowhere, until they are sent or shown again.
+    pub(crate) fn hide(&self) {
+        self.outlets.clear();
     }
 
     /// Sends only a few pictures from now on, or all of them.
@@ -233,7 +246,7 @@ impl ScreenCapture {
 impl Drop for ScreenCapture {
     /// The capture's thread may give a little more; it goes nowhere.
     fn drop(&mut self) {
-        self.outlets.clear();
+        self.hide();
     }
 }
 

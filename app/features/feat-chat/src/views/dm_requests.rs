@@ -394,6 +394,7 @@ impl DirectDock {
         self.requests_ui.outcome = None;
         cx.notify();
         let name = sender_name(&row);
+        let asked_at = self.models.read(cx).navigator.read(cx).on_screen();
         let dock = cx.entity().downgrade();
         match how {
             Decision::Accept => self.chat.accept_request(
@@ -407,12 +408,13 @@ impl DirectDock {
                     if let Some(channel) = channel {
                         // The DM opens in a later step (the answer may come
                         // from inside a window update, G-413), and only while
-                        // the viewer is on the server that asked (G-414).
+                        // the viewer is on the server that asked (G-414) and
+                        // opened nothing else.
                         cx.defer(move |cx| {
                             drop(window.update(cx, |_, window, cx| {
                                 let narrow = DirectDock::narrow(window);
                                 drop(dock.update(cx, |d, cx| {
-                                    d.show_created(session, channel, narrow, cx);
+                                    d.show_asked(session, channel, asked_at, narrow, cx);
                                 }));
                             }));
                         });

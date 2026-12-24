@@ -44,11 +44,17 @@ pub fn kind() -> InstallKind {
     #[cfg(windows)]
     return windows_kind(&exe);
     #[cfg(not(windows))]
-    return linux_kind(
-        &exe,
+    return kind_of(&exe);
+}
+
+/// How the program `exe` of this process was installed.
+#[cfg(not(windows))]
+pub(crate) fn kind_of(exe: &Path) -> InstallKind {
+    linux_kind(
+        exe,
         std::env::var_os("APPIMAGE").map(PathBuf::from),
         std::env::var_os("APPDIR").map(PathBuf::from),
-    );
+    )
 }
 
 #[cfg(any(windows, test))]
@@ -63,7 +69,11 @@ fn windows_kind(exe: &Path) -> InstallKind {
 /// `image` and `mount` are what the AppImage runtime sets. Programs started
 /// from another AppImage inherit them, so the program must be in that mount.
 #[cfg(not(windows))]
-fn linux_kind(exe: &Path, image: Option<PathBuf>, mount: Option<PathBuf>) -> InstallKind {
+pub(crate) fn linux_kind(
+    exe: &Path,
+    image: Option<PathBuf>,
+    mount: Option<PathBuf>,
+) -> InstallKind {
     let ours = mount.is_some_and(|m| m.is_absolute() && exe.starts_with(m));
     match image {
         Some(image) if ours && image.is_absolute() && image.is_file() => {

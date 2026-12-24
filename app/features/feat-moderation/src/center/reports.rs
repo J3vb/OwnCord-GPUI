@@ -11,10 +11,10 @@ use owncord_ui::moderation_words::report_title;
 use owncord_ui::{Key, Text};
 use owncord_viewmodel::parse_server_time;
 
-use super::ModerationCenter;
 use super::list::{Drafts, Line};
 use super::queue::Said;
 use super::words::{REPORT_FILTERS, listed_name, report_done, report_refused};
+use super::{ModerationCenter, Tab};
 use crate::actions::ActRights;
 use crate::center::queue::{Load, Source};
 
@@ -216,12 +216,12 @@ impl Drafts for Reports {
         center.report(window, cx)
     }
 
-    fn forget(
+    fn moved(
         center: &mut ModerationCenter,
         window: &mut Window,
         cx: &mut Context<ModerationCenter>,
     ) {
-        center.note.set_value("", window, cx);
+        center.show_note(Tab::Reports, window, cx);
         center.outcome = None;
         center.missing = None;
     }
@@ -237,14 +237,18 @@ impl Drafts for Reports {
         }
     }
 
+    fn takes_note(write: &ReportWrite) -> bool {
+        matches!(write, ReportWrite::Note(_))
+    }
+
     fn sent(
         center: &mut ModerationCenter,
         write: &ReportWrite,
         window: &mut Window,
         cx: &mut Context<ModerationCenter>,
     ) {
-        if matches!(write, ReportWrite::Note(_)) {
-            center.note.set_value("", window, cx);
+        if Self::takes_note(write) {
+            center.clear_note(Tab::Reports, window, cx);
         }
     }
 }

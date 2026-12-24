@@ -9,18 +9,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
+    App, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use owncord_client::{MAX_NOTE_CHARS, PrivacyError};
 use owncord_services::Person;
 use owncord_ui::{
     Button, ButtonKind, ComposerEditor, ComposerEvent, Key, Text, Theme, Toast, ToastKind,
 };
-use owncord_viewmodel::ViewModels;
 
 use crate::ProfileActions;
-use crate::layer::connected;
 
 /// The quiet time after the last key before the note is sent.
 const SAVE_AFTER: Duration = Duration::from_millis(600);
@@ -39,21 +37,19 @@ pub struct NoteField {
     saved: String,
     /// What went wrong last: reading or saving.
     problem: Option<Key>,
-    /// The profile is closed, and whose it was: what is too long is cut, not
-    /// kept back.
+    /// Whose profile closed: what is too long is cut, not kept back, and a
+    /// save that fails is told in a toast.
     closed: Option<SharedString>,
-    /// Whether the server was connected when this last looked.
-    online: bool,
     /// Saves go out one after the other, the newest text last.
     saving: bool,
     due: Option<Task<()>>,
-    reading: Task<()>,
-    _subscriptions: [Subscription; 2],
+    /// The last read; a save or another field's note replaces its answer.
+    reading: Option<Task<()>>,
+    _typed: Subscription,
 }
 
 impl NoteField {
     pub(crate) fn new(
-        models: &Entity<ViewModels>,
         actions: Rc<dyn ProfileActions>,
         person: Person,
         window: &mut Window,
@@ -67,15 +63,6 @@ impl NoteField {
         });
         // Typing over a note that was not read yet would replace it.
         editor.set_locked(true, window, cx);
-        let online = connected(models.read(cx), person, cx);
-        let (servers, models) = (models.read(cx).servers.clone(), models.downgrade());
-        let back = cx.observe_in(&servers, window, move |this, _, window, cx| {
-            let now = models.read_with(cx, |m, cx| connected(m, person, cx));
-            let before = std::mem::replace(&mut this.online, now.unwrap_or(false));
-            if this.online && !before {
-                this.again(window, cx);
-            }
-        });
         let mut this = Self {
             actions,
             person,
@@ -83,34 +70,13 @@ impl NoteField {
             saved: String::new(),
             problem: None,
             closed: None,
-            online,
             saving: false,
             due: None,
-            reading: Task::ready(()),
-            _subscriptions: [typed, back],
+            reading: None,
+            _typed: typed,
         };
         this.ask(window, cx);
         this
-    }
-
-    /// Asks the server for the note.
-    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.problem = None;
-        let note = self.actions.note(self.person, cx);
-        self.reading = cx.spawn_in(window, async move |this, cx| {
-            let note = note.await;
-            drop(this.update_in(cx, |this, window, cx| this.read(note, window, cx)));
-        });
-    }
-
-    /// Tries again what failed: reading the note, or saving it.
-    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.problem {
-            Some(Key::PersonNoteNotRead) => self.ask(window, cx),
-            Some(_) => self.save(cx),
-            None => {}
-        }
-        cx.notify();
     }
 
     /// The field itself.
@@ -118,29 +84,72 @@ impl NoteField {
         &self.editor
     }
 
-    /// The stored note arrived: it can be changed from now on.
+    /// Asks the server for the note, for the first time or once more: it may
+    /// have changed on another device, or the last read failed. Not while a
+    /// save is under way: the answer could be from before it. What the server
+    /// did not take goes out first.
+    pub(crate) fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.problem == Some(Key::PersonNoteNotSaved) {
+            self.save(cx);
+        }
+        if self.saving {
+            return;
+        }
+        let note = self.actions.note(self.person, cx);
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
+            let note = note.await;
+            drop(this.update_in(cx, |this, window, cx| this.read(note, window, cx)));
+        }));
+    }
+
+    /// The stored note arrived: it can be changed from now on. What was
+    /// typed over an earlier one stays.
     fn read(
         &mut self,
         note: Result<String, PrivacyError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.notify();
+        let first = self.editor.is_locked();
         let Ok(note) = note else {
-            self.problem = Some(Key::PersonNoteNotRead);
+            // With an earlier note there the field is as good as before.
+            if first {
+                self.problem = Some(Key::PersonNoteNotRead);
+                cx.notify();
+            }
             return;
         };
+        if !first && self.typed(cx) {
+            return;
+        }
+        cx.notify();
+        self.problem = None;
         self.editor.set_locked(false, window, cx);
+        if note == self.saved {
+            return;
+        }
         self.saved.clone_from(&note);
-        self.editor.insert(&note, window, cx);
+        if first {
+            self.editor.insert(&note, window, cx);
+        } else {
+            self.editor.set_value(note, window, cx);
+        }
+    }
+
+    /// Whether the field holds something the server may not have.
+    fn typed(&self, cx: &gpui::App) -> bool {
+        self.saving
+            || self.editor.is_composing(cx)
+            || self.editor.value(cx).trim() != self.saved.trim()
     }
 
     /// Another field saved `note` about the same person: it shows here too,
     /// unless something else was typed here.
     pub(crate) fn follow(&mut self, note: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.editor.is_locked() || self.unsaved(cx).is_some() {
+        if self.editor.is_locked() || self.typed(cx) {
             return;
         }
+        self.reading = None;
         note.clone_into(&mut self.saved);
         self.editor.set_value(note.to_owned(), window, cx);
     }
@@ -178,6 +187,7 @@ impl NoteField {
             return;
         }
         self.saving = true;
+        self.reading = None;
         let me = cx.entity();
         cx.spawn(async move |_, cx| {
             loop {
@@ -196,9 +206,8 @@ impl NoteField {
                         cx.emit(NoteSaved(text.clone()));
                         this.saved = text;
                     } else if let Some(name) = this.closed.clone() {
-                        // Nobody sees the line under the field any more.
-                        let why = Text::new(Key::PersonNoteLost).arg("name", name);
-                        Toast::new(ToastKind::Error, why).show(cx);
+                        let words = Text::new(Key::PersonNoteLost).arg("name", name);
+                        Toast::new(ToastKind::Error, words).show(cx);
                     }
                     cx.notify();
                 });
@@ -229,7 +238,7 @@ impl Render for NoteField {
             self.problem.map(Text::new)
         };
         let retry = || {
-            let press = cx.listener(|this, (), window, cx| this.again(window, cx));
+            let press = cx.listener(|this, (), window, cx| this.ask(window, cx));
             let button = Button::new(
                 "profile-note-retry",
                 ButtonKind::Secondary,

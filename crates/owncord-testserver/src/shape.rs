@@ -16,6 +16,17 @@ use serde_json::Value;
 /// comes only from a server too busy to take a connection.
 const UNRECORDABLE: &[&str] = &["error: retry_after_ms: unknown key"];
 
+/// The frames no scenario causes. Each gets a reason; one that is recorded
+/// after all comes off the list (`what_is_listed_as_unrecorded_is_not_recorded`).
+const UNRECORDED: &[(&str, &str)] = &[
+    ("command_reply", "only a server with a plugin sends it"),
+    ("plugin_broadcast", "only a server with a plugin sends it"),
+    (
+        "message_link_previews",
+        "the server reads a page on the internet for it, which the tests do not use",
+    ),
+];
+
 /// Marks a key some objects of its kind do not have.
 const ABSENT: &str = "absent";
 
@@ -128,18 +139,17 @@ impl Shapes {
     }
 
     /// Where `payload` of `name` has a key or a kind of value the real
-    /// server was never seen to send. A key left out, or a name that was
-    /// not recorded, is not reported.
+    /// server was never seen to send; also a name that was not recorded,
+    /// unless [`UNRECORDED`] says why. A key left out is not reported.
     pub fn foreign(name: &str, payload: &Value) -> Vec<String> {
         static RECORDED: LazyLock<Shapes> = LazyLock::new(Shapes::recorded);
+        if UNRECORDED.iter().any(|(listed, _)| *listed == name) {
+            return Vec::new();
+        }
         let mut one = Self::default();
         one.observe(name, payload);
         let mut differences = one.differences(&RECORDED);
-        differences.retain(|d| {
-            !d.ends_with("not recorded")
-                && !d.contains(": absent, ")
-                && !UNRECORDABLE.contains(&d.as_str())
-        });
+        differences.retain(|d| !d.contains(": absent, ") && !UNRECORDABLE.contains(&d.as_str()));
         differences
     }
 
@@ -258,6 +268,32 @@ mod tests {
             let d = of(&[p]).differences(&rec);
             assert!(d.iter().any(|d| d.starts_with(says)), "{says}: {d:?}");
         }
+    }
+
+    #[test]
+    fn a_frame_that_was_not_recorded_is_foreign() {
+        let nothing = json!({});
+        assert_eq!(Shapes::foreign("nope", &nothing), ["nope: not recorded"]);
+        for (name, _) in UNRECORDED {
+            assert_eq!(Shapes::foreign(name, &nothing), Vec::<String>::new());
+        }
+    }
+
+    /// Every frame of the protocol is recorded or says why not, and never
+    /// both: the list can only get shorter.
+    #[test]
+    fn what_is_listed_as_unrecorded_is_not_recorded() {
+        let recorded = Shapes::recorded();
+        let recorded: BTreeSet<&str> = recorded.names().collect();
+        let listed: BTreeSet<&str> = UNRECORDED.iter().map(|(name, _)| *name).collect();
+        let both: Vec<_> = listed.intersection(&recorded).collect();
+        assert!(both.is_empty(), "recorded, take off the list: {both:?}");
+        let frames = owncord_proto::ServerMsgType::ALL.iter();
+        let neither: Vec<_> = frames
+            .map(|t| t.as_str())
+            .filter(|t| !recorded.contains(t) && !listed.contains(t))
+            .collect();
+        assert!(neither.is_empty(), "no scenario for {neither:?}");
     }
 
     #[test]

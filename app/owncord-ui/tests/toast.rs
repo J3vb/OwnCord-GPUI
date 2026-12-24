@@ -288,21 +288,18 @@ fn a_toast_can_be_closed_early(cx: &mut TestAppContext) {
     r.info("b");
     r.vcx.update(|_, cx| toast::dismiss(id, cx));
     assert_eq!(r.shown(), says(&["b"]));
-    r.vcx.update(|_, cx| toast::clear(cx));
-    assert!(r.shown().is_empty());
 }
 
-/// A toast that is not about the server shown outlasts it, until it is
-/// closed itself.
+/// Another server is shown: what was said about the last one goes, an error
+/// too. What was asked to stay does.
 #[gpui::test]
-fn a_toast_about_the_app_stays_when_the_server_changes(cx: &mut TestAppContext) {
+fn a_toast_asked_to_stay_outlives_the_server_on_screen(cx: &mut TestAppContext) {
     let mut r = Rig::new(cx);
-    r.info("a");
-    let id = r.show(Toast::new(ToastKind::Info, message("b")).across_servers());
+    r.show(Toast::new(ToastKind::Warning, message("app")).sticky());
+    r.show(Toast::new(ToastKind::Error, message("server")));
+    r.info("news");
     r.vcx.update(|_, cx| toast::clear(cx));
-    assert_eq!(r.shown(), says(&["b"]));
-    r.vcx.update(|_, cx| toast::dismiss(id, cx));
-    assert!(r.shown().is_empty());
+    assert_eq!(r.shown(), says(&["app"]));
 }
 
 /// Edge case: what the toasts sit next to comes and goes while they show.

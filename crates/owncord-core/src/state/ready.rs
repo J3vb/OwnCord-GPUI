@@ -127,8 +127,11 @@ impl DomainState {
             self.windows.remove(&WindowKey(id));
             self.typing.channel_gone(id);
             self.read.channel_gone(id);
-            out.extend(self.drop_threads_of(id));
+            out.extend(self.take_away(id));
             out.push(DeltaKind::ChannelRemoved { channel: id });
+        }
+        for id in next.keys() {
+            self.gone.named(*id);
         }
         self.channels = next;
         // An empty list is told too: that is how a server without channels
@@ -145,8 +148,7 @@ impl DomainState {
         self.voice = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
-            self.clock_offset_ms = offset;
-            self.members.set_clock_offset(offset);
+            self.set_clock_offset(offset);
         }
         // Typing is not replayed: whatever was shown before is stale.
         out.extend(self.typing.clear());

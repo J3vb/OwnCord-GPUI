@@ -158,10 +158,6 @@ keys! {
     AlarmReview = "Review new members";
     /// Takes the alarm away.
     AlarmDismiss = "Dismiss";
-    /// Asks before the Moderation Center drops what was typed in it.
-    ModUnsentTitle = "Discard what you typed?";
-    /// Under that.
-    ModUnsentBody = "It was not sent, and it is gone when you close this.";
     /// Under a note for a report that moved on before the note was added.
     ModUnsentNote = "This note was not saved, and you can't add it to this report any more. You can still copy it.";
     /// The same for the text of a decision.

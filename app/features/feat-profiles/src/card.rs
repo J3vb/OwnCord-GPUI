@@ -29,13 +29,14 @@ use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
 use owncord_viewmodel::{Audience, Member, ViewModels, now_unix_ms};
 
+pub(crate) use self::place::GAP;
 use self::place::{EDGE, arrow, beside};
 use self::rows::{eyebrow, status_line};
 use crate::ProfileActions;
-use crate::layer::{Profiles, is_me, member};
+use crate::layer::{Profiles, connected, is_me, member};
 use crate::note::NoteField;
 
-const WIDTH: Pixels = px(320.);
+pub(crate) const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
 pub const PANEL_WIDTH: Pixels = px(340.);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -65,6 +66,8 @@ pub struct ProfileCard {
     shape: Shape,
     /// Nobody writes a note about themselves.
     note: Option<Entity<NoteField>>,
+    /// Whether the person's server was connected at the last look.
+    connected: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _minutes: Task<()>,
@@ -81,9 +84,13 @@ impl ProfileCard {
         cx: &mut Context<Self>,
     ) -> Self {
         let note = (!is_me(models.read(cx), person, cx))
-            .then(|| cx.new(|cx| NoteField::new(&models, Rc::clone(&actions), person, window, cx)));
+            .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
         let view = cx.entity_id();
-        let _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
+        let mut _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
+        let servers = models.read(cx).servers.clone();
+        _subscriptions.push(cx.observe_in(&servers, window, |this, _, window, cx| {
+            this.follow_connection(window, cx);
+        }));
         // "for 23 min" goes on while the profile stands there.
         let _minutes = cx.spawn(async move |this, cx| {
             loop {
@@ -99,6 +106,7 @@ impl ProfileCard {
             }
         });
         Self {
+            connected: connected(models.read(cx), person, cx),
             models,
             actions,
             layer,
@@ -124,6 +132,21 @@ impl ProfileCard {
     /// The note, on anybody's card but the viewer's own.
     pub fn note(&self) -> Option<&Entity<NoteField>> {
         self.note.as_ref()
+    }
+
+    /// Once the connection is back the note is read again.
+    fn follow_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = connected(self.models.read(cx), self.person, cx);
+        let before = std::mem::replace(&mut self.connected, now);
+        if now && !before {
+            self.read_note_again(window, cx);
+        }
+    }
+
+    pub(crate) fn read_note_again(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = &self.note {
+            note.update(cx, |n, cx| n.ask(window, cx));
+        }
     }
 
     pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {

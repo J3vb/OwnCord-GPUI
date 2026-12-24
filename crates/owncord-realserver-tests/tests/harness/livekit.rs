@@ -2,41 +2,61 @@
 //! the servers a test ran.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Mutex;
 
-use tokio::process::Child;
-use tokio::time::Instant;
-
-use super::{LIVEKIT_BIN_ENV, LIVEKIT_KEY, LIVEKIT_SECRET, free_port, fresh_dir, spawn_logged};
+use super::{
+    LIVEKIT_BIN_ENV, LIVEKIT_KEY, LIVEKIT_SECRET, Logged, NEW_PORTS, Server, free_port, fresh_dir,
+    spawn_logged,
+};
 
 /// A `livekit-server` of this test only, on its own loopback ports. No
 /// client joins its rooms (the engine is `FakeVoiceEngine`), so it opens no
 /// media ports; OwnCord checks its health and issues tokens for it.
 pub struct LiveKit {
-    child: Child,
+    process: Logged,
     dir: PathBuf,
-    pub(super) port: u16,
-    log: Arc<Mutex<Vec<String>>>,
+    /// The HTTP port on 127.0.0.1.
+    pub port: u16,
 }
 
 impl Drop for LiveKit {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
-        if show_logs() {
-            dump("livekit", &self.log);
-        }
+        self.process.stop("livekit");
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl LiveKit {
     pub(super) async fn start() -> Self {
+        Self::start_on(free_port()).await
+    }
+
+    /// Starts it on `port`, or on another when that is taken.
+    pub async fn start_on(port: u16) -> Self {
+        let mut livekit = Self::spawn(port);
+        for _ in 0..NEW_PORTS {
+            if livekit.runs().await {
+                return livekit;
+            }
+            livekit = Self::spawn(free_port());
+        }
+        assert!(livekit.runs().await, "every port of livekit was taken");
+        livekit
+    }
+
+    async fn runs(&mut self) -> bool {
+        let started = |l: &String| l.contains("starting LiveKit server");
+        self.process
+            .runs("livekit-server", |log| log.iter().any(started))
+            .await
+    }
+
+    fn spawn(port: u16) -> Self {
         let bin = std::env::var(LIVEKIT_BIN_ENV).unwrap_or_else(|_| {
             panic!("{LIVEKIT_BIN_ENV} is not set: run scripts/realserver.sh test")
         });
         let dir = fresh_dir("livekit");
-        let (port, tcp) = (free_port(), free_port());
+        let tcp = free_port();
         // Media ports are only bound when a participant joins, which never
         // happens here; spread the ranges anyway.
         let udp = 40_000 + (port % 200) * 50;
@@ -55,28 +75,11 @@ keys:
             udp + 49
         );
         std::fs::write(dir.join("livekit.yaml"), config).unwrap();
-        let (child, log) = spawn_logged(&bin, &["--config", "livekit.yaml"], &dir);
-        let mut lk = Self {
-            child,
+        Self {
+            process: spawn_logged(&bin, &["--config", "livekit.yaml"], &dir),
             dir,
             port,
-            log,
-        };
-        let end = Instant::now() + Duration::from_secs(30);
-        while !lk
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.contains("starting LiveKit server"))
-        {
-            if let Ok(Some(status)) = lk.child.try_wait() {
-                panic!("livekit-server exited at start: {status}");
-            }
-            assert!(Instant::now() < end, "livekit-server did not start in 30 s");
-            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        lk
     }
 }
 
@@ -93,4 +96,18 @@ pub(super) fn dump(what: &str, log: &Mutex<Vec<String>>) {
     for line in &log[skip..] {
         eprintln!("{line}");
     }
+}
+
+/// A program whose port something else took is started
+/// again on another one (G-901).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn a_taken_port_is_changed() {
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = other.local_addr().unwrap().port();
+    let livekit = LiveKit::start_on(taken).await;
+    assert_ne!(livekit.port, taken);
+    let server = Server::start_on(taken, Some(livekit)).await;
+    assert_ne!(server.port, taken);
+    server.transport(server.port).await;
 }

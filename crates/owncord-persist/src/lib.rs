@@ -9,6 +9,8 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 mod documents;
 mod error;
 mod files;
@@ -57,7 +59,7 @@ pub use paths::{
 };
 pub use peer_volumes::{
     MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
-    SavedVolume,
+    SavedVolume, SavedVolumes,
 };
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{

@@ -1,4 +1,4 @@
-// Modified for OwnCord-GPUI: stereo sound. See patches/README.md.
+// Modified for OwnCord-GPUI: stereo sound, no offer of a half-made sender. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -645,6 +645,11 @@ impl PeerTransport {
         }
 
         MungedOffer { offer, has_start_bitrate }
+    }
+
+    /// No offer is made until what this gives is dropped.
+    pub(crate) async fn hold_offers(&self) -> impl Sized + '_ {
+        self.inner.lock().await
     }
 
     pub async fn create_and_send_offer(&self, options: OfferOptions) -> EngineResult<()> {

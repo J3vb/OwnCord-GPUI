@@ -160,6 +160,11 @@ impl Window {
         self.rows.keys().next_back().copied()
     }
 
+    /// Whether the rows reach the newest message and miss none.
+    pub(super) fn vouches(&self) -> bool {
+        !self.stale && !self.detached() && self.coverage == Coverage::Whole
+    }
+
     /// Frames stop arriving: what is complete now ends at the newest row.
     pub(super) fn interrupt(&mut self) {
         if self.coverage == Coverage::Whole {
@@ -178,6 +183,14 @@ impl Window {
         };
         if known {
             self.coverage = at;
+        }
+    }
+
+    /// Notes a message these rows should hold, judged by `take_behind`.
+    pub(super) fn hint(&mut self, message: MessageId) {
+        self.hinted.insert(message);
+        while self.hinted.len() > MAX_HINTS {
+            self.hinted.pop_first();
         }
     }
 

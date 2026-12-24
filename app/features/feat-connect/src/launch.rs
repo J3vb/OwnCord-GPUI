@@ -13,8 +13,7 @@ use std::time::Duration;
 use gpui::{App, AsyncApp, Entity};
 use owncord_client::SavedServer;
 use owncord_client::types::{FailureKind, Unreached};
-use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Key, Text, dismiss_toast, streamer};
+use owncord_ui::{Key, Text, Toast, ToastKind, dismiss_toast, streamer};
 use owncord_viewmodel::{ComeBack, OnConnect, ViewModels};
 
 use crate::backend::{BackendStep, ConnectBackend, SignedInfo, StepFailure};
@@ -221,7 +220,8 @@ impl Launch {
         }
     }
 
-    /// Says that the server `key` waits for the user, with the way there.
+    /// Says that the server `key` waits for the user, with the way there. It
+    /// stays until it is closed or the user is signed in there.
     fn tell(&self, key: Arc<str>, saved: &[SavedServer], cx: &mut App) {
         let name = (saved.iter())
             .find(|s| *s.key == *key)
@@ -243,18 +243,11 @@ impl Launch {
                 });
             })
             .sticky()
-            .across_servers()
             .show(cx);
-        // Whichever way the user signs in there, the message is done.
-        let mut waiting = Some(toast);
         let servers = self.models.read(cx).servers.clone();
-        let models = self.models.downgrade();
-        cx.observe(&servers, move |_, cx| {
-            let open = |m: Entity<ViewModels>| m.read(cx).session_of(&key, cx).is_some();
-            if waiting.is_some()
-                && models.upgrade().is_some_and(open)
-                && let Some(toast) = waiting.take()
-            {
+        cx.observe(&servers, move |servers, cx| {
+            let entries = servers.read(cx).entries();
+            if entries.iter().any(|e| e.key == key && e.session.is_some()) {
                 dismiss_toast(toast, cx);
             }
         })

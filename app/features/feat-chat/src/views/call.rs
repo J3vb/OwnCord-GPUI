@@ -9,13 +9,15 @@ use gpui::{
     AnyElement, AnyView, App, Context, EntityId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, relative,
 };
-use owncord_client::types::{ChannelId, SessionId, UserId, VideoKind, VideoSource};
+use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::{Key, Theme, ThemeTokens};
-use owncord_viewmodel::CallViewChoices;
+use owncord_viewmodel::{CallViewChoices, VoiceParticipant};
 
+use super::call_card::may_join;
 use super::column_edge::{ColumnEdge, Side};
 use super::shell::{Fold, ServerShell};
 use super::voice::CallButtons;
+use super::voice_gate::join_lock;
 
 /// The least width of the chat beside the call.
 const CHAT_MIN: f32 = 240.;
@@ -117,8 +119,9 @@ impl ServerShell {
             music: Rc::clone(&parts.music),
             listening: (parts.listening)(window, cx),
         };
-        self.voice_panel
-            .update(cx, |p, cx| p.set_call_buttons(calls, cx));
+        for held in [&self.voice_panel, &self.voice_strip] {
+            held.update(cx, |p, cx| p.set_call_buttons(calls.clone(), cx));
+        }
         let grid = self.models.read(cx).call_grid.clone();
         self.call = Some(CallSlots {
             preview: (parts.preview)(window, cx),
@@ -212,32 +215,48 @@ impl ServerShell {
         slots.view.clone()
     }
 
-    /// A click on somebody in a voice channel: with them in the user's call,
-    /// their screen, else their camera, goes on the stage.
+    /// Whether a click on `person` in `channel` shows what they share. Music
+    /// alone is heard in the call only.
+    pub(crate) fn click_shows(
+        &self,
+        channel: ChannelId,
+        person: &VoiceParticipant,
+        cx: &App,
+    ) -> bool {
+        let m = self.models.read(cx);
+        let here = (m.navigator.read(cx).session()).map(|s| (s, channel));
+        let in_call = here.is_some() && m.voice.read(cx).place() == here;
+        person.camera || person.live || (person.music && in_call)
+    }
+
+    /// A click on somebody with a video in a voice channel: their screen, else
+    /// their camera, goes on the stage. Out of that call the user joins it
+    /// first, as with a click on the channel.
+    ///
+    /// After J3vb/OwnCord `Client/src/features/channels/voiceSidebarRows.ts`
+    /// (`onParticipantClick`, AGPL-3.0).
     pub fn click_participant(&mut self, channel: ChannelId, user: UserId, cx: &mut Context<Self>) {
         let models = self.models.clone();
         let m = models.read(cx);
-        let session = m.navigator.read(cx).session();
-        let place = m.voice.read(cx).place();
-        if self.call.is_none() || place.is_none() || place != session.map(|s| (s, channel)) {
+        let Some(session) = m.navigator.read(cx).session() else {
+            return;
+        };
+        if self.call.is_none() {
             return;
         }
-        let of = |kind| VideoSource { user, kind };
-        models.update(cx, |m, cx| m.open_call(cx));
-        let grid = models.read(cx).call_grid.clone();
-        grid.update(cx, |g, cx| {
-            let shown = [VideoKind::Screen, VideoKind::Camera]
-                .map(of)
-                .into_iter()
-                .find(|v| g.videos().any(|s| s == *v));
-            if let Some(source) = shown {
-                g.play(source, true);
-                g.set_stage(Some(source));
-                cx.notify();
-            }
-        });
-        self.sidebar_overlay = false;
-        cx.notify();
+        if m.voice.read(cx).place() == Some((session, channel)) {
+            models.update(cx, |m, cx| m.show_person(user, cx));
+            self.sidebar_overlay = false;
+            cx.notify();
+            return;
+        }
+        let joins =
+            may_join(m, session, channel, cx) && join_lock(m, session, channel, cx).is_none();
+        self.click_voice_channel(channel, cx);
+        if joins {
+            let voice = models.read(cx).voice.clone();
+            voice.update(cx, |v, _| v.watch_next(Some((session, channel, user))));
+        }
     }
 
     fn wanted_width(&self, cx: &App) -> f32 {

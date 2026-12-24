@@ -42,4 +42,7 @@ pub trait ProfileActions: 'static {
 
     /// Whether ids can be copied (Settings > Advanced).
     fn developer_mode(&self) -> bool;
+
+    /// Brings the main window to the front.
+    fn show_main_window(&self, cx: &mut App);
 }

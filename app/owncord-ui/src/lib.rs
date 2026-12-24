@@ -36,6 +36,7 @@ pub mod message_list;
 pub mod message_row;
 pub mod moderation_words;
 pub mod overlay;
+pub mod popover;
 pub mod qr;
 mod reveal;
 pub mod rich_text;
@@ -75,10 +76,11 @@ pub use link_stops::{PressLink, link_stops, pressed_at};
 pub use list_focus::{ListFocus, Stops};
 pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
-    Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
+    EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};
+pub use popover::popover;
 pub use reveal::Reveal;
 pub use rich_text::{
     BLOCK_ORDERS, EMOJI_EMS, EmojiFrames, EmojiPicture, JUMBO, Leaving, LinkOpen, NoResolve,

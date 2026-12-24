@@ -2,6 +2,8 @@
 //! the reply bar (UI-26), edit in place and the delete dialog (UI-28). The rules for who
 //! may do what are core's (`affordances`); the server decides again.
 
+mod act;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,7 +14,7 @@ use gpui::{
 };
 use owncord_client::types::{
     ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
-    RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
+    PostingLock, RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::errors::refusal;
@@ -28,6 +30,8 @@ use owncord_viewmodel::now_unix_ms;
 
 use super::message_box::MessageBox;
 use super::message_menu::Quick;
+use super::messages::author_names;
+use super::plain::{plain_text, say_time};
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
 
@@ -90,6 +94,10 @@ fn outcome_toast(acted: Acted, outcome: ActionOutcome) -> Option<(ToastKind, Key
             failed,
         )
     };
+    let code = match outcome {
+        Refused(code) => code,
+        _ => None,
+    };
     let failed = match (acted, outcome) {
         (Acted::Pin(true), Done) => return Some((ToastKind::Success, Key::ToastPinned)),
         (Acted::Pin(false), Done) => return Some((ToastKind::Success, Key::ToastUnpinned)),
@@ -102,7 +110,7 @@ fn outcome_toast(acted: Acted, outcome: ActionOutcome) -> Option<(ToastKind, Key
         (Acted::Edit, _) => Key::ToastEditFailed,
         (Acted::React, _) if limited => Key::ReactionSlowDown,
         (Acted::React, Refused(Some(WsErrorCode::ReactionLimit))) => Key::ReactionLimit,
-        (Acted::React, _) => Key::ReactionFailed,
+        (Acted::React, _) => refusal(code, &[], Key::ReactionFailed),
         (Acted::MarkUnread, _) if limited => Key::MarkUnreadSlowDown,
         (Acted::MarkUnread, NotSent | Unconfirmed) => Key::MarkUnreadNotSent,
         (Acted::MarkUnread, Refused(_)) => Key::MarkUnreadFailed,
@@ -170,6 +178,7 @@ impl ServerShell {
         let mut gates = affordances(row, channel.as_deref(), me);
         // Only a DM lets everyone pin; a channel nobody knows does not.
         gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(session, row.channel);
+        gates.mark_unread &= thread.is_none_or(|t| t.following == Some(true));
         // A reply is written in the message box of the row's pane.
         let shown = self.shown(row.channel, cx).is_some();
         gates.reply &= shown;
@@ -235,9 +244,18 @@ impl ServerShell {
         }
         let threads = m.threads.read(cx);
         let authority = threads.get(session, channel).map_or(channel, |t| t.parent);
-        let channel = m.shown_tree().read(cx).channel(authority);
-        (channel.is_some_and(|c| c.can_react == Some(false)))
-            .then(|| Text::new(Key::ReactionChannelLocked).resolve())
+        let row = m.shown_tree().read(cx).channel(authority);
+        if row.is_none_or(|c| c.can_react != Some(false)) {
+            return None;
+        }
+        let why = match m.posting_lock(session, authority, now_ms, cx) {
+            Some(PostingLock::NewMember { until_ms }) => {
+                let time = super::posting::moment(m, until_ms, cx);
+                Text::new(Key::ReactionNewMember).arg("time", time)
+            }
+            _ => Text::new(Key::ReactionChannelLocked),
+        };
+        Some(why.resolve())
     }
 
     /// The message box and list `channel` is shown with: the main pane's,
@@ -410,8 +428,8 @@ impl ServerShell {
         };
         if focused {
             match self.shown(e.row.channel, cx) {
-                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
-                None => self.composer.focus(window, cx),
+                Some(p) => p.message_box.update(cx, |b, cx| b.focus_box(window, cx)),
+                None => self.focus_composer(window, cx),
             }
         }
         if deleted && let Some(id) = e.row.server_id() {
@@ -503,8 +521,8 @@ impl ServerShell {
             }
             self.remeasure_row(&e.row, cx);
             match self.shown(e.row.channel, cx) {
-                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
-                None => self.composer.focus(window, cx),
+                Some(p) => p.message_box.update(cx, |b, cx| b.focus_box(window, cx)),
+                None => self.focus_composer(window, cx),
             }
             cx.notify();
         }
@@ -523,8 +541,10 @@ impl ServerShell {
         }
         let typed = e.field.value(cx);
         let mut text = apply_picked_mentions(typed.trim(), &e.picks);
-        // An untouched text is not an edit, shortcodes in it or not.
-        if text != *e.row.content {
+        // An untouched text is not an edit, shortcodes and outer spaces in it
+        // or not.
+        let stored = e.row.content.trim();
+        if text != stored {
             let typed = self.models.read(cx).with_emoji(e.session, typed.trim(), cx);
             text = apply_picked_mentions(&typed, &e.picks);
         }
@@ -542,7 +562,7 @@ impl ServerShell {
         // A caption can be emptied: the files stay.
         if text.is_empty() && row.attachments.is_empty() {
             self.ask_delete(&row, window, cx);
-        } else if text != *row.content {
+        } else if text != row.content.trim() {
             self.send_edit(row, message, text, window, cx);
         }
     }
@@ -627,7 +647,7 @@ impl ServerShell {
                 if let Some(focus) = settings {
                     window.focus(&focus, cx);
                 } else if writing {
-                    composer.focus(window, cx);
+                    (shown.message_box).update(cx, |b, cx| b.focus_box(window, cx));
                 }
                 s.remeasure_edited(cx);
                 cx.notify();
@@ -744,7 +764,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.open.as_ref().map(|o| o.session) else {
+        let Some(session) = self.session(cx) else {
             return;
         };
         let me = cx.entity().downgrade();
@@ -829,42 +849,6 @@ impl ServerShell {
         self.act(channel, message, MessageAction::Delete, cx);
     }
 
-    pub(super) fn act(
-        &mut self,
-        channel: ChannelId,
-        message: MessageId,
-        action: MessageAction,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session) = self.session(cx) else {
-            return;
-        };
-        let acted = Acted::of(&action);
-        if action == MessageAction::MarkUnread {
-            let main = self.open.as_ref().filter(|o| o.channel == channel);
-            if let Some(pane) = main.map(|o| o.pane.clone()) {
-                pane.update(cx, |c, _| c.forget_seen());
-            }
-            self.dock.update(cx, |d, cx| d.forget_seen(channel, cx));
-        }
-        let answer = self
-            .chat
-            .message_action(session, channel, message, action, cx);
-        cx.spawn(async move |this, cx| {
-            let Some((kind, key)) = answer.await.and_then(|o| outcome_toast(acted, o)) else {
-                return;
-            };
-            let said = this.update(cx, |s, cx| {
-                // An answer for a server no longer on screen says nothing here.
-                if s.session(cx) == Some(session) {
-                    Toast::new(kind, Text::new(key)).show(cx);
-                }
-            });
-            drop(said);
-        })
-        .detach();
-    }
-
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
     /// Cancel has the focus. With Shift held the message goes at once.
     pub fn ask_delete(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
@@ -880,12 +864,11 @@ impl ServerShell {
         // A server row's text is the server's fallback sentence, never
         // shown: its dialog has no preview line.
         let preview = (!row.is_server_row()).then(|| {
-            let text = super::messages::plain_text(&row.content, &self.names.borrow());
+            let names = self.names.borrow();
+            let time = say_time(self.models.read(cx), None, cx);
+            let text = plain_text(&row.content, &names, &time);
             Text::new(Key::DeletePreview)
-                .arg(
-                    "author",
-                    super::messages::author_names(row, &self.names.borrow()).0,
-                )
+                .arg("author", author_names(row, &names).0)
                 .arg("text", super::delete_preview::says(row, text))
         });
         let body = std::iter::once(Text::new(Key::DeleteBody))

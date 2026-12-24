@@ -75,6 +75,23 @@ async fn a_call_that_never_had_a_room_ends_after_its_tries() {
     assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
 }
 
+/// The tries are over, so nothing keeps the channel: it can be joined.
+#[tokio::test(start_paused = true)]
+async fn a_channel_can_be_joined_again_after_its_tries() {
+    let mut h = Harness::new();
+    let (a, b) = (owner(1), owner(2));
+    for _ in 0..MAX_JOIN_TRIES {
+        h.script.plan(Plan::Fail);
+    }
+    h.start(a, KeyRole::Holder);
+    until_ended(&mut h, a).await;
+    h.start(b, KeyRole::Holder);
+    assert_eq!(
+        h.outputs(b).await,
+        ["connecting", "announce", "connected:true"]
+    );
+}
+
 /// Whoever ended the room, it is joined again: quickly at first, then
 /// every 15 s, for five minutes.
 #[tokio::test(start_paused = true)]

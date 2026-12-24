@@ -19,11 +19,13 @@ use owncord_app::notifications;
 use owncord_client::notify::Level;
 use owncord_client::platform::{Notice, NoticeTag, Notifier};
 use owncord_client::types::{
-    AlertSink as _, ChannelId, ChannelRow, DeltaGroup, DeltaKind, LiveAlert, MemberRow,
-    NotificationLevel, PresenceRow, Rev, ServerPolicies, SessionId, ThreadInfo, ThreadRow, UserId,
-    UserStatus,
+    AlertSink as _, ChannelId, ChannelRow, DeltaGroup, DeltaKind, HistoryEdge, LiveAlert,
+    MemberRow, NotificationLevel, PresenceRow, Rev, RoleId, RoleRow, ServerPolicies, SessionId,
+    ThreadInfo, ThreadRow, UserId, UserStatus, WindowKey, WsErrorCode,
 };
 use owncord_client::{AlertQueue, NotifyChoices, SettingValue, SettingsStore, settings::registry};
+use owncord_testutil::nap;
+use owncord_ui::{ToastKind, toast};
 use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
@@ -164,6 +166,16 @@ impl Rig {
         });
     }
 
+    /// What lies past the newest loaded row of `channel`.
+    fn newer_edge(&self, channel: i64, newer: HistoryEdge, cx: &mut TestAppContext) {
+        let kind = DeltaKind::HistoryChanged {
+            window: WindowKey(self::channel(channel)),
+            older: HistoryEdge::More,
+            newer,
+        };
+        self.apply(1, kind, cx);
+    }
+
     fn end(&self, s: u64, cx: &mut TestAppContext) {
         cx.update(|cx| {
             self.models.update(cx, |m, cx| {
@@ -185,9 +197,14 @@ fn a_message_in_the_channel_being_read_does_not_notify(cx: &mut TestAppContext) 
     rig.offer(1, chat(GAMES, 7, FOX), cx);
     assert!(rig.recorder.notices().is_empty());
 
-    // Scrolled back into history, the newest messages are not in view.
+    // Scrolled up a little, the same conversation is still being read.
     rig.look_at(true, false, cx);
     rig.offer(1, chat(GENERAL, 8, FOX), cx);
+    assert!(rig.recorder.notices().is_empty());
+
+    // Deep in history after a jump, the newest messages are not loaded.
+    rig.newer_edge(GENERAL, HistoryEdge::More, cx);
+    rig.offer(1, chat(GENERAL, 9, FOX), cx);
     assert_eq!(rig.recorder.notices().len(), 1);
 }
 
@@ -205,6 +222,26 @@ fn a_message_elsewhere_while_unfocused_notifies_once(cx: &mut TestAppContext) {
     assert_eq!(n.target.channel, channel(GAMES));
     assert_eq!(n.target.message.map(|m| m.get()), Some(9));
     assert_eq!(&*n.target.server, "chat.example:8443");
+}
+
+/// A mention and a time read as in the message itself.
+#[gpui::test]
+fn a_popup_says_its_tokens_in_words(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    let owner = RoleRow::new(RoleId::new(1).unwrap(), "Owner", 1);
+    let roles = vec![Arc::new(owner)].into();
+    let group = DeltaGroup::new(session(1), Rev(50), vec![DeltaKind::RolesChanged { roles }]);
+    cx.update(|cx| rig.models.update(cx, |m, cx| m.apply_group(group, cx)));
+    let LiveAlert::Message(mut msg) = chat(GAMES, 9, FOX) else {
+        unreachable!()
+    };
+    Arc::make_mut(&mut msg).content = "<@2> <@&1> <@999> <@&999> <t:0:d>".into();
+    rig.offer(1, LiveAlert::Message(msg), cx);
+    assert_eq!(
+        rig.recorder.notices()[0].body,
+        "@fox @Owner @unknown-user @deleted-role 1970-01-01"
+    );
 }
 
 #[gpui::test]
@@ -397,14 +434,6 @@ fn the_nearest_level_counts_and_a_mute_is_quiet(cx: &mut TestAppContext) {
     assert!(rig.alerts(GAMES, 18, cx), "the user does");
 }
 
-/// Lets `wait` pass on the real clock; one park may return early.
-fn let_pass(wait: Duration) {
-    let end = Instant::now() + wait;
-    while let Some(left) = end.checked_duration_since(Instant::now()) {
-        std::thread::park_timeout(left);
-    }
-}
-
 /// A choice made right after a mute ended, before its timer ran, does not
 /// keep the ended mute.
 #[gpui::test]
@@ -414,7 +443,7 @@ fn a_change_after_a_mute_ended_still_ends_it(cx: &mut TestAppContext) {
     let _sub = cx.update(|cx| notifications::end_mutes(&levels, cx));
     let short = Some(Duration::from_millis(5));
     rig.levels(|l, cx| l.mute(SERVER, channel(GAMES), short, cx), cx);
-    let_pass(Duration::from_millis(20));
+    nap(Duration::from_millis(20));
     rig.levels(|l, cx| l.mute(SERVER, channel(GENERAL), None, cx), cx);
     cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
@@ -444,7 +473,7 @@ fn a_timed_mute_ends_by_itself(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| levels.read_with(cx, |l, _| l.choices().mutes(SERVER, 0).len());
     assert_eq!((muted(cx), changes.get()), (2, 2));
     // The end is measured on the real clock, the wait on the test's.
-    let_pass(Duration::from_millis(60));
+    nap(Duration::from_millis(60));
     cx.executor().advance_clock(Duration::from_secs(60));
     cx.run_until_parked();
     assert_eq!((muted(cx), changes.get()), (1, 3), "one left, for good");
@@ -576,3 +605,32 @@ fn a_blocked_person_does_not_alert(cx: &mut TestAppContext) {
     cx.update(|cx| fixtures::set_blocks(&rig.models, session(1), Vec::new(), cx));
     assert!(rig.alerts(GAMES, 51, cx));
 }
+
+#[gpui::test]
+fn a_refused_custom_status_says_why(cx: &mut TestAppContext) {
+    cx.update(owncord_ui::init);
+    let rig = rig(cx);
+    for (code, text) in [
+        (
+            Some(WsErrorCode::TimedOut),
+            "You can't set a custom status while you are timed out.",
+        ),
+        (
+            Some(WsErrorCode::NewMemberWait),
+            "New members wait a few minutes before they can set a custom status.",
+        ),
+        (
+            Some(WsErrorCode::BadRequest),
+            "Couldn't set your custom status. Try again.",
+        ),
+        (None, "Couldn't set your custom status. Try again."),
+    ] {
+        rig.offer(1, LiveAlert::CustomStatusRefused(code), cx);
+        let toast = cx.update(|cx| toast::shown(cx).pop().unwrap());
+        assert_eq!((toast.kind, &*toast.message), (ToastKind::Error, text));
+    }
+    assert!(rig.recorder.notices().is_empty());
+}
+
+#[path = "alerts/places.rs"]
+mod places;

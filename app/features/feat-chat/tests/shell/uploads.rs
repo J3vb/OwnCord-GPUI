@@ -540,6 +540,31 @@ fn files_dragged_over_the_chat_show_the_zone_and_drop(cx: &mut TestAppContext) {
     assert_eq!(r.up.names(1), ["a.png", "b.zip"]);
 }
 
+/// A copied picture belongs to the message as soon as it is pasted: Enter
+/// right after it sends both. A Windows screen capture comes as a bitmap.
+#[gpui::test]
+fn a_picture_pasted_just_before_enter_goes_along(cx: &mut TestAppContext) {
+    // One pixel, 24 bits deep: the two headers, the pixel and its padding.
+    let mut bmp =
+        b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+    bmp.resize(58, 0);
+    let pictures = [
+        (gpui::ImageFormat::Png, vec![1, 2, 3]),
+        (gpui::ImageFormat::Bmp, bmp),
+    ];
+    for (format, bytes) in pictures {
+        let mut r = start(cx);
+        r.vcx.simulate_input("look");
+        let picture = gpui::Image::from_bytes(format, bytes);
+        let item = ClipboardItem::new_image(&picture);
+        r.vcx.update(|_, cx| cx.write_to_clipboard(item));
+        // Both keys come before anything in the background runs.
+        r.vcx.simulate_keystrokes("ctrl-v enter");
+        assert_eq!(r.up.sent(), [(ch(1), "look".to_owned(), 1)], "{format:?}");
+        assert_eq!(r.up.names(1), [""; 0]);
+    }
+}
+
 /// Copied files and a copied picture become tiles; text still pastes, also
 /// when it comes with a picture of itself or names a file that is not here.
 #[gpui::test]

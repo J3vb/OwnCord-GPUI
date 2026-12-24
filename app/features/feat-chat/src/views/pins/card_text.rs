@@ -1,12 +1,12 @@
-//! The text of a pin card, with its spoilers and links.
+//! The text of a pin card, with its spoilers and links, and its date.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Context, ElementId};
+use gpui::{App, Context, ElementId};
 use owncord_client::types::MessageRow;
 use owncord_ui::{RichAction, RichTextView};
-use owncord_viewmodel::now_unix;
+use owncord_viewmodel::{ViewModels, local_time, now_unix, parse_rfc3339};
 
 use super::PinsList;
 use crate::views::messages::{EMOJI_DECODE, follow};
@@ -58,4 +58,12 @@ pub(super) fn card_text(
                 follow(&me, &models, &rich, action, window, cx);
             }
         })
+}
+
+/// When the message was written.
+pub(super) fn written_at(row: &MessageRow, m: &ViewModels, cx: &App) -> String {
+    parse_rfc3339(&row.timestamp)
+        .and_then(|unix| local_time(unix, m.tz()))
+        .map(|local| m.times.read(cx).full_date_time(local))
+        .unwrap_or_default()
 }

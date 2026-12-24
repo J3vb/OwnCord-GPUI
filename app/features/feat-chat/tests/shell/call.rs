@@ -3,10 +3,16 @@
 
 use feat_chat::CallParts;
 use gpui::{AnyView, IntoElement as _, Render, point};
-use owncord_client::types::{CallStatus, DeltaGroup, DeltaKind, Rev, ServerPolicies, VoiceOwner};
+use owncord_client::types::{
+    CallStatus, DeltaGroup, DeltaKind, Rev, ScreenShareState, ServerPolicies, SoundShareState,
+    VoiceOwner,
+};
 use owncord_viewmodel::CallViewChoices;
 
 use super::*;
+
+#[path = "call/buttons.rs"]
+mod buttons;
 
 struct Plain(&'static str);
 
@@ -119,6 +125,21 @@ fn in_call(cx: &mut TestAppContext, window: Size<Pixels>) -> Open {
 }
 
 impl Open {
+    /// What the user shares now.
+    fn sharing(&mut self, screen: ScreenShareState, music: SoundShareState) {
+        self.vcx.update(|_, cx| {
+            let mut status = self.models.read(cx).voice.read(cx).status().clone();
+            let CallStatus::Held { media, .. } = &mut status else {
+                panic!("no call");
+            };
+            (media.screen, media.music) = (screen, music);
+            self.models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
     fn main(&mut self) -> Option<ChannelId> {
         self.vcx.run_until_parked();
         self.vcx
@@ -210,6 +231,25 @@ fn a_click_on_the_call_s_channel_opens_it_with_its_chat(cx: &mut TestAppContext)
     assert_eq!(o.pressed.music.get(), 1);
 }
 
+/// The name in the voice panel leads back to the call, a direct one's to its
+/// conversation.
+#[gpui::test]
+fn the_name_in_the_voice_panel_opens_the_call(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    click(&mut o.vcx, "voice-name");
+    assert_eq!(o.main(), Some(ch(fixtures::LOUNGE)));
+    assert!(o.shown("the-call"));
+    assert!(o.sent.voice.borrow().is_empty(), "no other join");
+    o.vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(70, "ann", 2, "hello")];
+        fixtures::set_dms(&o.models, session(), dms, cx);
+        fixtures::call_in(&o.models, session(), 70, std::time::Duration::ZERO, cx);
+    });
+    o.vcx.run_until_parked();
+    click(&mut o.vcx, "voice-name");
+    assert_eq!(o.main(), Some(ch(70)));
+}
+
 #[gpui::test]
 fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     let mut o = in_call(cx, size(px(1440.), px(800.)));
@@ -236,46 +276,44 @@ fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     assert_eq!(chat.size.width, px(420.));
 }
 
-/// The arrow keys move that edge too, up to its ends, and a double click
-/// gives the width it had at first.
+/// The edge also takes the arrow keys; Home and a double click put the
+/// width back.
 #[gpui::test]
-fn the_edge_of_the_chat_moves_with_the_keys(cx: &mut TestAppContext) {
+fn the_edge_takes_keys_and_a_double_click(cx: &mut TestAppContext) {
     let mut o = in_call(cx, size(px(1440.), px(800.)));
     o.click_voice(fixtures::LOUNGE);
-    let width = |o: &mut Open| bounds(&mut o.vcx, "call-chat-beside").size.width;
+    let none = gpui::Modifiers::none();
+    let at = bounds(&mut o.vcx, "call-chat-edge").center();
+    o.vcx.simulate_click(at, none);
+    assert_eq!(o.pressed.width.get(), None, "a press alone moves nothing");
     let found = (0..40).any(|_| {
-        row_keys::press(&mut o.vcx, "tab left");
-        width(&mut o) != px(320.)
+        o.vcx.simulate_keystrokes("tab left");
+        o.pressed.width.get().is_some()
     });
     assert!(found, "Tab reaches the edge");
-    assert_eq!(width(&mut o), px(336.));
-    assert_eq!(o.pressed.width.get(), Some(336));
-    row_keys::press(&mut o.vcx, "right right");
-    assert_eq!(width(&mut o), px(304.));
-    row_keys::press(&mut o.vcx, "home right");
-    assert_eq!(width(&mut o), px(240.));
-    row_keys::press(&mut o.vcx, "end left");
-    let call = bounds(&mut o.vcx, "the-call").size.width;
-    assert!(call >= px(350.) && call < px(370.), "{call}");
-
+    o.vcx.simulate_keystrokes("home");
+    let mut keys = |keys: &str| {
+        o.vcx.simulate_keystrokes(keys);
+        let drawn = bounds(&mut o.vcx, "call-chat-beside").size.width;
+        (drawn, o.pressed.width.get())
+    };
+    assert_eq!(keys("left left"), (px(352.), Some(352)));
+    assert_eq!(keys("shift-left"), (px(416.), Some(416)));
+    assert_eq!(keys("right"), (px(400.), Some(400)));
+    assert_eq!(keys("home"), (px(320.), Some(320)));
+    assert_eq!(keys("left"), (px(336.), Some(336)));
     let at = bounds(&mut o.vcx, "call-chat-edge").center();
-    let left = gpui::MouseButton::Left;
     for click_count in [1, 2] {
-        let position = at;
         o.vcx.simulate_event(gpui::MouseDownEvent {
-            position,
-            button: left,
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: none,
             click_count,
-            ..Default::default()
+            first_mouse: false,
         });
-        o.vcx.simulate_event(gpui::MouseUpEvent {
-            position,
-            button: left,
-            click_count,
-            ..Default::default()
-        });
+        o.vcx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
     }
-    assert_eq!(width(&mut o), px(320.));
+    assert_eq!(o.pressed.width.get(), Some(320));
 }
 
 #[gpui::test]
@@ -395,8 +433,6 @@ fn a_click_on_a_person_shows_their_video(cx: &mut TestAppContext) {
             (grid.stage(), grid.watched())
         })
     };
-    assert_eq!(press(&mut o, 11, 2), (None, vec![]), "not in that call");
-    assert_eq!(o.main(), Some(ch(1)));
     let screen = VideoSource {
         user: user(2),
         kind: VideoKind::Screen,
@@ -406,6 +442,83 @@ fn a_click_on_a_person_shows_their_video(cx: &mut TestAppContext) {
         (Some(screen), vec![user(2)])
     );
     assert!(o.shown("the-call"));
+}
+
+/// Out of the call of somebody with a video, a click on them joins it and then
+/// shows them, also when the channel asks for its password first.
+#[gpui::test]
+fn a_click_on_a_person_elsewhere_joins_and_shows_their_video(cx: &mut TestAppContext) {
+    use owncord_client::types::{UserId, VideoKind, VideoSource, WsErrorCode};
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    let user = |n| UserId::new(n).unwrap();
+    let lounge = ch(fixtures::LOUNGE);
+    let end = |o: &mut Open| {
+        o.vcx.update(|_, cx| {
+            let now = std::time::Instant::now();
+            o.models
+                .update(cx, |m, cx| m.set_call_status(CallStatus::Idle, now, cx));
+        });
+    };
+    let join = |o: &mut Open| {
+        o.vcx.update(|_, cx| {
+            fixtures::call(&o.models, session(), Duration::from_secs(1), cx);
+            (o.models.read(cx).call_grid.read(cx)).stage()
+        })
+    };
+    let press = |o: &mut Open, n: i64| {
+        o.vcx.update(|_, cx| {
+            o.shell
+                .update(cx, |s, cx| s.click_participant(lounge, user(n), cx));
+        });
+        o.vcx.run_until_parked();
+    };
+    end(&mut o);
+    o.vcx.update(|_, cx| {
+        fixtures::lounge(&o.models, session(), 3, &[2], &[2, 3], cx);
+    });
+    o.vcx.run_until_parked();
+    let screen = |n| VideoSource {
+        user: user(n),
+        kind: VideoKind::Screen,
+    };
+    // The one clicked last.
+    press(&mut o, 3);
+    press(&mut o, 2);
+    let joins = [
+        VoiceAsk::Join(session(), lounge),
+        VoiceAsk::Join(session(), lounge),
+    ];
+    assert_eq!(*o.sent.voice.borrow(), joins);
+    assert_eq!(join(&mut o), Some(screen(2)));
+    assert!(o.shown("the-call"));
+
+    // The password first.
+    end(&mut o);
+    press(&mut o, 3);
+    let refuse = |o: &mut Open, code| {
+        o.vcx.update(|_, cx| {
+            let voice = o.models.read(cx).voice.clone();
+            voice.update(cx, |v, cx| {
+                cx.notify();
+                v.join_refused(session(), lounge, Some(code))
+            })
+        })
+    };
+    assert!(refuse(&mut o, WsErrorCode::PasswordRequired));
+    assert_eq!(join(&mut o), Some(screen(3)));
+
+    // Not after a refusal, nor after a click on the channel alone.
+    end(&mut o);
+    press(&mut o, 2);
+    assert!(!refuse(&mut o, WsErrorCode::ChannelFull));
+    assert_eq!(join(&mut o), None);
+    end(&mut o);
+    press(&mut o, 2);
+    o.vcx.update(|_, cx| {
+        o.shell
+            .update(cx, |s, cx| s.click_voice_channel(lounge, cx));
+    });
+    assert_eq!(join(&mut o), None);
 }
 
 /// A DM's call has the panel above its messages until somebody shows video:
@@ -584,4 +697,25 @@ fn a_voice_channel_with_a_password_has_a_lock(cx: &mut TestAppContext) {
     o.vcx
         .update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
     assert!(o.shown("main-locked"));
+}
+
+/// UI-184: a narrow window has the buttons of what is shared in its strip,
+/// and only while that runs.
+#[gpui::test]
+fn the_strip_has_what_is_shared(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(642.), px(480.)));
+    assert!(o.shown("voice-strip"));
+    assert!(!o.shown("voice-strip-screen") && !o.shown("voice-strip-music"));
+
+    o.sharing(ScreenShareState::On, SoundShareState::On);
+    let strip = bounds(&mut o.vcx, "voice-strip");
+    let leave = bounds(&mut o.vcx, "voice-strip-leave");
+    assert!(leave.right() <= strip.right() && strip.right() <= px(642.));
+    click(&mut o.vcx, "voice-strip-screen");
+    assert_eq!((o.pressed.screen.get(), o.pressed.music.get()), (1, 0));
+    click(&mut o.vcx, "voice-strip-music");
+    assert_eq!((o.pressed.screen.get(), o.pressed.music.get()), (1, 1));
+
+    o.sharing(ScreenShareState::Off, SoundShareState::On);
+    assert!(!o.shown("voice-strip-screen") && o.shown("voice-strip-music"));
 }

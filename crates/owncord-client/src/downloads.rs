@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use owncord_persist::PartFile;
+use owncord_persist::part_file::is_part_file;
 use owncord_proto::SessionId;
 use owncord_transport::{MediaDownload, TransportError};
 
@@ -128,13 +129,6 @@ pub fn fetch_for_opening(
 /// A part file older than this is left from a download that ended badly.
 const PART_STALE: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Whether `p` is a download's part file (`owncord_persist::PartFile`).
-fn is_part_file(p: &Path) -> bool {
-    p.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with(".owncord-") && n.ends_with(".part"))
-}
-
 /// Readies `dir` for `next`: creates it, then removes all but the newest
 /// [`OPEN_KEEP`] - 1 other files (a file another app still holds open
 /// stays). Runs the file work on a blocking thread.
@@ -210,6 +204,25 @@ pub fn image_file_name(name: &str, bytes: &[u8]) -> String {
         Some(ImageFormat::Png) | None => "png",
     };
     format!("image.{ext}")
+}
+
+/// Where to save a file the user named `dest` in a save window that offered
+/// `offered`: with the offered name's ending when the user typed none, so the
+/// file still opens in its program. A file already there under that longer
+/// name is not replaced, because the window did not ask about it.
+pub fn with_offered_ending(dest: PathBuf, offered: &str) -> PathBuf {
+    let Some(ending) = Path::new(offered).extension() else {
+        return dest;
+    };
+    if dest.extension().is_some() {
+        return dest;
+    }
+    let longer = dest.with_extension(ending);
+    if longer.symlink_metadata().is_ok() {
+        dest
+    } else {
+        longer
+    }
 }
 
 /// The server path of attachment `id`.
@@ -381,6 +394,21 @@ mod tests {
         let p = open_path(Path::new("v"), "a1", &long);
         let name = p.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("a1-") && name.ends_with(".mp4") && name.len() <= 240);
+    }
+
+    #[test]
+    fn a_name_typed_without_an_ending_gets_the_offered_one() {
+        let d = dir("ending");
+        let holiday = d.join("holiday");
+        let to = |dest: &Path, offered| with_offered_ending(dest.to_owned(), offered);
+        assert_eq!(to(&holiday, "IMG_1.jpg"), d.join("holiday.jpg"));
+        assert_eq!(to(&d.join("a.png"), "IMG_1.jpg"), d.join("a.png"));
+        assert_eq!(to(&holiday, "README"), holiday);
+        // Nobody was asked about replacing this one.
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("holiday.jpg"), b"mine").unwrap();
+        assert_eq!(to(&holiday, "IMG_1.jpg"), holiday);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

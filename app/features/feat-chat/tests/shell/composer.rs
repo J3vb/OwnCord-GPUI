@@ -176,10 +176,26 @@ fn a_draft_keeps_its_mention_and_reply_until_it_is_sent(cx: &mut TestAppContext)
     vcx.run_until_parked();
     assert_eq!(
         sent.replies.borrow().as_slice(),
-        [(ch(1), "hey <@2> ".to_owned(), reply)]
+        [(ch(1), "hey <@2>".to_owned(), reply)]
     );
     let last = sent.drafts.borrow().last().cloned();
     assert_eq!(last, Some((ch(1), Default::default())), "nothing left");
+}
+
+/// A reply chosen before any text stays with its channel too.
+#[gpui::test]
+fn a_reply_without_text_survives_a_channel_switch(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    vcx.simulate_keystrokes("alt-down");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+    vcx.simulate_keystrokes("alt-up");
+    assert!(vcx.debug_bounds("reply-bar").is_some());
+    vcx.simulate_input("yes");
+    vcx.simulate_keystrokes("enter");
+    let replies = sent.replies.borrow();
+    assert_eq!(replies.last().map(|r| r.2.id), Some(row_id(9)));
 }
 
 /// An input method composes, then commits; the composed text is sent with
@@ -296,4 +312,16 @@ fn the_keys_that_send_stand_under_the_message_box(cx: &mut TestAppContext) {
     bounds(&mut vcx, "composer-keys");
     posting(&models, &mut vcx, 2, (false, true), None);
     assert!(vcx.debug_bounds("composer-keys").is_none(), "no posting");
+}
+
+/// The space around a message stays here, as in the current client.
+#[gpui::test]
+fn a_message_goes_out_without_the_space_around_it(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("  hello  there ");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.sends.borrow().as_slice(),
+        [(session(), ch(1), "hello  there".to_owned())]
+    );
 }

@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(super) fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
+    vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
+}
+
 /// Up in the empty composer edits the viewer's last message in place;
 /// Enter saves the trimmed text, and unchanged text sends nothing. Up in a
 /// composer with text is the caret's (UI-28).
@@ -363,4 +367,18 @@ fn emptying_a_caption_keeps_the_picture(cx: &mut TestAppContext) {
             content: String::new()
         }
     );
+}
+
+/// A message stored with space around it, saved untouched, is no edit.
+#[gpui::test]
+fn saving_an_untouched_message_sends_nothing(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    row.content = Arc::from(" as it was \n");
+    let row = Arc::new(row);
+    vcx.update(|window, cx| shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.editing()), None);
+    assert!(sent.actions.borrow().is_empty());
 }

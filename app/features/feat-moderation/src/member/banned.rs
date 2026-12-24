@@ -17,7 +17,7 @@ use owncord_client::moderation::ModerationError;
 use owncord_client::types::{SessionId, UserId};
 use owncord_ui::components::{label_text, section_label};
 use owncord_ui::{Button, ButtonKind, CappedRows, Key, Text, Theme};
-use owncord_viewmodel::{Right, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, Right, ViewModels, now_unix, parse_rfc3339};
 
 use crate::MemberActions;
 use crate::actions::ask;
@@ -30,6 +30,8 @@ const LEAST_ROW: f32 = 18.;
 /// The least time between two reads. In a raid somebody comes or goes every
 /// moment, and each may mean another ban.
 const PAUSE: Duration = Duration::from_secs(3);
+/// How long after a read that failed the list is asked for again.
+const RETRY: Duration = Duration::from_secs(30);
 
 /// What the list was read for. Somebody banned leaves the members and
 /// somebody unbanned comes back, so another count or sum means another ban
@@ -73,12 +75,18 @@ pub struct BannedList {
     /// more after it.
     reading: bool,
     again: bool,
+    /// The last read failed: [`RETRY`] or the next connection asks again.
+    failed: bool,
+    /// Whether the server was connected at the last look.
+    connected: bool,
     pause: Option<Task<()>>,
+    /// Asks again after a read that failed.
+    retry: Option<Task<()>>,
     rows: Rc<[Banned]>,
     drawn: CappedRows<UserId>,
     scroll: ScrollHandle,
     sending: HashSet<UserId>,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 4],
 }
 
 impl BannedList {
@@ -90,11 +98,13 @@ impl BannedList {
     ) -> Self {
         let m = models.read(cx);
         let (members, navigator) = (m.shown_members().clone(), m.navigator.clone());
+        let servers = m.servers.clone();
         let mut this = Self {
             _changes: [
                 cx.observe(&models, |this, _, cx| this.look(cx)),
                 cx.observe(&members, |this, _, cx| this.look(cx)),
                 cx.observe(&navigator, |this, _, cx| this.look(cx)),
+                cx.observe(&servers, |this, _, cx| this.look(cx)),
             ],
             models,
             actions,
@@ -102,7 +112,10 @@ impl BannedList {
             asked: 0,
             reading: false,
             again: false,
+            failed: false,
+            connected: false,
             pause: None,
+            retry: None,
             rows: Rc::default(),
             drawn: CappedRows::default(),
             scroll: ScrollHandle::new(),
@@ -130,9 +143,21 @@ impl BannedList {
         })
     }
 
+    fn connected(&self, session: SessionId, cx: &Context<Self>) -> bool {
+        let servers = self.models.read(cx).servers.read(cx);
+        (servers.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected)
+    }
+
     fn look(&mut self, cx: &mut Context<Self>) {
         let now = self.wanted(cx);
+        let connected = now.is_some_and(|s| self.connected(s.session, cx));
+        let was_connected = std::mem::replace(&mut self.connected, connected);
         if now == self.seen {
+            // A read still under way was sent over the lost connection.
+            if connected && !was_connected && (self.failed || self.reading) {
+                self.pause = None;
+                self.read(cx);
+            }
             return;
         }
         let before = std::mem::replace(&mut self.seen, now);
@@ -141,7 +166,9 @@ impl BannedList {
             self.sending.clear();
             self.asked += 1;
             self.reading = false;
+            self.failed = false;
             self.pause = None;
+            self.retry = None;
             cx.notify();
         }
         self.read(cx);
@@ -161,6 +188,7 @@ impl BannedList {
         self.asked += 1;
         self.reading = true;
         self.again = false;
+        self.retry = None;
         let asked = self.asked;
         let answer = ask(&*self.actions, async move { api.banned().await }, cx);
         cx.spawn(async move |this, cx| {
@@ -171,7 +199,8 @@ impl BannedList {
         .detach();
     }
 
-    /// A read that failed keeps what was there: the next change asks again.
+    /// A read that failed keeps what was there: a while later, the next change
+    /// or the next connection asks again.
     fn land(
         &mut self,
         asked: u64,
@@ -182,6 +211,11 @@ impl BannedList {
             return;
         }
         self.reading = false;
+        self.failed = answer.is_err();
+        let busy = matches!(
+            answer,
+            Err(ModerationError::RateLimited | ModerationError::Failed)
+        );
         if let Ok(rows) = answer {
             let rows: Rc<[Banned]> = rows.into_iter().map(Banned::new).collect();
             if rows != self.rows {
@@ -199,6 +233,17 @@ impl BannedList {
             })
             .ok();
         }));
+        self.retry = busy.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RETRY).await;
+                this.update(cx, |this, cx| {
+                    if this.connected {
+                        this.read(cx);
+                    }
+                })
+                .ok();
+            })
+        });
     }
 
     fn unban(&mut self, user: UserId, name: SharedString, cx: &mut Context<Self>) {

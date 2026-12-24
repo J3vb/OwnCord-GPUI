@@ -135,6 +135,8 @@ keys! {
     CallExitFullScreen = "Exit full screen (F)";
     /// A tile menu entry.
     CallMenuFullScreen = "Full screen";
+    /// Back from it: a tile menu entry and a button.
+    CallMenuExitFullScreen = "Exit full screen";
     /// A tile menu entry.
     CallToStage = "Put on stage";
     /// A tile menu entry.

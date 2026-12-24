@@ -1261,3 +1261,7 @@ fn the_own_name_follows_the_member_list(cx: &mut TestAppContext) {
     apply(cx, 3, DeltaKind::MemberChanged { row: row("Annie") });
     assert_eq!(name(cx).as_deref(), Some("Annie"));
 }
+#[path = "router/pump_turns.rs"]
+mod pump_turns;
+#[path = "router/server_dot.rs"]
+mod server_dot;

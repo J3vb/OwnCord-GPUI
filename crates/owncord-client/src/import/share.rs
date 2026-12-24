@@ -1,24 +1,72 @@
-//! What the current client shared a screen with.
+//! How the current client shares a screen, after J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/lib/voice/videoShareModes.ts`: what was never saved there
+//! follows from the rest.
 
-use std::sync::Arc;
+/// The saved choices, as they were written.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Share {
+    pub(super) mode: Option<String>,
+    pub(super) quality: Option<String>,
+    /// Pictures a second.
+    pub(super) fps: Option<u64>,
+}
 
-use serde_json::Value;
+impl Share {
+    /// With what moving pictures bring. Crisp text brings our defaults.
+    pub(super) fn filled(mut self) -> Self {
+        // It hides 120, and shares with 60 then.
+        self.fps = self.fps.map(|fps| fps.min(60));
+        let motion = match self.mode.as_deref() {
+            Some("motion") => true,
+            Some("detail") => false,
+            // Saved before there was a mode.
+            _ => self.fps == Some(60),
+        };
+        if motion {
+            self.mode = Some("motion".to_owned());
+            self.quality.get_or_insert_with(|| "medium".to_owned());
+            self.fps.get_or_insert(60);
+        }
+        self
+    }
+}
 
-use crate::settings::SettingValue;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// How large and how fast a share is there. Smooth motion brings its own size
-/// and rate until one is saved.
-pub(super) fn size_and_rate(
-    pref: &impl Fn(&str) -> Option<Value>,
-) -> (Option<SettingValue>, Option<SettingValue>) {
-    let text = |v: &str| SettingValue::Text(Arc::from(v));
-    let smooth = pref("screenShareMode").is_some_and(|v| v == "motion");
-    let size = pref("screenShareQuality").and_then(|v| v.as_str().map(text));
-    // It hides 120, and shares with 60 then.
-    let rate = pref("screenShareFps").and_then(|v| v.as_u64());
-    (
-        size.or_else(|| smooth.then(|| text("medium"))),
-        rate.map(|fps| text(&fps.min(60).to_string()))
-            .or_else(|| smooth.then(|| text("60"))),
-    )
+    #[test]
+    fn what_was_not_saved_follows_from_the_rest() {
+        let share = |mode: Option<&str>, quality: Option<&str>, fps| Share {
+            mode: mode.map(str::to_owned),
+            quality: quality.map(str::to_owned),
+            fps,
+        };
+        let (motion, detail) = (Some("motion"), Some("detail"));
+        for (saved, want) in [
+            // Only the mode, only the rate, all three.
+            (
+                share(motion, None, None),
+                share(motion, Some("medium"), Some(60)),
+            ),
+            (
+                share(None, None, Some(120)),
+                share(motion, Some("medium"), Some(60)),
+            ),
+            (
+                share(motion, Some("source"), Some(15)),
+                share(motion, Some("source"), Some(15)),
+            ),
+            // Crisp text keeps what it had.
+            (
+                share(detail, Some("high"), Some(60)),
+                share(detail, Some("high"), Some(60)),
+            ),
+            (share(detail, None, None), share(detail, None, None)),
+            (share(None, None, Some(30)), share(None, None, Some(30))),
+            (share(None, None, None), share(None, None, None)),
+        ] {
+            assert_eq!(saved.filled(), want);
+        }
+    }
 }

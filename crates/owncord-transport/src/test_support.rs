@@ -271,6 +271,7 @@ impl Drop for TcpRelay {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "TLS-1: this crate dials")]
 async fn relay_accept(listener: TcpListener, state: Arc<RelayState>) {
     // Connection tasks end on a cut, or when either side closes; the drop
     // of the relay cuts them all.
@@ -322,7 +323,11 @@ async fn relay_pump(
                 return;
             }
         }
-        if to.write_all(&buf[..n]).await.is_err() {
+        if to
+            .write_all(buf.get(..n).unwrap_or_default())
+            .await
+            .is_err()
+        {
             return;
         }
     }

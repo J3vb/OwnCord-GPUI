@@ -14,8 +14,6 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
-use owncord_services::{Spot, member_picture};
-use owncord_ui::Avatar;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
@@ -26,6 +24,7 @@ use owncord_ui::{
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
 use super::dm_bar::{probe, width_probe};
+use super::own_face::{own_name, own_picture};
 use super::own_status::status_menu;
 use super::server_away;
 use super::server_folders::{
@@ -578,25 +577,8 @@ pub fn bottom_bar(
 ) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let m = shell.models.read(cx);
-    let servers = m.servers.read(cx).clone();
-    let user: SharedString = servers
-        .active()
-        .and_then(|e| m.own_name(e, cx))
-        .map(|n| SharedString::from(n.to_string()))
-        .unwrap_or_default();
-    let picture = servers
-        .active()
-        .and_then(|e| e.session.zip(e.user))
-        .and_then(|(session, user)| {
-            member_picture(
-                shell.models.read(cx),
-                session,
-                user,
-                Spot("user-bar", 0),
-                cx,
-            )
-        });
+    let models = shell.models.read(cx);
+    let (user, picture) = (own_name(models, cx), own_picture(models, cx));
     // How wide the name is and where it is drawn, for the tooltip.
     let wide = name_width(&user, t.text.md, FontWeight::SEMIBOLD, window);
     let room = Rc::default();
@@ -646,11 +628,7 @@ pub fn bottom_bar(
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_status_menu(window, cx);
                     }))
-                    .child(
-                        Avatar::new(user.clone(), px(32.))
-                            .picture(picture)
-                            .status(own.status, c.bg_secondary),
-                    )
+                    .child(shell.own_face.clone())
                     .child(
                         own_lines(user, own.line(), &t)
                             .relative()

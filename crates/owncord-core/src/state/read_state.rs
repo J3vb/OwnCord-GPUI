@@ -3,7 +3,7 @@
 
 use super::*;
 mod tracker;
-use crate::delta::{DeltaKind, HistoryEdge, WindowKey};
+use crate::delta::{DeltaKind, WindowKey};
 use owncord_proto::ChannelId;
 use tokio::time::Instant;
 pub use tracker::{MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker};
@@ -47,18 +47,21 @@ impl DomainState {
         let reading: Vec<ChannelId> = self.read.reading().collect();
         let mut out = Vec::new();
         for c in reading {
-            let Some(win) = self
-                .windows
-                .get(&WindowKey(c))
-                .filter(|w| !w.stale && w.newer == HistoryEdge::End)
-                .filter(|w| w.coverage == Coverage::Whole)
-            else {
+            let Some(win) = self.windows.get(&WindowKey(c)).filter(|w| w.vouches()) else {
                 continue;
             };
             let shown = win.rows.keys().next_back().copied();
             out.extend(self.read.sync(c, shown));
         }
         out
+    }
+
+    /// Tells the counters whether the window of `channel` may miss messages,
+    /// before a frame moves them.
+    pub(super) fn note_behind(&mut self, channel: ChannelId) {
+        let win = self.windows.get(&WindowKey(channel));
+        let whole = win.is_some_and(Window::vouches);
+        self.read.set_behind(channel, !whole);
     }
 
     /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]). Past a
@@ -101,11 +104,13 @@ impl DomainState {
 
     /// `read_state`.
     pub fn apply_read_state(&mut self, r: &owncord_proto::payloads::ReadState) -> Vec<DeltaKind> {
+        self.note_behind(r.channel_id);
         self.read.read_state(r)
     }
 
     /// `mention_count`.
     pub fn apply_mention_count(&mut self, channel: ChannelId, count: u32) -> Vec<DeltaKind> {
+        self.note_behind(channel);
         self.read.mention_count(channel, count)
     }
 

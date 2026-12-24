@@ -1,9 +1,13 @@
 //! What the reader has on screen: subscriptions, focus frames and read marks.
 
 use crate::delta::WindowKey;
-use crate::session::{Live, SubAction, Task, VisiblePanes, new_request_id, write};
+use crate::session::{
+    Live, MAX_THREAD_FOCUS_WAIT, SubAction, Task, VisiblePanes, new_request_id, write,
+};
 use crate::state::ReadPanes;
-use owncord_proto::payloads::{ChannelFocus, MarkRead, ThreadFocus};
+use owncord_proto::payloads::{ChannelFocus, ErrorFrame, MarkRead, ThreadFocus};
+use owncord_proto::{RequestId, WsErrorCode};
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -32,13 +36,7 @@ impl Task {
             // (section 4.9).
             self.domain.close_windows();
             self.domain.leave_reading();
-            let p = self.subs.panes();
-            let read = ReadPanes {
-                reading: [None, None, None],
-                live: [p.main_channel, p.thread, p.open_dm],
-            };
-            let d = self.domain.set_read_panes(read);
-            self.emit(d);
+            self.read_nothing();
             return;
         }
         if panes.session_id == Some(self.id) && panes.main_channel.is_some() {
@@ -62,6 +60,18 @@ impl Task {
         if let Some(l) = live {
             self.send_marks(l);
         }
+    }
+
+    /// Another server is on screen: nothing is being read, and what is still
+    /// subscribed to counts its own messages.
+    pub(super) fn read_nothing(&mut self) {
+        let p = self.subs.panes();
+        let read = ReadPanes {
+            reading: [None, None, None],
+            live: [p.main_channel, p.thread, p.open_dm],
+        };
+        let d = self.domain.set_read_panes(read);
+        self.emit(d);
     }
 
     /// Sends the `mark_read`s that are due.
@@ -107,6 +117,9 @@ impl Task {
                     let _ = write(l, Some(id), &ThreadFocus { thread_id: t });
                     if let Some(t) = t {
                         self.read_again_later(WindowKey(t));
+                        if self.domain.lacks_post_data(t) {
+                            self.read_thread(t, None);
+                        }
                     }
                 }
             }
@@ -130,5 +143,34 @@ impl Task {
                 }
             }
         }
+    }
+
+    /// Whether `req` asked for the focus of the open thread, which the server
+    /// refused.
+    pub(in crate::session) fn thread_focus_refused(
+        &mut self,
+        req: RequestId,
+        e: &ErrorFrame,
+    ) -> bool {
+        if self.thread_focus_sent != Some(req) {
+            return false;
+        }
+        match e.code() {
+            // Threads opened faster than the server allows: without the
+            // focus the newest one gets no messages, so it asks again.
+            Some(WsErrorCode::RateLimited) => {
+                let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
+                self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
+            }
+            // Deleted while the connection was away: the read says so, and
+            // the panel closes.
+            Some(WsErrorCode::NotFound) => {
+                if let Some(thread) = self.subs.panes().thread {
+                    self.read_thread(thread, None);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 }

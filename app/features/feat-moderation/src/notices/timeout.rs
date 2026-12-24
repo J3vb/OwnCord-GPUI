@@ -55,8 +55,6 @@ impl Notices {
             }
             None => Text::new(Key::NoticeTimedOut),
         };
-        Toast::new(ToastKind::Warning, said.arg("time", time))
-            .across_servers()
-            .show(cx);
+        Toast::new(ToastKind::Warning, said.arg("time", time)).show(cx);
     }
 }

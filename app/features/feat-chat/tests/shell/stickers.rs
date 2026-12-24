@@ -80,6 +80,36 @@ fn a_picked_sticker_is_sent_and_remembered(cx: &mut TestAppContext) {
     assert!(sent.sends.borrow().is_empty());
 }
 
+/// What goes out from a thread shows there, as in a channel.
+#[gpui::test]
+fn a_sticker_sent_from_a_thread_shows_its_newest_replies(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    set(&models, &mut vcx, 2, THREE);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    super::threads::replies(&models, &mut vcx, 4, &fixtures::messages(50, 40));
+    let at_end = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&models, |m, cx| {
+            m.navigator.read(cx).visible_panes().thread_at_bottom
+        })
+    };
+    assert!(at_end(&mut vcx));
+    let position = bounds(&mut vcx, "thread-panel").center();
+    vcx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(900.))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert!(!at_end(&mut vcx));
+    click(&mut vcx, "thread-plus");
+    vcx.simulate_keystrokes("down down enter");
+    vcx.run_until_parked();
+    click(&mut vcx, "pick-sticker-1");
+    assert_eq!(sent.stickers.borrow()[0].0, ch(50));
+    assert!(at_end(&mut vcx));
+}
+
 /// The open tab follows the server: a removed sticker goes, also from the
 /// recent ones; with none left it says so.
 #[gpui::test]

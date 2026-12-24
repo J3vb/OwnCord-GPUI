@@ -53,6 +53,15 @@ static RUST: LazyLock<Regex> = LazyLock::new(|| {
 static HASH: LazyLock<Regex> =
     LazyLock::new(|| pattern(r#"(?:^|\s)#+(?:\s.*)?$|\breason = "[^"]*""#));
 
+/// Rust code without its comments, and without its strings unless `strings`.
+pub fn code(text: &str, strings: bool) -> String {
+    let kept = |found: &regex::Captures<'_>| match &found[0] {
+        part if part.starts_with("//") || part.starts_with("/*") || !strings => " ".to_owned(),
+        part => part.to_owned(),
+    };
+    RUST.replace_all(text, kept).into_owned()
+}
+
 impl File {
     pub fn lines(&self) -> Vec<Line<'_>> {
         let all = self.text.lines().enumerate().map(|(i, line)| (i + 1, line));

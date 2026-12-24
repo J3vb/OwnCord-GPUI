@@ -52,7 +52,7 @@ pub(super) fn gif_chip(
         .on_click(cx.listener(|this, _, window, cx| {
             cx.stop_propagation();
             this.set_gif(None, cx);
-            this.composer.focus(window, cx);
+            this.focus_box(window, cx);
         }))
         .child(icon(IconName::X).size(px(12.)));
     let chip = pressable(div().id("gif-chip"), cx)

@@ -62,10 +62,15 @@ pub(super) fn starter_view(
     });
     let unavailable =
         !forum && !deleted && starter.is_none() && matches!(read, Starter::Read { .. });
-    let note = if deleted {
-        Some(("thread-starter-deleted", Key::ThreadStarterDeleted))
-    } else {
-        unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable))
+    let blocks = m.blocks.read(cx);
+    let session = panel.open.as_ref().map(|o| o.session);
+    let blocked = (session.zip(starter.as_ref()))
+        .is_some_and(|(session, r)| blocks.is_blocked(session, r.author));
+    let starter = starter.filter(|_| !blocked);
+    let note = match () {
+        () if blocked => Some(("thread-starter-blocked", Key::BlockedMessage)),
+        () if deleted => Some(("thread-starter-deleted", Key::ThreadStarterDeleted)),
+        () => unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable)),
     };
     div()
         .debug_selector(|| "thread-start".into())
@@ -202,6 +207,7 @@ fn name_line(
         .gap(t.space.s2)
         .child(
             div()
+                .debug_selector(|| "thread-starter-author".into())
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)

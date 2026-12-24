@@ -215,10 +215,11 @@ the engine's, as it needs state.
   join given up or timed out drops the SDK's connect, whose room the SDK
   closes in a task of its own with no bound; the join stays counted for
   2 s after that, which usually covers that close, or 250 ms when the
-  engine is stopping (G-214). A new room is joined only when every
-  earlier room of this client is closed or counted out that way,
-  including one whose join finished after its call ended: two rooms with
-  one identity would drop each other (G-213).
+  engine is stopping (G-214). A room is joined only when every earlier
+  one of the same channel is closed or counted out that way, including one
+  whose join finished after its call ended: two rooms with one identity
+  would drop each other (G-213). Another channel is another room, and is
+  joined at once.
 - Media reconnect (section 9.2; the engine only ever holds a call held
   here): the SDK's own reconnects show as `Reconnecting` and `Connected`.
   One the SDK has not restored after 10 s is given up. A lost room,
@@ -234,10 +235,14 @@ the engine's, as it needs state.
   is awaited side by side (about 2 s at most, inside the 3 s shutdown
   budget of section 3.6); a room that finishes joining then is closed at
   once. A room stays with the engine until its close has finished, so a
-  close cut short (the task unwound with it in flight) starts again on
+  close cut short (the task was dropped with it in flight) starts again on
   the runtime. Dropping the engine stops the task the same way without waiting
-  for it. A joined room that is dropped without being closed (the task
-  panicked) starts its own close on the runtime.
+  for it. A joined room that is dropped without being closed (a panic in the
+  middle of a step) starts its own close on the runtime.
+- A panic in the task ends the call with `Error(Connect)` and
+  `Disconnected(ConnectionLost)`, so the client leaves it as it does a lost
+  one. The task goes on with its settings after 1 s, so that a fault that
+  shows at every turn keeps nothing busy, and the next join works.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
   inside `publish_track`, starting at key index 0 (G-057). The room sets
   the send slot on every own cryptor on `LocalTrackPublished`, which
@@ -262,7 +267,9 @@ the engine's, as it needs state.
 - Receiving (D-257): automatic subscribing is off. The room asks for each
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
-  only while a view wants them (see "Video"). Music is not received.
+  only while a view wants them (see "Video"). Music is not received. When
+  the SDK made the connection anew, everything asked for that does not
+  arrive is asked for once more (G-861).
 - libwebrtc starts with the first call, which asks it for its video formats
   before it joins; building the engine and `devices` never touch it.
 
@@ -306,10 +313,21 @@ the engine's, as it needs state.
 - **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
   on Linux, Media Foundation on Windows) and hands out borrowed I420 or NV12
   pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
-  picture to the chosen quality when it is larger, and gives it to the
-  publication, the user's own tile and the preview. The first picture may
-  take 10 s; after it, 2 s without one are logged. A new capture first waits for the thread of the one before it, since most
-  cameras open once. The capture runs on while the window is hidden.
+  picture to the chosen quality when it is larger, takes the full range of a
+  JPEG camera to that of video (G-862), and gives it to the publication, the
+  user's own tile and the preview. The first picture may
+  take 10 s; after it, 2 s without one are logged. A new capture first waits
+  for the threads of those before it, since most cameras open once, but 3 s at
+  most: a driver that hangs holds up no other camera. The capture runs on
+  while the window is hidden.
+- **Another camera during a call** opens beside the one that is sent, and
+  takes over with its first picture (`LocalCamera::switch`, after the current
+  client's `cameraDeviceSwitch.ts`). One that gives none changes nothing. One
+  that is refused is opened once more alone, as it may be the same camera
+  under another name, and the first one comes back when that fails. In both
+  cases `VoiceError::CameraKept` tells it: the client puts the setting back
+  and the user reads it. Another quality of the same camera, and a choice in
+  the preview without a call, close the camera first.
 - **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
   after every step of the engine and compares what is wanted (on, a preview
   open, the settings, the right to send it) with what is there (the capture,
@@ -392,13 +410,17 @@ the engine's, as it needs state.
 - Processing (D-258, `audio/process.rs`, on the sender thread): one
   `Processor` per capture stream. Echo cancellation first gets what the
   output callback played since the last frame (a ring of its own; what
-  played while no microphone ran is thrown away), then the frame goes
+  played while no microphone ran is thrown away), and with it what clips
+  and the app's own sounds played on their streams (`audio/beside.rs`),
+  then the frame goes
   through the APM, RNNoise, the input volume (a ramp over one frame) and
   the gate. RNNoise always runs while a gate does, because the gate wants
   its speech probability; its output is used only with the enhanced
   suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
   ones and lets the first half second through; the voice runs 5 frames
-  behind it, so the attack does not clip a word. A closed gate sends
+  behind it, so the attack does not clip a word. After a pause of 15 frames
+  in an open gate it catches up and goes on without that delay, which
+  comes back when the gate closes (`audio/lookahead.rs`). A closed gate sends
   digital silence. Automatic sensitivity places the threshold between the
   learned noise floor and the voice; the last value survives a device
   change, a mute and the next call. A manual sensitivity of 100 runs no
@@ -444,14 +466,21 @@ the engine's, as it needs state.
   for) mixes every ring with the current client's rules: a ring plays only
   once it holds 30 ms, primes again after running dry, drops its oldest
   audio back to 30 ms above 200 ms, and trims a backlog that stays above
-  30 ms plus one period for 2 s. Peers, gains (per user, 0 to 200 %, 0 is
+  30 ms plus one period for 2 s. The mix follows the clock of the output
+  device by taking a few samples more or less than it plays, so the rings
+  neither run dry nor fill up over a long call (D-513). Peers, gains (per user, 0 to 200 %, 0 is
   the local mute; kept for the call so a later track plays at it) and
   deafen (silence, rings emptied) reach the callback on a command ring; a
   removed ring goes back on a return ring and is freed off the audio
   thread. While no device plays nothing drains the command ring; commands
   it has no room for wait on the control side (each track once, each
   gain and deafen at its latest value, an add and its remove cancel out)
-  and go first when room appears, so no add, remove or gain is lost. Everything plays on the front pair, mono on both; a mono device
+  and go first when room appears, so no add, remove or gain is lost. A
+  person's volume and the output volume together play a voice twice as loud
+  at most, and a shared sound never louder than it is
+  (`audio/loudness.rs`); a mix that still goes over full scale is turned
+  down for that moment by a limiter, without added delay, and not cut off.
+  Everything plays on the front pair, mono on both; a mono device
   gets the mix as is. The output callback takes the mixer with `try_lock`:
   during a device switch the new stream can run next to the old one for a
   moment and plays silence for that period.
@@ -494,13 +523,20 @@ the engine's, as it needs state.
   returns to a chosen device that came back. When no device of a kind can
   be used, the call gets `Device(DeviceReport)` once: `Missing` when none is
   listed, `Failed` when some are but none can be used. A stream that then
-  runs for 3 s is reported `Working`. A device that went away or kept
+  runs for 3 s is reported `Working`. A device that went away (also
+  while muted, and also when its stream reported nothing) or kept
   stopping while another one took over is reported `Switched`; following a
-  moved default, or going back to the chosen device, is not reported.
+  moved default, or going on with the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
   A chosen device that does not open while another one plays is reported
   `Switched` once. A device thread that ended is started again with the
   next call.
+- A microphone that opens and never sends a sound (a Bluetooth headset whose
+  call profile did not start) is given up after 5 s and counts as one that
+  did not open, in a call, a recording and the microphone check. Its start
+  is left waiting on a thread of its own, at most twice on one device; the
+  device opens again once a start came through. The speaker opens before the
+  microphone, so the call is heard meanwhile.
 - Sound-server restart (D-259): the 2 s listing notices that the
   connection is gone (or that a better backend is up), connects anew and
   opens both streams on it. A connection attempt that failed is not
@@ -533,10 +569,8 @@ the engine's, as it needs state.
   over the most recent stretch of at least 200 packets (the worse of both
   directions) and the audio bitrate sent. A reading never blocks the engine
   and ends with its room.
-- Not ported yet: the current client's capture-start timeout and stuck
-  stream count (a start that hangs holds the device thread, never the
-  engine), unsubscribing remote audio while deafened, screen-share and
-  music audio tracks, the mic test and app sounds.
+- Not ported yet: unsubscribing remote audio while deafened and the mic
+  test.
 
 ## App wiring (D-59)
 
@@ -567,7 +601,9 @@ the engine's, as it needs state.
   `<config>/peer_volumes.json` (D-252): at most 1,024 per server, the least
   recently set evicted first, and a volume back at 100 % is forgotten. A
   file that cannot be read is left as it is and everyone plays at 100 %. The
-  import from the current client adds the people not set here (D-395). Right after
+  import from the current client adds the people not set here (D-395). How loud
+  somebody's music plays is saved in the same file, in a list of its own; the
+  volume of a shared screen's sound lasts until the app ends. Right after
   each `Connect`, a first join or any rejoin, the orchestrator submits
   `SetMuted`, `SetDeafened` and one `SetPeerVolumes` with every saved volume
   for that call, under the same lock, so they reach the engine in order behind

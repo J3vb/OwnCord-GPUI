@@ -1,9 +1,33 @@
 //! The keyboard and the recording bar.
 
-use gpui::{Context, FocusHandle, KeyDownEvent, Window};
+use gpui::{App, Context, FocusHandle, KeyDownEvent, Window};
 
+use super::super::message_box::MessageBox;
 use super::super::shell::ServerShell;
 use super::VoiceBar;
+
+impl MessageBox {
+    /// Whether a voice message is in the place of the text.
+    pub(in crate::views) fn is_recording(&self, cx: &App) -> bool {
+        (self.tray()).is_some_and(|t| t.read(cx).is_recording(cx))
+    }
+
+    /// Gives the keyboard to the text, or to the voice message in its place.
+    pub(in crate::views) fn focus_box(&self, window: &mut Window, cx: &mut App) {
+        match self.tray() {
+            Some(tray) => tray.update(cx, |t, cx| t.focus_box(window, cx)),
+            None => self.composer.focus(window, cx),
+        }
+    }
+
+    /// What [`Self::focus_box`] gives the keyboard to.
+    pub(in crate::views) fn box_handle(&self, cx: &App) -> FocusHandle {
+        match self.tray() {
+            Some(tray) => tray.read(cx).box_handle(cx),
+            None => self.composer.focus_handle(cx),
+        }
+    }
+}
 
 impl VoiceBar {
     /// What takes the keyboard instead of the box the bar is in place of.

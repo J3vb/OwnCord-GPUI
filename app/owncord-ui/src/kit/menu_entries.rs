@@ -108,7 +108,7 @@ pub(super) fn server_entry(name: SharedString, server: ServerRow) -> PopupMenuIt
 }
 
 /// The room the kit keeps for icons, which a heading does not use.
-const ICON_ROOM: f32 = 16.;
+pub(super) const ICON_ROOM: f32 = 16.;
 
 pub(super) fn header_row(
     kind: SharedString,

@@ -1,10 +1,6 @@
 //! The left edge of a column on the right side of the shell. Dragging it, or
-//! the arrow keys while it has the focus, resizes the column; Home is the
-//! narrowest, End the widest and a double click the default, as on the thread
-//! panel (`thread_resize`).
-//!
-//! The keys are ported from J3vb/OwnCord (AGPL-3.0):
-//! `Client/src/features/panes/paneResize.ts`.
+//! the arrow keys while it has the focus, resizes the column. Home and a
+//! double click put the default width back, as on the edges of the DM popup.
 
 use gpui::{
     App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
@@ -13,7 +9,7 @@ use gpui::{
 };
 use owncord_ui::{Key, Text, Theme};
 
-use super::dm_resize::{EDGE, STEP, follow_pointer};
+use super::dm_resize::{EDGE, STEP, STEP_BIG, follow_pointer};
 use super::shell::ServerShell;
 
 /// An edge of the shell, and what the user does to it now.
@@ -50,16 +46,23 @@ pub(super) struct Side {
     pub(super) keep: fn(&mut ServerShell, Option<u32>, &mut Context<ServerShell>),
 }
 
-/// The width after `key`: Left widens, as the column's left edge moves.
-fn after_key(width: f32, key: &str, (least, most): (f32, f32)) -> Option<f32> {
+/// What a key does to the width.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Width(f32),
+    Default,
+}
+
+/// Left widens, as the column's left edge moves.
+fn after_key(width: f32, key: &str, big: bool, (least, most): (f32, f32)) -> Option<Next> {
+    let step = if big { STEP_BIG } else { STEP };
     let next = match key {
-        "left" => width + STEP,
-        "right" => width - STEP,
-        "home" => least,
-        "end" => most,
+        "left" => width + step,
+        "right" => width - step,
+        "home" => return Some(Next::Default),
         _ => return None,
     };
-    Some(next.clamp(least, most))
+    Some(Next::Width(next.clamp(least, most)))
 }
 
 impl Side {
@@ -156,11 +159,20 @@ impl Side {
                 }),
             )
             .on_key_down(cx.listener(move |shell, ev: &KeyDownEvent, _, cx| {
-                let plain = !ev.keystroke.modifiers.modified();
-                let next = after_key(width, &ev.keystroke.key, range).filter(|_| plain);
-                if let Some(next) = next {
-                    cx.stop_propagation();
-                    self.keep_width(shell, next, cx);
+                let (key, held) = (&ev.keystroke.key, ev.keystroke.modifiers);
+                if held.control || held.alt || held.platform {
+                    return;
+                }
+                let Some(next) = after_key(width, key, held.shift, range) else {
+                    return;
+                };
+                cx.stop_propagation();
+                match next {
+                    Next::Width(width) => self.keep_width(shell, width, cx),
+                    Next::Default => {
+                        (self.keep)(shell, None, cx);
+                        cx.notify();
+                    }
                 }
             }))
             .children(follow.map(|f| f.into_any_element()))
@@ -174,11 +186,13 @@ mod tests {
     #[test]
     fn keys_step_and_stop_at_the_ends() {
         let range = (200., 360.);
-        assert_eq!(after_key(240., "left", range), Some(256.));
-        assert_eq!(after_key(240., "right", range), Some(224.));
-        assert_eq!(after_key(205., "right", range), Some(200.));
-        assert_eq!(after_key(240., "home", range), Some(200.));
-        assert_eq!(after_key(240., "end", range), Some(360.));
-        assert_eq!(after_key(240., "up", range), None);
+        let key = |width, key, big| after_key(width, key, big, range);
+        assert_eq!(key(240., "left", false), Some(Next::Width(256.)));
+        assert_eq!(key(240., "right", false), Some(Next::Width(224.)));
+        assert_eq!(key(240., "left", true), Some(Next::Width(304.)));
+        assert_eq!(key(205., "right", false), Some(Next::Width(200.)));
+        assert_eq!(key(320., "left", true), Some(Next::Width(360.)));
+        assert_eq!(key(300., "home", false), Some(Next::Default));
+        assert_eq!(key(240., "up", false), None);
     }
 }

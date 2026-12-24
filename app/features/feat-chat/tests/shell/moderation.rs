@@ -47,6 +47,22 @@ fn the_center_opens_from_its_button_and_any_channel_leaves_it(cx: &mut TestAppCo
     click(&mut vcx, "server-buttons");
     shell.update(&mut vcx, |s, cx| s.jump_to(ch(1), row_id(3), cx));
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(1)));
+
+    // The channel behind it is deleted: it stays, over the first one left.
+    click(&mut vcx, "server-buttons");
+    let channels = fixtures::channels();
+    let channels = channels.iter().filter(|c| c.id != ch(1)).cloned().collect();
+    apply(
+        &models,
+        &mut vcx,
+        72,
+        DeltaKind::ChannelTreeChanged { channels },
+    );
+    let channel = ch(1);
+    apply(&models, &mut vcx, 73, DeltaKind::ChannelRemoved { channel });
+    assert!(vcx.debug_bounds("the-posts").is_some());
+    click(&mut vcx, "server-buttons");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
 }
 
 /// Purge Messages… is offered where the server says others' messages may be

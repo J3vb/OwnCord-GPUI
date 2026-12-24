@@ -29,7 +29,7 @@ use super::composer_ring::ComposerRing;
 use super::list_room::note_room;
 use super::message_actions::Replying;
 use super::message_pick::PickKeys;
-use super::messages::Names;
+use super::messages::{Names, author_names};
 use super::upload_tray::{FileSend, UploadTray};
 use crate::actions::OpenGifs;
 use crate::{ChatActions, SendAnswer, SendRejected};
@@ -154,13 +154,14 @@ impl MessageBox {
         &self.ring
     }
 
-    /// The composer's text as it goes out: typed shortcodes as their emoji,
+    /// The composer's text as it goes out, without outer spaces (a picked
+    /// mention leaves one behind it): typed shortcodes as their emoji,
     /// picked mentions as id tokens, rewritten by the built-in command it
     /// starts with (UI-103), and the GIF's address on a line of its own; the
     /// command that lacks its text otherwise.
     fn outgoing(&self, session: SessionId, cx: &App) -> Result<String, SlashCommand> {
         let typed = self.composer.value(cx);
-        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
+        let typed = (self.models.read(cx)).with_emoji(session, typed.trim(), cx);
         let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
         let text = match slash::apply(&text) {
             None => text,
@@ -360,14 +361,12 @@ impl MessageBox {
         let mentionable = self.mentionable(session, row, cx);
         self.replying = Some(Replying {
             message,
-            name: super::messages::author_names(row, &self.names.borrow())
-                .0
-                .into(),
+            name: author_names(row, &self.names.borrow()).0.into(),
             ping: mentionable,
             mentionable,
         });
         self.keep_draft(cx);
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
         cx.notify();
     }
 
@@ -387,7 +386,7 @@ impl MessageBox {
             self.keep_draft(cx);
             cx.notify();
         }
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
     }
 
     /// Sends the composer's text (Enter): typed shortcodes as their emoji,
@@ -437,10 +436,10 @@ impl MessageBox {
         let files = tray.update(cx, |t, cx| t.send(&text, reply, cx));
         let sent = match (files, reply) {
             (FileSend::Sent(answer), _) => Ok(answer),
-            (FileSend::Kept(None), _) => return false,
-            (FileSend::Kept(Some(why)), _) => Err(why),
+            (FileSend::Refused(why), _) => Err(why),
+            (FileSend::Kept, _) => return false,
             (FileSend::NoFiles, _) if nothing => return false,
-            (FileSend::NoFiles, Some(to)) => self.chat.send_reply(session, channel, text, to, cx),
+            (FileSend::NoFiles, Some(to)) => (self.chat).send_reply(session, channel, text, to, cx),
             (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
         };
         let answer = match sent {
@@ -470,13 +469,18 @@ impl MessageBox {
         self.tray = Some((tray.downgrade(), follow));
     }
 
+    /// The box's files, and the voice message recorded in it.
+    pub(super) fn tray(&self) -> Option<Entity<UploadTray>> {
+        self.tray.as_ref()?.0.upgrade()
+    }
+
     /// "Send as message.txt" on the line of a text that is too long; `None`
     /// where the file would not be taken.
     fn as_file_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.ring.read(cx).is_too_long() {
             return None;
         }
-        let tray = self.tray.as_ref()?.0.upgrade()?;
+        let tray = self.tray()?;
         let bytes = self.composer.value(cx).trim().len();
         if !tray.read(cx).takes_long_text(bytes, cx) {
             return None;
@@ -506,7 +510,7 @@ impl MessageBox {
     /// Moves the text of the box into a file that waits with the others: it
     /// goes with the next Enter, and more can be typed beside it.
     fn text_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tray) = self.tray.as_ref().and_then(|t| t.0.upgrade()) else {
+        let Some(tray) = self.tray() else {
             return;
         };
         self.composer.end_composition(window, cx);
@@ -800,7 +804,7 @@ fn reply_bar(of: &MessageBox, cx: &mut Context<MessageBox>) -> Option<AnyElement
             .on_click(move |window, cx| {
                 drop(me.update(cx, |s, cx| {
                     s.cancel_reply(cx);
-                    s.composer.focus(window, cx);
+                    s.focus_box(window, cx);
                 }));
             }),
     );

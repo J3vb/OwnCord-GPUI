@@ -43,7 +43,7 @@ pub(crate) fn stream(user: UserId) -> SoundSource {
 }
 
 /// "1080p · 60 fps".
-fn quality_text(q: Quality) -> SharedString {
+pub(crate) fn quality_text(q: Quality) -> SharedString {
     let height = q.size.height.to_string();
     match q.rate {
         None => Text::new(Key::WatchHeight).arg("height", height),
@@ -77,7 +77,7 @@ pub(crate) fn say_ended(over: &StreamEnded, cx: &mut App) {
     Toast::new(ToastKind::Info, ended_text(&over.who)).show_in_call(cx);
 }
 
-fn chip(glyph: IconName, words: SharedString, cx: &App) -> gpui::Div {
+pub(crate) fn chip(glyph: IconName, words: SharedString, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     dark(cx)
         .h(px(24.))
@@ -133,9 +133,7 @@ pub(crate) fn chips(
     if source.kind != VideoKind::Screen || !grid.plays(source) {
         return row;
     }
-    let quality = surface.and_then(|s| s.read(cx).quality()).map(|q| {
-        chip(IconName::Activity, quality_text(q), cx).debug_selector(|| "tile-quality".into())
-    });
+    let quality = surface.and_then(|s| s.read(cx).chip().cloned());
     let who = grid.viewers(source.user);
     let viewers = names(&who, Key::WatchViewers, Key::WatchViewersMore).map(|names| {
         chip(IconName::Eye, who.len().to_string().into(), cx)

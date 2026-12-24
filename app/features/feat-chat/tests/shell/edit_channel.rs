@@ -195,6 +195,25 @@ fn a_deleted_category_is_not_asked_for(cx: &mut TestAppContext) {
     assert_eq!(asked(&sent, GAMES), [there, want(ChannelCategory::Same)]);
 }
 
+/// The server sends its list of categories with the sign-in and after a
+/// change of it, not to somebody who is let to manage the channels
+/// meanwhile: the ones the channels are in are offered all the same.
+#[gpui::test]
+fn the_categories_of_the_channels_are_offered_without_a_list(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    edit(&shell, &mut vcx, GAMES);
+    click(&mut vcx, "edit-channel-category");
+    vcx.simulate_keystrokes("down down down enter");
+    vcx.run_until_parked();
+    save(&mut vcx);
+    let voice = ChannelChanges {
+        category: ChannelCategory::Is(cat(2)),
+        ..ChannelChanges::default()
+    };
+    assert_eq!(asked(&sent, GAMES), [voice]);
+}
+
 /// The dialog goes with its channel. Delete Channel in it asks first.
 #[gpui::test]
 fn a_deleted_channel_closes_its_settings(cx: &mut TestAppContext) {

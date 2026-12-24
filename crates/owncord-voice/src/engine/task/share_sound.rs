@@ -172,17 +172,18 @@ impl EngineTask {
 
     fn share_step(&mut self, sound: SharedSound) -> Vec<VoiceOutputKind> {
         let mut out = Vec::new();
-        let asks = self.screen.asks();
+        let shows = self.screen.shows();
         let Some(call) = self.call.as_mut() else {
             return out;
         };
         // Only heard with a picture.
-        let waits = sound == SharedSound::Stream && (asks || !call.screen.on());
+        let stream = sound == SharedSound::Stream;
+        let (on, waits) = (!stream || call.screen.on(), stream && !shows);
         let share = call.shares.0.of_mut(sound);
         let mut capture = share.run(&self.sounds, waits);
         let failed = match (&capture, &call.media) {
             (None, _) => None,
-            _ if !call.sounds_allowed => Some(SoundShareProblem::NotAllowed),
+            _ if !call.rights.sound => Some(SoundShareProblem::NotAllowed),
             (Some(CaptureState::Ended(why)), _) => Some(problem(*why)),
             (_, Media::Live { shares, .. }) if shares.0.of(sound).tries >= MAX_PUBLISH_TRIES => {
                 Some(SoundShareProblem::NotSent)
@@ -199,7 +200,8 @@ impl EngineTask {
             out.push(VoiceOutputKind::Error(VoiceError::SoundShare(sound, why)));
         }
 
-        self.publish_share(sound, capture);
+        let wanted = on && share.target.is_some();
+        self.publish_share(sound, wanted, capture);
 
         if let Some(call) = self.call.as_mut() {
             let live = match &call.media {
@@ -227,8 +229,9 @@ impl EngineTask {
     }
 
     /// Publishes the sound in the live room once its capture runs, or
-    /// withdraws it.
-    fn publish_share(&mut self, sound: SharedSound, capture: Option<CaptureState>) {
+    /// withdraws it when it is not `wanted`. While it waits for another
+    /// window's first picture the publication stays, without sound.
+    fn publish_share(&mut self, sound: SharedSound, wanted: bool, capture: Option<CaptureState>) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
@@ -244,12 +247,11 @@ impl EngineTask {
             return;
         };
         let id = *id;
-        let on = capture.is_some();
         let share = shares.0.of_mut(sound);
         match &mut share.publication {
-            Publication::Publishing { stale, .. } => *stale |= !on,
-            Publication::Live(_) if !on => return self.withdraw_share(id, sound),
-            Publication::Waiting(at) if !on || *at <= Instant::now() => {
+            Publication::Publishing { stale, .. } => *stale |= !wanted,
+            Publication::Live(_) if !wanted => return self.withdraw_share(id, sound),
+            Publication::Waiting(at) if !wanted || *at <= Instant::now() => {
                 share.publication = Publication::None;
             }
             _ => {}

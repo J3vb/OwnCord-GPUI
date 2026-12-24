@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::standing::{FakeStanding, One};
+use common::standing::{FakeStanding, One, SLOW};
 use feat_moderation::{ReportDialog, StandingActions};
 use gpui::{App, AppContext as _, Entity, Task, TestAppContext, VisualTestContext, px, size};
 use owncord_client::account::BoxFuture;
@@ -237,4 +237,22 @@ fn the_details_count_down_near_their_limit(cx: &mut TestAppContext) {
         .write_to_clipboard(gpui::ClipboardItem::new_string(long));
     s.vcx.simulate_keystrokes("ctrl-v");
     assert!(s.shows("report-room"), "before anything is sent");
+}
+
+/// The window is closed while the report is on its way: a toast says how it
+/// ended.
+#[gpui::test]
+fn a_report_that_ends_after_its_window_closed_is_told(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.api.slow(cx);
+    s.api.refuse(Some(ModerationError::Unconfirmed));
+    s.message(&[]);
+    s.click("report-reason-0");
+    s.click("report-confirm");
+    s.vcx.simulate_keystrokes("escape");
+    assert!(!s.shows("report"));
+    cx.executor().advance_clock(SLOW);
+    cx.run_until_parked();
+    let toasts = cx.update(|cx| owncord_ui::toast::shown(cx));
+    assert_eq!(toasts.len(), 1);
 }

@@ -103,6 +103,7 @@ impl DomainState {
         ticket: PageTicket,
         page: Result<&MessagePage, ()>,
     ) -> PageOutcome {
+        let clock_offset_ms = self.clock_offset_ms;
         let w = ticket.window;
         let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&w) else {
@@ -139,7 +140,8 @@ impl DomainState {
             })
             .filter(|m| !win.recent_deletes.contains(&m.id))
             .map(|m| {
-                let mut row = win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m));
+                let row = MessageRow::on_our_clock(m, clock_offset_ms);
+                let mut row = win.with_edits_since(win.page_edits_from, row);
                 row.thread = threads.starter_link(m.id, row.thread);
                 Arc::new(row)
             })
@@ -166,11 +168,7 @@ impl DomainState {
         match ticket.dir {
             PageDir::Older => {
                 win.history = true;
-                win.older = if page.has_more {
-                    HistoryEdge::More
-                } else {
-                    HistoryEdge::End
-                };
+                win.older = HistoryEdge::past(page.has_more);
                 let mut gone = Vec::new();
                 while win.rows.len() > win.cap() {
                     if let Some((id, _)) = win.rows.pop_last() {

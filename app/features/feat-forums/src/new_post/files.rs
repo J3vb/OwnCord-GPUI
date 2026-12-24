@@ -22,13 +22,22 @@ impl NewPostDialog {
         self.models.read(cx).policies(self.session).upload.clone()
     }
 
-    fn can_attach(&self, cx: &App) -> bool {
-        UploadDesk::get(cx).is_some()
-            && self.policy(cx).max_upload_bytes > 0
-            && self.channel(cx).and_then(|c| c.can_attach) != Some(false)
+    /// Why no file may go with the post now, in the words of the message box.
+    pub(super) fn attach_refused(&self, cx: &App) -> Option<Key> {
+        if self.policy(cx).max_upload_bytes == 0 {
+            Some(Key::AttachServerDisabled)
+        } else if self.channel(cx).and_then(|c| c.can_attach) == Some(false) {
+            Some(Key::AttachNotAllowed)
+        } else {
+            None
+        }
     }
 
-    fn files(&self, cx: &App) -> Vec<UploadItem> {
+    fn can_attach(&self, cx: &App) -> bool {
+        UploadDesk::get(cx).is_some() && self.attach_refused(cx).is_none()
+    }
+
+    pub(super) fn files(&self, cx: &App) -> Vec<UploadItem> {
         UploadDesk::get(cx).map_or_else(Vec::new, |desk| desk.actions.draft(self.at()))
     }
 
@@ -78,14 +87,7 @@ impl NewPostDialog {
             None => return false,
             Some(Pasted::Files(paths)) => self.take(files_at(paths), cx),
             Some(Pasted::Addresses(paths, text)) => self.paste_addresses(paths, text, window, cx),
-            Some(Pasted::Picture(image)) => {
-                let file = (cx.background_executor()).spawn(async move { picture_file(image) });
-                cx.spawn(async move |this, cx| {
-                    let file = file.await;
-                    this.update(cx, |d, cx| d.take(vec![file], cx))
-                })
-                .detach();
-            }
+            Some(Pasted::Picture(image)) => self.take(vec![picture_file(image)], cx),
         }
         true
     }

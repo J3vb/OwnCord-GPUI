@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Entity};
-use owncord_client::types::{ChannelId, MessageId, SessionId, UserId};
+use owncord_client::types::{ChannelId, MessageId, PostingLock, SessionId, UserId};
 use owncord_viewmodel::{Date, now_unix_ms};
 
 use super::super::direct::DirectDock;
@@ -27,7 +27,7 @@ struct Shown<'a> {
     open: Option<&'a OpenWindow>,
     today: Date,
     waved: &'a HashSet<(SessionId, MessageId)>,
-    all_threads: &'a HashSet<ChannelId>,
+    all_threads: &'a HashSet<(SessionId, ChannelId)>,
     boxes: (
         &'a Entity<MessageBox>,
         &'a Entity<ThreadPanel>,
@@ -53,7 +53,7 @@ impl ServerShell {
             call: _, models: _,
             // Shared with the rows; whoever changes the names measures the
             // rows again.
-            names: _, today_cell: _, places: _,
+            names: _, today_cell: _,
             // Views of their own in the parts.
             voice_panel: _, room_info: _,
             // The rows give and take it; the focus draws the window itself.
@@ -69,9 +69,11 @@ impl ServerShell {
             popout_rows: _, reaction_picker: _, picker_shut_at: _, confirm: _,
             confirm_about: _, consent: _, viewer: _, full_video: _, typing: _, offline: _,
             call_panel: _, waiting_notice: _, voice_strip: _, ping: _, voice_buttons: _,
-            voice_password: _, volume_menu: _, server_tabs: _, halted: _,
+            voice_password: _, volume_menu: _, server_tabs: _, halted: _, own_face: _,
+            identity_ask: _,
             // Not drawn.
-            shows: _, own_typing: _, sent_edit: _, edits_sent: _, escape_ends_composition: _,
+            shows: _, own_typing: _, pinning: _, sent_edit: _, edits_sent: _,
+            escape_ends_composition: _,
             pins_ticket: _, reactors: _, flash_seq: _, pending_thread: _, pending_hit: _,
             clock: _, unread_rev: _, sidebar_pane: _, member_pane: _, search_pane: _, _subscriptions: _,
             _new_day: _,
@@ -105,6 +107,8 @@ impl ServerShell {
             s.all_threads.clone(),
             self.preview_id(),
             self.muted_for_you(cx),
+            // A voice channel that cannot be joined says why.
+            self.joining_lock(cx),
         )
     }
 
@@ -132,6 +136,12 @@ impl ServerShell {
             // "Join" is off as long as it lasts.
             self.timed_out(cx),
         )
+    }
+
+    /// What keeps the viewer from every voice channel, as long as it lasts.
+    fn joining_lock(&self, cx: &App) -> Option<PostingLock> {
+        let (session, now) = (self.session(cx)?, now_unix_ms());
+        self.models.read(cx).joining_lock(session, now, cx)
     }
 
     /// Until when the viewer is timed out, while they are.

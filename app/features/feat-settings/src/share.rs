@@ -34,6 +34,11 @@ pub(crate) const COPY: Setting = Setting::noted(
     Key::ShareSetCopy,
     Key::ShareSetCopyDesc,
 );
+pub(crate) const REMEMBER: Setting = Setting::noted(
+    registry::REMEMBER_MUTED_STREAMS,
+    Key::ShareSetRemember,
+    Key::ShareSetRememberDesc,
+);
 
 const MODES: &[(&str, Key)] = &[("detail", Key::ShareCrisp), ("motion", Key::ShareSmooth)];
 
@@ -66,17 +71,19 @@ impl SettingsWindow {
         let rate = self.choice(registry::SHARE_FPS, RATES, window, cx);
         let cursor = self.switch(registry::SHARE_CURSOR, window, cx);
         let copy = self.switch(registry::SHARE_COPY, window, cx);
+        let remember = self.switch(registry::REMEMBER_MUTED_STREAMS, window, cx);
         let rows = [
             MODE.row(mode, cx),
             QUALITY.row(quality, cx),
             FPS.row(rate, cx),
             CURSOR.row(cursor, cx),
             COPY.row(copy, cx),
+            REMEMBER.row(remember, cx),
         ];
         section(Key::ShareHeading, rows, cx)
     }
 
-    /// The mode brings its size and rate along, as in the share picker.
+    /// Another mode brings its size and rate along, as in the share picker.
     fn mode_choice(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
         let set: SetSegment = Rc::new(move |i, _, cx| {
@@ -86,6 +93,9 @@ impl SettingsWindow {
             };
             let text = |word: &str| SettingValue::Text(Arc::from(word));
             me.update(cx, |this, cx| {
+                if this.text_setting(registry::SHARE_MODE) == word {
+                    return;
+                }
                 let now = this.text_setting(registry::SHARE_QUALITY);
                 let now = SIZES.iter().find(|(word, _)| **word == *now);
                 let quality = mode.quality(now.map_or(ShareQuality::High, |(_, q)| *q));

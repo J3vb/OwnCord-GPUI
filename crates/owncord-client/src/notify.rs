@@ -12,15 +12,17 @@
 //! out. Nothing is delivered here, and nothing reads a clock or sleeps:
 //! pending mention rises come due through [`AlertPolicy::poll`].
 
+mod view;
+
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_proto::payloads::ChatMessage;
-use owncord_proto::{ChannelId, MessageId, RoleId, SessionId, UserId};
+use owncord_proto::{ChannelId, MessageId};
 use owncord_text::RichText;
 
 use crate::platform::{Notice, NoticeDraft, NoticePlace, NoticeTarget, NoticeWords, plain_body};
+pub use view::{ActivityEntry, AlertPrefs, AlertView, PlaceInfo, RunKind};
 
 /// How long a `mention_count` rise waits for an activity entry that carries
 /// the mention, and how long an entry that came first waits for its rise.
@@ -62,116 +64,6 @@ impl Level {
     pub fn parse(value: &str) -> Option<Self> {
         Self::CHOICES.into_iter().find(|l| l.as_str() == value)
     }
-}
-
-/// What the client knows about a channel id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlaceInfo {
-    /// A server channel (name without `#`).
-    Channel {
-        /// The channel's name.
-        name: String,
-    },
-    /// A direct message conversation.
-    Dm {
-        /// The conversation's shown name.
-        name: String,
-    },
-    /// A followed thread; it notifies as its parent does.
-    Thread {
-        /// The parent channel.
-        parent: ChannelId,
-        /// The parent's name (without `#`).
-        parent_name: String,
-        /// The thread's name.
-        name: String,
-        /// The reader has the thread open.
-        watching: bool,
-    },
-}
-
-/// The reader's notification preferences.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AlertPrefs {
-    /// Show popups.
-    pub desktop_notifications: bool,
-    /// Flash the taskbar.
-    pub flash_taskbar: bool,
-    /// The mention chime's switch.
-    pub mention_sound: bool,
-    /// The plain message chime's switch.
-    pub message_sound: bool,
-    /// Drop alerts only `@everyone`/`@here` caused.
-    pub suppress_everyone: bool,
-}
-
-impl Default for AlertPrefs {
-    /// The current client's defaults.
-    fn default() -> Self {
-        Self {
-            desktop_notifications: true,
-            flash_taskbar: true,
-            mention_sound: true,
-            message_sound: true,
-            suppress_everyone: false,
-        }
-    }
-}
-
-/// A read-only view of the session, asked at the moment of each decision.
-pub trait AlertView {
-    /// The signed-in user.
-    fn me(&self) -> UserId;
-    /// Whether the signed-in user holds `role`.
-    fn has_role(&self, role: RoleId) -> bool;
-    /// What `channel` is; `None` for an id the client does not know.
-    fn place(&self, channel: ChannelId) -> Option<PlaceInfo>;
-    /// Whether the reader blocked `user`.
-    fn blocked(&self, user: UserId) -> bool;
-    /// The name shown for `user`, if known.
-    fn user_name(&self, user: UserId) -> Option<String>;
-    /// The notification level of a channel (never a thread: its parent).
-    fn level(&self, channel: ChannelId) -> Level;
-    /// Whether a channel is muted.
-    fn muted(&self, channel: ChannelId) -> bool;
-    /// The preferences.
-    fn prefs(&self) -> AlertPrefs;
-    /// Do Not Disturb is on.
-    fn dnd(&self) -> bool;
-    /// The app window has focus.
-    fn window_focused(&self) -> bool;
-    /// The channel the main pane shows.
-    fn main_channel(&self) -> Option<ChannelId>;
-    /// The main pane shows the newest messages (not a jump into history).
-    fn main_at_live_tail(&self) -> bool;
-    /// The DM open in the popup, and whether its newest messages are in view.
-    fn dm_popup(&self) -> Option<(ChannelId, bool)>;
-    /// The newest message of `channel` the reader has read or the client has
-    /// loaded: the larger of the unread pointer and the newest loaded row.
-    fn watermark(&self, channel: ChannelId) -> Option<MessageId>;
-    /// Streamer mode is active now.
-    fn streamer_mode(&self) -> bool;
-    /// The server key, as a notice target names it.
-    fn server_key(&self) -> Arc<str>;
-    /// This sign-in.
-    fn session(&self) -> SessionId;
-    /// The server's name when more than one server is signed in.
-    fn server_label(&self) -> Option<String>;
-}
-
-/// One `channel_activity` entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ActivityEntry {
-    /// The channel (or followed thread).
-    pub channel: ChannelId,
-    /// The new message.
-    pub message: MessageId,
-    /// Its author, when the frame names one.
-    pub author: Option<UserId>,
-    /// The reader is mentioned.
-    pub mentions_you: bool,
-    /// `@everyone` or `@here` was used.
-    pub mentions_everyone: bool,
 }
 
 /// The sound a chime plays.
@@ -245,7 +137,7 @@ struct Shown<'a> {
 }
 
 fn subject(view: &dyn AlertView, channel: ChannelId, place: Option<&PlaceInfo>) -> Subject {
-    // Where it is open, and whether its newest messages are in view there.
+    // Where it is open, and whether its rows go up to the newest message.
     let (authority, open, seen) = match place {
         Some(PlaceInfo::Thread {
             parent, watching, ..
@@ -436,7 +328,7 @@ impl AlertPolicy {
                     .or_else(|| msg.user.display_name.clone())
                     .unwrap_or_else(|| msg.user.username.clone()),
             };
-            let body = plain_body(rich, &words.spoiler, &|id| view.user_name(id));
+            let body = plain_body(rich, &words.spoiler, &|kind| view.token_text(kind));
             let shown = Shown {
                 place: notice_place(place.as_ref(), msg.channel_id),
                 author: Some(&author),
@@ -469,6 +361,7 @@ impl AlertPolicy {
         }
         let place = view.place(entry.channel)?;
         if matches!(place, PlaceInfo::Dm { .. })
+            || !place.hints_count()
             || view
                 .watermark(entry.channel)
                 .is_some_and(|w| entry.message <= w)
@@ -529,7 +422,8 @@ impl AlertPolicy {
 
     /// A `mention_count` frame: `previous` is the total held before it. A
     /// rise waits [`MENTION_GRACE`] for an activity entry (see [`Self::poll`]);
-    /// a lowered total takes back pending rises.
+    /// a lowered total takes back pending rises. An id nobody knows may be a
+    /// thread the mention makes the reader follow, which is told later.
     pub fn on_mention_count(
         &mut self,
         channel: ChannelId,
@@ -538,7 +432,7 @@ impl AlertPolicy {
         view: &dyn AlertView,
         now: Instant,
     ) {
-        if matches!(view.place(channel), None | Some(PlaceInfo::Dm { .. }))
+        if matches!(view.place(channel), Some(PlaceInfo::Dm { .. }))
             || view.main_channel() == Some(channel)
         {
             return;
@@ -664,11 +558,16 @@ impl AlertPolicy {
 /// The alert for a mention rise nobody announced: no author, no body, and
 /// the click opens the channel. Never coalesced.
 fn mention_alert(channel: ChannelId, view: &dyn AlertView, words: &NoticeWords) -> Option<Alert> {
-    let place = view.place(channel);
-    if matches!(place, Some(PlaceInfo::Dm { .. })) || view.prefs().suppress_everyone {
+    // A mention makes the reader follow its thread, and that may be told
+    // after the total: asked here, not when the total came.
+    let place = view.place(channel)?;
+    if matches!(place, PlaceInfo::Dm { .. })
+        || !place.hints_count()
+        || view.prefs().suppress_everyone
+    {
         return None;
     }
-    let s = subject(view, channel, place.as_ref());
+    let s = subject(view, channel, Some(&place));
     if s.viewing || !channel_allows(view, s.authority, true, false) {
         return None;
     }
@@ -678,7 +577,7 @@ fn mention_alert(channel: ChannelId, view: &dyn AlertView, words: &NoticeWords) 
     }
     let popup = plan.popup.then(|| {
         let shown = Shown {
-            place: notice_place(place.as_ref(), channel),
+            place: notice_place(Some(&place), channel),
             author: None,
             mentioned: true,
             body: "",
@@ -698,6 +597,9 @@ fn mention_alert(channel: ChannelId, view: &dyn AlertView, words: &NoticeWords) 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use owncord_proto::{RoleId, SessionId, UserId};
 
     use super::*;
 
@@ -770,7 +672,16 @@ mod tests {
             parent_name: "dev".into(),
             name: "plan".into(),
             watching,
+            followed: true,
         }
+    }
+
+    fn unfollowed() -> PlaceInfo {
+        let mut place = thread(false);
+        if let PlaceInfo::Thread { followed, .. } = &mut place {
+            *followed = false;
+        }
+        place
     }
 
     impl AlertView for View {
@@ -788,6 +699,9 @@ mod tests {
         }
         fn user_name(&self, u: UserId) -> Option<String> {
             (u == user(ANA)).then(|| "Ana".to_owned())
+        }
+        fn token_text(&self, token: &RunKind) -> Option<String> {
+            matches!(token, RunKind::RoleMention(_)).then(|| "@Staff".to_owned())
         }
         fn level(&self, channel: ChannelId) -> Level {
             self.levels.get(&channel).copied().unwrap_or(Level::All)
@@ -965,6 +879,14 @@ mod tests {
         m.id = mid(6);
         assert!(r.msg(&m, 21).is_some());
         assert!(r.poll(30).is_empty(), "the rise before its message");
+    }
+
+    #[test]
+    fn a_popup_says_who_a_token_means() {
+        let mut r = Rig::new();
+        r.view.main = None;
+        let a = r.msg(&message(GENERAL, 5, ANA, "<@&3> hi"), 0).unwrap();
+        assert_eq!(a.popup.unwrap().body, "@Staff hi");
     }
 
     #[test]
@@ -1194,12 +1116,28 @@ mod tests {
     }
 
     #[test]
-    fn a_rise_is_ignored_for_the_main_pane_dms_and_unknown_ids() {
+    fn a_rise_is_ignored_for_the_main_pane_and_dms() {
         let mut r = Rig::new();
         r.rise(OTHER, 0, 1, 0);
         r.rise(DM, 0, 1, 0);
-        r.rise(99, 0, 1, 0);
         assert_eq!(r.policy.next_due(), None);
+    }
+
+    /// The first mention in a thread the reader never saw: the follow it
+    /// brings is told after the total. Edge case: an id that stays unknown.
+    #[test]
+    fn a_rise_waits_for_its_thread_to_be_told() {
+        let mut r = Rig::new();
+        r.rise(99, 0, 1, 0);
+        r.rise(98, 0, 1, 0);
+        let thread = r.view.places[&ch(THREAD)].clone();
+        r.view.places.insert(ch(99), thread);
+        let alerts = r.poll(3);
+        assert_eq!(alerts.len(), 1, "one for the thread, none for the id");
+        assert_eq!(
+            alerts[0].popup.as_ref().unwrap().title,
+            "You were mentioned in #dev \u{203a} plan"
+        );
     }
 
     #[test]
@@ -1230,6 +1168,25 @@ mod tests {
             rise[0].popup.as_ref().unwrap().title,
             "You were mentioned in #dev \u{203a} plan"
         );
+    }
+
+    /// The server tells every reader of a forum about each post. Edge case:
+    /// a mention makes the reader a follower, and the follow may come after
+    /// the total.
+    #[test]
+    fn hints_from_a_thread_nobody_here_follows_are_silent() {
+        let mut r = Rig::new();
+        r.view.places.insert(ch(THREAD), unfollowed());
+        let mut e = entry(THREAD, 6);
+        assert!(r.activity(&e, 0).is_none());
+        e.message = mid(7);
+        e.mentions_everyone = true;
+        assert!(r.activity(&e, 1).is_none(), "@everyone too");
+        r.rise(THREAD, 0, 1, 10);
+        assert!(r.poll(13).is_empty());
+        r.rise(THREAD, 1, 2, 20);
+        r.view.places.insert(ch(THREAD), thread(false));
+        assert_eq!(r.poll(23).len(), 1, "followed by now");
     }
 
     #[test]

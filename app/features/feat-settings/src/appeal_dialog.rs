@@ -9,11 +9,11 @@ use gpui::{
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::appeal_fits;
 use owncord_client::types::SessionId;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present_form};
-use owncord_ui::moderation_words::{appeal_refused, plain_line};
-use owncord_ui::{
-    ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme, Toast, ToastKind,
+use owncord_ui::dialog::{
+    buttons, close_later, error_line, frame, help, present_form, tell_if_closed,
 };
+use owncord_ui::moderation_words::{appeal_refused, plain_line};
+use owncord_ui::{ComposerEditor, ComposerEvent, KeptAs, Key, OverlayHost, Text, Theme};
 
 /// Sends the appeal's text.
 pub(crate) type Send = Box<dyn Fn(String, &mut App) -> Task<Result<(), ModerationError>>>;
@@ -101,23 +101,19 @@ impl AppealDialog {
         let kept = self.kept.clone();
         cx.spawn(async move |this, cx| {
             let why = answer.await.err().map(appeal_refused);
-            let in_window = this.update(cx, |this, cx| {
+            let told = this.update(cx, |this, cx| {
                 this.busy = false;
-                match why {
-                    None => this.close(cx),
-                    Some(why) => this.error = Some(why),
+                this.error = why;
+                if why.is_none() {
+                    this.close(cx);
                 }
                 cx.notify();
             });
-            cx.update(|cx| match why {
-                None => {
+            cx.update(|cx| {
+                if why.is_none() {
                     kept.take(cx);
                 }
-                // The window was closed meanwhile.
-                Some(why) if in_window.is_err() => {
-                    Toast::new(ToastKind::Error, Text::new(why)).show(cx);
-                }
-                Some(_) => {}
+                tell_if_closed(&told, why.map(Text::new), cx);
             });
         })
         .detach();

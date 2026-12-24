@@ -1,4 +1,4 @@
-//! Uploads against a loopback server (NET-2 developer mode): the request on
+//! Uploads against a loopback server (NET-2): the request on
 //! the wire, refusals before the body is through, stalls, dropped
 //! connections and files that change while they are sent.
 

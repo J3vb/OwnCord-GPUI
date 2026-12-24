@@ -101,11 +101,11 @@ fn the_edge_moves_with_the_keys(cx: &mut TestAppContext) {
     });
     assert!(found, "Tab reaches the edge");
     assert_eq!(kept(&models, &mut vcx), Some(256));
-    press(&mut vcx, "end left");
+    press(&mut vcx, "shift-left shift-left");
     assert_eq!(width(&mut vcx), px(360.));
     press(&mut vcx, "home right");
-    assert_eq!(width(&mut vcx), px(200.));
-    press(&mut vcx, "end right");
+    assert_eq!(width(&mut vcx), px(224.));
+    press(&mut vcx, "shift-left shift-left shift-left right");
     assert_eq!(kept(&models, &mut vcx), Some(344));
 
     vcx.update(|_, cx| {

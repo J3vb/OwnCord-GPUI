@@ -149,6 +149,7 @@ impl DomainState {
         live: bool,
         rev: Rev,
     ) -> AroundOutcome {
+        let clock_offset_ms = self.clock_offset_ms;
         let w = ticket.window;
         let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&w) else {
@@ -197,7 +198,8 @@ impl DomainState {
         let from = win.fetch_edits_from;
         win.note_rechecks(from, fetched.iter().map(|m| m.id));
         for m in fetched {
-            let mut row = win.with_edits_since(from, MessageRow::from_wire(m));
+            let row = MessageRow::on_our_clock(m, clock_offset_ms);
+            let mut row = win.with_edits_since(from, row);
             row.thread = threads.starter_link(m.id, row.thread);
             win.rows.insert(m.id, Arc::new(row));
         }
@@ -206,16 +208,8 @@ impl DomainState {
         win.evict_oldest();
         win.cursor_older = None;
         win.cursor_newer = None;
-        win.older = if page.has_more_before {
-            HistoryEdge::More
-        } else {
-            HistoryEdge::End
-        };
-        win.newer = if page.has_more_after {
-            HistoryEdge::More
-        } else {
-            HistoryEdge::End
-        };
+        win.older = HistoryEdge::past(page.has_more_before);
+        win.newer = HistoryEdge::past(page.has_more_after);
         let found = win.rows.contains_key(&target);
         win.anchor = (page.has_more_after && found).then_some(target);
         win.deleted_during_fetch.clear();

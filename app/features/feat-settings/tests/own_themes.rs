@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use common::{Actions, bounds, click, open, open_tab, press};
 use feat_settings::SettingsWindow;
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::themes::{MAX_THEMES, SavedTheme, ThemeStore};
 use owncord_services::ThemeDesk;
@@ -239,38 +239,47 @@ fn leaving_the_editor_with_changes_asks_first(cx: &mut TestAppContext) {
     assert_eq!(store.list()[0].name, "Evening plum");
 }
 
-/// Edge case: the window goes to the tray in the middle of a theme. Nothing
-/// was asked, so the theme is in its editor when the window comes back, as it
-/// was, and Cancel still asks nothing of the saved one.
+/// The window closes to the tray over a theme being made: the editor is open
+/// again, with everything in it, when the page is next shown. A theme that
+/// was cancelled does not come back.
 #[gpui::test]
-fn an_unfinished_theme_is_there_when_the_window_comes_back(cx: &mut TestAppContext) {
-    let store = one_theme(cx);
+fn an_unsaved_theme_comes_back_after_the_window_closes(cx: &mut TestAppContext) {
+    let store = Arc::new(ThemeStore::new(Default::default(), None));
+    let themes = Arc::clone(&store);
+    cx.update(|cx| owncord_services::init_themes(themes, cx));
     let (view, fake, mut vcx, models) = open(cx);
     vcx.simulate_resize(size(px(1280.), px(1800.)));
     open_tab(&mut vcx, &models, SettingsTab::Appearance);
-    click(&mut vcx, "own-theme-edit-a");
-    typed(&mut vcx, "own-theme-name", "Plum");
+    click(&mut vcx, "own-theme-new");
+    typed(&mut vcx, "own-theme-name", "Forest");
     typed(&mut vcx, "own-theme-chat", "#10201a");
     drop(view);
-    let mut again = |vcx: &mut VisualTestContext| {
-        vcx.update(|window, _| window.remove_window());
-        vcx.run_until_parked();
-        let (models, actions) = (models.clone(), Actions(fake.clone()));
-        let (_, new) = cx.add_window_view(|window, cx| {
-            SettingsWindow::new(models, Rc::new(actions), window, cx)
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+
+    let (m, actions) = (models.clone(), Rc::clone(&fake));
+    let (view, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(m, Rc::new(Actions(actions)), w, cx))
         });
-        new.simulate_resize(size(px(1280.), px(1800.)));
-        new.run_until_parked();
-        new.clone()
-    };
-    let mut vcx = again(&mut vcx);
+    vcx.run_until_parked();
     bounds(&mut vcx, "own-theme-editor");
     click(&mut vcx, "own-theme-save");
-    let saved = store.list().remove(0);
-    assert_eq!((saved.id.as_str(), saved.name.as_str()), ("a", "Plum"));
-    assert_eq!(saved.colors.get("bg-primary").unwrap(), "#10201a");
-    // It was saved: nothing waits for the next window.
-    let mut vcx = again(&mut vcx);
+    let made = store.list().remove(0);
+    assert_eq!(made.name, "Forest");
+    assert_eq!(made.colors.get("bg-primary").unwrap(), "#10201a");
+
+    click(&mut vcx, "own-theme-new");
+    typed(&mut vcx, "own-theme-name", "Not this one");
+    click(&mut vcx, "own-theme-cancel");
+    drop(view);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    let (_view, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(1800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(models, Rc::new(Actions(fake)), w, cx))
+        });
+    vcx.run_until_parked();
     assert!(vcx.debug_bounds("own-theme-editor").is_none());
 }
 

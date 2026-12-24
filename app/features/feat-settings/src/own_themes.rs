@@ -17,7 +17,7 @@ use owncord_ui::{
 
 use crate::pages::section_with;
 use crate::search::marked;
-use crate::theme_editor::{EditorClosed, ThemeEditor, Unsaved};
+use crate::theme_editor::{EditorClosed, ThemeDraft, ThemeEditor};
 use crate::theme_picture::PicturePart;
 use crate::your_games::named;
 
@@ -30,42 +30,34 @@ pub struct OwnThemes {
     scroll: ScrollHandle,
     /// Where the page was before the editor opened.
     place: Point<Pixels>,
-    _subs: Vec<Subscription>,
+    _changes: Option<Subscription>,
 }
 
 impl OwnThemes {
     /// The list of the app's themes; dialogs show on `overlay`, and
-    /// `scroll` is the page's. A theme the last window left unsaved is in
-    /// its editor again.
+    /// `scroll` is the page's.
     pub(crate) fn new(
         overlay: Entity<OverlayHost>,
         scroll: ScrollHandle,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let desk = ThemeDesk::get(cx);
-        let mut subs = vec![cx.on_release(|this: &mut Self, cx| {
-            if let Some(kept) = this.editor().and_then(|e| e.read(cx).unsaved(cx)) {
+        let changes = desk.as_ref().map(|d| cx.observe(d, |_, _, cx| cx.notify()));
+        // A closing window takes the editor along without leaving it.
+        cx.on_release(|this: &mut Self, cx| {
+            if let Some(kept) = this.editor().and_then(|e| e.read(cx).kept(cx)) {
                 cx.set_global(kept);
             }
-        })];
-        subs.extend(desk.as_ref().map(|d| cx.observe(d, |_, _, cx| cx.notify())));
-        let mut this = Self {
+        })
+        .detach();
+        Self {
             desk,
             overlay,
             editor: None,
             scroll,
             place: Point::default(),
-            _subs: subs,
-        };
-        if cx.has_global::<Unsaved>()
-            && let Some(desk) = this.desk.clone()
-        {
-            let kept = cx.remove_global::<Unsaved>();
-            let editor = cx.new(|cx| ThemeEditor::resume(desk, kept, window, cx));
-            this.show_editor(editor, cx);
+            _changes: changes,
         }
-        this
     }
 
     /// The open editor.
@@ -89,10 +81,23 @@ impl OwnThemes {
             return;
         };
         let editor = cx.new(|cx| ThemeEditor::new(desk, theme, window, cx));
-        self.show_editor(editor, cx);
+        self.open_editor(editor, cx);
     }
 
-    fn show_editor(&mut self, editor: Entity<ThemeEditor>, cx: &mut Context<Self>) {
+    /// Opens the editor again on the changes a closed window left.
+    pub(crate) fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() || !cx.has_global::<ThemeDraft>() {
+            return;
+        }
+        let Some(desk) = self.desk.clone() else {
+            return;
+        };
+        let kept = cx.remove_global::<ThemeDraft>();
+        let editor = cx.new(|cx| ThemeEditor::resume(desk, kept, window, cx));
+        self.open_editor(editor, cx);
+    }
+
+    fn open_editor(&mut self, editor: Entity<ThemeEditor>, cx: &mut Context<Self>) {
         let subs = [
             cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.subscribe(&editor, |this, _, _: &EditorClosed, cx| {

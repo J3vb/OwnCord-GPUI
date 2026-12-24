@@ -1,9 +1,8 @@
 //! What a frame from the server does.
 
 use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
-    new_request_id, server_frames, write,
+    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live, Phase, RestartPlan,
+    Task, VoiceSignal, bump, calls, decode, healthy, new_request_id, server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
@@ -24,6 +23,7 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -57,12 +57,18 @@ impl Task {
         live: &Live,
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
+        if matches!(msg, Inbound::Activity | Inbound::Text(..)) {
+            self.note_heard(ctx);
+        }
         match msg {
             Inbound::Activity => None,
             Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
                 healthy: healthy(ctx),
             }),
-            Inbound::Text(text, _queued) => self.on_frame(&text, live, ctx),
+            Inbound::Text(text, _queued) => {
+                let read = AssertUnwindSafe(|| self.on_frame(&text, live, ctx));
+                catch_unwind(read).unwrap_or_else(|_| Some(self.frame_panicked(ctx)))
+            }
         }
     }
 
@@ -73,12 +79,7 @@ impl Task {
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
         let Ok(env) = Envelope::parse(text) else {
-            // Unreadable: it may have been sequenced. Ask for full state.
-            if matches!(ctx.phase, Phase::Connected(_)) {
-                bump(&self.counters.decode_failures);
-                self.full_state_owed = true;
-                self.arm_gap(ctx);
-            }
+            self.on_formless(ctx);
             return None;
         };
         if ctx.phase == Phase::AwaitingAuth {
@@ -133,13 +134,14 @@ impl Task {
                     self.on_auth_ok(&ok, live, ctx);
                     None
                 }
-                Err(_) => {
+                Err(e) => {
+                    tracing::warn!(error = %e, "the answer to the sign-in could not be read");
                     bump(&self.counters.decode_failures);
                     // The server answered and took the account: the sign-in
                     // did not time out.
                     self.first_auth = None;
                     self.full_state_owed = true;
-                    Some(AttemptEnd::Unreadable)
+                    Some(AttemptEnd::Unreadable { healthy: None })
                 }
             },
             Some(ServerMsgType::AuthError) => {
@@ -288,30 +290,12 @@ impl Task {
         self.flush_game(live);
     }
 
-    /// Tells the orchestrator when somebody watches or hears something else.
-    pub(super) fn signal_watching(&mut self) {
-        let watching = self.domain.voice_watching();
-        if watching != self.watching {
-            self.watching = Arc::clone(&watching);
-            self.voice(VoiceSignal::Watching(watching));
-        }
-    }
-
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(super) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
-        }
-    }
-
-    pub(super) fn signal_resumed(&mut self) {
-        if let Some(me) = self.domain.me().map(|m| m.id) {
-            let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.domain.forget_voice_watching();
-            self.signal_watching();
-            self.voice(VoiceSignal::Resumed { me, after_restart });
+    /// A whole `ready` is taken in: no full state is owed any more.
+    fn ready_read(&mut self, live: &Live) {
+        self.seq.settle();
+        self.full_state_owed = false;
+        if std::mem::take(&mut self.unreadable) {
+            self.set_connected(live);
         }
     }
 
@@ -357,11 +341,6 @@ impl Task {
                     self.seq.new_epoch();
                     ctx.expect_ready = true;
                 }
-                self.seq.settle();
-                self.full_state_owed = false;
-                if std::mem::take(&mut self.unreadable) {
-                    self.set_connected(live);
-                }
                 self.counters
                     .decode_failures
                     .fetch_add(u64::from(r.skipped()), Ordering::Relaxed);
@@ -371,10 +350,11 @@ impl Task {
                         .map(|now| t.saturating_sub(now))
                 });
                 if let Some(offset) = offset {
+                    self.clock_measured(ctx);
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
-                let d = self.domain.apply_ready_all(
+                let mut d = self.domain.apply_ready_all(
                     &r.channels,
                     r.capabilities,
                     &r.voice_states,
@@ -388,7 +368,6 @@ impl Task {
                     }),
                     Some(&r.dm_channels),
                 );
-                let mut d = d;
                 let wait_until = r
                     .new_member_wait_until
                     .as_deref()
@@ -407,6 +386,7 @@ impl Task {
                 d.extend(server.apply_games_supported(r.capabilities.game_activity));
                 d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
+                d.extend(self.catch_screen_up(next));
                 self.emit(d);
                 if !std::mem::replace(&mut self.clock_known, true) {
                     self.remint_outbox();
@@ -439,6 +419,7 @@ impl Task {
                         roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
+                        away: self.away(),
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -447,6 +428,8 @@ impl Task {
                     self.signal_resumed();
                     self.revalidate_all(true);
                 }
+                // Last: a `ready` that panics on the way was not read.
+                self.ready_read(live);
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
@@ -516,9 +499,7 @@ impl Task {
                     let w = WindowKey(e.channel_id);
                     if self.subs.is_live(w) && !self.domain.is_dm(w) {
                         self.domain.hint_activity(w, e.message_id);
-                        if self.domain.take_behind(w) {
-                            self.start_fetch(w);
-                        }
+                        self.read_if_behind(w);
                     }
                 }
                 if !fresh.is_empty() {
@@ -547,16 +528,16 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.read_if_behind(WindowKey(e.channel_id));
                 self.reread_dms();
                 self.actions.deleted(e.message_id);
             }),
             ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
                 let d = self.domain.apply_chat_bulk_deleted(&b);
                 self.emit(d);
+                self.read_if_behind(WindowKey(b.channel_id));
                 self.reread_dms();
-                for id in &b.ids {
-                    self.actions.deleted(*id);
-                }
+                b.ids.iter().for_each(|id| self.actions.deleted(*id));
             }),
             ServerMsgType::ChatPinned => decode(env).map(|p: ChatPinned| {
                 let d = self.domain.apply_chat_pinned(&p);
@@ -648,6 +629,8 @@ impl Task {
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
                 self.emit(d);
+                // At once: it may be back with the next frame.
+                self.follow_access(Some(live));
             }),
             ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
                 if self
@@ -741,7 +724,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -785,6 +768,7 @@ impl Task {
                 self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Pong => {
+                self.follow_clock_step(ctx);
                 for reply in self.pings.drain(..) {
                     let _ = reply.send(());
                 }
@@ -831,22 +815,9 @@ impl Task {
             // (section 5.5).
             _ => Ok(()),
         };
-        if decoded.is_err() {
-            // A known frame that fails typed decode: its seq is consumed by
-            // the caller, full state is owed, and a gap resume is armed.
-            bump(&self.counters.decode_failures);
-            if kind == ServerMsgType::Ready {
-                // Sent once and without a `seq`: nothing would bring it
-                // again on this socket.
-                self.full_state_owed = true;
-                return Some(AttemptEnd::Unreadable);
-            }
-            if env.seq.is_some() {
-                self.full_state_owed = true;
-                self.arm_gap(ctx);
-            }
-        }
-        None
+        decoded
+            .err()
+            .and_then(|e| self.on_unread(kind, env.seq.is_some(), &e, ctx))
     }
 
     pub(super) fn on_error(
@@ -865,20 +836,17 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
-            if self.presence.refused(req, code, Instant::now()) {
+            if let Some(text_lost) = self.presence.refused(req, code, Instant::now()) {
                 self.own_status_refused();
+                if text_lost {
+                    self.alert(LiveAlert::CustomStatusRefused(code));
+                }
                 return None;
             }
             if self.game.refused(req, code) {
                 return None;
             }
-            if self.thread_focus_sent == Some(req) {
-                // Threads opened faster than the server allows: without the
-                // focus the newest one gets no messages, so it asks again.
-                if code == Some(WsErrorCode::RateLimited) {
-                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
-                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
-                }
+            if self.thread_focus_refused(req, e) {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -918,7 +886,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -949,7 +921,10 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }

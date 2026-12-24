@@ -1,10 +1,9 @@
 //! The keyboard in the Moderation Center. Escape closes the open item and
 //! puts the keyboard on its row, and closes the center from there, as
 //! J3vb/OwnCord (AGPL-3.0) `Client/src/features/moderation/queueParts.ts`
-//! does it. What was typed and not sent is asked about first.
+//! does it. What was typed and not sent waits for its item.
 
 use gpui::{Context, KeyDownEvent, Window};
-use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text};
 
 use super::list::rows::key;
 use super::{Closed, ModerationCenter, Tab};
@@ -35,20 +34,10 @@ impl ModerationCenter {
         }
         cx.stop_propagation();
         let Some(open) = self.open_item(cx) else {
-            self.close(window, cx);
+            cx.emit(Closed);
             return;
         };
-        let typed = self.typed(self.tab, cx);
-        let leave = move |this: &mut Self, window: &mut Window, cx: &mut Cx| {
-            this.close_item(&open, window, cx);
-        };
-        self.unless_typed(typed, leave, window, cx);
-    }
-
-    /// Closes the center.
-    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Cx) {
-        let typed = self.typed(Tab::Reports, cx) || self.typed(Tab::Appeals, cx);
-        self.unless_typed(typed, |_, _, cx| cx.emit(Closed), window, cx);
+        self.close_item(&open, window, cx);
     }
 
     fn open_item(&self, cx: &Cx) -> Option<String> {
@@ -59,15 +48,6 @@ impl ModerationCenter {
         open.map(str::to_owned)
     }
 
-    /// Whether text for the open item of `tab` is not sent yet.
-    fn typed(&self, tab: Tab, cx: &Cx) -> bool {
-        let field = match tab {
-            Tab::Reports => &self.note,
-            Tab::Appeals => &self.decision_note,
-        };
-        !field.value(cx).trim().is_empty()
-    }
-
     fn close_item(&mut self, open: &str, window: &mut Window, cx: &mut Cx) {
         match (self.tab, &self.appeals) {
             (Tab::Appeals, Some(appeals)) => appeals.update(cx, Queue::close),
@@ -76,37 +56,5 @@ impl ModerationCenter {
         if !self.keys.focus(&key(open), window, cx) {
             window.focus(&self.focus, cx);
         }
-    }
-
-    /// Runs `leave`, which drops what was typed; asks first when that is
-    /// something.
-    fn unless_typed(
-        &mut self,
-        typed: bool,
-        leave: impl Fn(&mut Self, &mut Window, &mut Cx) + 'static,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        if !typed {
-            leave(self, window, cx);
-            return;
-        }
-        let me = cx.weak_entity();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "mod-unsent",
-            Text::new(Key::ModUnsentTitle),
-            vec![Text::new(Key::ModUnsentBody)],
-            Text::new(Key::Discard),
-            ButtonKind::Danger,
-            move |window, cx| {
-                me.update(cx, |this, cx| leave(this, window, cx)).ok();
-            },
-            window,
-            cx,
-        );
-        dialog.update(cx, |d, cx| {
-            d.set_cancel_label(Text::new(Key::KeepEditing), cx)
-        });
     }
 }

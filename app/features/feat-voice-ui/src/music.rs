@@ -22,7 +22,7 @@ use owncord_client::types::{
 };
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::{TileKey, ViewModels};
+use owncord_viewmodel::{CallExtra, TileKey, ViewModels};
 
 use crate::CallActions;
 use crate::call_view::CallView;
@@ -159,6 +159,13 @@ impl Music {
         }
     }
 
+    pub(crate) fn set_muted(&self, of: SoundSource, muted: bool, cx: &mut Context<Self>) {
+        if let Some((session, _)) = self.place {
+            self.actions.set_sound_muted(session, of, muted, cx);
+            cx.notify();
+        }
+    }
+
     /// The music button is pressed: what is shared stops, or the picker
     /// opens in `window`.
     pub fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -167,7 +174,7 @@ impl Music {
             self.actions.share_music(None, cx);
             return;
         }
-        if !voice.held() {
+        if voice.why_off(CallExtra::Music).is_some() {
             return;
         }
         let (me, actions) = (cx.entity().downgrade(), Rc::clone(&self.actions));

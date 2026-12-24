@@ -584,6 +584,8 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
+        // detached: ends with the load or the session; `Pending` turns a panic into a failed
+        // picture.
         self.inner.runtime.spawn(async move {
             // Clears the key from `loading` even if the task panics.
             let mut guard = Pending {
@@ -646,6 +648,8 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
+        // detached: ends with its receiver or the session; a panic closes the channel and
+        // the picture stands still.
         self.inner.runtime.spawn(async move {
             let load = async {
                 let slots = match key.source {
@@ -822,12 +826,16 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         if let Some((b, blob_key)) = blobs {
             match (&decoded, from_disk) {
                 (Ok(_), false) => {
+                    // detached: ends with the write; without it the picture is fetched again
+                    // next time.
                     drop(tokio::task::spawn_blocking(move || {
                         let _ = b.put(&blob_key, &bytes);
                         drop(all);
                     }));
                 }
                 (Err(_), true) => {
+                    // detached: ends with the removal; without it the next read drops the
+                    // copy.
                     drop(tokio::task::spawn_blocking(move || b.remove(&blob_key)));
                 }
                 _ => {}

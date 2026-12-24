@@ -14,15 +14,16 @@ use crate::revision::Revision;
 pub struct DmEntry {
     /// Core's row: peers, preview, last message time.
     pub row: Arc<DmRow>,
-    /// The name to show: a group's name, else the others' names.
+    /// The name to show: a group's name, else the others' names, else what
+    /// an empty group is called.
     pub title: Arc<str>,
 }
 
 impl DmEntry {
-    fn new(row: &Arc<DmRow>) -> Self {
+    fn new(row: &Arc<DmRow>, empty_group: &Arc<str>) -> Self {
         Self {
             row: Arc::clone(row),
-            title: title_of(row),
+            title: title_of(row).unwrap_or_else(|| Arc::clone(empty_group)),
         }
     }
 
@@ -50,10 +51,11 @@ impl DmEntry {
 const NAMED: usize = 3;
 
 /// A group's name, else each other member's nickname or handle, joined
-/// with ", " and cut after three (as the current client names a DM).
-pub fn title_of(row: &DmRow) -> Arc<str> {
+/// with ", " and cut after three (as the current client names a DM). `None`
+/// for a group everyone else left.
+pub fn title_of(row: &DmRow) -> Option<Arc<str>> {
     if !row.name.is_empty() {
-        return Arc::clone(&row.name);
+        return Some(Arc::clone(&row.name));
     }
     let names: Vec<&str> = row
         .peers
@@ -67,20 +69,21 @@ pub fn title_of(row: &DmRow) -> Arc<str> {
         })
         .collect();
     if names.is_empty() && row.is_group {
-        return Arc::from("Empty group");
+        return None;
     }
-    match names.split_at_checked(NAMED) {
+    Some(match names.split_at_checked(NAMED) {
         Some((first, more @ [_, ..])) => {
             Arc::from(format!("{} and {} more", first.join(", "), more.len()))
         }
         _ => Arc::from(names.join(", ")),
-    }
+    })
 }
 
 /// The open DMs, by session.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DirectMessages {
     sessions: HashMap<SessionId, Arc<[DmEntry]>>,
+    empty_group: Arc<str>,
     people: HashMap<SessionId, Revision>,
 }
 
@@ -101,6 +104,11 @@ impl DirectMessages {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// What a group without a name is called when everyone else left it.
+    pub fn call_empty_groups(&mut self, name: Arc<str>) {
+        self.empty_group = name;
     }
 
     /// `session`'s open DMs, most recent first.
@@ -129,7 +137,7 @@ impl DirectMessages {
 
     /// Changes when a DM of `session` came or went, or its name or its people
     /// changed, and not with its messages.
-    pub(crate) fn people_rev(&self, session: SessionId) -> Revision {
+    pub fn people_rev(&self, session: SessionId) -> Revision {
         self.people.get(&session).copied().unwrap_or_default()
     }
 
@@ -138,7 +146,9 @@ impl DirectMessages {
         let session = delta.session_id;
         match &delta.kind {
             DeltaKind::DmsChanged { dms } => {
-                let next: Arc<[DmEntry]> = dms.iter().map(DmEntry::new).collect();
+                let next: Arc<[DmEntry]> = (dms.iter())
+                    .map(|dm| DmEntry::new(dm, &self.empty_group))
+                    .collect();
                 if self.sessions.get(&session) == Some(&next) {
                     return false;
                 }
@@ -204,7 +214,7 @@ mod tests {
         let names = ["ann", "bob", "cy", "dee", "eve"];
         let title = |n: usize| {
             let peers = (names[..n].iter().zip(5..)).map(|(name, id)| peer(id, name, ""));
-            title_of(&dm(1, "", peers.collect())).to_string()
+            title_of(&dm(1, "", peers.collect())).unwrap().to_string()
         };
         assert_eq!(title(3), "ann, bob, cy");
         assert_eq!(title(4), "ann, bob, cy and 1 more");
@@ -214,15 +224,19 @@ mod tests {
     #[test]
     fn titles_and_order_follow_core_and_an_ended_session_forgets() {
         let mut d = DirectMessages::new();
+        d.call_empty_groups(Arc::from("Nobody here"));
+        let mut left = (*dm(4, "", Vec::new())).clone();
+        left.is_group = true;
         let rows = vec![
             dm(2, "", vec![peer(5, "ann", "Annie")]),
             dm(1, "", vec![peer(6, "bob", ""), peer(7, "cy", "Cy")]),
             dm(3, "Trip", vec![peer(6, "bob", "")]),
+            Arc::new(left),
         ];
         assert!(d.apply(&changed(s(1), rows.clone())));
         assert!(!d.apply(&changed(s(1), rows)), "the same list is no change");
         let titles: Vec<&str> = d.entries(s(1)).iter().map(|e| &*e.title).collect();
-        assert_eq!(titles, ["Annie", "bob, Cy", "Trip"]);
+        assert_eq!(titles, ["Annie", "bob, Cy", "Trip", "Nobody here"]);
         assert!(d.is_dm(s(1), ChannelId::new(3).unwrap()));
         assert!(d.entries(s(2)).is_empty());
         assert!(d.apply(&Delta {
