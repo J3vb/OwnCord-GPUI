@@ -1,11 +1,16 @@
 //! A virtual list over rows that have an identity: a change splices only the
 //! rows that differ, and the reader stays on the row they were looking at.
 
+mod keyboard;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::rc::Rc;
 
-use gpui::{ListAlignment, ListOffset, ListState, px};
+use gpui::{FocusHandle, ListAlignment, ListOffset, ListState, px};
+
+pub(crate) use keyboard::bring_edge;
 
 /// How far past the top row to look for one that is still there.
 const ANCHOR_SEARCH: usize = 32;
@@ -14,6 +19,11 @@ const ANCHOR_SEARCH: usize = 32;
 pub struct VirtualRows<K> {
     list: ListState,
     keys: RefCell<Vec<K>>,
+    /// What holds the keyboard's place in each row; none for rows that only
+    /// the mouse uses.
+    focus: RefCell<Rc<[FocusHandle]>>,
+    /// The row the keyboard was in at the last draw.
+    on: RefCell<Option<FocusHandle>>,
 }
 
 impl<K> std::fmt::Debug for VirtualRows<K> {
@@ -34,6 +44,8 @@ impl<K: Eq + Hash> VirtualRows<K> {
         Self {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             keys: RefCell::new(Vec::new()),
+            focus: RefCell::new(Rc::default()),
+            on: RefCell::new(None),
         }
     }
 
@@ -45,6 +57,10 @@ impl<K: Eq + Hash> VirtualRows<K> {
     /// Takes the rows as they are now. Only rows that came, left or moved
     /// are spliced, so the others keep their measured heights.
     pub fn sync(&self, keys: Vec<K>) {
+        self.splice(keys, None);
+    }
+
+    fn splice(&self, keys: Vec<K>, new_focus: Option<&dyn Fn() -> FocusHandle>) {
         let mut old = self.keys.borrow_mut();
         if *old == keys {
             return;
@@ -64,6 +80,17 @@ impl<K: Eq + Hash> VirtualRows<K> {
                     offset_in_item: top.offset_in_item,
                 })
         };
+        if let Some(new) = new_focus {
+            let mut focus = self.focus.borrow_mut();
+            let mut now: Vec<Option<FocusHandle>> = vec![None; keys.len()];
+            for &(was, at) in &kept {
+                if let (Some(slot), Some(handle)) = (now.get_mut(at), focus.get(was)) {
+                    *slot = Some(handle.clone());
+                }
+            }
+            *focus = now.into_iter().map(|f| f.unwrap_or_else(new)).collect();
+        }
+        let focus = self.focus.borrow();
         // Back to front, so the earlier positions still hold.
         let (mut old_end, mut new_end) = (old.len(), keys.len());
         let ends = kept.iter().rev().map(|&(was, now)| (Some(was), Some(now)));
@@ -71,7 +98,8 @@ impl<K: Eq + Hash> VirtualRows<K> {
             let old_from = was.map_or(0, |i| i + 1);
             let new_from = now.map_or(0, |i| i + 1);
             if old_from < old_end || new_from < new_end {
-                self.list.splice(old_from..old_end, new_end - new_from);
+                let new = (new_from..new_end).map(|ix| focus.get(ix).cloned());
+                self.list.splice_focusable(old_from..old_end, new);
             }
             (old_end, new_end) = (was.unwrap_or(0), now.unwrap_or(0));
         }

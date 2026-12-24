@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement as _, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, Stateful, Styled as _, Window,
-    canvas, point, px,
+    App, Bounds, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement as _,
+    KeyDownEvent, ListState, MouseButton, ParentElement as _, Pixels, Point, ScrollHandle,
+    Stateful, Styled as _, Window, canvas, div, point, px,
 };
 
 use crate::Theme;
+use crate::virtual_rows::bring_edge;
 
 /// The width of the ring, which lies inside the row: a list clips its rows.
 const RING: f32 = 2.;
@@ -60,15 +61,34 @@ pub struct RowHandle {
     focus: FocusHandle,
     /// What a press of the mouse on the row gives the focus to.
     home: Option<FocusHandle>,
-    /// Where the row was drawn last.
-    at: Rc<Cell<Bounds<Pixels>>>,
+    at: Rc<Spot>,
+}
+
+/// Where a row was drawn last.
+#[derive(Default)]
+struct Spot {
+    bounds: Cell<Bounds<Pixels>>,
+    /// Drawn since the last draw began: a virtual list leaves rows out.
+    drawn: Cell<bool>,
+    /// The list has to scroll until the whole row shows.
+    wanted: Cell<bool>,
+}
+
+impl Spot {
+    fn drawn_at(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+        self.bounds.set(bounds);
+        self.drawn.set(true);
+        if self.wanted.take() {
+            window.request_autoscroll(bounds);
+        }
+    }
 }
 
 impl RowHandle {
     /// Where a menu of the row opens from the keyboard: under its left end.
     pub(crate) fn menu_point(&self) -> impl Fn() -> Point<Pixels> + use<> {
         let at = self.at.clone();
-        move || at.get().bottom_left()
+        move || at.bounds.get().bottom_left()
     }
 
     /// A press of the mouse gives the focus to `home` instead.
@@ -98,15 +118,20 @@ impl RowHandle {
                 window.prevent_default();
             })
             .child(
-                canvas(move |bounds, _, _| at.set(bounds), |_, (), _, _| {})
-                    .absolute()
-                    .inset_0(),
+                canvas(
+                    move |bounds, window, _| at.drawn_at(bounds, window),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
     }
 }
 
 struct Row {
     id: ElementId,
+    /// The row of the virtual list it is in.
+    item: Option<usize>,
     handle: RowHandle,
 }
 
@@ -116,6 +141,10 @@ struct Row {
 /// Each draw starts with [`Self::begin`], asks for every row from the top
 /// with [`Self::row`] and ends with [`Self::end`]; the list's scroll area
 /// tracks [`Self::scroll`] and calls [`Self::on_key`].
+///
+/// In a virtual list a draw starts with [`Self::begin_in`] and names every
+/// row with [`Self::row_in`], drawn or not; those drawn get theirs with
+/// [`Self::drawn_row`]. [`Self::entry`] stands after the list.
 #[derive(Default)]
 pub struct RowFocus {
     home: Option<FocusHandle>,
@@ -127,6 +156,10 @@ pub struct RowFocus {
     stop: RefCell<Option<ElementId>>,
     /// The active row of the last draw.
     active: RefCell<Option<ElementId>>,
+    /// The virtual list the rows are in.
+    list: RefCell<Option<ListState>>,
+    /// The row in it where Tab stops since the last draw.
+    stops_at: RefCell<Option<(usize, RowHandle)>>,
 }
 
 impl RowFocus {
@@ -163,24 +196,55 @@ impl RowFocus {
 
     /// Starts a draw.
     pub fn begin(&self) {
+        self.list.take();
         let rows = self.rows.take();
         *self.before.borrow_mut() = rows.into_iter().map(|r| (r.id, r.handle)).collect();
     }
 
+    /// Starts a draw of rows in `list`.
+    pub fn begin_in(&self, list: ListState) {
+        self.begin();
+        *self.list.borrow_mut() = Some(list);
+    }
+
     /// The focus of the next row, which `id` names among them.
     pub fn row(&self, id: impl Into<ElementId>, cx: &App) -> RowHandle {
-        let id = id.into();
+        self.add(id.into(), None, cx)
+    }
+
+    /// Names the next row, which is in row `item` of the virtual list.
+    pub fn row_in(&self, item: usize, id: impl Into<ElementId>, cx: &App) {
+        self.add(id.into(), Some(item), cx);
+    }
+
+    fn add(&self, id: ElementId, item: Option<usize>, cx: &App) -> RowHandle {
         let known = self.before.borrow_mut().remove(&id);
-        let handle = known.unwrap_or_else(|| RowHandle {
-            focus: cx.focus_handle(),
-            home: self.home.clone(),
-            at: Rc::default(),
-        });
+        let handle = known.unwrap_or_else(|| self.new_handle(cx));
+        handle.at.drawn.set(false);
         self.rows.borrow_mut().push(Row {
             id,
+            item,
             handle: handle.clone(),
         });
         handle
+    }
+
+    fn new_handle(&self, cx: &App) -> RowHandle {
+        RowHandle {
+            focus: cx.focus_handle(),
+            home: self.home.clone(),
+            at: Rc::default(),
+        }
+    }
+
+    /// The focus of a row that [`Self::row_in`] named.
+    pub fn drawn_row(&self, item: usize, id: impl Into<ElementId>, cx: &App) -> RowHandle {
+        let (id, item) = (id.into(), Some(item));
+        let rows = self.rows.borrow();
+        let from = rows.partition_point(|r| r.item < item);
+        let of_item = rows.iter().skip(from).take_while(|r| r.item == item);
+        let row = of_item.into_iter().find(|r| r.id == id);
+        row.map_or_else(|| self.new_handle(cx), |r| r.handle.clone())
     }
 
     /// Ends a draw. Tab stops at `active` once that is another row, then
@@ -196,9 +260,41 @@ impl RowFocus {
         let stop = (self.stop.borrow().clone().filter(&has))
             .or_else(|| active.cloned().filter(&has))
             .or_else(|| rows.first().map(|r| r.id.clone()));
+        self.stops_at.take();
         for row in &*rows {
-            let _ = (row.handle.focus.clone()).tab_stop(Some(&row.id) == stop.as_ref());
+            let is_stop = Some(&row.id) == stop.as_ref();
+            let _ = row.handle.focus.clone().tab_stop(is_stop);
+            if let Some(item) = row.item.filter(|_| is_stop) {
+                *self.stops_at.borrow_mut() = Some((item, row.handle.clone()));
+            }
         }
+    }
+
+    /// Stands after a virtual list: where Tab stops while the row it stops
+    /// at is out of view. The list scrolls there once Tab came.
+    pub fn entry(&self) -> impl gpui::IntoElement + use<> {
+        let stop = self.stops_at.borrow().clone();
+        let list = self.list.borrow().clone();
+        canvas(
+            move |bounds, window, cx| {
+                let (item, stop) = stop.filter(|(_, s)| !s.at.drawn.get())?;
+                if let Some(list) = list.filter(|_| stop.focus.is_focused(window)) {
+                    bring_edge(&list, item);
+                    stop.at.wanted.set(true);
+                    window.defer(cx, |window, _| window.refresh());
+                }
+                let mut el = div().track_focus(&stop.focus).into_any_element();
+                el.prepaint_as_root(bounds.origin, bounds.size.map(Into::into), window, cx);
+                Some(el)
+            },
+            |_, el, window, cx| {
+                if let Some(mut el) = el {
+                    el.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     /// Whether the keyboard is on one of the rows.
@@ -283,7 +379,13 @@ impl RowFocus {
         }
         *self.stop.borrow_mut() = Some(next.id.clone());
         window.focus(&next.handle.focus, cx);
-        self.reveal(next.handle.at.get());
+        match (&*self.list.borrow(), next.item) {
+            (Some(list), Some(item)) => {
+                bring_edge(list, item);
+                next.handle.at.wanted.set(true);
+            }
+            _ => self.reveal(next.handle.at.bounds.get()),
+        }
         true
     }
 
