@@ -17,7 +17,7 @@ use owncord_client::types::{
     VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, VoiceWatching, WindowKey,
 };
 
-use crate::router::ViewModels;
+use crate::models::ViewModels;
 
 /// The sample's voice channel with people in it.
 pub const LOUNGE: i64 = 10;

@@ -44,6 +44,7 @@ pub mod member_groups;
 pub mod member_list;
 mod member_search;
 pub mod message_window;
+pub mod models;
 pub mod moderation;
 pub mod navigator;
 pub mod notify_levels;
@@ -54,14 +55,12 @@ pub mod rank;
 pub mod requests;
 pub mod rights;
 pub mod room_info;
-pub mod router;
 pub mod search;
 pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
 pub mod sidebar_pins;
 pub mod sign_ins;
-pub mod source;
 pub mod tab_order;
 pub mod thread_pages;
 pub mod threads;
@@ -100,6 +99,9 @@ pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
+pub use models::{
+    AccumulatorSource, Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
+};
 pub use moderation::ModerationSignals;
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
 pub use notify_levels::NotifyLevels;
@@ -108,7 +110,6 @@ pub use pins::PinChanges;
 pub use requests::DmRequests;
 pub use rights::{Right, Rights};
 pub use room_info::{RoomInfo, StreamKind};
-pub use router::{Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
@@ -118,7 +119,6 @@ pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd
 pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use sidebar_pins::SidebarPins;
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
-pub use source::AccumulatorSource;
 pub use tab_order::{FOLDER_COLORS, FolderSlot, Side, TabEdit, TabItem, TabSlot, arranged};
 pub use tile_pack::{PackRect, PackTile, TileSize, pack_tiles};
 pub use time::{

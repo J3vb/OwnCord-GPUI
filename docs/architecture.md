@@ -685,8 +685,8 @@ are scrolled to the bottom) to the client over a `watch`. Core derives from
 - notification suppression for visible panes while the window is focused.
 
 The view models are GPUI entities, one per domain slice. `ViewModels` in
-`app/owncord-viewmodel/src/router.rs` lists them and routes each delta group to
-the ones it changes, which alone notify.
+`app/owncord-viewmodel/src/models.rs` lists them; `models/apply.rs` routes each
+delta group to the ones it changes, which alone notify.
 
 Chatty signals live in their own small entities and are never fields of an
 entity the message list observes.

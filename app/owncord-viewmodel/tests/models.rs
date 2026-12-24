@@ -1,4 +1,4 @@
-//! The view-model router under GPUI: narrow notifies, barrier handling and
+//! The view models under GPUI: narrow notifies, barrier handling and
 //! the event pump end to end.
 
 #![allow(
