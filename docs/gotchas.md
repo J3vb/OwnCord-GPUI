@@ -1295,7 +1295,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the server remembers each accepted code for its validity window and refuses it a second time; it accepts one step of clock skew either way.
 - Fix: the TOTP scenario signs in with the code of the step after the enrolment's when the two would coincide, and checks that the used code is refused.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
-- Refs: OwnCord `Server/auth/totp.go` (`VerifyTOTPCodeOnce`), `login_with_totp` in `crates/owncord-realserver-tests/tests/realserver.rs`.
+- Refs: OwnCord `Server/auth/totp.go` (`VerifyTOTPCodeOnce`), `login_with_totp` in `crates/owncord-realserver-tests/tests/scenarios/sign_in.rs`.
 
 ### G-143 The server's start-up banner is the only source of its setup token and fingerprint
 - Symptom: seeding a fresh server needs its first account, which `/admin/api/setup` creates only with a one-time setup token that no API returns; the self-signed certificate has no other published fingerprint either.
@@ -1332,7 +1332,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the connect-time revalidation read the newest page before the send and applied it after the `chat_message`. REST rows carry no `client_message_id`, so the fetched row differed from the live one and replaced it.
 - Fix: `finish_fetch` keeps the resident row's `client_message_id` when the fetched row has none; unit test `a_fetch_after_the_live_row_keeps_its_client_message_id`.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
+- Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/scenarios/connection.rs`.
 
 ### G-223 Reading a `ListState` inside its scroll handler panics
 - Symptom: the first wheel scroll over the message list panicked with "RefCell already mutably borrowed" in gpui's `list.rs`.
@@ -1374,7 +1374,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: a window's first revalidation can land just after the user's first send. The accumulator folds a window's pending message deltas into a later `WindowSnapshot` of that window (by design, `accumulator.rs`), so the view gets the reconciled row inside the snapshot and never sees `EchoReconciled`.
 - Fix: the test accepts the swap either as `EchoReconciled` or as a `WindowSnapshot` after the send that holds the server row; it still requires one row with the echo's `client_message_id`.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-realserver-tests/tests/realserver.rs`; `crates/owncord-core/src/accumulator.rs`.
+- Refs: `crates/owncord-realserver-tests/tests/scenarios/connection.rs`; `crates/owncord-core/src/accumulator.rs`.
 
 ### G-229 Showing a row's time on hover must not change the row's height
 - Symptom: a follow-up line's time that appears on hover (UI-06) would make the list jump if it were added or removed on hover: `ListState` caches each row's height, and a hover does not remeasure it.
