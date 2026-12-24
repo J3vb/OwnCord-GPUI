@@ -56,6 +56,36 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
     }
 }
 
+/// The chosen microphone is not plugged in at the join: told once, however
+/// often the user mutes.
+#[test]
+fn a_chosen_microphone_that_is_not_there_at_the_join_is_told_once() {
+    let rig = rig();
+    rig.lock().unwrap().inputs.truncate(1);
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.select(&DeviceSelection {
+        input: Some(id("mic-2")),
+        ..DeviceSelection::default()
+    });
+    a.start_call(1);
+    a.attach_microphone(Some(Arc::new(Frames::default())));
+    for _ in 0..2 {
+        wait_until("open", || open_input(&rig).as_deref() == Some("mic-1"));
+        a.set_muted(true);
+        wait_until("closed", || open_input(&rig).is_none());
+        a.set_muted(false);
+    }
+    wait_until("open", || open_input(&rig).is_some());
+    std::thread::park_timeout(CHECK_EVERY);
+    let report = DeviceReport {
+        kind: DeviceKind::AudioInput,
+        status: DeviceStatus::Switched,
+    };
+    let told: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert_eq!(told, [AudioEvent::Device { call: 1, report }]);
+}
+
 /// The only microphone takes the stream and sends nothing, until its start is
 /// given up: the call is heard meanwhile, the failure is told, and another
 /// microphone that is chosen then opens.

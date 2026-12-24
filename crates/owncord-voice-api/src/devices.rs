@@ -125,8 +125,8 @@ pub enum DeviceStatus {
     /// Works again after [`DeviceStatus::Missing`] or
     /// [`DeviceStatus::Failed`].
     Working,
-    /// The device in use went away or kept stopping, or the chosen one did
-    /// not open; another one took over.
+    /// The device in use went away or kept stopping, or the chosen one is not
+    /// there or did not open; another one took over.
     Switched,
     /// The OS lists no device of this kind.
     Missing,

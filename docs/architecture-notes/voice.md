@@ -530,8 +530,8 @@ the engine's, as it needs state.
   stopping while another one took over is reported `Switched`; following a
   moved default, or going on with the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
-  A chosen device that does not open while another one plays is reported
-  `Switched` once. A device thread that ended is started again with the
+  A chosen device that is not there or does not open while another one plays is
+  reported `Switched` once in a call. A device thread that ended is started again with the
   next call.
 - A microphone that opens and never sends a sound (a Bluetooth headset whose
   call profile did not start) is given up after 5 s and counts as one that

@@ -320,7 +320,7 @@ impl DeviceThread {
     /// Takes note that `direction` now plays on `device`, and tells the
     /// engine when that is not the user's doing: the device before went
     /// away or was given up and this one was not chosen, or the chosen one
-    /// does not open (said once).
+    /// is not there or does not open (said once).
     /// A lane that had failed is reported working instead, later.
     fn opened_on(&mut self, direction: Direction, device: &DeviceId) {
         let usable = |lane: &Lane, listed: &[DeviceInfo], d: &DeviceId| {
@@ -339,7 +339,7 @@ impl DeviceThread {
         });
         let passed_over = selected
             .clone()
-            .filter(|s| s != device && lane.refused.contains(s));
+            .filter(|s| s != device && !usable(lane, listed, s));
         let news = passed_over.is_some() && passed_over != lane.passed_over;
         lane.passed_over = passed_over;
         if (gone || news) && !lane.reported {
