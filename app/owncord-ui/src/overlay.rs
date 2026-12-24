@@ -2,6 +2,7 @@
 //! prompt of a window, drawn above the shell. The top overlay takes focus;
 //! Escape or a click on the scrim dismisses it when it allows that.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
     MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle,
@@ -42,6 +43,8 @@ struct Overlay {
     back: Option<FocusHandle>,
     /// A click on the scrim leaves it open.
     keep_on_scrim: bool,
+    /// It leaves the top bar in use.
+    below_top_bar: bool,
     /// Where it is scrolled to, in a window smaller than it is.
     scroll: ScrollHandle,
 }
@@ -92,6 +95,7 @@ impl OverlayHost {
             on_dismiss,
             back,
             keep_on_scrim: false,
+            below_top_bar: false,
             scroll: ScrollHandle::new(),
         });
         window.focus(&self.focus, cx);
@@ -103,6 +107,14 @@ impl OverlayHost {
     pub fn keep_on_scrim(&mut self) {
         if let Some(top) = self.stack.last_mut() {
             top.keep_on_scrim = true;
+        }
+    }
+
+    /// The top overlay leaves the top bar in use: it is about the server
+    /// shown, and the user may want another one.
+    pub fn leave_top_bar(&mut self) {
+        if let Some(top) = self.stack.last_mut() {
+            top.below_top_bar = true;
         }
     }
 
@@ -199,12 +211,14 @@ impl Render for OverlayHost {
         let Some(top) = self.stack.last() else {
             return div().id("overlay-host").into_any_element();
         };
-        let scrim = Theme::of(cx).colors.bg_overlay;
+        let t = Theme::of(cx);
+        let scrim = t.colors.bg_overlay;
+        let bar = t.layout.top_bar_height;
         div()
             .key_context(OVERLAY_CONTEXT)
             .absolute()
             .inset_0()
-            .size_full()
+            .when(top.below_top_bar, |d| d.top(bar))
             .flex()
             .items_center()
             .justify_center()

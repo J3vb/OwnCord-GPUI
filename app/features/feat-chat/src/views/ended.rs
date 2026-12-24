@@ -227,8 +227,10 @@ impl ServerShell {
             shell.update(cx, |s, cx| s.refuse(session, cx)).ok();
         });
         let card = cx.new(|cx| CertificateCard::new(prompt, accept, reject, window, cx));
-        self.overlay
-            .update(cx, |o, cx| o.push(card.clone().into(), None, window, cx));
+        self.overlay.update(cx, |o, cx| {
+            o.push(card.clone().into(), None, window, cx);
+            o.leave_top_bar();
+        });
         self.halted.card = Some(card);
     }
 
