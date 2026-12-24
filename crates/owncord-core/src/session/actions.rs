@@ -25,6 +25,7 @@ mod pending;
 mod polls;
 mod reactions;
 mod threads;
+mod uncertain_rows;
 
 pub(crate) use forum_posts::PendingPosts;
 pub use forum_posts::{NewPost, POST_TIMEOUT, PostOutcome, PostReply};
@@ -372,8 +373,9 @@ impl Task {
                     .domain
                     .finish_recheck(ticket, result.as_ref().map_err(|_| ()));
                 self.emit(d);
-                self.rechecking.remove(&(ticket.window, ticket.message));
-                if let Some(t) = next {
+                // Not there: its window is read as a whole by now.
+                let wanted = self.rechecking.remove(&(ticket.window, ticket.message));
+                if let Some(t) = next.filter(|_| wanted) {
                     self.recheck(t);
                 }
             }
@@ -446,13 +448,6 @@ impl Task {
         }
         if live {
             self.start_rechecks();
-        }
-    }
-
-    /// Reads again the rows a landed page left uncertain.
-    pub(super) fn start_rechecks(&mut self) {
-        for t in self.domain.take_rechecks() {
-            self.recheck(t);
         }
     }
 

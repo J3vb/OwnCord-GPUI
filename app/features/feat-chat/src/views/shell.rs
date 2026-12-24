@@ -240,9 +240,9 @@ pub struct ServerShell {
     pub(crate) volume_menu: Option<Entity<super::volume_menu::VolumeMenu>>,
     /// The clock the press budget reads (tests move it).
     clock: Rc<dyn Fn() -> std::time::Instant>,
-    /// The unread revision drawn last: only a counter change redraws the
-    /// shell, never a typing change.
-    unread_rev: u64,
+    /// The unread revision of the server drawn last: only a counter change
+    /// redraws the shell, never a typing change.
+    unread_rev: Option<owncord_viewmodel::Revision>,
     pub(crate) focus: FocusHandle,
     /// The rows of the channel list, and the keyboard on them.
     pub(crate) channel_rows: super::channel_list::ChannelList,
@@ -261,6 +261,7 @@ pub struct ServerShell {
 
 mod jump;
 mod shown;
+mod thread_chips;
 
 impl ServerShell {
     /// The shell over `models`, sending through `chat`.
@@ -335,12 +336,7 @@ impl ServerShell {
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe(&forum_choices, |_, _, cx| cx.notify()),
             cx.observe(&levels, |_, _, cx| cx.notify()),
-            cx.observe(&threads, |this, _, cx| {
-                this.remeasure_thread_starters(cx);
-                this.remeasure_on_new_names(cx);
-                this.open_pending_thread(cx);
-                this.open_pending_hit(cx);
-            }),
+            Self::follow_threads(&threads, cx),
             // What had the focus is gone (a closed dialog or panel): the
             // shell takes it, so its keys keep working (D-278).
             cx.on_focus_lost(window, |this, window, cx| {
@@ -449,7 +445,8 @@ impl ServerShell {
             this.sync_halted(window, cx);
         }));
         subs.push(cx.observe(&activity, |this, activity, cx| {
-            let rev = activity.read(cx).unread_rev();
+            let session = this.models.read(cx).navigator.read(cx).session();
+            let rev = session.map(|s| activity.read(cx).counts_rev(s));
             if rev != this.unread_rev {
                 this.unread_rev = rev;
                 cx.notify();
@@ -543,7 +540,6 @@ impl ServerShell {
             }),
         );
         let voice_buttons = super::chrome::voice_buttons(voice.read(cx));
-        let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe_in(&blocks, window, |this, _, window, cx| {
             this.follow_blocks_in_pins(cx);
             this.update_placeholder(window, cx);
@@ -680,7 +676,7 @@ impl ServerShell {
             identity_ask: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
-            unread_rev,
+            unread_rev: None,
             channel_rows: super::channel_list::ChannelList::new(focus.clone()),
             picked: None,
             server_tabs: RowFocus::across(),

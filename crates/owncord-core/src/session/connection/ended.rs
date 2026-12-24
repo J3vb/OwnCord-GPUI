@@ -48,6 +48,8 @@ pub(in crate::session) enum AttemptEnd {
     /// A `cseq` gap, an unreadable frame or a certificate the user no longer
     /// trusts: redial now with `last_seq`.
     GapResume,
+    /// The connection is from before a long sleep: redial now.
+    Woke,
     /// `auth_ok` or `ready` did not decode, or a frame panicked: the
     /// connection is of no use. `healthy` as above.
     Unreadable { healthy: Option<Duration> },
@@ -78,7 +80,7 @@ impl AttemptEnd {
             Self::Dropped { why, .. } => Some(ctx.lost.unwrap_or(*why)),
             Self::GapResume => ctx.gap.map(|(_, why)| why),
             Self::Unreadable { .. } => Some(DropCause::Unreadable),
-            Self::Busy(_) | Self::Terminal(_) | Self::Stopped => None,
+            Self::Busy(_) | Self::Woke | Self::Terminal(_) | Self::Stopped => None,
         }
     }
 }

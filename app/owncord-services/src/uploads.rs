@@ -336,6 +336,10 @@ impl UploadBoard {
             self.thumbs.insert(item.id, (at, Thumb::None));
             return None;
         }
+        if !item.data.is_here() {
+            // Its upload starts when it is, which draws this again.
+            return None;
+        }
         self.thumbs.insert(item.id, (at, Thumb::Loading));
         self.undecoded.push_back((item.id, item.data.clone()));
         self.decode_next(cx);

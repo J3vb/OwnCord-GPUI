@@ -1,15 +1,16 @@
 //! Whether the window still answers, and how much memory the app uses
 //! (DIAG): a beat on the UI thread every two seconds, and a thread that notes
 //! when it stops. Freezes, a computer that slept and the memory go into the
-//! log and the event log as numbers. The thread also keeps the file with
-//! other libraries' error output small.
+//! log and the event log as numbers, and the servers hear of the sleep. The
+//! thread also keeps the file with other libraries' error output small.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Global, Task, Window};
+use owncord_client::ClientHandle;
 use owncord_client::event_log::{Event, EventLog};
 use owncord_client::last_run::{RunWatch, SIGN_EVERY};
 use owncord_client::platform::{ErrorFile, memory_mib};
@@ -97,9 +98,18 @@ struct Events(Arc<EventLog>);
 
 impl Global for Events {}
 
+/// Calls `look` every [`LOOK`] and at each nudge, until every sender of
+/// `nudged` is gone.
+fn watch(nudged: &Receiver<()>, mut look: impl FnMut()) {
+    while nudged.recv_timeout(LOOK) != Err(RecvTimeoutError::Disconnected) {
+        look();
+    }
+}
+
 /// Starts the beat and its watcher; both end when the returned task is
 /// dropped.
 pub fn start(
+    client: ClientHandle,
     events: Arc<EventLog>,
     errors: Option<ErrorFile>,
     run: Option<RunWatch>,
@@ -110,7 +120,12 @@ pub fn start(
     let beat = Arc::new(AtomicU64::new(0));
     let seen = Arc::clone(&beat);
     // Held by the UI task: the thread ends with it.
-    let (alive, gone) = sync_channel::<()>(0);
+    let (nudge, nudged) = sync_channel::<()>(1);
+    // Where the system says that it woke up, the watcher looks at once. It
+    // alone judges what a sleep was, so the servers hear of each one once.
+    let wakes = cx.on_system_wake(move |_| {
+        let _ = nudge.try_send(());
+    });
     let watcher = std::thread::Builder::new()
         .name("oc-health".into())
         .spawn(move || {
@@ -118,11 +133,14 @@ pub fn start(
             let mut memory_at = Duration::ZERO;
             let mut errors_at = Duration::ZERO;
             let mut sign_at = SIGN_EVERY;
-            while gone.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
+            watch(&nudged, || {
                 let now = start.elapsed();
                 let beat = Duration::from_millis(seen.load(Ordering::Relaxed));
                 if let Some(found) = pulse.look(now, beat, time_of_day()) {
                     note(found, &events);
+                    if let Finding::Slept(asleep) = found {
+                        client.woke(asleep);
+                    }
                     // A freeze may be the last thing that is seen of this run.
                     sign_at = now;
                 }
@@ -142,13 +160,13 @@ pub fn start(
                         events.record(Event::Memory { mib });
                     }
                 }
-            }
+            });
         });
     if let Err(e) = watcher {
         tracing::warn!(error = %e, "freezes are not noticed in this run");
     }
     cx.spawn(async move |cx| {
-        let _alive = alive;
+        let _wakes = wakes;
         loop {
             beat.store(millis(start.elapsed()).max(1), Ordering::Relaxed);
             cx.background_executor().timer(BEAT).await;
@@ -209,6 +227,20 @@ mod tests {
         assert_eq!(look(9_000, 1_000), None);
         assert_eq!(look(9_500, 9_200), Some(Finding::Answers(ms(8_200))));
         assert_eq!(look(10_000, 9_200), None);
+    }
+
+    #[test]
+    fn a_nudge_makes_the_watcher_look_at_once() {
+        let (nudge, nudged) = sync_channel(1);
+        let (looked, looks) = sync_channel(4);
+        let started = Instant::now();
+        let watcher = std::thread::spawn(move || {
+            watch(&nudged, || looked.send(started.elapsed()).unwrap());
+        });
+        nudge.send(()).unwrap();
+        assert!(looks.recv().unwrap() < LOOK);
+        drop(nudge);
+        watcher.join().unwrap();
     }
 
     // Edge case: a computer that slept is no freeze, whether the steady

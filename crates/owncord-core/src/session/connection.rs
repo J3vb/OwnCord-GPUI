@@ -24,6 +24,7 @@ mod heard;
 mod socket;
 mod teardown;
 mod unread;
+mod woke;
 
 pub(super) use attempt::Phase;
 pub(super) use dial::RestartPlan;

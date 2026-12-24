@@ -19,6 +19,8 @@ use owncord_viewmodel::{ComeBack, OnConnect, ViewModels};
 use crate::backend::{BackendStep, ConnectBackend, SignedInfo, StepFailure};
 use crate::view::{Place, put_in_tab};
 
+mod kept;
+
 /// The waits between tries while a server cannot take the sign-in; the last
 /// one repeats. At login the network is often still coming up.
 const RETRY: [Duration; 4] = [
@@ -133,6 +135,7 @@ pub(crate) fn start(backend: &Rc<dyn ConnectBackend>, models: &Entity<ViewModels
 }
 
 /// The sign-in of one server of the launch.
+#[derive(Clone)]
 struct Launch {
     key: Arc<str>,
     all: Rc<[Arc<str>]>,
@@ -151,7 +154,7 @@ impl Launch {
             });
             let (now, again) = match step.await {
                 Some(Ok(BackendStep::Connected(info))) => {
-                    (cx.update(|cx| Standing::Here(self.in_tab(info, cx))), None)
+                    (cx.update(|cx| Standing::Here(self.opened(info, cx))), None)
                 }
                 // The user signs in there by hand, or does not want it.
                 None => (Standing::Away, None),
@@ -189,6 +192,15 @@ impl Launch {
         });
     }
 
+    fn opened(&self, info: SignedInfo, cx: &mut App) -> Place {
+        let kept = info.waiting.then_some(info.session);
+        let place = self.in_tab(info, cx);
+        if let Some(session) = kept {
+            self.clone().follow(session, cx);
+        }
+        place
+    }
+
     fn in_tab(&self, info: SignedInfo, cx: &mut App) -> Place {
         let saved = self.backend.saved_servers();
         put_in_tab(info, &self.models, &saved, Some(&self.all), cx)
@@ -206,11 +218,7 @@ impl Launch {
         }
         if let Some(server) = next.ask {
             if idle {
-                let to = come_back_to(server, &saved);
-                navigator.update(cx, |n, cx| {
-                    n.go_to_connect(to);
-                    cx.notify();
-                });
+                go_to_sign_in(come_back_to(server, &saved), &self.models, cx);
             } else {
                 tell.insert(0, server);
             }
@@ -223,36 +231,55 @@ impl Launch {
     /// Says that the server `key` waits for the user, with the way there. It
     /// stays until it is closed or the user is signed in there.
     fn tell(&self, key: Arc<str>, saved: &[SavedServer], cx: &mut App) {
+        let to = come_back_to(Arc::clone(&key), saved);
+        let go = move |m: &_, cx: &mut App| go_to_sign_in(to.clone(), m, cx);
+        self.say(&key, saved, go, cx);
+    }
+
+    /// The message that the server `key` waits for the user; its button does
+    /// `go`.
+    fn say(
+        &self,
+        key: &str,
+        saved: &[SavedServer],
+        go: impl Fn(&Entity<ViewModels>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
         let name = (saved.iter())
             .find(|s| *s.key == *key)
-            .map_or(&*key, SavedServer::shown_name);
-        let name = streamer::server_text(&key, name, cx);
-        let to = come_back_to(Arc::clone(&key), saved);
+            .map_or(key, SavedServer::shown_name);
+        let name = streamer::server_text(key, name, cx);
         let models = self.models.downgrade();
         let words = Text::new(Key::LaunchNeedsUser).arg("server", name);
         let toast = Toast::new(ToastKind::Warning, words)
             .action(Text::new(Key::SignInTitle), move |_, cx| {
-                let Some(models) = models.upgrade() else {
-                    return;
-                };
-                let to = to.clone();
-                let navigator = models.read(cx).navigator.clone();
-                navigator.update(cx, |n, cx| {
-                    n.go_to_connect(to);
-                    cx.notify();
-                });
+                if let Some(models) = models.upgrade() {
+                    go(&models, cx);
+                }
             })
             .sticky()
             .show(cx);
         let servers = self.models.read(cx).servers.clone();
+        let key = key.to_owned();
         cx.observe(&servers, move |servers, cx| {
             let entries = servers.read(cx).entries();
-            if entries.iter().any(|e| e.key == key && e.session.is_some()) {
+            if entries
+                .iter()
+                .any(|e| *e.key == *key && e.session.is_some())
+            {
                 dismiss_toast(toast, cx);
             }
         })
         .detach();
     }
+}
+
+fn go_to_sign_in(to: OnConnect, models: &Entity<ViewModels>, cx: &mut App) {
+    let navigator = models.read(cx).navigator.clone();
+    navigator.update(cx, |n, cx| {
+        n.go_to_connect(to);
+        cx.notify();
+    });
 }
 
 /// The sign-in to the server `key` on the sign-in screen, as the account

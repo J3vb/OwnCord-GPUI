@@ -29,7 +29,10 @@ fn without_a_saved_list_the_sign_in_lasts_this_run(cx: &mut TestAppContext) {
     let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx)) else {
         panic!("not connected");
     };
-    assert!(info.notes.contains(&SignInNote::PasswordNotSaved));
+    assert!(
+        info.notes
+            .contains(&feat_connect::SignInNote::PasswordNotSaved)
+    );
     assert_eq!(*s.steps.remembered.lock().unwrap(), [false]);
     assert!(kept(&s).is_empty());
     assert_eq!(s.backend.saved_servers()[0].remembered, None);

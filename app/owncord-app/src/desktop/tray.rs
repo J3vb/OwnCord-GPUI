@@ -1,7 +1,9 @@
 //! The tray icon and the unread count its menu shows.
 
 use gpui::{App, Entity, Subscription, WeakEntity};
-use owncord_client::platform::{self as os, SystemTray, TrayMenu, TrayModel, TrayText, TrayUpdate};
+use owncord_client::platform::{
+    self as os, SystemTray, TaskbarBadge, TrayMenu, TrayModel, TrayText, TrayUpdate,
+};
 use owncord_viewmodel::{ServerList, ViewModels};
 
 use crate::desktop::running;
@@ -90,11 +92,12 @@ pub fn recount(cx: &mut App) {
     };
     let signed_in = (servers.read(cx).active()).is_some_and(|e| e.session.is_some());
     let model = &mut cx.global_mut::<TrayUnread>().model;
+    let before = model.unread();
     let (counted, signed) = (model.set_unread(count), model.set_signed_in(signed_in));
     if counted || signed {
         push_menu(cx);
     }
-    if counted {
+    if TaskbarBadge::differs(before, count) {
         push_badge(cx);
     }
 }

@@ -22,14 +22,14 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, AsyncApp, Entity, FrameEvent, FrameTimingCollector, Keystroke,
-    MouseMoveEvent, PlatformInput, point, px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px, size,
 };
 use owncord_app::process::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_client::CallStatus;
 use owncord_client::types::{
-    ChannelId, DeltaGroup, DeltaKind, MessageRow, PresenceRow, Rev, SessionId, UserId, UserStatus,
-    WindowKey,
+    ChannelId, DeltaGroup, DeltaKind, MessageId, MessageRow, PresenceRow, Rev, SessionId,
+    ThreadRow, UnreadRow, UserId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{ViewModels, fixtures};
 
@@ -92,6 +92,56 @@ fn load(models: &Entity<ViewModels>, session: SessionId, cx: &mut App) {
     }
 }
 
+/// A server that is signed in to and not on screen.
+fn away() -> Option<SessionId> {
+    SessionId::new(101)
+}
+
+/// Signs in to the server in the background.
+fn load_away(models: &Entity<ViewModels>, cx: &mut App) {
+    let Some(away) = away() else { return };
+    models.read(cx).servers.clone().update(cx, |s, cx| {
+        s.signed_in("club:8443", "Book club", away);
+        cx.notify();
+    });
+}
+
+/// A reply in thread `id` of channel `parent`, among what `session` knows.
+fn reply_in(
+    (session, id, parent): (SessionId, i64, i64),
+    replies: u64,
+    models: &Entity<ViewModels>,
+    cx: &mut App,
+) {
+    let (Some(id), Some(parent)) = (ChannelId::new(id), ChannelId::new(parent)) else {
+        return;
+    };
+    let thread = ThreadRow {
+        id,
+        parent,
+        name: "map vote".into(),
+        owner: None,
+        starter: None,
+        archived: false,
+        locked: false,
+        auto_archive_minutes: 1440,
+        message_count: u32::try_from(replies).unwrap_or(0),
+        last_message_at: None,
+        created_at: "2026-12-19T09:00:00Z".into(),
+        following: Some(true),
+        post: None,
+    };
+    let known = models.read(cx).threads.read(cx).all(session);
+    let others = known.iter().filter(|t| t.id != id).cloned();
+    let threads = others.chain([Arc::new(thread)]).collect();
+    apply(
+        models,
+        session,
+        vec![DeltaKind::ThreadsChanged { threads }],
+        cx,
+    );
+}
+
 type Step = fn(u64, &Entity<ViewModels>, SessionId, AnyWindowHandle, &mut App);
 
 fn move_to(window: AnyWindowHandle, x: f32, y: f32, cx: &mut App) {
@@ -101,6 +151,39 @@ fn move_to(window: AnyWindowHandle, x: f32, y: f32, cx: &mut App) {
     };
     let _ = window.update(cx, |_, window, cx| {
         window.dispatch_event(PlatformInput::MouseMove(event), cx);
+    });
+}
+
+/// A drag over the messages with the left button, which comes up at the last
+/// step.
+fn drag(n: u64, window: AnyWindowHandle, cx: &mut App) {
+    let (button, position) = (MouseButton::Left, point(px(WIDTH * 0.35), px(down(n))));
+    let mut events = Vec::new();
+    if n == 0 {
+        events.push(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+    }
+    events.push(PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button: Some(button),
+        ..Default::default()
+    }));
+    if n + 1 == STEPS {
+        events.push(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+    }
+    let _ = window.update(cx, |_, window, cx| {
+        for event in events {
+            window.dispatch_event(event, cx);
+        }
     });
 }
 
@@ -168,6 +251,38 @@ const STEPS_LIST: &[(&str, Step)] = &[
         let n = u32::try_from(n).unwrap_or(0);
         fixtures::set_unread(models, session, 1003, n + 1, 0, cx);
     }),
+    // A channel with more than the server counts: "99+" stays.
+    ("unread-at-cap", |n, models, session, _, cx| {
+        let Some(channel) = ChannelId::new(1004) else {
+            return;
+        };
+        let mut unread = UnreadRow::default();
+        unread.unread = 100;
+        unread.last_message = i64::try_from(n + 1).ok().and_then(MessageId::new);
+        let kind = DeltaKind::UnreadChanged { channel, unread };
+        apply(models, session, vec![kind], cx);
+    }),
+    ("typing-away", |n, models, _, _, cx| {
+        let who: &[i64] = if n % 2 == 0 { &[2] } else { &[2, 3] };
+        if let Some(away) = away() {
+            fixtures::set_typing(models, away, fixtures::GENERAL, who, cx);
+        }
+    }),
+    ("unread-away", |n, models, _, _, cx| {
+        let n = u32::try_from(n).unwrap_or(0);
+        if let Some(away) = away() {
+            fixtures::set_unread(models, away, fixtures::GENERAL, n + 1, 0, cx);
+        }
+    }),
+    // The open channel shows neither of these two.
+    ("thread-elsewhere", |n, models, session, _, cx| {
+        reply_in((session, 2001, 1003), n, models, cx);
+    }),
+    ("thread-away", |n, models, _, _, cx| {
+        if let Some(away) = away() {
+            reply_in((away, 2002, fixtures::GENERAL), n, models, cx);
+        }
+    }),
     ("message", |n, models, session, _, cx| {
         let Some(general) = ChannelId::new(fixtures::GENERAL) else {
             return;
@@ -184,6 +299,8 @@ const STEPS_LIST: &[(&str, Step)] = &[
             cx,
         );
     }),
+    // The last: what it selects stays.
+    ("select", |n, _, _, w, cx| drag(n, w, cx)),
 ];
 
 async fn sleep(cx: &AsyncApp, ms: u64) {
@@ -196,7 +313,10 @@ async fn run(started: Started, window: AnyWindowHandle, cx: &mut AsyncApp) {
         return;
     };
     let models = started.models.clone();
-    cx.update(|cx| load(&models, session, cx));
+    cx.update(|cx| {
+        load(&models, session, cx);
+        load_away(&models, cx);
+    });
     sleep(cx, 3000).await;
     let only = std::env::var("TICKS_ONLY").unwrap_or_default();
     let only: Vec<&str> = only.split(',').filter(|s| !s.is_empty()).collect();

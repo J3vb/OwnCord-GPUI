@@ -16,6 +16,10 @@ use owncord_viewmodel::DraftKey;
 
 use crate::uploads::UploadDesk;
 
+mod coming;
+
+pub use coming::coming_file;
+
 /// Whole megabytes, as the current client counts them.
 pub fn megabytes(bytes: u64) -> String {
     (bytes / (1024 * 1024)).to_string()
@@ -37,6 +41,7 @@ pub fn failure_text(name: &str, why: &UploadFailure, policy: &UploadPolicy) -> T
         }
         UploadFailure::Cancelled => Text::new(Key::UploadCancelled),
         UploadFailure::NotAttached => Text::new(Key::UploadNotAttached),
+        UploadFailure::NeverCame => detail(Key::UploadUnreadable),
         UploadFailure::Upload(e) => match e {
             UploadError::TooLarge => too_large(policy.max_upload_bytes),
             UploadError::BlockedType => named(Key::UploadTypeNotAccepted),

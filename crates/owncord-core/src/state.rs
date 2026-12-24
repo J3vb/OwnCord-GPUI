@@ -44,6 +44,7 @@ pub use dms::{DmDiff, DmState, unread_of};
 use gone::Gone;
 pub use jump::{AroundOutcome, JumpStart};
 pub use members::{Members, ReadyMembers};
+pub use messages::Arrival;
 pub use pages::{PageDir, PageOutcome, PageTicket};
 pub use reactions::RecheckTicket;
 pub use read_state::{DmMarks, MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker};

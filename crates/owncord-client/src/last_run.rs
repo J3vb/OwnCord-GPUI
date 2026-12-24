@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use owncord_desktop::last_run::{Ended, read_record};
-use owncord_persist::{read_capped, write_atomic};
+use owncord_persist::{read_capped, write_atomic_unsynced};
 use owncord_platform::crash::CrashNote;
 use owncord_platform::process::memory_mib;
 use owncord_platform::system_record::SystemRecord;
@@ -103,7 +103,8 @@ impl RunWatch {
 
     fn write(&self, run: &Run) {
         let bytes = serde_json::to_vec(run).unwrap_or_default();
-        if let Err(e) = write_atomic(&self.0.file, &bytes) {
+        // It has to outlive the process, not the power (D-561).
+        if let Err(e) = write_atomic_unsynced(&self.0.file, &bytes) {
             tracing::debug!(error = %e, "the run's file was not written");
         }
     }

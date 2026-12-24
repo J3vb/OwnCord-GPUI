@@ -1,7 +1,8 @@
 // Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
 // preedit caret is placed at cursor_end; a new window uses an activation
-// token another process handed over; a dragged link is not logged; programs
-// we start do not get the X11 start-up id either.
+// token another process handed over; a picture on the clipboard is read beside
+// the UI thread; a dragged link is not logged; programs we start do not get the
+// X11 start-up id either.
 
 use std::{
     cell::{RefCell, RefMut},
@@ -1521,6 +1522,10 @@ impl WaylandConnection {
 
     pub(crate) fn read_from_clipboard(&self) -> Option<gpui::ClipboardItem> {
         self.0.borrow_mut().clipboard.read()
+    }
+
+    pub(crate) fn offered_picture(&self) -> Option<crate::linux::OfferedPicture> {
+        self.0.borrow().clipboard.offered_picture()
     }
 
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {

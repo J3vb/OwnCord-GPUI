@@ -1,7 +1,7 @@
 // Modified for OwnCord-GPUI (see patches/README.md): XIM preedit events carry
 // the caret, the IME spot is re-sent when the window moves while composing,
-// Escape presses are reported to the XIM handler, and a dragged link is not
-// logged.
+// Escape presses are reported to the XIM handler, a picture on the clipboard is
+// read beside the UI thread, and a dragged link is not logged.
 
 use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
@@ -1909,6 +1909,13 @@ impl X11Client {
             .get_any(clipboard::ClipboardKind::Clipboard)
             .context("X11: Failed to read from clipboard (clipboard)")
             .log_with_level(log::Level::Debug)
+    }
+
+    pub(crate) fn offered_picture(&self) -> Option<crate::linux::OfferedPicture> {
+        self.0
+            .borrow()
+            .clipboard
+            .offered_picture(clipboard::ClipboardKind::Clipboard)
     }
 
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {

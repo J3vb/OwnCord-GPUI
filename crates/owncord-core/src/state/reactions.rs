@@ -22,6 +22,7 @@ use owncord_proto::payloads::{
 
 use super::{DomainState, Window};
 use crate::delta::{DeltaKind, WindowKey};
+use crate::history::PAGE_LIMIT;
 use crate::rows::MessageRow;
 
 /// Pin and reaction changes remembered per window.
@@ -95,6 +96,12 @@ impl Window {
             }
         }
         row
+    }
+
+    /// Whether its rows can be read again as a whole. One that shows history
+    /// around a jump is left out, such a read would move it.
+    fn can_reread(&self) -> bool {
+        !self.detached() && self.anchor.is_none()
     }
 
     fn other_since(&self, from: u64, id: MessageId) -> bool {
@@ -382,10 +389,36 @@ impl DomainState {
         out
     }
 
-    /// The rows to read again, as started reads.
+    /// The windows with more than `rows` rows to read again, those that are
+    /// `running` counted, and more than their pages: each is to be read as a
+    /// whole instead.
+    pub fn take_many_rechecks(
+        &mut self,
+        rows: usize,
+        running: impl Fn(WindowKey) -> usize,
+    ) -> Vec<WindowKey> {
+        let mut out = Vec::new();
+        for (w, win) in &mut self.windows {
+            let pages = win.rows.len().div_ceil(PAGE_LIMIT as usize);
+            let few = win.rechecks.len() + running(*w) <= rows.max(pages);
+            if few || win.rechecks.is_empty() || win.fetching || !win.can_reread() {
+                continue;
+            }
+            win.rechecks.clear();
+            win.unseen_changes = true;
+            out.push(*w);
+        }
+        out
+    }
+
+    /// The rows to read again, as started reads. Those of a window whose
+    /// revalidation runs wait until it landed, except around a jump.
     pub fn take_rechecks(&mut self) -> Vec<RecheckTicket> {
         let mut out = Vec::new();
         for (w, win) in &mut self.windows {
+            if win.fetching && win.can_reread() {
+                continue;
+            }
             for id in std::mem::take(&mut win.rechecks) {
                 out.push(RecheckTicket {
                     window: *w,
@@ -422,6 +455,9 @@ impl DomainState {
         }
         let Ok(page) = page else {
             let next = (ticket.attempt < MAX_RECHECK_ATTEMPTS).then(|| again(win));
+            // Given up, for one while the connection is away: the next one
+            // reads the window again.
+            win.unseen_changes |= next.is_none();
             return (Vec::new(), next);
         };
         if win.other_since(ticket.from, ticket.message) {

@@ -18,6 +18,7 @@
 mod addr;
 mod broker;
 mod error;
+mod kept;
 mod livekit;
 mod media;
 mod pins;

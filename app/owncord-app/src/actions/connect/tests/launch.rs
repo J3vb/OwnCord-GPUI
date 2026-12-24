@@ -82,7 +82,7 @@ fn a_launch_does_not_wait_for_a_server_that_is_away(cx: &mut TestAppContext) {
 
 /// A server that is there but says nothing is not waited for either.
 #[gpui::test]
-fn a_launch_gives_a_silent_server_a_few_seconds(cx: &mut TestAppContext) {
+fn a_launch_does_not_wait_for_a_silent_server(cx: &mut TestAppContext) {
     let s = setup(cx, FakeSteps::new(vec![], vec![Connect::Ok]));
     let key = to_launch(&s);
     *s.steps.has_token.lock().unwrap() = true;

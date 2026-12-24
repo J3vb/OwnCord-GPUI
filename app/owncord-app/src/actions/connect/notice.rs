@@ -1,7 +1,11 @@
-//! What the sign-in screen says about saved files that did not load.
+//! What a sign-in found and has to tell: saved files that did not load, and
+//! notes about the server.
 
-use feat_connect::SavedFileNotice;
-use gpui::SharedString;
+use std::future::Future;
+
+use feat_connect::{NoteToast, SavedFileNotice, SignInNote};
+use gpui::{App, SharedString};
+use owncord_bridge::spawn_tokio;
 use owncord_client::persistence::{LoadIssue, LoadProblem, SavedDoc};
 
 /// The sign-in screen's notice for a saved file that did not load. Files the
@@ -28,6 +32,28 @@ pub(super) fn notice(p: &LoadProblem) -> Option<SavedFileNotice> {
         }
         (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
     })
+}
+
+/// Runs `step` on the runtime and tells the user what it found about the
+/// server `key`, shown as `name`.
+pub(super) fn show_notes(
+    (key, name): (String, String),
+    step: impl Future<Output = Vec<SignInNote>> + Send + 'static,
+    cx: &mut App,
+) {
+    let task = spawn_tokio(cx, step);
+    cx.spawn(async move |cx| {
+        let Ok(notes) = task.await else {
+            return;
+        };
+        cx.update(|cx| {
+            let name = owncord_ui::streamer::server_text(&key, &name, cx);
+            for note in notes {
+                note.toast(&name).show(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]

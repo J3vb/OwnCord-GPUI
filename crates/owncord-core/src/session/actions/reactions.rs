@@ -26,9 +26,7 @@ impl Task {
         } else if self.replay.resuming(self.clock.now_ms()) || self.just_read(r) {
             // The change may already be in a page read during the gap, or
             // just before its frame: the row's totals are read again.
-            self.domain
-                .queue_recheck(WindowKey(r.channel_id), r.message_id);
-            self.start_rechecks();
+            self.recheck_replayed(WindowKey(r.channel_id), r.message_id);
         }
     }
 

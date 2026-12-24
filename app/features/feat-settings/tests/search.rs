@@ -23,6 +23,7 @@ use gpui::{
 use owncord_client::games::{GameStore, ListedProgram, PlayedGame, RunningGame};
 use owncord_client::graphics::{CardLuid, GraphicsCard};
 use owncord_services::games::Playground;
+use owncord_services::programs::{Seen, set_program_look};
 use owncord_services::updates::init_updates;
 use owncord_ui::Text;
 use owncord_viewmodel::SettingsTab;
@@ -140,7 +141,7 @@ fn settings_this_pc_has_not_are_not_found(cx: &mut TestAppContext) {
 struct NoGames;
 
 impl Playground for NoGames {
-    fn find(&self, _: &GameStore, _: &App) -> Task<Option<RunningGame>> {
+    fn find(&self, _: Seen, _: &GameStore, _: &App) -> Task<Option<RunningGame>> {
         Task::ready(None)
     }
     fn programs(&self, _: &App) -> Task<Vec<ListedProgram>> {
@@ -155,6 +156,7 @@ fn every_text_is_marked(tab: SettingsTab, cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     vcx.update(|_, cx| init_updates(Rc::new(Host::default()), cx));
     vcx.update(|_, cx| {
+        set_program_look(|_| Task::ready(None), cx);
         let (games, settings) = (std::sync::Arc::default(), fake.store.clone());
         owncord_services::games::init_games_with(games, settings, &models, Rc::new(NoGames), cx);
     });

@@ -147,7 +147,8 @@ Rules:
   monotonic and wall clock progress, a heartbeat tick more than 90 s late, or
   the network coming back sends a ping at once and shortens the deadline to
   15 s (never extending one already due sooner), and marks the next dials
-  `wake`.
+  `wake`. The app also reports each sleep: after 60 s or more the session
+  gives the connection up and dials at once (D-587).
 - **Backoff**: 1 s to 30 s, exponential with full jitter. The failure count
   resets only after a connection stayed healthy for 60 s, so a server that
   accepts and then closes is not redialled once a second. While it waits,
@@ -238,7 +239,8 @@ are scrolled to the bottom) to the client over a `watch`. Core derives from
 
 The view models are GPUI entities, one per domain slice. `ViewModels` in
 `app/owncord-viewmodel/src/models.rs` lists them; `models/apply.rs` routes each
-delta group to the ones it changes, which alone notify.
+delta group to the ones it changes, which alone notify. Unread counters, typing
+and threads of a server that is not on screen are kept without a notify (D-585).
 
 Chatty signals live in their own small entities. Where one also holds quiet
 state, the sidebar, the member list and the messages follow a `Revision` of
@@ -263,9 +265,18 @@ reach participants whatever they focus.
   posted between its first read and the server applying the focus comes by
   neither.
 - After every `auth_ok`, `channel_focus` and `thread_focus` are re-sent and
-  every window except DM windows is revalidated; a DM window is revalidated
-  too when it has never been fetched (opened while offline) and after every
-  full resync (`replay_source: none`), when nothing was replayed.
+  the live channel and thread are revalidated, as is a window never read or
+  with a scroll anchor; the rest of the recent channel cache stays stale and
+  is read on refocus. A DM window is revalidated when it has never been
+  fetched (opened while offline) and after every full resync
+  (`replay_source: none`), when nothing was replayed.
+- A window off screen that is not a DM takes no new rows from others, live or
+  replayed: messages before them may be missing. The unread counters count
+  them, a row it holds still changes, and it is read on refocus.
+- Reaction totals that a resume or a missing answer left uncertain are read
+  again message by message. When a window has more than 16 of them, and more
+  than it has pages, its pages are read instead, and tried again like a failed
+  revalidation.
 - A revalidation reads the newest page and at most five `after` pages to
   reach the resident rows. When that does not reach them, the rows up to the
   newest fetched one are replaced by the newest page instead of merged, so the

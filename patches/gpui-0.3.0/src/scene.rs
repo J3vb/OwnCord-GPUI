@@ -1,3 +1,6 @@
+// Modified for OwnCord-GPUI (see patches/README.md): an animated sprite may
+// move by whole pixels of the screen (`TimedTransformation::with_whole_pixels`).
+
 // todo("windows"): remove
 #![cfg_attr(windows, allow(dead_code))]
 
@@ -122,7 +125,7 @@ impl Scene {
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
-            let pose = animation.transformation.at(elapsed);
+            let pose = (animation.transformation).drawn_at(elapsed, animation.scale_factor);
             sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }

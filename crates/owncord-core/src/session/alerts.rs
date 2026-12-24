@@ -142,8 +142,15 @@ impl ReplayGate {
     /// resume began less than [`REPLAY_WINDOW_MS`] ago). For frames that
     /// carry no time of their own.
     pub fn resuming(&self, now_ms: u64) -> bool {
+        self.resume_at(now_ms).is_some()
+    }
+
+    /// When the resume that may still replay at `now_ms` began. A wall clock
+    /// set back by more than the window ends it too, or it would last until
+    /// the clock is there again; a small step back is no reason to.
+    fn resume_at(&self, now_ms: u64) -> Option<u64> {
         self.resumed_at
-            .is_some_and(|at| now_ms.saturating_sub(at) < REPLAY_WINDOW_MS)
+            .filter(|at| now_ms.abs_diff(*at) < REPLAY_WINDOW_MS)
     }
 
     /// Whether `m`, arriving at `now_ms`, is a replayed frame. A frame taken
@@ -152,10 +159,8 @@ impl ReplayGate {
         let Some(sent) = unix_ms(&m.timestamp.0) else {
             return false;
         };
-        let replay = self.resumed_at.is_some_and(|at| {
-            now_ms.saturating_sub(at) < REPLAY_WINDOW_MS
-                && sent < signed(at).saturating_sub(self.skew_ms)
-        });
+        let replay = (self.resume_at(now_ms))
+            .is_some_and(|at| sent < signed(at).saturating_sub(self.skew_ms));
         if !replay {
             self.skew_ms = signed(now_ms).saturating_sub(sent);
         }
@@ -250,6 +255,20 @@ mod tests {
             !g.is_replay(&at(T0 - 60_000), T0 + REPLAY_WINDOW_MS),
             "past the window everything is live"
         );
+    }
+
+    /// Edge case: the wall clock is set back right after a resume, by an hour
+    /// or by a moment.
+    #[test]
+    fn a_clock_set_back_does_not_keep_a_resume_open() {
+        let mut g = ReplayGate::default();
+        g.auth_ok(true, T0);
+        assert!(g.resuming(T0 - 20));
+        assert!(g.is_replay(&at(T0 - 60_000), T0 - 20));
+        let back = T0 - 3_600_000;
+        assert!(!g.resuming(back));
+        assert!(!g.is_replay(&at(back - 60_000), back));
+        assert!(!g.resuming(T0 + REPLAY_WINDOW_MS));
     }
 
     #[test]

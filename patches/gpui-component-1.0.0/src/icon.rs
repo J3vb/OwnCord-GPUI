@@ -1,10 +1,12 @@
+// Modified for OwnCord-GPUI (see patches/README.md): an icon may move over time.
+
 use std::{rc::Rc, sync::Arc};
 
 use crate::{ActiveTheme, Sizable, Size};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, Global, Hsla, IntoElement, Pixels, Radians,
-    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, Transformation, Window,
-    prelude::FluentBuilder as _, svg,
+    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, TimedTransformation,
+    Transformation, Window, prelude::FluentBuilder as _, svg,
 };
 pub use gpui_kit_assets::IconNamed;
 
@@ -148,7 +150,7 @@ pub struct Icon {
     source: IconSource,
     text_color: Option<Hsla>,
     size: Option<Size>,
-    transformation: Option<Transformation>,
+    transformation: Option<TimedTransformation>,
 }
 
 impl Default for Icon {
@@ -223,6 +225,13 @@ impl Icon {
 
     /// Set the SVG transformation, replacing any previous transformation or rotation.
     pub fn transform(mut self, transformation: gpui::Transformation) -> Self {
+        self.transformation = Some(transformation.into());
+        self
+    }
+
+    /// Move the SVG over time without drawing the window again, replacing any
+    /// previous transformation or rotation.
+    pub(crate) fn timed_transform(mut self, transformation: TimedTransformation) -> Self {
         self.transformation = Some(transformation);
         self
     }
@@ -235,7 +244,7 @@ impl Icon {
     ///
     /// Replaces any previous transformation or rotation.
     pub fn rotate(mut self, radians: impl Into<Radians>) -> Self {
-        self.transformation = Some(Transformation::rotate(radians));
+        self.transformation = Some(Transformation::rotate(radians).into());
         self
     }
 
@@ -273,7 +282,7 @@ impl Icon {
                 IconSource::Data(data) => this.data(&data),
             })
             .when_some(self.transformation, |this, transformation| {
-                this.with_transformation(transformation)
+                this.with_timed_transformation(transformation)
             })
     }
 }

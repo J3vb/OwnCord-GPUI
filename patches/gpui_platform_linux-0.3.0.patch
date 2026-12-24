@@ -10,13 +10,136 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/gpui_platform_linux.rs b/gpui_platform
  
 -pub use linux::{current_platform, linux_platform};
 +pub use linux::{current_platform, linux_platform, offer_activation_token};
+diff -ruN a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
++++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `offered_picture`.
+ use std::{path::PathBuf, rc::Rc};
+ 
+ use gpui::{
+@@ -9,7 +10,7 @@
+ use super::WaylandConnection;
+ #[cfg(feature = "x11")]
+ use super::X11Connection;
+-use super::{HeadlessConnection, LinuxKeyboardLayout};
++use super::{HeadlessConnection, LinuxKeyboardLayout, OfferedPicture};
+ 
+ /// Returns the display server `environment` selects among the windowed modes in `modes`:
+ /// Wayland, then X11.
+@@ -190,6 +191,10 @@
+         dispatch!(self, connection => connection.read_from_clipboard(), headless => None)
+     }
+ 
++    pub(crate) fn offered_picture(&self) -> Option<OfferedPicture> {
++        dispatch!(self, connection => connection.offered_picture(), headless => None)
++    }
++
+     #[cfg(any(feature = "wayland", feature = "x11"))]
+     pub(crate) fn window_identifier(
+         &self,
+diff -ruN a/gpui_platform_linux-0.3.0/src/linux/offered_picture.rs b/gpui_platform_linux-0.3.0/src/linux/offered_picture.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/offered_picture.rs
++++ b/gpui_platform_linux-0.3.0/src/linux/offered_picture.rs
+@@ -0,0 +1,90 @@
++// Modified for OwnCord-GPUI (see patches/README.md): a file of ours.
++//! A picture another program offers on the clipboard is read beside the UI thread.
++
++use std::time::Duration;
++
++use futures::channel::oneshot;
++use gpui::{BackgroundExecutor, Image, ImageFormat, OfferedImage, hash};
++
++/// How long the other program may take before its answer and between two pieces.
++/// The window does not wait for it, and a large picture can take seconds to make.
++pub(crate) const PICTURE_PATIENCE: Duration = Duration::from_secs(10);
++
++/// The largest picture that is read, in bytes: a screenshot of two 8K screens
++/// without any compression.
++pub(crate) const PICTURE_LIMIT: usize = 256 * 1024 * 1024;
++
++/// Waits for the other program as long as the picture is wanted.
++type ReadPicture = Box<dyn FnOnce(&dyn Fn() -> bool) -> anyhow::Result<Vec<u8>> + Send>;
++
++pub(crate) struct OfferedPicture {
++    pub(crate) format: ImageFormat,
++    pub(crate) read: ReadPicture,
++}
++
++impl OfferedPicture {
++    /// Reads on a thread of its own: a program that does not answer would hold
++    /// one of the few threads the executor has. The thread ends soon after the
++    /// task that is returned is dropped.
++    pub(crate) fn start(self, executor: &BackgroundExecutor) -> Option<OfferedImage> {
++        let Self { format, read } = self;
++        let (sender, receiver) = oneshot::channel();
++        std::thread::Builder::new()
++            .name("Clipboard picture".to_owned())
++            .spawn(move || {
++                let wanted = || !sender.is_canceled();
++                if !wanted() {
++                    return;
++                }
++                let bytes = read(&wanted).unwrap_or_else(|err| {
++                    if wanted() {
++                        log::error!("error reading a clipboard picture: {err:?}");
++                    }
++                    Vec::new()
++                });
++                let image = (!bytes.is_empty()).then(|| Image {
++                    format,
++                    id: hash(&bytes),
++                    bytes,
++                });
++                sender.send(image).ok();
++            })
++            .inspect_err(|err| log::error!("no thread to read a clipboard picture: {err}"))
++            .ok()?;
++        Some(OfferedImage {
++            format,
++            image: executor.spawn(async move { receiver.await.ok().flatten() }),
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::sync::{Arc, mpsc};
++
++    use super::*;
++    use crate::linux::{LinuxDispatcher, PriorityQueueCalloopReceiver};
++
++    #[test]
++    fn the_reading_ends_when_its_task_is_dropped() {
++        let (sender, _receiver) = PriorityQueueCalloopReceiver::new();
++        let executor = BackgroundExecutor::new(Arc::new(LinuxDispatcher::new(sender)));
++        let (ended, has_ended) = mpsc::channel();
++        let picture = OfferedPicture {
++            format: ImageFormat::Png,
++            read: Box::new(move |wanted| {
++                ended.send(false).ok();
++                while wanted() {
++                    std::thread::sleep(Duration::from_millis(1));
++                }
++                ended.send(true).ok();
++                anyhow::bail!("not wanted")
++            }),
++        };
++        let offered = picture.start(&executor).unwrap();
++        let next = || has_ended.recv_timeout(Duration::from_secs(10));
++        assert_eq!(next(), Ok(false), "it is read");
++        drop(offered);
++        assert_eq!(next(), Ok(true));
++    }
++}
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-0.3.0/src/linux/platform.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/platform.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs
-@@ -1,7 +1,12 @@
+@@ -1,7 +1,13 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): the text system is made on
-+// a thread of its own (D-581), the programs that open links and files get no
-+// stream of ours, and a dragged link is not logged.
++// a thread of its own (D-581), a picture on the clipboard is read beside the UI
++// thread (D-588), the programs that open links and files get no stream of ours,
++// and a dragged link is not logged.
 +
  use std::{
      cell::RefCell,
@@ -26,7 +149,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
      rc::Rc,
      sync::Arc,
  };
-@@ -25,6 +30,8 @@
+@@ -25,6 +31,8 @@
  use futures::channel::oneshot;
  use gpui_util::{ResultExt as _, new_std_command};
  #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -35,7 +158,22 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
  use xkbcommon::xkb::{self, Keycode, Keysym, State};
  
  use crate::linux::{
-@@ -125,7 +132,7 @@
+@@ -33,10 +41,10 @@
+ };
+ use gpui::{
+     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
+-    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
+-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+-    PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
+-    WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
++    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OfferedImage, OwnedMenu,
++    PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
++    PlatformTextSystem, PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState,
++    WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
+ };
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ use gpui::{Pixels, Point, px};
+@@ -125,7 +133,7 @@
          let (power_sender, power_receiver) = calloop::channel::channel();
  
          #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -44,7 +182,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
          #[cfg(not(any(feature = "wayland", feature = "x11")))]
          let text_system = Arc::new(gpui::NoopTextSystem::new());
  
-@@ -954,6 +961,11 @@
+@@ -954,6 +962,11 @@
              .spawn(async move {
                  let mut command = new_std_command("xdg-open");
                  command.arg(path);
@@ -56,7 +194,19 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
                  if let Some(environment) = environment {
                      environment.apply_to(&mut command);
                  }
-@@ -1192,13 +1204,30 @@
+@@ -1181,6 +1194,11 @@
+         self.connection.borrow().read_from_clipboard()
+     }
+ 
++    fn read_offered_image(&self) -> Option<OfferedImage> {
++        let picture = self.connection.borrow().offered_picture()?;
++        picture.start(&self.background_executor())
++    }
++
+     fn add_recent_document(&self, _path: &Path) {}
+ }
+ 
+@@ -1192,13 +1210,30 @@
      activation_token: Option<&str>,
      environment: &GraphicalEnvironment,
  ) -> bool {
@@ -89,7 +239,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
              Ok(mut child) => match child.status().await {
                  Ok(status) if status.success() => return true,
                  Ok(status) => log::error!("Command {} exited with status: {}", program, status),
-@@ -1210,6 +1239,48 @@
+@@ -1210,6 +1245,48 @@
      false
  }
  
@@ -138,7 +288,109 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linu
  #[cfg(any(feature = "wayland", feature = "x11"))]
  pub(super) fn open_uri_internal(
      executor: BackgroundExecutor,
-@@ -2028,6 +2099,98 @@
+@@ -1330,19 +1407,37 @@
+ 
+ #[cfg(feature = "wayland")]
+ pub(super) fn read_fd_with_timeout(
++    fd: filedescriptor::FileDescriptor,
++    timeout: Duration,
++) -> Result<Vec<u8>> {
++    read_fd_while(fd, timeout, usize::MAX, &|| true)
++}
++
++/// Reads until the writer closes its end, as long as the contents are `wanted`.
++/// Fails when nothing comes for `timeout`, or with more than `largest` bytes.
++#[cfg(feature = "wayland")]
++pub(super) fn read_fd_while(
+     mut fd: filedescriptor::FileDescriptor,
+     timeout: Duration,
++    largest: usize,
++    wanted: &dyn Fn() -> bool,
+ ) -> Result<Vec<u8>> {
++    /// How often it looks whether the contents are still wanted.
++    const LOOK_AGAIN: Duration = Duration::from_millis(50);
++
+     fd.set_non_blocking(true)?;
+     let mut buffer = Vec::new();
+     let mut chunk = [0u8; 8192];
++    let mut waiting_since = std::time::Instant::now();
+     loop {
++        anyhow::ensure!(wanted(), "nobody waits for the data on the pipe any more");
++        let left = timeout.saturating_sub(waiting_since.elapsed());
+         let mut poll_fds = [filedescriptor::pollfd {
+             fd: fd.as_raw_fd(),
+             events: filedescriptor::POLLIN,
+             revents: 0,
+         }];
+-        let ready = match filedescriptor::poll(&mut poll_fds, Some(timeout)) {
++        let ready = match filedescriptor::poll(&mut poll_fds, Some(left.min(LOOK_AGAIN))) {
+             Ok(ready) => ready,
+             Err(filedescriptor::Error::Poll(err))
+                 if err.kind() == std::io::ErrorKind::Interrupted =>
+@@ -1352,11 +1447,21 @@
+             Err(err) => return Err(err.into()),
+         };
+         if ready == 0 {
++            if waiting_since.elapsed() < timeout {
++                continue;
++            }
+             anyhow::bail!("timed out waiting for data on pipe after {timeout:?}");
+         }
+         match fd.read(&mut chunk) {
+             Ok(0) => return Ok(buffer),
+-            Ok(len) => buffer.extend_from_slice(&chunk[..len]),
++            Ok(len) => {
++                buffer.extend_from_slice(&chunk[..len]);
++                anyhow::ensure!(
++                    buffer.len() <= largest,
++                    "more than {largest} bytes on the pipe"
++                );
++                waiting_since = std::time::Instant::now();
++            }
+             Err(err)
+                 if err.kind() == std::io::ErrorKind::WouldBlock
+                     || err.kind() == std::io::ErrorKind::Interrupted => {}
+@@ -1933,7 +2038,7 @@
+ 
+     #[cfg(feature = "wayland")]
+     mod read_fd_with_timeout {
+-        use super::super::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
++        use super::super::{PIPE_READ_TIMEOUT, read_fd_while, read_fd_with_timeout};
+         use std::io::Write as _;
+         use std::time::{Duration, Instant};
+ 
+@@ -1988,6 +2093,30 @@
+         }
+ 
+         #[test]
++        fn stops_when_the_data_is_not_wanted_any_more() {
++            let mut pipe = filedescriptor::Pipe::new().unwrap();
++            pipe.write.write_all(b"partial").unwrap();
++            let _open_writer = pipe.write;
++
++            let started = Instant::now();
++            let wanted = || started.elapsed() < Duration::from_millis(20);
++            read_fd_while(pipe.read, PIPE_READ_TIMEOUT, 100, &wanted).unwrap_err();
++            assert!(started.elapsed() < PIPE_READ_TIMEOUT);
++        }
++
++        #[test]
++        fn stops_at_more_than_the_largest_size() {
++            for (size, fits) in [(8192 * 2, true), (8192 * 2 + 1, false)] {
++                let mut pipe = filedescriptor::Pipe::new().unwrap();
++                pipe.write.write_all(&vec![b'x'; size]).unwrap();
++                drop(pipe.write);
++
++                let read = read_fd_while(pipe.read, PIPE_READ_TIMEOUT, 8192 * 2, &|| true);
++                assert_eq!(read.is_ok(), fits, "{size} bytes");
++            }
++        }
++
++        #[test]
+         fn slow_writer_resets_deadline_between_chunks() {
+             let pipe = filedescriptor::Pipe::new().unwrap();
+             let chunks = 12;
+@@ -2028,6 +2157,98 @@
      }
  }
  
@@ -412,16 +664,17 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/text_system.rs b/gpui_platform_l
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
-@@ -1,3 +1,8 @@
+@@ -1,3 +1,9 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): the text-input-v3
 +// preedit caret is placed at cursor_end; a new window uses an activation
-+// token another process handed over; a dragged link is not logged; programs
-+// we start do not get the X11 start-up id either.
++// token another process handed over; a picture on the clipboard is read beside
++// the UI thread; a dragged link is not logged; programs we start do not get the
++// X11 start-up id either.
 +
  use std::{
      cell::{RefCell, RefMut},
      hash::Hash,
-@@ -22,7 +27,6 @@
+@@ -22,7 +28,6 @@
  use filedescriptor::Pipe;
  use gpui_util::{ResultExt as _, collections::FxHashMap};
  use http_client::Url;
@@ -429,7 +682,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
  use wayland_backend::client::ObjectId;
  use wayland_backend::protocol::WEnum;
  use wayland_client::event_created_child;
-@@ -91,7 +95,7 @@
+@@ -91,7 +96,7 @@
      DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
      capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
      keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
@@ -438,7 +691,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
      wayland::{
          clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
          cursor::Cursor,
-@@ -206,6 +210,8 @@
+@@ -206,6 +211,8 @@
      // Per the xdg-activation spec, so that programs we launch don't inherit the token.
      // SAFETY: `LinuxPlatform::new` calls this before it starts any threads.
      unsafe { std::env::remove_var(XDG_ACTIVATION_TOKEN_ENV_VAR) };
@@ -447,7 +700,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
      token
  }
  
-@@ -562,7 +568,9 @@
+@@ -562,7 +569,9 @@
  
  impl WaylandClientState {
      fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
@@ -458,7 +711,18 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
              return;
          };
          let Some(activation) = self.globals.activation.as_ref() else {
-@@ -2333,8 +2341,11 @@
+@@ -1515,6 +1524,10 @@
+         self.0.borrow_mut().clipboard.read()
+     }
+ 
++    pub(crate) fn offered_picture(&self) -> Option<crate::linux::OfferedPicture> {
++        self.0.borrow().clipboard.offered_picture()
++    }
++
+     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
+         self.0
+             .borrow_mut()
+@@ -2333,8 +2346,11 @@
                  cursor_end,
              } => {
                  state.composing = true;
@@ -470,7 +734,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
                  });
                  state.ime_pre_edit = text;
              }
-@@ -2965,17 +2976,7 @@
+@@ -2965,17 +2981,7 @@
                                  }
                              };
  
@@ -489,7 +753,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
                              let position = Point::new(x.into(), y.into());
  
                              // Prevent dropping text from other programs.
-@@ -3346,7 +3347,7 @@
+@@ -3346,7 +3352,7 @@
              data_offer,
              window,
              Point::default(),
@@ -501,23 +765,66 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platfor
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs
-@@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI (see patches/README.md): `read` reads files copied in a
++// file manager, or text; a picture is read beside the UI thread (`offered_picture`).
++
  use std::{
      fs::File,
      io::{ErrorKind, Write},
-@@ -10,7 +11,9 @@
+@@ -5,13 +8,19 @@
+ };
+ 
+ use calloop::{LoopHandle, PostAction};
+-use filedescriptor::Pipe;
++use filedescriptor::{FileDescriptor, Pipe};
+ use strum::IntoEnumIterator;
  use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
  use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
  
 -use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
-+use crate::linux::platform::{
-+    COPIED_FILES_MIME_TYPES, PIPE_READ_TIMEOUT, copied_files, read_fd_with_timeout,
+-use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
++use crate::linux::{
++    OfferedPicture, PICTURE_LIMIT, PICTURE_PATIENCE,
++    platform::{
++        COPIED_FILES_MIME_TYPES, PIPE_READ_TIMEOUT, copied_files, read_fd_while,
++        read_fd_with_timeout,
++    },
 +};
- use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
++use gpui::{ClipboardItem, ImageFormat};
  
  /// Text mime types that we'll offer to other programs.
-@@ -95,6 +98,13 @@
+ pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
+@@ -76,17 +85,22 @@
+         self.mime_types.iter().any(|t| t == mime_type)
+     }
+ 
+-    fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
+-        let pipe = Pipe::new().unwrap();
++    /// Asks for the contents; they come through the pipe that is returned.
++    fn request(&self, connection: &Connection, mime_type: &str) -> gpui::Result<FileDescriptor> {
++        let pipe = Pipe::new()?;
+         self.inner.receive_data(mime_type.to_string(), unsafe {
+             BorrowedFd::borrow_raw(pipe.write.as_raw_fd())
+         });
+-        let fd = pipe.read;
+         drop(pipe.write);
++        connection.flush()?;
++        Ok(pipe.read)
++    }
+ 
+-        connection.flush().unwrap();
+-
+-        match read_fd_with_timeout(fd, PIPE_READ_TIMEOUT) {
++    fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
++        let read = self
++            .request(connection, mime_type)
++            .and_then(|fd| read_fd_with_timeout(fd, PIPE_READ_TIMEOUT));
++        match read {
+             Ok(bytes) => Some(bytes),
+             Err(err) => {
+                 log::error!("error reading clipboard pipe: {err:?}");
+@@ -95,6 +109,13 @@
          }
      }
  
@@ -531,16 +838,76 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_plat
      fn read_text(&self, connection: &Connection) -> Option<ClipboardItem> {
          let mime_type = self.mime_types.iter().find(|&mime_type| {
              ALLOWED_TEXT_MIME_TYPES
-@@ -201,7 +211,8 @@
+@@ -117,21 +138,18 @@
+         Some(ClipboardItem::new_string(result))
+     }
+ 
+-    fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+-        for format in ImageFormat::iter() {
+-            let mime_type = format.mime_type();
+-            if !self.has_mime_type(mime_type) {
+-                continue;
+-            }
+-
+-            if let Some(bytes) = self.read_bytes(connection, mime_type) {
+-                let id = hash(&bytes);
+-                return Some(ClipboardItem {
+-                    entries: vec![ClipboardEntry::Image(Image { format, bytes, id })],
+-                });
+-            }
+-        }
+-        None
++    fn offered_picture(&self, connection: &Connection) -> Option<OfferedPicture> {
++        let format = ImageFormat::iter().find(|f| self.has_mime_type(f.mime_type()))?;
++        let fd = self
++            .request(connection, format.mime_type())
++            .inspect_err(|err| log::error!("error asking for a clipboard picture: {err:?}"))
++            .ok()?;
++        Some(OfferedPicture {
++            format,
++            read: Box::new(move |wanted| {
++                read_fd_while(fd, PICTURE_PATIENCE, PICTURE_LIMIT, wanted)
++            }),
++        })
+     }
+ }
+ 
+@@ -201,8 +219,8 @@
          }
  
          let item = offer
 -            .read_text(&self.connection)
+-            .or_else(|| offer.read_image(&self.connection))?;
 +            .read_files(&self.connection)
-+            .or_else(|| offer.read_text(&self.connection))
-             .or_else(|| offer.read_image(&self.connection))?;
++            .or_else(|| offer.read_text(&self.connection))?;
  
          self.cached_read = Some(item.clone());
+         Some(item)
+@@ -218,14 +236,21 @@
+             return self.primary_contents.clone();
+         }
+ 
+-        let item = offer
+-            .read_text(&self.connection)
+-            .or_else(|| offer.read_image(&self.connection))?;
++        let item = offer.read_text(&self.connection)?;
+ 
+         self.cached_primary_read = Some(item.clone());
+         Some(item)
+     }
+ 
++    /// The picture another program offers.
++    pub fn offered_picture(&self) -> Option<OfferedPicture> {
++        let offer = self.current_offer.as_ref()?;
++        if offer.has_mime_type(&self.self_mime) {
++            return None;
++        }
++        offer.offered_picture(&self.connection)
++    }
++
+     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
+         let mut written = 0;
+         self.loop_handle
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs
@@ -569,8 +936,8 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
 @@ -1,3 +1,8 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): XIM preedit events carry
 +// the caret, the IME spot is re-sent when the window moves while composing,
-+// Escape presses are reported to the XIM handler, and a dragged link is not
-+// logged.
++// Escape presses are reported to the XIM handler, a picture on the clipboard is
++// read beside the UI thread, and a dragged link is not logged.
 +
  use anyhow::{Context as _, anyhow};
  use ashpd::WindowIdentifier;
@@ -791,23 +1158,43 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_li
          Some(())
      }
  
+@@ -1886,6 +1911,13 @@
+             .log_with_level(log::Level::Debug)
+     }
+ 
++    pub(crate) fn offered_picture(&self) -> Option<crate::linux::OfferedPicture> {
++        self.0
++            .borrow()
++            .clipboard
++            .offered_picture(clipboard::ClipboardKind::Clipboard)
++    }
++
+     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
+         let state = self.0.borrow();
+         state.keyboard_focused_window.and_then(|focused_window| {
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs
-@@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
+@@ -1,3 +1,7 @@
++// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager
++// are read, then text; a picture is read beside the UI thread with more patience
++// (`Clipboard::offered_picture`).
++
  /*
   * Copyright 2022 - 2025 Zed Industries, Inc.
   * License: Apache-2.0
-@@ -47,6 +48,7 @@
+@@ -47,7 +51,9 @@
      wrapper::ConnectionExt as _,
  };
  
+-use gpui::{ClipboardItem, Image, ImageFormat, hash};
 +use crate::linux::platform::{COPIED_FILES_MIME_TYPES, copied_files};
- use gpui::{ClipboardItem, Image, ImageFormat, hash};
++use crate::linux::{OfferedPicture, PICTURE_LIMIT, PICTURE_PATIENCE};
++use gpui::{ClipboardItem, Image, ImageFormat};
  use gpui_util::collections::FxHashMap;
  use strum::IntoEnumIterator;
-@@ -90,6 +92,11 @@
+ 
+@@ -90,6 +96,11 @@
          TIFF_MIME: ImageFormat::mime_type(ImageFormat::Tiff).as_bytes(),
          ICO__MIME: ImageFormat::mime_type(ImageFormat::Ico ).as_bytes(),
          PNM__MIME: ImageFormat::mime_type(ImageFormat::Pnm ).as_bytes(),
@@ -819,10 +1206,336 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
          // This is just some random name for the property on our window, into which
          // the clipboard owner writes the data we requested.
          ARBOARD_CLIPBOARD,
-@@ -1025,6 +1032,17 @@
+@@ -105,6 +116,51 @@
+ const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
+ const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
+ 
++/// How long the owner of the clipboard may take, and how much it may hand over.
++#[derive(Clone, Copy)]
++struct Patience<'a> {
++    answer_by: Instant,
++    /// Between two pieces of contents that come in pieces.
++    next_piece: Duration,
++    largest: usize,
++    /// Whether somebody still waits for the contents.
++    wanted: &'a dyn Fn() -> bool,
++}
++
++impl<'a> Patience<'a> {
++    /// The UI thread waits: one wait for all that is asked with it.
++    fn for_text() -> Self {
++        Self {
++            answer_by: Instant::now() + LONG_TIMEOUT_DUR,
++            next_piece: SHORT_TIMEOUT_DUR,
++            largest: PICTURE_LIMIT,
++            wanted: &|| true,
++        }
++    }
++
++    fn for_picture(wanted: &'a dyn Fn() -> bool) -> Self {
++        Self {
++            answer_by: Instant::now() + PICTURE_PATIENCE,
++            next_piece: PICTURE_PATIENCE,
++            largest: PICTURE_LIMIT,
++            wanted,
++        }
++    }
++
++    /// How much of a property is read, in units of four bytes: enough for
++    /// [`Self::check_size`] to see that there is more.
++    fn property_units(&self) -> u32 {
++        u32::try_from(self.largest / 4 + 1).map_or(u32::MAX / 4, |units| units.min(u32::MAX / 4))
++    }
++
++    fn check_size(&self, bytes: usize) -> Result<()> {
++        if bytes > self.largest {
++            return Err(Error::unknown("the clipboard holds too much"));
++        }
++        Ok(())
++    }
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ enum ManagerHandoverState {
+     Idle,
+@@ -188,6 +244,9 @@
+ #[derive(Default)]
+ struct Selection {
+     data: RwLock<Option<Vec<ClipboardData>>>,
++    /// The formats another program answered to the last read; empty when it did
++    /// not answer.
++    offered: Mutex<Vec<Atom>>,
+     /// Mutex around nothing to use with the below condvar.
+     mutex: Mutex<()>,
+     /// A condvar that is notified when the contents of this clipboard are changed.
+@@ -287,6 +346,9 @@
+     /// The first format from `formats`, which the clipboard owner supports will be the
+     /// format of the return value.
+     fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
++        let offered = &self.selection_of(selection).offered;
++        offered.lock().clear();
++
+         // if we are the current owner, we can get the current clipboard ourselves
+         if self.is_owner(selection)? {
+             let data = self.selection_of(selection).data.read();
+@@ -303,30 +365,20 @@
+         }
+         let reader = XContext::new(&self.display)?;
+ 
+-        let highest_precedence_format =
+-            match self.read_single(&reader, selection, self.atoms.TARGETS) {
+-                Err(err) => {
+-                    log::trace!("Clipboard TARGETS query failed with {err:?}");
+-                    None
+-                }
+-                Ok(ClipboardData { bytes, format }) => {
+-                    if format == self.atoms.ATOM {
+-                        let available_formats = Self::parse_formats(&bytes);
+-                        formats
+-                            .iter()
+-                            .find(|format| available_formats.contains(format))
+-                    } else {
+-                        log::trace!(
+-                            "Unexpected clipboard TARGETS format {}",
+-                            self.atom_name(format)
+-                        );
+-                        None
+-                    }
+-                }
+-            };
++        let patience = Patience::for_text();
++        let available_formats = self.available_formats(&reader, selection, patience)?;
++        offered.lock().clone_from(&available_formats);
++        let highest_precedence_format = formats
++            .iter()
++            .find(|format| available_formats.contains(format));
++        if highest_precedence_format.is_none() && !available_formats.is_empty() {
++            // Asking for each format all the same would take a picture for a
++            // text: some programs answer every request with what they have.
++            return Err(Error::ContentNotAvailable);
++        }
+ 
+         if let Some(&format) = highest_precedence_format {
+-            let data = self.read_single(&reader, selection, format)?;
++            let data = self.read_single(&reader, selection, format, patience)?;
+             if !formats.contains(&data.format) {
+                 // This shouldn't happen since the format is from the TARGETS list.
+                 log::trace!(
+@@ -341,7 +393,7 @@
+ 
+         log::trace!("Falling back on attempting to convert clipboard to each format.");
+         for format in formats {
+-            match self.read_single(&reader, selection, *format) {
++            match self.read_single(&reader, selection, *format, patience) {
+                 Ok(data) => {
+                     if formats.contains(&data.format) {
+                         return Ok(data);
+@@ -367,6 +419,37 @@
+         Err(Error::ContentNotAvailable)
      }
  
++    /// What the owner of the clipboard offers; empty when it cannot say.
++    ///
++    /// # Errors
++    ///
++    /// [`Error::TimedOut`]: it does not answer, so asking for contents would
++    /// only be another wait.
++    fn available_formats(
++        &self,
++        reader: &XContext,
++        selection: ClipboardKind,
++        patience: Patience<'_>,
++    ) -> Result<Vec<Atom>> {
++        match self.read_single(reader, selection, self.atoms.TARGETS, patience) {
++            Err(Error::TimedOut) => Err(Error::TimedOut),
++            Err(err) => {
++                log::trace!("Clipboard TARGETS query failed with {err:?}");
++                Ok(Vec::new())
++            }
++            Ok(ClipboardData { bytes, format }) if format == self.atoms.ATOM => {
++                Ok(Self::parse_formats(&bytes))
++            }
++            Ok(ClipboardData { format, .. }) => {
++                log::trace!(
++                    "Unexpected clipboard TARGETS format {}",
++                    self.atom_name(format)
++                );
++                Ok(Vec::new())
++            }
++        }
++    }
++
+     fn parse_formats(bytes: &[u8]) -> Vec<Atom> {
+         bytes
+             .chunks_exact(4)
+@@ -379,6 +462,7 @@
+         reader: &XContext,
+         selection: ClipboardKind,
+         target_format: Atom,
++        patience: Patience<'_>,
+     ) -> Result<ClipboardData> {
+         // Delete the property so that we can detect (using property notify)
+         // when the selection owner receives our request.
+@@ -405,9 +489,12 @@
+         let mut incr_data: Vec<u8> = Vec::new();
+         let mut using_incr = false;
+ 
+-        let mut timeout_end = Instant::now() + LONG_TIMEOUT_DUR;
++        let mut timeout_end = patience.answer_by;
+ 
+         while Instant::now() < timeout_end {
++            if !(patience.wanted)() {
++                return Err(Error::ContentNotAvailable);
++            }
+             let event = reader.conn.poll_for_event().map_err(into_unknown)?;
+             let event = match event {
+                 Some(e) => e,
+@@ -425,6 +512,7 @@
+                         target_format,
+                         &mut using_incr,
+                         &mut incr_data,
++                        patience,
+                         event,
+                     )?;
+                     match result {
+@@ -433,7 +521,7 @@
+                             // This means we received an indication that an the
+                             // data is going to be sent INCRementally. Let's
+                             // reset our timeout.
+-                            timeout_end += SHORT_TIMEOUT_DUR;
++                            timeout_end = timeout_end.max(Instant::now() + patience.next_piece);
+                         }
+                         ReadSelNotifyResult::EventNotRecognized => (),
+                     }
+@@ -448,6 +536,7 @@
+                         using_incr,
+                         &mut incr_data,
+                         &mut timeout_end,
++                        patience,
+                         event,
+                     )?;
+                     if result {
+@@ -464,7 +553,7 @@
+             }
+         }
+         log::info!("Time-out hit while reading the clipboard.");
+-        Err(Error::ContentNotAvailable)
++        Err(Error::TimedOut)
+     }
+ 
+     fn atom_of(&self, selection: ClipboardKind) -> Atom {
+@@ -541,6 +630,7 @@
+         target_format: u32,
+         using_incr: &mut bool,
+         incr_data: &mut Vec<u8>,
++        patience: Patience<'_>,
+         event: SelectionNotifyEvent,
+     ) -> Result<ReadSelNotifyResult> {
+         // The property being set to NONE means that the `convert_selection`
+@@ -576,7 +666,7 @@
+                 event.property,
+                 property_type,
+                 0,
+-                u32::MAX / 4,
++                patience.property_units(),
+             )
+             .map_err(into_unknown)?
+             .reply()
+@@ -596,7 +686,7 @@
+                     event.property,
+                     self.atoms.INCR,
+                     0,
+-                    u32::MAX / 4,
++                    patience.property_units(),
+                 )
+                 .map_err(into_unknown)?
+                 .reply()
+@@ -607,11 +697,13 @@
+                 let min_data_len = reply
+                     .value32()
+                     .and_then(|mut vals| vals.next())
+-                    .unwrap_or(0);
+-                incr_data.reserve(min_data_len as usize);
++                    .unwrap_or(0) as usize;
++                patience.check_size(min_data_len)?;
++                incr_data.reserve(min_data_len);
+             }
+             Ok(ReadSelNotifyResult::IncrStarted)
+         } else {
++            patience.check_size(reply.value.len())?;
+             Ok(ReadSelNotifyResult::GotData(ClipboardData {
+                 bytes: reply.value,
+                 format: reply.type_,
+@@ -627,6 +719,7 @@
+         using_incr: bool,
+         incr_data: &mut Vec<u8>,
+         timeout_end: &mut Instant,
++        patience: Patience<'_>,
+         event: PropertyNotifyEvent,
+     ) -> Result<bool> {
+         if event.atom != self.atoms.ARBOARD_CLIPBOARD || event.state != Property::NEW_VALUE {
+@@ -649,7 +742,7 @@
+                     target_format
+                 },
+                 0,
+-                u32::MAX / 4,
++                patience.property_units(),
+             )
+             .map_err(into_unknown)?
+             .reply()
+@@ -660,10 +753,11 @@
+             // This indicates that all the data has been sent.
+             return Ok(true);
+         }
++        patience.check_size(incr_data.len() + reply.value.len())?;
+         incr_data.extend(reply.value);
+ 
+         // Let's reset our timeout, since we received a valid chunk.
+-        *timeout_end = Instant::now() + SHORT_TIMEOUT_DUR;
++        *timeout_end = Instant::now() + patience.next_piece;
+ 
+         // Not yet complete
+         Ok(false)
+@@ -1009,6 +1103,30 @@
+         }
+     }
+ 
++    /// The picture another program offers, by what it answered to the last
++    /// [`Self::get_text`]: it is not asked, and not waited for, a second time.
++    pub(crate) fn offered_picture(&self, selection: ClipboardKind) -> Option<OfferedPicture> {
++        if self.is_owner(selection) {
++            return None;
++        }
++        let offered = self.inner.selection_of(selection).offered.lock();
++        let (target, format) = ImageFormat::iter()
++            .map(|format| (self.image_format_atom(format), format))
++            .find(|(atom, _)| offered.contains(atom))?;
++        let display = self.inner.display.clone();
++        Some(OfferedPicture {
++            format,
++            read: Box::new(move |wanted| {
++                // A connection of its own: `Drop` counts the owners of `inner`.
++                let x = Inner::new(&display)?;
++                let patience = Patience::for_picture(wanted);
++                let data = x.read_single(&x.server, selection, target, patience)?;
++                anyhow::ensure!(data.format == target, "it came in another format");
++                Ok(data.bytes)
++            }),
++        })
++    }
++
+     #[allow(unused)]
+     pub(crate) fn set_image(
+         &self,
+@@ -1024,11 +1142,19 @@
+         self.inner.write(data, selection, wait)
+     }
+ 
++    /// Copied files, or a text.
      pub(crate) fn get_any(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
+-        let image_entries = ImageFormat::iter()
+-            .map(|format| (self.image_format_atom(format), format))
+-            .collect::<Vec<_>>();
 +        // Files are copied, never only selected.
 +        let atoms = &self.inner.atoms;
 +        let files = [atoms.GNOME_FILES, atoms.MATE_FILES, atoms.KDE_FILES];
@@ -832,37 +1545,311 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform
 +        };
 +        self.get_first(wanted, selection)
 +    }
-+
+ 
 +    fn get_first(&self, files: &[Atom], selection: ClipboardKind) -> Result<ClipboardItem> {
-         let image_entries = ImageFormat::iter()
-             .map(|format| (self.image_format_atom(format), format))
-             .collect::<Vec<_>>();
-@@ -1038,9 +1056,9 @@
+         let text_format_atoms: &[Atom] = &[
+             self.inner.atoms.UTF8_STRING,
+             self.inner.atoms.UTF8_MIME_0,
+@@ -1038,10 +1164,9 @@
              self.inner.atoms.TEXT_MIME_UNKNOWN,
          ];
  
 -        // image formats first, as they are more specific, and read will return the first
-+        // files and image formats first, as they are more specific, and read will return the first
++        // files first, as they are more specific, and read will return the first
          // format that the contents can be converted to
 -        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
+-        format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
 +        let mut format_atoms = files.to_vec();
-         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
          format_atoms.extend_from_slice(text_format_atoms);
  
-@@ -1051,6 +1069,13 @@
+         let result = self.inner.read(&format_atoms, selection)?;
+@@ -1051,16 +1176,11 @@
              self.inner.atom_name(result.format)
          );
  
+-        for (format_atom, image_format) in image_entries {
+-            if result.format == format_atom {
+-                let bytes = result.bytes;
+-                let id = hash(&bytes);
+-                return Ok(ClipboardItem::new_image(&Image {
+-                    id,
+-                    format: image_format,
+-                    bytes,
+-                }));
+-            }
 +        if files.contains(&result.format) {
 +            return match copied_files(&result.bytes) {
 +                Some(item) => Ok(item),
 +                None => self.get_first(&[], selection),
 +            };
-+        }
+         }
+ 
+         let text = if result.format == self.inner.atoms.STRING {
+@@ -1222,6 +1342,9 @@
+     /// an incompatible format to the requested one (eg when calling `get_image` on text)
+     ContentNotAvailable,
+ 
++    /// The program that owns the clipboard did not answer in time.
++    TimedOut,
 +
-         for (format_atom, image_format) in image_entries {
-             if result.format == format_atom {
-                 let bytes = result.bytes;
+     /// The native clipboard is not accessible due to being held by an other party.
+     ///
+     /// This "other party" could be a different process or it could be within
+@@ -1248,6 +1371,7 @@
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         match self {
+ 			Error::ContentNotAvailable => f.write_str("The clipboard contents were not available in the requested format or the clipboard is empty."),
++			Error::TimedOut => f.write_str("The program that owns the clipboard did not answer in time."),
+ 			Error::ClipboardOccupied => f.write_str("The native clipboard is not accessible due to being held by an other party."),
+ 			Error::ConversionFailure => f.write_str("The image or the text that was about the be transferred to/from the clipboard could not be converted to the appropriate format."),
+ 			Error::Unknown { description } => f.write_fmt(format_args!("Unknown error while interacting with the clipboard: {description}")),
+@@ -1271,6 +1395,7 @@
+ 		}
+         let name = kind_to_str!(
+             ContentNotAvailable,
++            TimedOut,
+             ClipboardOccupied,
+             ConversionFailure,
+             Unknown { .. }
+@@ -1286,3 +1411,238 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::{
++        io::{BufRead as _, BufReader},
++        process::{Child, Command, Stdio},
++        sync::mpsc,
++    };
++    use x11rb::protocol::xproto::ChangeWindowAttributesAux;
++
++    struct Xvfb(Child);
++
++    impl Drop for Xvfb {
++        fn drop(&mut self) {
++            self.0.kill().ok();
++            self.0.wait().ok();
++        }
++    }
++
++    /// An X server without a screen, or `None` where Xvfb is not installed.
++    fn xvfb() -> Option<(Xvfb, String)> {
++        let mut server = Command::new("Xvfb")
++            .args(["-displayfd", "1", "-screen", "0", "64x64x24"])
++            .args(["-nolisten", "tcp"])
++            .stdout(Stdio::piped())
++            .stderr(Stdio::null())
++            .spawn()
++            .ok()?;
++        let out = server.stdout.take().unwrap();
++        let server = Xvfb(server);
++        let mut number = String::new();
++        BufReader::new(out).read_line(&mut number).unwrap();
++        Some((server, format!(":{}", number.trim())))
++    }
++
++    /// A program that offers `offers` and hands each over in pieces, the next
++    /// one `pause` after the last was taken. Returns the formats it was asked for.
++    fn program(
++        display: &str,
++        offers: impl Fn(&Atoms) -> Vec<(Atom, Vec<&'static [u8]>)>,
++        pause: Duration,
++    ) -> mpsc::Receiver<Atom> {
++        let own = XContext::new(display).unwrap();
++        let atoms = Atoms::new(&own.conn).unwrap().reply().unwrap();
++        let offers = offers(&atoms);
++        own.conn
++            .set_selection_owner(own.win_id, atoms.CLIPBOARD, Time::CURRENT_TIME)
++            .unwrap();
++        own.conn.sync().unwrap();
++        let (asked, was_asked) = mpsc::channel();
++        std::thread::spawn(move || {
++            loop {
++                let Ok(event) = own.conn.wait_for_event() else {
++                    return;
++                };
++                let Event::SelectionRequest(event) = event else {
++                    continue;
++                };
++                asked.send(event.target).ok();
++                answer(&own.conn, &atoms, &offers, pause, event);
++            }
++        });
++        was_asked
++    }
++
++    fn answer(
++        conn: &RustConnection,
++        atoms: &Atoms,
++        offers: &[(Atom, Vec<&'static [u8]>)],
++        pause: Duration,
++        event: SelectionRequestEvent,
++    ) {
++        let (window, property) = (event.requestor, event.property);
++        let pieces = offers.iter().find(|(atom, _)| *atom == event.target);
++        if event.target == atoms.TARGETS {
++            let targets: Vec<_> = offers.iter().map(|(atom, _)| *atom).collect();
++            conn.change_property32(PropMode::REPLACE, window, property, atoms.ATOM, &targets)
++                .unwrap();
++        } else if pieces.is_some() {
++            let events = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
++            conn.change_window_attributes(window, &events).unwrap();
++            conn.change_property32(PropMode::REPLACE, window, property, atoms.INCR, &[1])
++                .unwrap();
++        }
++        let answer = SelectionNotifyEvent {
++            response_type: SELECTION_NOTIFY_EVENT,
++            sequence: event.sequence,
++            time: event.time,
++            requestor: window,
++            selection: event.selection,
++            target: event.target,
++            property,
++        };
++        conn.send_event(false, window, EventMask::NO_EVENT, answer)
++            .unwrap();
++        conn.flush().unwrap();
++        let Some((_, pieces)) = pieces else {
++            return;
++        };
++        for piece in pieces.iter().copied().chain([b"".as_slice()]) {
++            loop {
++                match conn.wait_for_event().unwrap() {
++                    Event::PropertyNotify(taken) if taken.state == Property::DELETE => break,
++                    _ => {}
++                }
++            }
++            std::thread::sleep(pause);
++            conn.change_property8(PropMode::REPLACE, window, property, event.target, piece)
++                .unwrap();
++            conn.flush().unwrap();
++        }
++    }
++
++    fn clipboard(display: &str) -> Clipboard {
++        Clipboard {
++            inner: Arc::new(Inner::new(display).unwrap()),
++        }
++    }
++
++    #[test]
++    fn text_goes_before_a_picture() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let _asked = program(
++            &display,
++            |a| {
++                vec![
++                    (a.PNG__MIME, vec![b"a picture"]),
++                    (a.UTF8_STRING, vec![b"a text"]),
++                ]
++            },
++            Duration::ZERO,
++        );
++        let item = clipboard(&display).get_any(ClipboardKind::Clipboard);
++        assert_eq!(item.unwrap().text().as_deref(), Some("a text"));
++    }
++
++    #[test]
++    fn a_picture_is_waited_for_beside_the_ui_thread() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let asked = program(
++            &display,
++            |a| vec![(a.PNG__MIME, vec![b"a slow ", b"picture"])],
++            SHORT_TIMEOUT_DUR * 20,
++        );
++        let clipboard = clipboard(&display);
++        assert!(clipboard.get_any(ClipboardKind::Clipboard).is_err());
++        let picture = clipboard.offered_picture(ClipboardKind::Clipboard).unwrap();
++        let targets = clipboard.inner.atoms.TARGETS;
++        assert!(
++            asked.try_iter().all(|atom| atom == targets),
++            "nothing but the list of formats before the picture is read"
++        );
++        assert_eq!(picture.format, ImageFormat::Png);
++        assert_eq!((picture.read)(&|| true).unwrap(), b"a slow picture");
++    }
++
++    /// A program that owns the clipboard and hangs.
++    fn hanging_program(display: &str) -> XContext {
++        let own = XContext::new(display).unwrap();
++        let atoms = Atoms::new(&own.conn).unwrap().reply().unwrap();
++        own.conn
++            .set_selection_owner(own.win_id, atoms.CLIPBOARD, Time::CURRENT_TIME)
++            .unwrap();
++        own.conn.sync().unwrap();
++        own
++    }
++
++    #[test]
++    fn a_program_that_does_not_answer_is_asked_once() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let own = hanging_program(&display);
++        let clipboard = clipboard(&display);
++        let started = Instant::now();
++        let text = clipboard.get_any(ClipboardKind::Clipboard);
++        assert!(matches!(text, Err(Error::TimedOut)));
++        assert!(
++            clipboard
++                .offered_picture(ClipboardKind::Clipboard)
++                .is_none()
++        );
++        assert!(started.elapsed() < LONG_TIMEOUT_DUR * 3 / 2);
++        let mut asked = Vec::new();
++        while let Some(event) = own.conn.poll_for_event().unwrap() {
++            if let Event::SelectionRequest(event) = event {
++                asked.push(event.target);
++            }
++        }
++        assert_eq!(asked, [clipboard.inner.atoms.TARGETS]);
++    }
++
++    #[test]
++    fn a_picture_nobody_waits_for_is_given_up() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let _own = hanging_program(&display);
++        let x = Inner::new(&display).unwrap();
++        let started = Instant::now();
++        let wanted = || started.elapsed() < SHORT_TIMEOUT_DUR;
++        let patience = Patience::for_picture(&wanted);
++        let png = x.atoms.PNG__MIME;
++        let read = x.read_single(&x.server, ClipboardKind::Clipboard, png, patience);
++        assert!(read.is_err());
++        assert!(started.elapsed() < PICTURE_PATIENCE / 2);
++    }
++
++    #[test]
++    fn a_picture_that_is_too_large_is_not_read() {
++        let Some((_server, display)) = xvfb() else {
++            return;
++        };
++        let _asked = program(
++            &display,
++            |a| vec![(a.PNG__MIME, vec![b"a slow ", b"picture"])],
++            Duration::ZERO,
++        );
++        for (largest, fits) in [(14, true), (13, false)] {
++            let patience = Patience {
++                largest,
++                ..Patience::for_picture(&|| true)
++            };
++            let x = Inner::new(&display).unwrap();
++            let png = x.atoms.PNG__MIME;
++            let read = x.read_single(&x.server, ClipboardKind::Clipboard, png, patience);
++            assert_eq!(read.is_ok(), fits, "at most {largest} bytes");
++        }
++    }
++}
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
@@ -1347,14 +2334,28 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux/x11/xim_handler.rs b/gpui_platfo
 diff -ruN a/gpui_platform_linux-0.3.0/src/linux.rs b/gpui_platform_linux-0.3.0/src/linux.rs
 --- a/gpui_platform_linux-0.3.0/src/linux.rs
 +++ b/gpui_platform_linux-0.3.0/src/linux.rs
-@@ -1,3 +1,6 @@
+@@ -1,7 +1,12 @@
 +// Modified for OwnCord-GPUI (see patches/README.md): an activation token
-+// another process handed over can be offered to the windows.
++// another process handed over can be offered to the windows; a picture on the
++// clipboard is read beside the UI thread (`offered_picture`).
 +
  mod dispatcher;
  mod display_connection;
  mod headless;
-@@ -29,6 +32,7 @@
+ mod keyboard;
++mod offered_picture;
+ mod platform;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod power;
+@@ -20,6 +25,7 @@
+ pub(crate) use display_connection::{Backend, DisplayConnection, select_backend};
+ pub(crate) use headless::*;
+ pub(crate) use keyboard::*;
++pub(crate) use offered_picture::*;
+ pub(crate) use platform::*;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(crate) use text_system::*;
+@@ -29,6 +35,7 @@
  pub(crate) use x11::*;
  
  use std::rc::Rc;
@@ -1362,7 +2363,7 @@ diff -ruN a/gpui_platform_linux-0.3.0/src/linux.rs b/gpui_platform_linux-0.3.0/s
  
  use gpui::WindowingModes;
  
-@@ -52,3 +56,35 @@
+@@ -52,3 +59,35 @@
  pub fn linux_platform(allowed_modes: WindowingModes) -> Rc<dyn gpui::Platform> {
      Rc::new(LinuxPlatform::new(allowed_modes))
  }

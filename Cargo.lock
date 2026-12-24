@@ -7252,6 +7252,7 @@ dependencies = [
  "async-trait",
  "aws-lc-rs",
  "futures-util",
+ "h2",
  "html5ever 0.40.1",
  "livekit-net",
  "owncord-parse",

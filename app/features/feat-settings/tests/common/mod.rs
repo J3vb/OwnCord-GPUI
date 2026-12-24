@@ -260,17 +260,19 @@ impl SettingsActions for Actions {
     fn import_offer(&self, _: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
     }
-    fn import_now(&self, _: &mut App) -> Option<ImportDone> {
+    fn import_now(&self, _: &mut App) -> Task<Option<ImportDone>> {
         self.0.imports.set(self.0.imports.get() + 1);
         let offer = self.0.offer.borrow();
-        (!offer.is_empty()).then(|| ImportDone {
-            rows: offer
-                .iter()
-                .map(|s| (s.clone(), ImportRowState::Imported))
-                .collect(),
-            pins_missed: false,
-            settings: 0,
-        })
+        Task::ready((!offer.is_empty()).then(|| {
+            ImportDone {
+                rows: offer
+                    .iter()
+                    .map(|s| (s.clone(), ImportRowState::Imported))
+                    .collect(),
+                pins_missed: false,
+                settings: 0,
+            }
+        }))
     }
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
         self.0.clears.set(self.0.clears.get() + 1);

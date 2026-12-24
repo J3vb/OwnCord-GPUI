@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use owncord_client::types::{PicturePlace, UploadError, UploadPolicy, VoiceNote};
 use owncord_client::uploads::{
-    AddRefusal, MAX_ATTACHMENTS, Running, SendRefusal, UploadData, UploadFailure, UploadFile,
-    UploadId, UploadItem, UploadState, Uploads,
+    AddRefusal, Coming, MAX_ATTACHMENTS, Running, SendRefusal, UploadData, UploadFailure,
+    UploadFile, UploadId, UploadItem, UploadState, Uploads,
 };
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind};
 use owncord_core::{
@@ -285,6 +285,42 @@ async fn refusals_are_told_apart() {
         r.up.add(nowhere, ch(1), file("a.png"), &policy(), None),
         Err(AddRefusal::NoSession)
     );
+}
+
+/// Bytes on their way are read as long as a draft waits for them: not for a
+/// file that was removed, and not for one it did not take. Those that never
+/// come fail for good.
+#[tokio::test(start_paused = true)]
+async fn bytes_nobody_waits_for_are_given_up() {
+    let r = Rig::new().await;
+    let paste = || {
+        let (arrival, coming) = Coming::new();
+        let file = UploadFile {
+            name: "image.png".into(),
+            data: UploadData::Coming(coming),
+        };
+        let id = r.up.add(r.sid, ch(1), file, &policy(), None);
+        (tokio::spawn(arrival.bring_from(std::future::pending())), id)
+    };
+    let (reading, id) = paste();
+    settle().await;
+    assert!(!reading.is_finished(), "its tile waits");
+    r.up.remove(r.sid, id.unwrap());
+    until("given up", || reading.is_finished()).await;
+
+    let (reading, id) = paste();
+    reading.abort();
+    let failed = UploadState::Failed(UploadFailure::NeverCame);
+    until("failed", || r.states() == [failed.clone()]).await;
+    r.up.retry(r.sid, id.unwrap());
+    assert_eq!(r.states(), [failed]);
+
+    for _ in 0..MAX_ATTACHMENTS {
+        r.add("a.png");
+    }
+    let (reading, id) = paste();
+    assert_eq!(id, Err(AddRefusal::TooMany));
+    until("given up at once", || reading.is_finished()).await;
 }
 
 /// A new policy of the server holds for the files not sent yet: one it

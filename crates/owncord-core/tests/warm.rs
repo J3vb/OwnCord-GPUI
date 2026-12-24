@@ -1,6 +1,7 @@
 //! Warm start (D-194): the session shows its seed before the first
 //! `ready`, `ready` replaces it, and the session saves a fresh warm start
-//! at most every 30 s once connected and once more when it ends.
+//! at most every 30 s once connected (every 5 minutes for counters alone)
+//! and once more when it ends.
 
 #![allow(
     clippy::unwrap_used,
@@ -21,7 +22,9 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::presence::StatusTimer;
-use owncord_core::{Connector, Socket, VisiblePanes, WARM_SAVE_EVERY, Warm, WarmStart};
+use owncord_core::{
+    Connector, Socket, VisiblePanes, WARM_COUNTERS_EVERY, WARM_SAVE_EVERY, Warm, WarmStart,
+};
 use owncord_persist::{SnapshotChannel, SnapshotFile, SnapshotUnread};
 use owncord_proto::SessionId;
 use owncord_proto::payloads::UserStatus;
@@ -210,6 +213,56 @@ async fn saves_wait_for_ready_then_come_at_most_every_30_s_and_at_the_end() {
     let saves = h.saves.all();
     assert_eq!(saves.len(), 2);
     assert_eq!(saves[1].last_channel, Some(ch(2)));
+}
+
+/// Counters that move all the time are saved every 5 minutes, a change of
+/// anything else still at the next tick, and the end saves the newest ones.
+#[tokio::test(start_paused = true)]
+async fn counters_alone_are_saved_every_5_minutes_and_at_the_end() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, 7, "me");
+    let connector = Arc::new(MemConnector::new(server.clone()));
+    let mut h = Harness::over(server.clone(), None, connector);
+    h.connected().await;
+    tokio::time::sleep(WARM_SAVE_EVERY + Duration::from_secs(1)).await;
+    assert_eq!(h.saves.all().len(), 1);
+    let mut message = 100;
+    let mut hear = || {
+        message += 1;
+        let entry = serde_json::json!({"channel_id": 2, "message_id": message,
+            "author_id": 2, "mentions_you": false, "mentions_everyone": false});
+        let frame = serde_json::json!({"type": "channel_activity",
+            "payload": {"channels": [entry]}});
+        server.inject_to(TOKEN, &frame.to_string());
+    };
+    let unread = |w: &WarmStart| {
+        let of = w.unread.iter().find(|(c, _)| *c == ch(2));
+        of.map(|(_, u)| u.unread)
+    };
+
+    let mut ticks = 0;
+    while h.saves.all().len() < 2 {
+        hear();
+        tokio::time::sleep(WARM_SAVE_EVERY).await;
+        ticks += 1;
+        assert!(ticks <= 11, "never saved");
+    }
+    assert_eq!(ticks, WARM_COUNTERS_EVERY.as_secs() / 30);
+    assert_eq!(unread(&h.saves.all()[1]), Some(10));
+
+    hear();
+    h.panes.send_modify(|p| p.main_channel = Some(ch(10)));
+    tokio::time::sleep(WARM_SAVE_EVERY).await;
+    let saves = h.saves.all();
+    assert_eq!(saves.len(), 3, "the open channel does not wait");
+    assert_eq!(unread(&saves[2]), Some(11));
+
+    hear();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    h.finish().await;
+    let saves = h.saves.all();
+    assert_eq!(saves.len(), 4);
+    assert_eq!(unread(&saves[3]), Some(12));
 }
 
 /// A session that never reached `ready` saves nothing, even at its end.

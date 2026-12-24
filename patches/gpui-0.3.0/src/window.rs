@@ -6652,6 +6652,9 @@ impl Window {
         // doesn't show hover highlights on the item under the mouse cursor.
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
+            // A key that is held says nothing new: with a moving mouse each
+            // repeat would draw the whole window again.
+            PlatformInput::KeyDown(key) if key.is_held => self.last_input_modality,
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,

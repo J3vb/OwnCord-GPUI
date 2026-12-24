@@ -4,6 +4,7 @@
 //!
 //! - [`SlowAccount`]: an account over a keychain that answers slowly.
 //! - [`FakeSignIn`]: sign-in results from an endpoint that accepts anything.
+//! - [`EarlierRun`]: what an earlier run left behind, for the next start.
 //! - [`steps_without_store`]: the sign-in steps on a PC without a password
 //!   store.
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
@@ -18,6 +19,7 @@ mod no_store;
 mod scratch;
 mod signin;
 
+pub use crate::flow::earlier_run::EarlierRun;
 pub use account::SlowAccount;
 pub use local::{local_sign_in, local_transport};
 pub use no_store::{sign_ins_without_store, signed_in_as, steps_without_store};

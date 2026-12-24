@@ -6,7 +6,7 @@ use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use super::UploadFailure;
+use super::{Coming, UploadFailure};
 use crate::images::{DecodedImage, Fit, bmp_to_png, decode, is_bmp};
 use owncord_proto::payloads::UploadPolicy;
 use owncord_transport::{UploadBody, UploadError, VoiceNote, upload_name};
@@ -34,6 +34,8 @@ pub enum UploadData {
     Bitmap(Bitmap),
     /// A recorded voice message.
     Voice(Arc<[u8]>, VoiceNote),
+    /// Not here yet: the file keeps its place, and its upload waits.
+    Coming(Coming),
 }
 
 /// A bitmap from the clipboard (a Windows screen capture). Its PNG is made
@@ -103,6 +105,7 @@ impl std::fmt::Debug for UploadData {
             Self::Bytes(b) => write!(f, "Bytes({})", b.len()),
             Self::Bitmap(b) => b.fmt(f),
             Self::Voice(b, _) => write!(f, "Voice({})", b.len()),
+            Self::Coming(_) => f.write_str("Coming"),
         }
     }
 }
@@ -114,6 +117,15 @@ impl UploadData {
             Self::Path(_) => None,
             Self::Bitmap(b) => b.size(),
             Self::Bytes(b) | Self::Voice(b, _) => u64::try_from(b.len()).ok(),
+            Self::Coming(c) => c.here()?.known_size(),
+        }
+    }
+
+    /// Whether its bytes are there to be read.
+    pub fn is_here(&self) -> bool {
+        match self {
+            Self::Coming(c) => c.here().is_some(),
+            _ => true,
         }
     }
 
@@ -128,6 +140,7 @@ impl UploadData {
                 &png
             }
             Self::Bytes(b) | Self::Voice(b, _) => b,
+            Self::Coming(c) => return c.here()?.preview(fit),
             Self::Path(path) => {
                 // Asked before opening: opening a pipe waits for its writer.
                 let meta = std::fs::metadata(path).ok()?;
@@ -150,9 +163,9 @@ impl UploadData {
         decode(bytes, Some(fit)).ok()
     }
 
-    pub(super) async fn open(&self) -> Result<UploadBody, UploadError> {
+    pub(super) async fn open(&self) -> Result<UploadBody, UploadFailure> {
         match self {
-            Self::Path(p) => UploadBody::open(p).await,
+            Self::Path(p) => Ok(UploadBody::open(p).await?),
             Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
             Self::Bitmap(b) => {
                 let b = b.clone();
@@ -161,6 +174,10 @@ impl UploadData {
                 Ok(UploadBody::bytes(png))
             }
             Self::Voice(b, note) => Ok(UploadBody::bytes(Arc::clone(b)).with_voice(note.clone())),
+            Self::Coming(c) => {
+                let data = c.arrived().await.ok_or(UploadFailure::NeverCame)?;
+                Box::pin(data.open()).await
+            }
         }
     }
 }
@@ -348,7 +365,10 @@ mod tests {
 
         assert_eq!(Bitmap::new(vec![1, 2, 3]).unwrap_err(), [1, 2, 3]);
         let cut = UploadData::Bitmap(Bitmap::new(bmp[..bmp.len() / 2].to_vec()).unwrap());
-        assert!(matches!(cut.open().await, Err(UploadError::File)));
+        assert!(matches!(
+            cut.open().await,
+            Err(UploadFailure::Upload(UploadError::File))
+        ));
     }
 
     #[test]

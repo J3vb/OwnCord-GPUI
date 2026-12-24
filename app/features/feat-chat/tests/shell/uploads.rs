@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::task::{Poll, Waker};
 
-use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Point};
+use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, OfferedImage, Point};
 use owncord_client::OutboxError;
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{
@@ -21,6 +21,9 @@ use owncord_services::UploadActions;
 use owncord_viewmodel::DraftKey;
 
 use super::*;
+
+/// How long another program takes to hand a picture over.
+const HANDOVER: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(super) struct State {
@@ -368,6 +371,23 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
+    /// Another program copied a picture and hands it over after [`HANDOVER`].
+    fn picture_copied_elsewhere(&mut self) {
+        let png = owncord_client::images::encode_png(4, 4, &[255; 64]).unwrap();
+        let there = self.vcx.executor().timer(HANDOVER);
+        let image = self.vcx.executor().spawn(async move {
+            there.await;
+            Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
+        });
+        let format = gpui::ImageFormat::Png;
+        self.vcx.offer_image(OfferedImage { format, image });
+    }
+
+    /// Whether the bytes of the file `ix` are there, sent or not.
+    fn is_here(&self, ix: usize) -> bool {
+        self.up.with(|s| s.files[ix].2.data.is_here())
+    }
+
     pub(super) fn text(&mut self) -> String {
         composer_text(&self.shell, &mut self.vcx)
     }
@@ -602,6 +622,49 @@ fn files_and_pictures_paste_as_tiles_and_text_as_text(cx: &mut TestAppContext) {
     )));
     assert_eq!(r.up.names(1).len(), 2, "text is never taken as a file");
     assert!(r.text().contains("Cargo.toml"));
+}
+
+/// A picture another program still hands over has its place in the draft at
+/// once: Enter before it is here sends it with that message.
+#[gpui::test]
+fn enter_right_after_a_paste_takes_the_picture_along(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    r.picture_copied_elsewhere();
+    r.vcx.simulate_keystrokes("ctrl-v");
+    r.vcx.simulate_input("look");
+    r.vcx.simulate_keystrokes("enter");
+    r.vcx.run_until_parked();
+    assert_eq!(r.up.sent(), [(ch(1), "look".to_owned(), 1)]);
+    assert!(!r.is_here(0) && r.up.names(1).is_empty());
+    r.vcx.executor().advance_clock(HANDOVER);
+    r.vcx.run_until_parked();
+    assert!(r.is_here(0));
+    assert_eq!(r.up.sent().len(), 1);
+    assert!(r.up.names(1).is_empty(), "nothing for the next message");
+}
+
+/// It stays with the channel it was pasted in, and shows itself once it is
+/// here. A text goes before a picture that is offered with it.
+#[gpui::test]
+fn a_picture_that_comes_later_keeps_to_its_channel(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    r.picture_copied_elsewhere();
+    r.vcx.simulate_keystrokes("ctrl-v");
+    assert!(r.drawn("upload-tile-0"));
+    r.vcx.simulate_keystrokes("alt-down");
+    assert_eq!(open_channel(&r.shell, &mut r.vcx), Some(ch(2)));
+    r.vcx.executor().advance_clock(HANDOVER);
+    r.vcx.run_until_parked();
+    assert_eq!(r.up.names(1), ["image.png"]);
+    assert!(r.up.names(2).is_empty() && !r.drawn("upload-tray"));
+    r.vcx.simulate_keystrokes("alt-up");
+    assert!(drawn_soon(&mut r.vcx, "upload-thumb-0"));
+
+    r.picture_copied_elsewhere();
+    r.paste(ClipboardItem::new_string("cells".into()));
+    assert_eq!((r.text().as_str(), r.up.names(1).len()), ("cells", 1));
+    r.paste(ClipboardItem::new_string(" ".into()));
+    assert_eq!((r.text().as_str(), r.up.names(1).len()), ("cells", 2));
 }
 
 /// A text too long to send goes into message.txt with one press, and waits

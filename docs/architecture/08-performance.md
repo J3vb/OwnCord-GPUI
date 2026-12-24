@@ -59,7 +59,9 @@
   for any more (D-575), decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
   (thumbnails 96 MB, avatars 16 MB, emoji 16 MB, global ceiling 160 MB, halved
-  under memory pressure or when minimised).
+  under memory pressure or when minimised). Beside it the broker keeps the
+  files of other sites it fetched, 24 MB at most and a few minutes after their
+  last use (D-562).
 - **Startup.** Phase 0 runtime and window (<= 120 ms), phase 1 skeleton from
   the local snapshot (<= 150 ms), phase 2 cached structure (<= 250 ms), phase 3
   keychain read and network, phase 4 lazy subsystems (voice stack, emoji data,

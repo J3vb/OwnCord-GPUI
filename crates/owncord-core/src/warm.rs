@@ -5,7 +5,9 @@
 //!
 //! The session seeds its state from a [`WarmStart`] when it starts and
 //! hands a fresh one to its [`WarmSink`] at most every
-//! [`WARM_SAVE_EVERY`] after its first `ready`, and once more when it ends.
+//! [`WARM_SAVE_EVERY`] after its first `ready` (every
+//! [`WARM_COUNTERS_EVERY`] when only counters moved), and once more when it
+//! ends.
 //! The rows hold no message bodies, no topic, no permissions and no
 //! notification default: `ready` replaces all of them.
 
@@ -26,6 +28,10 @@ use crate::rows::{ChannelRow, UnreadRow, VoiceRules, clean_name};
 
 /// The least time between two saves while connected.
 pub const WARM_SAVE_EVERY: Duration = Duration::from_secs(30);
+
+/// The least time between two saves for counters alone: they move all the
+/// time on a busy server, and the next `ready` replaces them anyway.
+pub const WARM_COUNTERS_EVERY: Duration = Duration::from_secs(300);
 
 /// How long the session waits for its last save when it ends.
 pub const WARM_FINAL_SAVE: Duration = Duration::from_secs(1);
@@ -100,6 +106,24 @@ fn name_ok(name: &str) -> bool {
 }
 
 impl WarmStart {
+    /// Whether nothing but the counters differs from `other`.
+    pub(crate) fn differs_in_counters_alone(&self, other: &Self) -> bool {
+        // Named one by one, so a new field is judged here too.
+        let Self {
+            channels,
+            unread: _,
+            last_channel,
+            idle_chosen,
+            status_timer,
+            status_told,
+        } = self;
+        *channels == other.channels
+            && *last_channel == other.last_channel
+            && *idle_chosen == other.idle_chosen
+            && *status_timer == other.status_timer
+            && *status_told == other.status_told
+    }
+
     /// The part of `row` that is kept: no topic, no permissions and no
     /// notification default.
     #[must_use]

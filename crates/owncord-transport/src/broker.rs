@@ -52,6 +52,7 @@ mod destination;
 mod fetch;
 mod handles;
 mod page;
+mod unused;
 
 #[cfg(fuzzing)]
 pub use page::fuzz_page;
@@ -101,8 +102,8 @@ struct Limits {
     /// Bytes all in-flight fetches may hold at once (the aggregate
     /// cross-caller budget).
     in_flight_bytes: usize,
-    /// Bytes the result cache may hold across all partitions; eviction is
-    /// byte-weighted LRU.
+    /// Bytes the result cache may hold across all partitions (byte-weighted
+    /// LRU); images also go once unused for a while (`unused.rs`).
     cache_bytes: usize,
     page_deadline: Duration,
     image_deadline: Duration,
@@ -114,7 +115,7 @@ impl Limits {
         json_bytes: 64 * 1024,
         image_bytes: 16 * 1024 * 1024,
         in_flight_bytes: 64 * 1024 * 1024,
-        cache_bytes: 64 * 1024 * 1024,
+        cache_bytes: 24 * 1024 * 1024,
         page_deadline: Duration::from_secs(5),
         image_deadline: Duration::from_secs(15),
     };
@@ -187,7 +188,7 @@ pub struct Broker {
     gate: Semaphore,
     in_flight: ByteBudget,
     /// Lock order: `state` before `clients`.
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
     clients: Mutex<Clients>,
 }
 
@@ -217,12 +218,13 @@ impl Broker {
             roots,
             gate: Semaphore::new(MAX_CONCURRENT),
             in_flight: ByteBudget::new(limits.in_flight_bytes),
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 next_generation: 0,
                 next_handle: 0,
                 live: HashMap::new(),
                 cache: ByteCache::new(limits.cache_bytes),
-            }),
+                sweeping: false,
+            })),
             clients: Mutex::new(Clients::new()),
         }
     }
@@ -375,11 +377,7 @@ impl Broker {
             Got::Fresh(fetched) => fetched,
         };
         let bytes = Arc::new(fetched.body);
-        if let Some(mut state) = self.current(partition, generation) {
-            state
-                .cache
-                .put(partition, &key, Cached::Image(Arc::clone(&bytes)));
-        }
+        self.keep_image(partition, generation, &key, &bytes);
         Ok(bytes)
     }
 }

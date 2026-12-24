@@ -9,14 +9,14 @@ name = "gpui"
 version = "0.3.0"
 sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 licence = "Apache-2.0"
-reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. A part of a line without colour draws no colour glyphs, and right-to-left lines keep the style of each part. NativeView::from_web_view shows a web view on Windows"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. A part of a line without colour draws no colour glyphs, and right-to-left lines keep the style of each part. NativeView::from_web_view shows a web view on Windows. A timed transformation can start later, rest and move by whole pixels. App::read_offered_image reads a copied picture beside the UI thread. A key that is held does not turn the hover styles off"
 
 [[crate]]
 name = "gpui_platform_linux"
 version = "0.3.0"
 sha256 = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
 licence = "Apache-2.0"
-reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret. Wayland: a token from the desktop activates the window. Programs that open links get no stream or start-up id of ours, and a dragged link is not logged"
+reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret. Wayland: a token from the desktop activates the window. Programs that open links get no stream or start-up id of ours, and a dragged link is not logged. A copied picture is read beside the UI thread, after files and text"
 
 [[crate]]
 name = "gpui-base"
@@ -30,7 +30,7 @@ name = "gpui-component"
 version = "1.0.0"
 sha256 = "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339"
 licence = "Apache-2.0"
-reason = "A context menu stays open when the row it was opened on moves. The system menu of text fields follows the colours in use"
+reason = "A context menu stays open when the row it was opened on moves. The system menu of text fields follows the colours in use. The default mono font is looked for after the start. A spinner turns without a draw"
 
 [[crate]]
 name = "gpui_renderer_d3d11"
@@ -44,7 +44,7 @@ name = "gpui_platform_windows"
 version = "0.3.0"
 sha256 = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 licence = "Apache-2.0"
-reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files. A link or path that does not open is not logged"
+reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files. A link or path that does not open is not logged. The clipboard gives a picture only without a text. A short timer is not late by a whole step of the clock. The frame clock slows down while no window is on screen"
 
 [[crate]]
 name = "livekit"
@@ -65,7 +65,7 @@ name = "gpui_renderer_wgpu"
 version = "0.3.0"
 sha256 = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
 licence = "Apache-2.0"
-reason = "Linux: the first window tries Vulkan alone, and loads OpenGL only when Vulkan has no graphics card for it"
+reason = "Linux: the first window tries Vulkan alone, and loads OpenGL only when Vulkan has no graphics card for it. The windows share their pipelines"
 
 [[crate]]
 name = "cosmic-text"

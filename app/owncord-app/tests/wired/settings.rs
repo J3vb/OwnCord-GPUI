@@ -217,7 +217,7 @@ fn each_reset_clears_its_own(cx: &mut TestAppContext) {
         rig.answer(|cx| settings.import_offer(cx)).is_empty(),
         "no old client"
     );
-    assert!(rig.cx.update(|cx| settings.import_now(cx)).is_none());
+    assert!(rig.answer(|cx| settings.import_now(cx)).is_none());
 }
 
 /// Clearing everything empties the log, puts the settings back and quits.

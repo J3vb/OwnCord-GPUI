@@ -1256,6 +1256,191 @@ fn a_call_on_another_server_keeps_its_names(cx: &mut TestAppContext) {
     assert_eq!(name(cx).as_deref(), Some("anna"));
 }
 
+/// A sign-in that was not asked about at launch only knows the login name:
+/// the user bar shows the display name once the members are here, on a server
+/// that is not shown too, and follows a change of it.
+#[gpui::test]
+fn the_viewer_is_named_as_their_member_row(cx: &mut TestAppContext) {
+    use owncord_client::types::{MemberRow, PresenceRow, UserStatus};
+    let (a, b) = (sid(2), sid(3));
+    let (me, other) = (UserId::new(9).unwrap(), UserId::new(4).unwrap());
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let apply = |cx: &mut TestAppContext, s: SessionId, kind: DeltaKind| {
+        let group = DeltaGroup::new(s, Rev(2), vec![kind]);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    };
+    let row = |id: UserId, shown: &str| {
+        Arc::new(MemberRow::new(id, "login").with_display_name(Some(shown)))
+    };
+    let members = || DeltaKind::MembersSnapshot {
+        members: [row(other, "Bea"), row(me, "Ann")]
+            .map(|r| (r, Arc::new(PresenceRow::new(UserStatus::Online))))
+            .into(),
+    };
+    let open = |cx: &mut TestAppContext, key: &str, s: SessionId| {
+        cx.update(|cx| {
+            models.update(cx, |m, cx| {
+                m.servers.update(cx, |l, _| {
+                    l.signed_in(key, key, s);
+                    l.set_user_name(s, "login");
+                    l.set_user(s, me);
+                });
+                m.signed_in(s, cx);
+            });
+        });
+    };
+    let name = |cx: &mut TestAppContext, s: SessionId| {
+        let servers = cx.update(|cx| models.read(cx).servers.read(cx).clone());
+        servers.entry(s).unwrap().user_name.clone().unwrap()
+    };
+
+    open(cx, "a:1", a);
+    assert_eq!(&*name(cx, a), "login");
+    apply(cx, a, members());
+    assert_eq!(&*name(cx, a), "Ann");
+
+    // Edge case: the members are here before the tab is.
+    apply(cx, b, members());
+    open(cx, "b:1", b);
+    assert_eq!(&*name(cx, b), "Ann");
+
+    for s in [a, b] {
+        let row = |id, shown| DeltaKind::MemberChanged {
+            row: row(id, shown),
+        };
+        apply(cx, s, row(other, "Beatrix"));
+        assert_eq!(&*name(cx, s), "Ann");
+        apply(cx, s, row(me, "Anna"));
+        assert_eq!(&*name(cx, s), "Anna");
+    }
+}
+
+fn one_thread(replies: i64) -> DeltaKind {
+    let info: owncord_client::types::ThreadInfo = serde_json::from_value(serde_json::json!({
+        "id": 60, "parent_id": 1, "name": "map vote", "starter_message_id": 9,
+        "archived": false, "locked": false, "auto_archive_minutes": 1440,
+        "message_count": replies, "created_at": "2026-12-19T10:00:00Z"
+    }))
+    .unwrap();
+    let row = owncord_client::types::ThreadRow::from_wire(&info, Some(true));
+    DeltaKind::ThreadsChanged {
+        threads: Arc::from([Arc::new(row)]),
+    }
+}
+
+fn typing(c: i64, users: &[i64]) -> DeltaKind {
+    DeltaKind::TypingChanged {
+        channel: ch(c),
+        users: users.iter().map(|u| UserId::new(*u).unwrap()).collect(),
+    }
+}
+
+/// D-585: counters, typing, threads and voice rosters are told of only when
+/// the screen may show the change, and kept all the same. A call that rings
+/// is told of whatever its server.
+#[gpui::test]
+fn what_does_not_show_is_kept_and_told_to_nobody(cx: &mut TestAppContext) {
+    let (here, away) = (sid(1), sid(2));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let _subs = cx.update(|cx| {
+        let m = models.read(cx);
+        let (activity, threads, calls) = (m.activity.clone(), m.threads.clone(), m.calls.clone());
+        let note = |name: &'static str| {
+            let told = Rc::clone(&told);
+            move || told.borrow_mut().push(name)
+        };
+        let (a, t, c) = (note("activity"), note("threads"), note("calls"));
+        [
+            cx.observe(&activity, move |_, _| a()),
+            cx.observe(&threads, move |_, _| t()),
+            cx.observe(&calls, move |_, _| c()),
+        ]
+    });
+    let apply = |cx: &mut TestAppContext, s: SessionId, kind: DeltaKind| {
+        let group = DeltaGroup::new(s, Rev(2), vec![kind]);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        cx.run_until_parked();
+        std::mem::take(&mut *told.borrow_mut())
+    };
+    let none: [&str; 0] = [];
+    let roster = |user| DeltaKind::VoiceRosterChanged {
+        roster: Arc::from([in_voice(user, 2)]),
+        counts: RosterCounts::default(),
+    };
+    let at = |unread: u32, last: i64| {
+        let mut row = UnreadRow::default();
+        (row.unread, row.last_message) = (unread, MessageId::new(last));
+        DeltaKind::UnreadChanged {
+            channel: ch(2),
+            unread: row,
+        }
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(tree(here), cx);
+            m.apply_group(tree(away), cx);
+        });
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_channel(here, ch(1));
+            cx.notify();
+        });
+    });
+    apply(
+        cx,
+        here,
+        DeltaKind::DmsChanged {
+            dms: Arc::new([dm(40), dm(41)]),
+        },
+    );
+
+    // The other server.
+    assert_eq!(apply(cx, away, at(3, 5)), none);
+    assert_eq!(apply(cx, away, typing(1, &[8])), none);
+    assert_eq!(apply(cx, away, one_thread(1)), none);
+    assert_eq!(apply(cx, away, roster(8)), none);
+    cx.update(|cx| {
+        let m = models.read(cx);
+        assert_eq!(m.activity.read(cx).unread(away, ch(2)), (3, 0));
+        assert_eq!(m.activity.read(cx).typing(away, ch(1)).len(), 1);
+        assert_eq!(m.threads.read(cx).all(away).len(), 1);
+        assert!(m.voice_row(away, UserId::new(8).unwrap()).is_some());
+    });
+    let ring = IncomingCall {
+        channel: ch(50),
+        from: UserId::new(9).unwrap(),
+        username: Arc::from("ann"),
+        until: std::time::Instant::now(),
+    };
+    let calls = CallsView {
+        incoming: Some(ring),
+        ..CallsView::default()
+    };
+    let calls = DeltaKind::CallsChanged {
+        calls: Arc::new(calls),
+    };
+    assert_eq!(apply(cx, away, calls), ["calls"]);
+
+    // The one on screen. At the cap only the pointer to the newest moves.
+    assert_eq!(apply(cx, here, at(100, 5)), ["activity"]);
+    assert_eq!(apply(cx, here, at(100, 6)), none);
+    assert_eq!(apply(cx, here, at(0, 6)), ["activity"]);
+    assert_eq!(apply(cx, here, one_thread(1)), ["threads", "activity"]);
+    assert_eq!(apply(cx, here, one_thread(2)), ["threads"]);
+    assert_eq!(apply(cx, here, roster(8)), ["calls"]);
+    assert_eq!(apply(cx, here, typing(1, &[8])), ["activity"]);
+    assert_eq!(apply(cx, here, typing(1, &[])), ["activity"]);
+    assert_eq!(apply(cx, here, typing(2, &[8])), none, "another channel");
+    assert_eq!(
+        apply(cx, here, typing(40, &[8])),
+        none,
+        "a DM without a tab"
+    );
+    assert_eq!(apply(cx, here, unread(41, 1)), ["activity"]);
+    assert_eq!(apply(cx, here, typing(41, &[8])), ["activity"], "with one");
+}
+
 /// The own name is the member list's, so a change shows without signing in
 /// again; before that list comes it is the name of the sign-in.
 #[gpui::test]
@@ -1293,6 +1478,7 @@ fn the_own_name_follows_the_member_list(cx: &mut TestAppContext) {
     apply(cx, 3, DeltaKind::MemberChanged { row: row("Annie") });
     assert_eq!(name(cx).as_deref(), Some("Annie"));
 }
+
 #[path = "router/pump_turns.rs"]
 mod pump_turns;
 #[path = "router/server_dot.rs"]

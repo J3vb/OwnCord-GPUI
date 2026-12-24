@@ -306,6 +306,10 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
 /// The size the file with other libraries' error output is closed at.
 const ERRORS_MAX: u64 = 1024 * 1024;
 
+/// How many lines may wait for the disk; more are dropped. The queue takes
+/// the memory for all of them when it is made (32 bytes each).
+const LINES_WAITING: usize = 4096;
+
 /// What libraries write to the error output: this run's in `libraries.log`,
 /// the last one's in `libraries.1.log`.
 #[must_use]
@@ -433,7 +437,10 @@ pub fn init(
         guards.push(guard);
         lines_to(writer)
     };
-    let builder = |name| NonBlockingBuilder::default().lossy(true).thread_name(name);
+    let builder = |name| {
+        let builder = NonBlockingBuilder::default().lossy(true);
+        (builder.buffered_lines_limit(LINES_WAITING)).thread_name(name)
+    };
     let file = file.map(|f| behind(builder("oc-log").finish(f)));
     let terminal = io::stderr()
         .is_terminal()
@@ -492,6 +499,16 @@ mod tests {
         }
     }
 
+    /// The logger of the process, passing every level on. It and its level
+    /// are one for all tests, so those that use them run one at a time.
+    fn process_log() -> std::sync::MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = tracing_log::LogTracer::init();
+        log::set_max_level(log::LevelFilter::Trace);
+        alone
+    }
+
     fn run(settings: &LogSettings, emit: impl FnOnce()) -> String {
         let capture = Capture::default();
         let layer = layer::<Registry, _>(settings, capture.clone()).unwrap();
@@ -542,12 +559,7 @@ mod tests {
     // and the media cap applies to them too.
     #[test]
     fn log_records_from_media_targets_are_capped() {
-        static BRIDGE: std::sync::Once = std::sync::Once::new();
-        BRIDGE.call_once(|| {
-            // Another test binary thread may have installed a logger first;
-            // either way the bridge below is the process logger.
-            let _ = tracing_log::LogTracer::init();
-        });
+        let _alone = process_log();
         let settings = LogSettings::from_values(Some("trace".into()), None, true);
         let out = run(&settings, || {
             log::debug!(target: "livekit::x", "signal url log-secret-marker");
@@ -564,10 +576,7 @@ mod tests {
 
     #[test]
     fn network_library_logs_stay_capped_when_media_is_lifted() {
-        static BRIDGE: std::sync::Once = std::sync::Once::new();
-        BRIDGE.call_once(|| {
-            let _ = tracing_log::LogTracer::init();
-        });
+        let _alone = process_log();
         let settings = LogSettings::from_values(Some("trace".into()), Some("1".into()), true);
         assert!(settings.media_uncapped);
         let out = run(&settings, || {
@@ -666,6 +675,7 @@ mod tests {
     // libraries' never, and a peer's text on one line.
     #[test]
     fn the_kept_lines_follow_the_level_and_name_their_part() {
+        let _alone = process_log();
         let kept = Arc::new(LogRing::default());
         let (env, level) = reload::Layer::new(env_filter(DEFAULT_DIRECTIVE).unwrap());
         let filter = tracing_subscriber::filter::FilterExt::and(env, media_cap(false));

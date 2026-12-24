@@ -51,6 +51,8 @@ keys! {
     MediaMonth = "Month";
     /// Files from everyone.
     MediaAnyone = "Anyone";
+    /// The search over the people who may have posted them.
+    MediaFindPerson = "Find a person";
     /// The order.
     MediaNewest = "Newest first";
     /// The order, the other way.

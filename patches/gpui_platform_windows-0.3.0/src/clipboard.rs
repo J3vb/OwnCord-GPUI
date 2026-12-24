@@ -1,3 +1,6 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a picture is read only
+// when there is no text and no file.
+
 use std::sync::LazyLock;
 
 use anyhow::Result;
@@ -94,7 +97,7 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
 
     let mut entries = Vec::new();
     let mut have_text = false;
-    let mut have_image = false;
+    let mut image_formats = Vec::new();
     let mut have_files = false;
 
     let count = unsafe { CountClipboardFormats() };
@@ -107,17 +110,25 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
                 entries.push(entry);
                 have_text = true;
             }
-        } else if !have_image && is_image_format(format) {
-            if let Some(entry) = read_image(format) {
-                entries.push(entry);
-                have_image = true;
-            }
+        } else if is_image_format(format) {
+            image_formats.push(format);
         } else if !have_files && format == CF_HDROP.0 as u32 {
             if let Some(entry) = read_files() {
                 entries.push(entry);
                 have_files = true;
             }
         }
+    }
+
+    // Many programs make the picture only when it is asked for, and a
+    // spreadsheet offers one of every text.
+    let nothing_else = entries.iter().all(|entry| match entry {
+        ClipboardEntry::String(string) => string.text.trim().is_empty(),
+        ClipboardEntry::ExternalPaths(files) => files.paths().is_empty(),
+        ClipboardEntry::Image(_) => false,
+    });
+    if nothing_else {
+        entries.extend(image_formats.into_iter().find_map(read_image));
     }
 
     if entries.is_empty() {

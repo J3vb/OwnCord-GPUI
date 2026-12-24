@@ -76,13 +76,7 @@ impl ServerShell {
             return;
         };
         let m = self.models.read(cx);
-        let members: Vec<_> = m
-            .shown_members()
-            .read(cx)
-            .members()
-            .iter()
-            .map(|x| Arc::clone(&x.row))
-            .collect();
+        let members = m.shown_members().read(cx).members();
         let channels: Vec<Arc<ChannelRow>> = m
             .shown_tree()
             .read(cx)
@@ -90,7 +84,7 @@ impl ServerShell {
             .iter()
             .flat_map(|g| g.channels.iter().cloned())
             .collect();
-        let rows = filter_suggestions(&before, &members, &channels);
+        let rows = filter_suggestions(&before, members, &channels);
         self.search_suggest = (!rows.is_empty()).then(|| FilterList {
             token: caret_token(&before),
             before,

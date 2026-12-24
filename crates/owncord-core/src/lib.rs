@@ -82,7 +82,7 @@ pub use state::{
     BlockRead, BlockState, ListRead, RequestRead, RequestState, ServerState, emoji_by_shortcode,
 };
 pub use upload_api::{NoUploads, RestUploads, UploadSource};
-pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
+pub use warm::{WARM_COUNTERS_EVERY, WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Module paths other crates name; each only re-exports.
 

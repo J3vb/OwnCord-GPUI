@@ -300,8 +300,14 @@ pub trait ConnectBackend: 'static {
     fn launch(&self, _key: &str, _cx: &mut App) -> LaunchTask {
         Task::ready(None)
     }
-    /// Reads the current client's saved servers off the UI thread (UI-34);
-    /// empty when it is not on this PC or has none.
+    /// Signs in anew, asking nothing, to the server of `session`: the launch
+    /// started it with the kept sign-in, and the server refused that. The new
+    /// session comes in its place; with any other answer `session` stays.
+    fn renew(&self, _session: SessionId, _cx: &mut App) -> LaunchTask {
+        Task::ready(None)
+    }
+    /// Reads the current client's saved servers off the UI thread (UI-34),
+    /// and nothing else of it; empty when it is not on this PC or has none.
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(Vec::new())
     }
@@ -310,9 +316,10 @@ pub trait ConnectBackend: 'static {
     fn import_answered(&self) -> bool {
         true
     }
-    /// Imports what [`Self::import_offer`] last read, with its pins.
-    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
-        None
+    /// Imports the servers [`Self::import_offer`] last read, with their pins
+    /// and the settings, which are read now.
+    fn import_now(&self, _cx: &mut App) -> Task<Option<ImportDone>> {
+        Task::ready(None)
     }
     /// Records Not now.
     fn decline_import(&self) {}

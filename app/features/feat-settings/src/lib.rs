@@ -191,9 +191,9 @@ pub trait SettingsActions: 'static {
     /// empty when it is not on this PC or has none.
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>>;
 
-    /// Imports what [`Self::import_offer`] last read; `None` when there is
-    /// nothing to import.
-    fn import_now(&self, cx: &mut App) -> Option<ImportDone>;
+    /// Imports the servers [`Self::import_offer`] last read, with all else the
+    /// import takes; `None` when there is nothing to import.
+    fn import_now(&self, cx: &mut App) -> Task<Option<ImportDone>>;
 
     /// Removes the pictures kept on this PC, of every account. `false`
     /// when a file could not be removed.

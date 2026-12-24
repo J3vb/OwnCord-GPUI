@@ -69,10 +69,8 @@ impl Transport {
     ///
     /// As [`Transport::login`].
     pub async fn current_user(&self, token: &SecretString) -> Result<RestUser, SignInError> {
-        let url = self.addr.resolve("/api/v1/auth/me")?;
-        let request = self.http.get(url);
         let body = self
-            .execute_with_refusal(request, Some(token), Some(MAX_ERROR_BODY_BYTES), None)
+            .read("/api/v1/auth/me", Some(token), Some(MAX_ERROR_BODY_BYTES))
             .await?;
         Ok(decode_json("current user", utf8("current user", &body)?)?)
     }

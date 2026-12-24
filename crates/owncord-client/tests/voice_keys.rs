@@ -24,11 +24,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_client::{
-    CallStatus, ClientError, ClientTimings, IdentityError, KeyChange, PeerPinStore, VoiceNotice,
-    load_identity,
+    CallStatus, ClientError, ClientHandle, ClientTimings, IdentityError, KeyChange, PeerPinStore,
+    VoiceNotice, load_identity,
 };
 use owncord_core::VoiceSignal;
 use owncord_platform::{AccountKind, Keychain, KeyringBackend, PlatformError, SecretBackend};
+use owncord_proto::SessionId;
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_voice_api::{
     CallOwnership, CallSecurity, FakeVoiceEngine, IdentitySecret, JoinAttempt, MemoryPinBook,
@@ -492,6 +493,15 @@ async fn a_join_loads_the_voice_key_again_after_a_locked_keychain() {
     h.shutdown().await;
 }
 
+/// Waits until the read of the identity key ended. It runs in real time,
+/// which the paused clock does not wait for (G-884).
+async fn key_read(h: &ClientHandle, sid: SessionId) {
+    until("the key read", || {
+        !matches!(h.join_voice(sid, ch(10)), Err(ClientError::VoiceNotReady))
+    })
+    .await;
+}
+
 /// A keychain entry that does not parse is never replaced: voice stays off
 /// (joins refused) and the entry is unchanged.
 #[tokio::test(start_paused = true)]
@@ -512,6 +522,7 @@ async fn an_unreadable_identity_key_keeps_voice_off_and_the_entry() {
     p.account = Some(account(&keychain));
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
+    key_read(&h, sid).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     for _ in 0..2 {
         assert!(matches!(

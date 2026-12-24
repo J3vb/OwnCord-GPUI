@@ -34,6 +34,8 @@ use std::sync::Arc;
 use tokens::Piece;
 pub use tokens::replace_invites;
 
+pub(crate) use tokens::cut_name;
+
 /// The most UTF-16 code units of message text the parser reads (the current
 /// client's `MAX_INBOUND_TEXT_UNITS`: four times what a server stores).
 pub const MAX_INBOUND_UNITS: usize = 32_000;

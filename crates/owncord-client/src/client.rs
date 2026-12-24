@@ -24,9 +24,11 @@ mod moderation;
 mod polls;
 mod profile;
 mod sign_ins;
+mod site_files;
 mod status;
 mod unsent;
 mod voice;
+mod woke;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -76,8 +78,7 @@ use crate::consent::Consent;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::event_log::{CallTrouble, Event, EventLog};
 use crate::filter_watch;
-use crate::flow::Live;
-use crate::flow::server_of;
+use crate::flow::{Live, server_of};
 use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -361,11 +362,19 @@ struct Registry {
     /// What each live session signed in as; [`ClientHandle::teardown`]
     /// drops it.
     sign_ins: HashMap<SessionId, Live>,
+    /// Sessions whose place another one took, and that one: whoever still
+    /// names the old one means it.
+    replaced: HashMap<SessionId, SessionId>,
 }
 
 impl Registry {
     fn profile_busy(&self, profile: &str) -> bool {
         self.barriers.contains_key(profile) || self.sessions.values().any(|e| e.profile == profile)
+    }
+
+    /// The session that took the place of `session`, else `session` itself.
+    fn now(&self, session: SessionId) -> SessionId {
+        self.replaced.get(&session).copied().unwrap_or(session)
     }
 }
 
@@ -918,11 +927,17 @@ impl ClientHandle {
     /// Waits (bounded) until the previous session of `profile` is over: the
     /// UI acknowledged its `SessionEnded` barrier. `false` when it is not yet.
     pub async fn previous_ended(&self, profile: &str) -> bool {
+        self.barrier_gone(|reg| !reg.barriers.contains_key(profile))
+            .await
+    }
+
+    /// Waits (bounded) until `gone` holds for the barriers.
+    async fn barrier_gone(&self, gone: impl Fn(&Registry) -> bool) -> bool {
         let inner = &self.inner;
         let wait = async {
             loop {
                 let notified = inner.barrier_acked.notified();
-                if !lock(&inner.registry).barriers.contains_key(profile) {
+                if gone(&lock(&inner.registry)) {
                     return;
                 }
                 notified.await;
@@ -1034,7 +1049,10 @@ impl ClientHandle {
                     account: params.account,
                     media: params.media,
                     search: params.search,
-                    blobs: None,
+                    // Only once the session holds its profile, so a refused
+                    // connect never touches a folder a sign-out may be
+                    // removing; a teardown closes the cache first.
+                    blobs: blob_dir.map(open_blobs),
                     unsent,
                     identity: identity.as_ref().map(|i| Arc::clone(&i.source)),
                     _filter_watch: filter_watch,
@@ -1046,16 +1064,6 @@ impl ClientHandle {
             }
             id
         };
-        // Opened only once the session holds its profile, so a refused
-        // connect never touches a folder a sign-out may be removing. A
-        // session torn down meanwhile is gone from the registry and gets
-        // no cache.
-        if let Some(blobs) = open_blobs(blob_dir).await {
-            let mut reg = lock(&inner.registry);
-            if let Some(entry) = reg.sessions.get_mut(&id) {
-                entry.blobs = Some(blobs);
-            }
-        }
         Ok(id)
     }
 
@@ -1306,12 +1314,21 @@ impl ClientHandle {
         self.inner.barrier_acked.notify_waiters();
     }
 
-    /// Ordered teardown of one session (section 3.5).
+    /// Ordered teardown of one session (section 3.5). One that another call
+    /// ends already is waited for, and nothing is reported of it.
     pub async fn teardown(&self, session: SessionId, kind: TeardownKind) -> TeardownReport {
         // Here and not in `shutdown`: a sign-out that answers while the app
         // quits must still find its sign-in.
-        lock(&self.inner.registry).sign_ins.remove(&session);
-        self.teardown_by(session, kind, None).await
+        let left = {
+            let mut reg = lock(&self.inner.registry);
+            reg.sign_ins.remove(&session);
+            self.leave_registry(&mut reg, session)
+        };
+        let Some(left) = left else {
+            self.ended(session).await;
+            return TeardownReport::default();
+        };
+        self.finish_teardown(session, kind, None, left).await
     }
 
     /// Teardown with every bounded step also cut at `deadline`. Step 1 runs
@@ -1323,23 +1340,37 @@ impl ClientHandle {
         kind: TeardownKind,
         deadline: Option<Instant>,
     ) -> TeardownReport {
+        let left = self.leave_registry(&mut lock(&self.inner.registry), session);
+        match left {
+            Some(left) => self.finish_teardown(session, kind, deadline, left).await,
+            None => TeardownReport::default(),
+        }
+    }
+
+    /// Step 1, the gate (synchronous): nothing more flows to voice or the UI,
+    /// and the profile's barrier is set before the session leaves the
+    /// registry, so no new session of the profile starts meanwhile. The
+    /// teardown is counted in the same section, so shutdown always finds
+    /// the session or its teardown.
+    fn leave_registry(&self, reg: &mut Registry, session: SessionId) -> Option<(Entry, Running)> {
         let inner = &self.inner;
-        // 1. Gate (synchronous): nothing more flows to voice or the UI, and
-        // the profile's barrier is set before the session leaves the
-        // registry, so no new session of the profile starts meanwhile. The
-        // teardown is counted in the same section, so shutdown always finds
-        // the session or its teardown.
-        let (entry, running) = {
-            let mut reg = lock(&inner.registry);
-            let Some(entry) = reg.sessions.remove(&session) else {
-                return TeardownReport::default();
-            };
-            inner.servers.remove(session);
-            inner.broker.end_partition(&partition(session));
-            inner.uploads.end_session(session);
-            reg.barriers.insert(entry.profile.clone(), session);
-            (entry, Running::new(inner))
-        };
+        let entry = reg.sessions.remove(&session)?;
+        inner.servers.remove(session);
+        inner.broker.end_partition(&partition(session));
+        inner.uploads.end_session(session);
+        reg.barriers.insert(entry.profile.clone(), session);
+        Some((entry, Running::new(inner)))
+    }
+
+    /// The rest of the teardown of a session that left the registry.
+    async fn finish_teardown(
+        &self,
+        session: SessionId,
+        kind: TeardownKind,
+        deadline: Option<Instant>,
+        (entry, running): (Entry, Running),
+    ) -> TeardownReport {
+        let inner = &self.inner;
         #[cfg(test)]
         {
             let hook = lock(&inner.after_removal).clone();
@@ -1581,22 +1612,20 @@ async fn remove_account(
     report.logout_failed = !matches!(logout, Ok(Ok(())));
 }
 
-/// Opens the account's blob cache off the async threads; a cache that does
-/// not open keeps nothing on disk.
-async fn open_blobs(dir: Option<PathBuf>) -> Option<Arc<BlobCache>> {
-    let dir = dir?;
-    let opened = tokio::task::spawn_blocking(move || {
-        BlobCache::open(dir, owncord_persist::DEFAULT_BLOB_CACHE_BYTES)
-    })
-    .await;
-    match opened {
-        Ok(Ok(cache)) => Some(Arc::new(cache)),
-        Ok(Err(e)) => {
+/// The account's blob cache, listed off the async threads: nobody waits for
+/// it but a picture asked for meanwhile. One that does not open keeps nothing
+/// on disk.
+fn open_blobs(dir: PathBuf) -> Arc<BlobCache> {
+    let cap = owncord_persist::DEFAULT_BLOB_CACHE_BYTES;
+    let cache = Arc::new(BlobCache::unlisted(dir, cap));
+    let listed = Arc::clone(&cache);
+    // detached: ends by itself; without it the first picture asked for lists it.
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = listed.list() {
             tracing::warn!(error = %e, "the picture cache did not open: pictures are not kept on disk");
-            None
         }
-        Err(_) => None,
-    }
+    });
+    cache
 }
 
 /// The broker partition of `session`: its own, so an ended session's
@@ -1703,6 +1732,12 @@ impl crate::images::MediaFetch for SessionMedia {
                 image_size,
             })
         })
+    }
+
+    fn trim_site_files(&self, max_bytes: usize) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.broker.trim(max_bytes);
+        }
     }
 
     fn forget_external(&self) {

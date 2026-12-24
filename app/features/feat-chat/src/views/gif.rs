@@ -13,15 +13,15 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, Global, InteractiveElement as _,
-    IntoElement as _, MouseButton, ParentElement as _, RenderImage,
+    AnyElement, App, BackgroundExecutor, Context, ElementId, Entity, FontWeight, Global,
+    InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, RenderImage,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div, px,
 };
 use owncord_client::images::ImageKey;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme, over_picture, over_picture_button};
 
-use owncord_services::Pictures;
+use owncord_services::{Pace, Pictures};
 
 /// How long an animation in a message plays.
 const PLAYS_FOR: Duration = Duration::from_secs(10);
@@ -38,7 +38,8 @@ pub(super) enum Place {
     /// A sticker: no mark, and hovering plays it again.
     Sticker,
     /// A picker's cell, or the GIF that waits in a message box: as a sticker,
-    /// without a play button, so a click always picks.
+    /// without a play button, so a click always picks. Many of them play at
+    /// once, so their frames change on the common beats.
     Picker,
     /// The viewer: plays for as long as it is open.
     Viewer,
@@ -220,32 +221,37 @@ impl GifPlayer {
             return;
         };
         let seen = Rc::clone(&self.seen);
+        let mut pace = (self.place == Place::Picker).then(|| Pace::start(cx));
         self.task = Some(cx.spawn(async move |this, cx| {
             let clock = cx.background_executor().clone();
             let mut due = clock.now();
             let mut started = None;
             let (mut asked, mut counted) = (Duration::ZERO, Duration::ZERO);
             while let Some((picture, shown)) = animation.next().await {
-                let start = *started.get_or_insert_with(|| clock.now());
-                let next = |p: &mut Self, cx: &mut Context<Self>| {
-                    p.show(Some(picture.image), cx);
-                };
-                if this.update(cx, next).is_err() {
-                    return;
-                }
+                let now = clock.now();
+                let start = *started.get_or_insert(now);
                 let Ok(shown) = this.read_with(cx, |p, _| p.shows_for(shown)) else {
                     return;
                 };
-                due = (due + shown).max(clock.now());
-                clock.timer(due - clock.now()).await;
-                let mut looks = 0;
-                while !seen.get() {
-                    if looks == LOOKS {
+                due = (due + shown).max(now);
+                let stays = match &mut pace {
+                    Some(pace) => pace.next(shown, now),
+                    None => Some(due - now),
+                };
+                // `None` is a frame that is over before the next beat. Its
+                // time counts all the same.
+                if let Some(stays) = stays {
+                    let next = |p: &mut Self, cx: &mut Context<Self>| {
+                        p.show(Some(picture.image), cx);
+                    };
+                    if this.update(cx, next).is_err() {
+                        return;
+                    }
+                    clock.timer(stays).await;
+                    if !painted(&seen, &clock).await {
                         this.update(cx, Self::rest).ok();
                         return;
                     }
-                    looks += 1;
-                    clock.timer(LOOK_EVERY).await;
                 }
                 // The time that passed, which is longer than the frames ask
                 // for when they decode slowly.
@@ -285,6 +291,18 @@ impl GifPlayer {
         cx.notify();
         false
     }
+}
+
+/// Whether the frame on show was painted, now or in a moment; one that was
+/// not is off screen.
+async fn painted(seen: &Cell<bool>, clock: &BackgroundExecutor) -> bool {
+    for _ in 0..LOOKS {
+        if seen.get() {
+            return true;
+        }
+        clock.timer(LOOK_EVERY).await;
+    }
+    seen.get()
 }
 
 /// What lies over an animation: a layer that notices whether it is on
@@ -400,9 +418,10 @@ mod tests {
     };
     use owncord_client::types::SessionId;
 
-    struct Silent;
+    /// Another site that serves one GIF, or never answers.
+    struct Site(Option<Vec<u8>>);
 
-    impl MediaFetch for Silent {
+    impl MediaFetch for Site {
         fn fetch(
             &self,
             session: SessionId,
@@ -419,7 +438,29 @@ mod tests {
             _: Arc<str>,
         ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
             assert_eq!(session, SessionId::new(1).unwrap());
-            Box::pin(std::future::pending())
+            match self.0.clone() {
+                Some(gif) => Box::pin(async { Ok(Arc::new(gif)) }),
+                None => Box::pin(std::future::pending()),
+            }
+        }
+    }
+
+    fn start(cx: &mut TestAppContext, site: Site) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            Tokio::init(cx, RuntimeSlot::build().unwrap());
+            owncord_services::init_pictures(Arc::new(site), cx);
+        });
+    }
+
+    fn gif_at(url: &str) -> ImageKey {
+        ImageKey {
+            session: SessionId::new(1).unwrap(),
+            source: ImageSource::External(url.into()),
+            fit: Fit {
+                width: 64,
+                height: 48,
+            },
         }
     }
 
@@ -428,19 +469,8 @@ mod tests {
     /// picture is painted once more, which takes a new consent.
     #[gpui::test]
     fn a_gif_from_another_site_asks_for_nothing_once_the_consent_is_gone(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            Tokio::init(cx, RuntimeSlot::build().unwrap());
-            owncord_services::init_pictures(Arc::new(Silent), cx);
-        });
-        let key = ImageKey {
-            session: SessionId::new(1).unwrap(),
-            source: ImageSource::External("https://i.example.net/cat.gif".into()),
-            fit: Fit {
-                width: 64,
-                height: 48,
-            },
-        };
+        start(cx, Site(None));
+        let key = gif_at("https://i.example.net/cat.gif");
         let vcx = cx.add_empty_window();
         let player =
             vcx.update(|window, cx| cx.new(|cx| GifPlayer::new(key, Place::Message, window, cx)));
@@ -455,5 +485,67 @@ mod tests {
             p.on_screen(cx);
             assert!(p.task.is_some());
         });
+    }
+
+    /// Two GIFs of fifty frames a second in a picker, one begun a moment
+    /// after the other: they change together, twenty times a second. The
+    /// frames left out count for the ten seconds they play.
+    #[gpui::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the frames are decoded on real runtime threads, outside the test clock"
+    )]
+    fn the_gifs_of_a_picker_change_on_common_beats(cx: &mut TestAppContext) {
+        let ms = Duration::from_millis;
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend([1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for code in [0x44, 0x4c] {
+            gif.extend([0x21, 0xf9, 4, 0, 2, 0, 0, 0]);
+            gif.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, code, 1, 0]);
+        }
+        gif.push(0x3b);
+        start(cx, Site(Some(gif)));
+        let clock = cx.executor();
+        let began = clock.now();
+        let changes = Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::new()));
+        let vcx = cx.add_empty_window();
+        let players = ["a", "b"].map(|name| {
+            let key = gif_at(&format!("https://i.example.net/{name}.gif"));
+            let changes = Rc::clone(&changes);
+            clock.advance_clock(ms(13));
+            vcx.update(|window, cx| {
+                let player = cx.new(|cx| GifPlayer::new(key, Place::Picker, window, cx));
+                let mut last = None;
+                cx.observe(&player, move |player, cx| {
+                    let now = player.read(cx).frame().map(|f| f.id);
+                    if std::mem::replace(&mut last, now) != now {
+                        changes.borrow_mut().insert(cx.background_executor().now());
+                    }
+                })
+                .detach();
+                player.update(cx, |p, cx| {
+                    p.set_active(true, cx);
+                    p.on_screen(cx);
+                });
+                player
+            })
+        });
+        let pass = |step: u64, until: u64| {
+            while clock.now() < began + ms(until) {
+                std::thread::sleep(ms(4));
+                vcx.run_until_parked();
+                for p in &players {
+                    p.read_with(vcx, |p, _| p.seen.set(true));
+                }
+                clock.advance_clock(ms(step));
+                vcx.run_until_parked();
+            }
+            players.each_ref().map(|p| p.read_with(vcx, |p, _| p.state))
+        };
+        pass(10, 1_000);
+        let times = changes.borrow().len();
+        assert!((10..=30).contains(&times), "{times} draws in a second");
+        assert_eq!(pass(50, 9_500), [State::Playing(Cause::OnScreen); 2]);
+        assert_eq!(pass(50, 11_000), [State::Stopped; 2]);
     }
 }

@@ -9,6 +9,17 @@ use owncord_proto::MessageId;
 use owncord_proto::payloads::{ChatDeleted, ChatEdited, ChatMessage, MessageLinkPreviews};
 use std::sync::Arc;
 
+/// How a `chat_message` came.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Arrival {
+    /// In a resume's replay, which leaves out `mention_count`: a mention in
+    /// it counts here.
+    pub replayed: bool,
+    /// For a window off screen that is not a DM: messages before it may not
+    /// have come, and the window is read when it is opened.
+    pub hidden: bool,
+}
+
 /// Where a live row went.
 pub(super) enum Placed {
     /// Into the rows: whether it went to the end, and the deltas for rows it
@@ -19,8 +30,8 @@ pub(super) enum Placed {
     },
     /// The window is detached: held until it reattaches.
     Held,
-    /// Nowhere: it belongs to older history that is not loaded, and comes
-    /// with its page.
+    /// Nowhere: it belongs to history that is not loaded, and comes with its
+    /// page.
     Unread,
 }
 
@@ -68,18 +79,36 @@ impl DomainState {
         Placed::Rows { at_end, unloaded }
     }
 
+    /// `chat_message`, live and for a window on screen.
+    pub fn apply_chat_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
+        self.apply_message(m, Arrival::default(), rev)
+    }
+
     /// `chat_message`: the author stops typing there, and the row goes to
     /// its window. A message the window already holds (a replay) is older
     /// than any typing shown now, so it leaves typing alone.
-    pub fn apply_chat_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
-        self.chat_message(m, rev, false)
-    }
-
-    /// [`Self::apply_chat_message`] for a resume's replayed frame, whose
-    /// `mention_count` is not replayed: its mention counts here.
-    pub fn apply_replayed_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
-        let mention = self.mentions_viewer(m);
-        self.chat_message(m, rev, mention)
+    pub fn apply_message(&mut self, m: &ChatMessage, arrival: Arrival, rev: Rev) -> Vec<DeltaKind> {
+        let mention = arrival.replayed && self.mentions_viewer(m);
+        let known = self
+            .windows
+            .get(&WindowKey(m.channel_id))
+            .is_some_and(|w| w.rows.contains_key(&m.id));
+        let mut out = if known {
+            Vec::new()
+        } else {
+            self.typing.stopped(m.channel_id, m.user.id)
+        };
+        out.extend(self.chat_message_rows(m, arrival, rev));
+        let me = self.me.as_ref().map(|me| me.id);
+        self.note_behind(m.channel_id);
+        out.extend(self.read.message(m, me, mention));
+        out.extend(self.read_sync());
+        if self.dms.message(m) {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
+        out
     }
 
     /// Whether `m` names the viewer, a role of theirs or everyone. `@here`
@@ -95,30 +124,7 @@ impl DomainState {
                 || (m.mentions_everyone && !m.mentions_here))
     }
 
-    fn chat_message(&mut self, m: &ChatMessage, rev: Rev, mention: bool) -> Vec<DeltaKind> {
-        let replay = self
-            .windows
-            .get(&WindowKey(m.channel_id))
-            .is_some_and(|w| w.rows.contains_key(&m.id));
-        let mut out = if replay {
-            Vec::new()
-        } else {
-            self.typing.stopped(m.channel_id, m.user.id)
-        };
-        out.extend(self.chat_message_rows(m, rev));
-        let me = self.me.as_ref().map(|me| me.id);
-        self.note_behind(m.channel_id);
-        out.extend(self.read.message(m, me, mention));
-        out.extend(self.read_sync());
-        if self.dms.message(m) {
-            out.push(DeltaKind::DmsChanged {
-                dms: self.dms.list(),
-            });
-        }
-        out
-    }
-
-    fn chat_message_rows(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
+    fn chat_message_rows(&mut self, m: &ChatMessage, arrival: Arrival, rev: Rev) -> Vec<DeltaKind> {
         let w = WindowKey(m.channel_id);
         let mine = self.me.as_ref().is_some_and(|me| me.id == m.user.id);
         let clock_offset_ms = self.clock_offset_ms;
@@ -162,7 +168,17 @@ impl DomainState {
                 }
             };
         }
-        let unloaded = match Self::insert_row(win, w, Arc::clone(&row), m.id) {
+        // A window off screen takes no new row: what it missed would lie
+        // between this one and the rows it holds, and nothing would tell. A
+        // message just sent stays, since sending reads up to it.
+        let skipped =
+            arrival.hidden && (arrival.replayed || !mine) && !win.held_live.contains_key(&m.id);
+        let placed = if skipped {
+            Placed::Unread
+        } else {
+            Self::insert_row(win, w, Arc::clone(&row), m.id)
+        };
+        let unloaded = match placed {
             Placed::Held | Placed::Unread => {
                 // The row is not on screen; its echo goes.
                 return match ack {

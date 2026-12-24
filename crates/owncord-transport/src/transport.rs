@@ -11,6 +11,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::addr::ServerAddr;
 use crate::error::TransportError;
+use crate::kept::Kept;
 use crate::pins::PinStore;
 use crate::provider::install_crypto_provider;
 use crate::tls::pinned_config;
@@ -25,7 +26,8 @@ pub const DEFAULT_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How the server and its device lists name this client. The product token is
 /// the current client's, which those lists show as the desktop app.
-const USER_AGENT: &str = concat!("OwnCord-Client/", env!("CARGO_PKG_VERSION"), " (native)");
+pub(crate) const USER_AGENT: &str =
+    concat!("OwnCord-Client/", env!("CARGO_PKG_VERSION"), " (native)");
 
 /// Timeouts and caps for one server's connections (NET-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +62,7 @@ impl Default for TransportOptions {
 #[derive(Clone)]
 pub struct Transport {
     addr: ServerAddr,
-    http: reqwest::Client,
+    pub(crate) kept: Arc<Kept>,
     ws_tls: Arc<ClientConfig>,
     pins: Arc<PinStore>,
     options: TransportOptions,
@@ -96,24 +98,10 @@ impl Transport {
         install_crypto_provider();
         let rest_tls = pinned_config(addr.key(), &pins, &[b"h2", b"http/1.1"])?;
         let ws_tls = pinned_config(addr.key(), &pins, &[b"http/1.1"])?;
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(rest_tls)
-            .https_only(addr.is_tls())
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            // TLS-11: no pooled connections, so every REST call does a fresh
-            // handshake through the pin verifier; a pin that changed or was
-            // forgotten applies to the next call (resumption is off too).
-            .pool_max_idle_per_host(0)
-            .referer(false)
-            .connect_timeout(options.connect_timeout)
-            .timeout(options.request_timeout)
-            .user_agent(USER_AGENT)
-            .build()
-            .map_err(|_| TransportError::Tls)?;
+        let kept = Kept::new(&addr, Arc::clone(&pins), rest_tls, options)?;
         Ok(Self {
             addr,
-            http,
+            kept: Arc::new(kept),
             ws_tls: Arc::new(ws_tls),
             pins,
             options,
@@ -168,8 +156,10 @@ impl Transport {
             .send_if_modified(|was| std::mem::replace(was, on) != on);
     }
 
+    /// The client for everything but shared reads: each request goes over a
+    /// connection of its own.
     pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
+        self.kept.own()
     }
 
     pub(crate) fn media_suffix_stopped(&self) -> &AtomicBool {

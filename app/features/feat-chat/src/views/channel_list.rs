@@ -285,7 +285,7 @@ fn channel_keys(
     };
     if channel.is_text() {
         if !folded {
-            keys.extend(followed_threads::keys(shell, session, id, cx));
+            keys.extend(followed_threads::keys(shell, session, &channel.row, cx));
         }
         return keys;
     }
@@ -333,7 +333,7 @@ fn row(
         channel_moves::drag_channel(shell, plan.dragging(), &group.key, &channel.row, own, &me);
     let (all, bare) = if channel.is_text() {
         let threads = (plan.session.filter(|_| !planned.folded))
-            .map(|s| followed_threads::rows(shell, ix, s, id, channel.muted, cx));
+            .map(|s| followed_threads::rows(shell, ix, s, &channel.row, channel.muted, cx));
         match threads {
             Some(threads) if !threads.is_empty() => {
                 // "N more" is their last line then.
