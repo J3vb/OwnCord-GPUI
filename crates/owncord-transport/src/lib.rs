@@ -18,14 +18,14 @@ mod broker;
 mod error;
 mod livekit;
 mod media;
+mod pins;
 mod provider;
-mod rest;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 mod tls;
+mod transport;
 mod updates;
 mod upload;
-mod vouch;
 mod web_pki;
 mod ws;
 
@@ -37,11 +37,11 @@ pub use livekit::{
     livekit_clients_ready, register_livekit_clients,
 };
 pub use media::{MediaDownload, MediaKind, MediaReply};
-pub use provider::{crypto_provider, install_crypto_provider};
-pub use rest::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
-pub use tls::{
+pub use pins::{
     PendingCert, PinError, PinImport, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
 };
+pub use provider::{crypto_provider, install_crypto_provider};
+pub use transport::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
 pub use updates::{UpdateDownload, UpdateFetchError, UpdateFetcher};
 pub use upload::{PicturePlace, UploadBody, UploadError, VoiceNote, upload_name};
 pub use ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, WsEvent, WsReader, WsWriter};
