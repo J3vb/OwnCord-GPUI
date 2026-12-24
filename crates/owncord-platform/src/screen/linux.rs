@@ -25,7 +25,9 @@ trait Pictures {
     /// The picture taken last.
     fn shown(&self) -> Option<Shown<'_>>;
     /// Pictures a second from now on.
-    fn set_fps(&mut self, fps: u32);
+    fn set_fps(&mut self, fps: u32) -> Result<(), ScreenProblem>;
+    /// Shows the pointer from now on or not, where that can still change.
+    fn set_cursor(&mut self, _on: bool) {}
     /// How long to wait for a change at most.
     fn patience(&self) -> Duration;
     /// What gives them, for the log.

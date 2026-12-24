@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, WindowId, div, prelude::FluentBuilder as _, px,
+    Subscription, Task, Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
 use owncord_client::types::{
     ChannelId, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, SessionId,
     ShareMode, ShareQuality,
 };
-use owncord_client::{SettingValue, SettingsStore};
+use owncord_client::{SettingGroup, SettingValue, SettingsStore};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -145,7 +145,8 @@ impl ShareChoice {
 /// What this client shares, as the user asked for it.
 #[derive(Debug, Clone)]
 struct Shared {
-    source: ScreenSource,
+    /// What the call was asked last.
+    share: ScreenShare,
     /// The window's title, or which screen; empty where only the desktop
     /// knows.
     name: SharedString,
@@ -163,8 +164,18 @@ pub fn problem_text(problem: ScreenShareProblem) -> Text {
         ScreenShareProblem::Gone => Key::ShareGone,
         ScreenShareProblem::NotAllowed => Key::ShareNotAllowed,
         ScreenShareProblem::NotSent => Key::ShareNotSent,
+        ScreenShareProblem::Stopped => Key::ShareStopped,
         _ => Key::ShareFailed,
     })
+}
+
+/// What to say on the user's own picture; `None` while that has a `picture`
+/// for the others to see.
+pub(crate) fn waits_for(state: ScreenShareState, picture: bool) -> Option<Key> {
+    match state {
+        ScreenShareState::NoPicture => Some(Key::ShareOpenWindow),
+        _ => (!picture).then_some(Key::ShareStarting),
+    }
 }
 
 /// The user's own shared screen: its picker and its card.
@@ -181,6 +192,7 @@ pub struct ScreenShares {
     place: Option<(SessionId, ChannelId)>,
     /// When a click outside closed the card.
     left: Option<Instant>,
+    _follows: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -193,6 +205,14 @@ impl ScreenShares {
     ) -> Self {
         let voice = models.read(cx).voice.clone();
         let me = cx.weak_entity();
+        let mut settings = actions.store().subscribe(SettingGroup::Voice);
+        let follows = cx.spawn(async move |this, cx| {
+            while settings.changed().await.is_ok() {
+                if this.update(cx, Self::follow_settings).is_err() {
+                    return;
+                }
+            }
+        });
         let subs = vec![
             cx.observe(&voice, |this: &mut Self, voice, cx| {
                 let (place, on, kept) = {
@@ -231,6 +251,7 @@ impl ScreenShares {
             card: None,
             left: None,
             place: voice.read(cx).place(),
+            _follows: follows,
             _subscriptions: subs,
         }
     }
@@ -281,7 +302,7 @@ impl ScreenShares {
             self.share(source, SharedString::default(), choice, cx);
             return;
         }
-        let source = before.map(|s| s.source);
+        let source = before.map(|s| s.share.source);
         let shares = cx.entity().downgrade();
         let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
         // From the card the focus goes back to what had it before that.
@@ -331,7 +352,7 @@ impl ScreenShares {
     ) {
         let share = choice.share(source, &self.actions.store());
         let next = Shared {
-            source,
+            share,
             name,
             choice,
         };
@@ -339,7 +360,8 @@ impl ScreenShares {
         let before = self.shared.replace(next).filter(|_| on);
         match before {
             Some(before) => {
-                self.earlier.retain(|s| s.source != before.source);
+                self.earlier
+                    .retain(|s| s.share.source != before.share.source);
                 self.earlier.push(before);
             }
             None => self.earlier.clear(),
@@ -350,8 +372,8 @@ impl ScreenShares {
 
     /// The source `picked` does not work, and `kept` is still shared.
     fn go_back(&mut self, picked: ScreenSource, kept: ScreenSource, cx: &mut Context<Self>) {
-        if self.shared.as_ref().map(|s| s.source) == Some(picked)
-            && let Some(at) = self.earlier.iter().position(|s| s.source == kept)
+        if self.shared.as_ref().map(|s| s.share.source) == Some(picked)
+            && let Some(at) = self.earlier.iter().position(|s| s.share.source == kept)
         {
             self.shared = Some(self.earlier.remove(at));
             cx.notify();
@@ -360,8 +382,21 @@ impl ScreenShares {
 
     /// Goes on with what is shared in another way.
     fn set_choice(&mut self, choice: ShareChoice, cx: &mut Context<Self>) {
-        if let Some(Shared { source, name, .. }) = self.shared.clone() {
-            self.share(source, name, choice, cx);
+        if let Some(Shared { share, name, .. }) = self.shared.clone() {
+            self.share(share.source, name, choice, cx);
+        }
+    }
+
+    /// The pointer and the small copy follow the settings while something is
+    /// shared.
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        let on = self.on(cx);
+        let Some(Shared { share, choice, .. }) = self.shared.as_ref().filter(|_| on) else {
+            return;
+        };
+        let choice = *choice;
+        if choice.share(share.source, &self.actions.store()) != *share {
+            self.set_choice(choice, cx);
         }
     }
 
@@ -601,6 +636,17 @@ mod tests {
         let low = sent(detail, ShareQuality::Low, 15);
         assert_eq!(low.with_mode(motion).quality, ShareQuality::High);
         assert_eq!(low.running_in(motion).quality, ShareQuality::Low);
+    }
+
+    #[test]
+    fn a_window_that_shows_nothing_is_to_be_opened() {
+        use ScreenShareState::{NoPicture, On, Starting};
+        assert_eq!(waits_for(Starting, false), Some(Key::ShareStarting));
+        assert_eq!(waits_for(On, true), None);
+        // Black goes out in place of the window before it.
+        for picture in [true, false] {
+            assert_eq!(waits_for(NoPicture, picture), Some(Key::ShareOpenWindow));
+        }
     }
 
     #[test]

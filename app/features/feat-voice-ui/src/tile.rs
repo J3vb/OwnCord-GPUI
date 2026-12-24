@@ -17,6 +17,7 @@ use owncord_viewmodel::{CallPerson, PackRect, TileKey, TileSize};
 
 use crate::call_view::CallView;
 use crate::set_choice;
+use crate::share::waits_for;
 use crate::surface::Surface;
 use crate::watching::ended_cover;
 
@@ -210,15 +211,13 @@ impl CallView {
         let s = surface.read(cx);
         let line = match s.state() {
             VideoState::Refused => Some(Text::new(Key::CallRefused).resolve()),
-            _ if s.has_picture() => None,
-            _ if grid.own(source) => {
-                let key = if source.kind == VideoKind::Screen {
-                    Key::ShareStarting
-                } else {
-                    Key::CallCameraStarting
-                };
-                Some(Text::new(key).resolve())
+            _ if source.kind == VideoKind::Screen && grid.own(source) => {
+                let state = self.models.read(cx).voice.read(cx).screen();
+                let waits = waits_for(state, s.has_picture());
+                waits.map(|key| Text::new(key).resolve())
             }
+            _ if s.has_picture() => None,
+            _ if grid.own(source) => Some(Text::new(Key::CallCameraStarting).resolve()),
             _ => Some(SharedString::default()),
         };
         div()

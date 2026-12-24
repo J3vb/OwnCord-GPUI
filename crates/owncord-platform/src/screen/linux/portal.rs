@@ -222,11 +222,21 @@ impl Drop for Picked {
 }
 
 impl Picked {
-    /// The pictures from now on, also again after a failure.
-    pub(super) fn play(&self, link: &Arc<Link>) -> Result<Playing<'_>, ScreenProblem> {
+    /// At most `fps` pictures a second from now on, also again after a
+    /// failure.
+    pub(super) fn play(&self, fps: u32, link: &Arc<Link>) -> Result<Playing<'_>, ScreenProblem> {
         let closed = wait_for(self.session.receive_closed(), link, Some(ANSWER));
         let closed = closed.ok_or(ScreenProblem::Failed)?;
         let closed = closed.map_err(refused("the desktop's stop button"))?;
+        Ok(Playing {
+            pictures: self.pictures(fps, link)?,
+            picked: self,
+            closed: Box::pin(closed.map(|_| ())),
+            link: Arc::clone(link),
+        })
+    }
+
+    fn pictures(&self, fps: u32, link: &Arc<Link>) -> Result<Pipeline, ScreenProblem> {
         let remote = self
             .portal
             .open_pipe_wire_remote(&self.session, Default::default());
@@ -242,21 +252,34 @@ impl Picked {
         // Older releases can give a picture whose memory PipeWire uses again.
         source.set_property("always-copy", true);
         source.set_property("do-timestamp", true);
-        Ok(Playing {
-            pictures: Pipeline::play(&source, link)?,
-            closed: Box::pin(closed.map(|_| ())),
-            _remote: remote,
-        })
+        Pipeline::play(&source, remote, fps, link)
     }
 }
 
-/// `source ! any raw video ! videoconvert ! BGRx ! appsink`
+/// Pictures in normal memory, not on the graphics card, at most `fps` a
+/// second: else the desktop makes one of every picture it shows, and reads
+/// each back from the card. A screen that is slower than `fps` takes the
+/// second kind.
+fn kinds(fps: u32) -> gst::Caps {
+    let most = i32::try_from(fps.clamp(1, 240)).unwrap_or(240);
+    let slowed = gst::Structure::builder("video/x-raw")
+        .field("max-framerate", gst::Fraction::new(most, 1))
+        .build();
+    gst::Caps::builder_full()
+        .structure(slowed)
+        .structure(gst::Structure::new_empty("video/x-raw"))
+        .build()
+}
+
+/// `source ! raw video ! videoconvert ! BGRx ! appsink`
 struct Pipeline {
     pipeline: gst::Pipeline,
     sink: AppSink,
     begun: Instant,
     newest: Option<gst::Sample>,
     shown: Option<Whole>,
+    /// Open for as long as the source reads from it.
+    _remote: OwnedFd,
 }
 
 impl Drop for Pipeline {
@@ -294,19 +317,23 @@ impl Whole {
 }
 
 impl Pipeline {
-    fn play(source: &gst::Element, link: &Arc<Link>) -> Result<Self, ScreenProblem> {
+    fn play(
+        source: &gst::Element,
+        remote: OwnedFd,
+        fps: u32,
+        link: &Arc<Link>,
+    ) -> Result<Self, ScreenProblem> {
         let failed = |_| ScreenProblem::Failed;
         let make = |name: &str| {
             (gst::ElementFactory::make(name).build())
                 .map_err(noted("a part of GStreamer", ScreenProblem::Unsupported))
         };
-        // Pictures in normal memory, not on the graphics card.
-        let (memory, convert, filter) = (
+        let (wanted, convert, filter) = (
             make("capsfilter")?,
             make("videoconvert")?,
             make("capsfilter")?,
         );
-        memory.set_property("caps", gst::Caps::new_empty_simple("video/x-raw"));
+        wanted.set_property("caps", kinds(fps));
         let bgrx = gst::Caps::builder("video/x-raw")
             .field("format", "BGRx")
             .build();
@@ -327,7 +354,7 @@ impl Pipeline {
                 .build(),
         );
         let pipeline = gst::Pipeline::new();
-        let parts = [source, &memory, &convert, &filter, sink.upcast_ref()];
+        let parts = [source, &wanted, &convert, &filter, sink.upcast_ref()];
         pipeline.add_many(parts).map_err(failed)?;
         gst::Element::link_many(parts).map_err(failed)?;
         let this = Self {
@@ -336,6 +363,7 @@ impl Pipeline {
             begun: Instant::now(),
             newest: None,
             shown: None,
+            _remote: remote,
         };
         this.pipeline
             .set_state(gst::State::Playing)
@@ -381,14 +409,22 @@ impl Pipeline {
         }
         any
     }
+
+    /// Ends the pictures and gives the last one.
+    fn last(&mut self) -> Option<Whole> {
+        let _ = self.changed();
+        self.take();
+        let _ = self.pipeline.set_state(gst::State::Null);
+        self.shown.take()
+    }
 }
 
 /// The running pictures of a [`Picked`].
 pub(super) struct Playing<'a> {
     pictures: Pipeline,
+    picked: &'a Picked,
     closed: Closed<'a>,
-    /// Open for as long as the pipeline reads from it.
-    _remote: OwnedFd,
+    link: Arc<Link>,
 }
 
 impl Pictures for Playing<'_> {
@@ -412,8 +448,15 @@ impl Pictures for Playing<'_> {
         })
     }
 
-    /// The desktop gives a picture for every change; the rest is left out.
-    fn set_fps(&mut self, _: u32) {}
+    /// The desktop hears of another rate with a new stream of what the user
+    /// picked. The last picture stays until that one gives something, which
+    /// can take long: a window may be minimised.
+    fn set_fps(&mut self, fps: u32) -> Result<(), ScreenProblem> {
+        let last = self.pictures.last();
+        self.pictures = self.picked.pictures(fps, &self.link)?;
+        self.pictures.shown = last;
+        Ok(())
+    }
 
     fn patience(&self) -> Duration {
         NAP

@@ -599,3 +599,34 @@ fn the_card_goes_with_a_click_beside_it_and_with_the_share(cx: &mut TestAppConte
     c.click("call-screen");
     assert!(c.shown("share-picker"));
 }
+
+/// The settings can change while a screen is shared, and count at once.
+#[gpui::test]
+fn the_pointer_and_the_copy_follow_the_settings(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let store = Arc::clone(&c.store);
+    let set = |c: &mut Call, key, on| {
+        store.set(key, SettingValue::Bool(on)).unwrap();
+        c.vcx.run_until_parked();
+        c.asked()
+    };
+    assert_eq!(set(&mut c, registry::SHARE_COPY, true), []);
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    let first = ScreenShare {
+        copy: true,
+        ..share(SCREEN, ShareMode::Detail, ShareQuality::High, 30)
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(first), true)]);
+    let hidden = ScreenShare {
+        cursor: false,
+        ..first
+    };
+    let asked = set(&mut c, registry::SHARE_CURSOR, false);
+    assert_eq!(asked, [Asked::Share(Some(hidden), true)]);
+    // What a share only begins with changes nothing.
+    assert_eq!(set(&mut c, registry::MIRROR_CAMERA, false), []);
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    assert_eq!(set(&mut c, registry::SHARE_CURSOR, true), []);
+}

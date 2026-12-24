@@ -325,6 +325,10 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
             "Failed to start screen sharing",
         ),
         (
+            VoiceNotice::ScreenShare(ScreenShareProblem::Stopped),
+            "Your screen share stopped",
+        ),
+        (
             refused(Some(WsErrorCode::Forbidden)),
             "You don't have permission to share your screen here",
         ),
@@ -360,6 +364,9 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     let kept = said(&VoiceNotice::ScreenShareKept, &models, cx);
     let text = "Couldn't change what you're sharing".to_owned();
     assert_eq!(kept, Some((ToastKind::Warning, text)));
+    // Its window goes too, and that is said.
+    let gone = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone);
+    assert_eq!(said(&gone, &models, cx), None);
 }
 
 /// A camera or share that stops says why in the call's own window; the end of

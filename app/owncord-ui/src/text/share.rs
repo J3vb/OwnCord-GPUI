@@ -68,6 +68,8 @@ keys! {
     ShareWhatOthersSee = "What others see";
     /// On it until the first picture, and on the card until others get one.
     ShareStarting = "Starting\u{2026}";
+    /// On it while the shared window shows nothing: it is minimised.
+    ShareOpenWindow = "Open the window to start";
     /// Hides that picture.
     ShareHidePreview = "Hide preview";
     /// Brings it back.
@@ -96,6 +98,8 @@ keys! {
     ShareFailed = "Failed to start screen sharing";
     /// The source picked in place of another does not work.
     ShareKept = "Couldn't change what you're sharing";
+    /// Why no screen is shared any more.
+    ShareStopped = "Your screen share stopped";
     /// Why no screen is shared.
     ShareNotAllowed = "You don't have permission to share your screen here";
     /// Why no screen is shared.

@@ -9,8 +9,8 @@ use feat_voice_ui::share::problem_text as share_problem;
 use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
-    CallEnd, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound, UserId,
-    VoiceError, VoiceNotice, WsErrorCode,
+    CallEnd, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, SharedSound,
+    SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
@@ -171,6 +171,8 @@ fn message(
         }
         VoiceNotice::ScreenShare(problem) => (Error, share_problem(*problem)),
         VoiceNotice::ScreenShareKept => (Warning, Text::new(Key::ShareKept)),
+        // The window goes with its app, and that is said.
+        VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone) => return None,
         VoiceNotice::SoundShare(SharedSound::Stream, _) => {
             (Warning, Text::new(Key::ShareSoundFailed))
         }

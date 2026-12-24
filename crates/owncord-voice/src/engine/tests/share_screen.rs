@@ -19,6 +19,7 @@ use crate::screen::{
 /// What the owner of a capture and the test both see of it.
 struct Life {
     shape: Mutex<Shape>,
+    cursor: Mutex<bool>,
     silent: Arc<Mutex<Duration>>,
 }
 
@@ -42,6 +43,10 @@ impl RunningScreen for Running {
         *self.0.shape.lock().unwrap() = shape;
     }
 
+    fn set_cursor(&self, cursor: bool) {
+        *self.0.cursor.lock().unwrap() = cursor;
+    }
+
     fn silent_for(&self) -> Duration {
         *self.0.silent.lock().unwrap()
     }
@@ -58,6 +63,7 @@ impl Screens for FakeScreens {
         }
         let life = Arc::new(Life {
             shape: Mutex::new(request.shape),
+            cursor: Mutex::new(request.cursor),
             silent: self.silent.clone(),
         });
         self.captures.lock().unwrap().push(Captured {
@@ -111,6 +117,13 @@ impl FakeScreens {
             (c.request.source, height)
         };
         captures.iter().map(one).collect()
+    }
+
+    /// Whether each capture that still runs shows the pointer.
+    pub(super) fn pointers(&self) -> Vec<bool> {
+        let captures = self.captures.lock().unwrap();
+        let running = captures.iter().filter_map(|c| c.life.upgrade());
+        running.map(|l| *l.cursor.lock().unwrap()).collect()
     }
 
     /// Pictures a second asked of the capture started last.
@@ -529,7 +542,14 @@ async fn only_a_capture_that_stays_silent_is_given_up() {
     assert_eq!(after(&mut h, 3600, 2).await, [""; 0]);
     assert_eq!(after(&mut h, 0, 6).await, [""; 0]);
     let out = after(&mut h, 5, 5).await;
-    assert_eq!(out, ["error:ScreenShare(Failed)", "ScreenShare(Off)"]);
+    assert_eq!(out, off("Stopped"));
+
+    // One that never showed anything did not stop.
+    share(&h, a, Some(SHARE));
+    h.settle().await;
+    told(&mut h, a).await;
+    h.screens.tell(Event::Ended(ScreenProblem::Failed));
+    assert_eq!(told(&mut h, a).await, off("Failed"));
     h.engine.close().await;
 }
 
@@ -607,7 +627,7 @@ async fn a_screen_that_nobody_watches_rests() {
 }
 
 /// What the desktop asks about.
-fn desktop(ask: u32) -> ScreenShare {
+pub(super) fn desktop(ask: u32) -> ScreenShare {
     ScreenShare {
         source: ScreenSource::Desktop { ask },
         ..SHARE
@@ -618,7 +638,7 @@ const fn portal(ask: u32) -> SourceId {
     SourceId::Portal { ask }
 }
 
-fn sound(h: &Harness, owner: VoiceOwner) {
+pub(super) fn sound(h: &Harness, owner: VoiceOwner) {
     h.submit(VoiceDirective::ShareSound {
         owner,
         sound: SharedSound::Stream,

@@ -49,7 +49,7 @@ impl AppSounds for FakeApps {
 
 impl FakeApps {
     /// The capture started last tells this, as its thread would.
-    fn tell(&self, told: Told<'_>) {
+    pub(super) fn tell(&self, told: Told<'_>) {
         (self.captures.lock().unwrap().last_mut().unwrap().tell)(told);
     }
 
