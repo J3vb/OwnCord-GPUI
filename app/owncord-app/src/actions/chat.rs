@@ -1,5 +1,7 @@
 //! `ChatActions` over `ClientHandle`.
 
+use std::fmt::Display;
+
 use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendAnswer,
     SendRejected,
@@ -25,6 +27,8 @@ use owncord_client::{
 use owncord_ui::errors::refusal;
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
+use tokio::sync::oneshot;
+use tracing::Level;
 
 use crate::actions::connect::ClientConnect;
 
@@ -55,6 +59,52 @@ fn not_queued(what: &str, error: ClientError, cx: &mut App) {
     tracing::warn!(error = %error, "{what} not queued");
     if error == ClientError::Busy {
         failed(Key::ComposerBusy, cx);
+    }
+}
+
+/// The answer to a command the client queued; `None` when it was not, which
+/// the log gets, or when the session ended first.
+fn queued<T: Send + 'static>(
+    what: &'static str,
+    sent: Result<oneshot::Receiver<T>, ClientError>,
+    cx: &App,
+) -> gpui::Task<Option<T>> {
+    match sent {
+        Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
+        Err(e) => {
+            tracing::warn!(error = %e, "{what} not sent");
+            gpui::Task::ready(None)
+        }
+    }
+}
+
+/// What the client read for `asked`; `None` when it did not, which the log
+/// gets at `level`, or when the session ended first.
+fn read_back<T: Send + 'static, E: Display + Send + 'static>(
+    what: &'static str,
+    level: Level,
+    asked: Result<oneshot::Receiver<Result<T, E>>, ClientError>,
+    cx: &App,
+) -> gpui::Task<Option<T>> {
+    match asked {
+        Ok(rx) => cx.background_spawn(async move {
+            (rx.await.ok()?)
+                .inspect_err(|e| not_read(what, level, e))
+                .ok()
+        }),
+        Err(e) => {
+            not_read(what, level, &e);
+            gpui::Task::ready(None)
+        }
+    }
+}
+
+fn not_read(what: &str, level: Level, error: &dyn Display) {
+    // A log line's level is fixed where it is written.
+    if level == Level::DEBUG {
+        tracing::debug!(error = %error, "{what} not read");
+    } else {
+        tracing::warn!(error = %error, "{what} not read");
     }
 }
 
@@ -419,23 +469,8 @@ impl ChatActions for ClientChat {
         query: owncord_client::types::ThreadQuery,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ThreadPage>> {
-        let rx = match self.0.load_threads(session, channel, query) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "threads not read");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move {
-            match rx.await {
-                Ok(Ok(page)) => Some(page),
-                Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "threads not read");
-                    None
-                }
-                Err(_) => None,
-            }
-        })
+        let asked = self.0.load_threads(session, channel, query);
+        read_back("threads", Level::WARN, asked, cx)
     }
 
     fn load_media(
@@ -471,23 +506,8 @@ impl ChatActions for ClientChat {
         channel: ChannelId,
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
-        let rx = match self.0.load_pins(session, channel) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "pins not read");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move {
-            match rx.await {
-                Ok(Ok(rows)) => Some(rows),
-                Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "pins not read");
-                    None
-                }
-                Err(_) => None,
-            }
-        })
+        let asked = self.0.load_pins(session, channel);
+        read_back("pins", Level::WARN, asked, cx)
     }
 
     fn load_message(
@@ -497,23 +517,9 @@ impl ChatActions for ClientChat {
         message: MessageId,
         cx: &mut App,
     ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
-        let rx = match self.0.load_message(session, channel, message) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "message not read");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move {
-            match rx.await {
-                Ok(Ok(row)) => row,
-                Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "message not read");
-                    None
-                }
-                Err(_) => None,
-            }
-        })
+        let asked = self.0.load_message(session, channel, message);
+        let row = read_back("message", Level::WARN, asked, cx);
+        cx.background_spawn(async move { row.await.flatten() })
     }
 
     fn load_thread(
@@ -541,14 +547,7 @@ impl ChatActions for ClientChat {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::desktop::idle::note_activity(&self.0, cx);
-        let rx = match self.0.thread_action(session, action) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "thread action not sent");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move { rx.await.ok() })
+        queued("thread action", self.0.thread_action(session, action), cx)
     }
 
     fn invites(
@@ -579,14 +578,7 @@ impl ChatActions for ClientChat {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::desktop::idle::note_activity(&self.0, cx);
-        let rx = match self.0.poll_action(session, action) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "poll action not sent");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move { rx.await.ok() })
+        queued("poll action", self.0.poll_action(session, action), cx)
     }
 
     fn forward(
@@ -596,14 +588,7 @@ impl ChatActions for ClientChat {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::desktop::idle::note_activity(&self.0, cx);
-        let rx = match self.0.forward(session, action) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "forward not sent");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move { rx.await.ok() })
+        queued("forward", self.0.forward(session, action), cx)
     }
 
     fn new_message_id(
@@ -626,14 +611,11 @@ impl ChatActions for ClientChat {
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::desktop::idle::note_activity(&self.0, cx);
-        let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "sidebar pin not sent");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move { rx.await.ok() })
+        queued(
+            "sidebar pin",
+            self.0.set_sidebar_pin(session, channel, pinned),
+            cx,
+        )
     }
 
     fn set_age_consent(
@@ -679,23 +661,8 @@ impl ChatActions for ClientChat {
         emoji: &str,
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
-        let rx = match self.0.load_reaction_users(session, channel, message, emoji) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::debug!(error = %e, "reaction users not read");
-                return gpui::Task::ready(None);
-            }
-        };
-        cx.background_executor().spawn(async move {
-            match rx.await {
-                Ok(Ok(users)) => Some(users),
-                Ok(Err(e)) => {
-                    tracing::debug!(error = %e, "reaction users not read");
-                    None
-                }
-                Err(_) => None,
-            }
-        })
+        let asked = self.0.load_reaction_users(session, channel, message, emoji);
+        read_back("reaction users", Level::DEBUG, asked, cx)
     }
 
     fn trusted_keys(&self, session: SessionId, user: UserId, _cx: &App) -> Option<Vec<TrustedKey>> {
@@ -1110,5 +1077,34 @@ mod tests {
         assert!(!asked.holds(at(1, call(1, 8))));
         assert!(!asked.holds(at(1, call(2, 7))));
         assert!(!at(1, None).holds(asked));
+    }
+
+    /// A read the client did not take, one it could not do and one whose
+    /// session ended all answer nothing.
+    #[gpui::test]
+    async fn only_an_answer_that_came_is_read_back(cx: &mut gpui::TestAppContext) {
+        let read = |asked| cx.update(|cx| read_back("pins", Level::WARN, asked, cx));
+        let answered = |answer| {
+            let (tx, rx) = oneshot::channel();
+            tx.send(answer).unwrap();
+            Ok(rx)
+        };
+        let lost = || oneshot::channel().1;
+        assert_eq!(read(answered(Ok(7))).await, Some(7));
+        assert_eq!(read(answered(Err("no connection"))).await, None);
+        assert_eq!(read(Ok(lost())).await, None);
+        assert_eq!(read(Err(ClientError::NoSession)).await, None);
+    }
+
+    /// The same for the answer to a command.
+    #[gpui::test]
+    async fn a_command_that_was_not_queued_has_no_answer(cx: &mut gpui::TestAppContext) {
+        let answer = |sent| cx.update(|cx| queued("forward", sent, cx));
+        let (tx, rx) = oneshot::channel();
+        tx.send(ActionOutcome::Done).unwrap();
+        assert_eq!(answer(Ok(rx)).await, Some(ActionOutcome::Done));
+        let lost = oneshot::channel().1;
+        assert_eq!(answer(Ok(lost)).await, None);
+        assert_eq!(answer(Err(ClientError::Busy)).await, None);
     }
 }
