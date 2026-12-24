@@ -1068,6 +1068,16 @@ mod tests {
         assert!(decode(&cut[..cut.len() - 2], None).is_ok());
     }
 
+    /// Edge case: the alpha of the first frame holds what looks like a chunk.
+    #[test]
+    fn what_is_inside_a_webp_chunk_is_no_chunk_of_its_own() {
+        let alpha = [b"EXIF".as_slice(), &0xFFFF_FFFE_u32.to_le_bytes()].concat();
+        let picture = [riff_chunk(b"ALPH", &alpha), lossy(4, 4)].concat();
+        let webp = animated_webp(&[anmf(4, 4, &picture)]);
+        let mut decoder = webp_decoder(Cursor::new(&webp)).unwrap();
+        assert_eq!(decoder.exif_metadata().unwrap(), None);
+    }
+
     #[test]
     fn png_metadata_over_its_limit_is_not_unpacked() {
         let profile_of = |len: usize| {
