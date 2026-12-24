@@ -1,19 +1,11 @@
 //! What a moderator may do with a report and an appeal.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
-use common::{ME, appeal, report, user};
 use feat_moderation::ActRights;
 use feat_moderation::center::appeals::{Standing, standing};
 use feat_moderation::center::reports::{Holder, holder, offers};
 use owncord_client::moderation::{ActionKind, Decision};
+
+use super::common::{ME, appeal, report, user};
 
 const ALL: ActRights = ActRights {
     remove: true,

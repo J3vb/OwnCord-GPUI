@@ -16,6 +16,7 @@ use gpui::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Window, div,
 };
+use owncord_bridge::ask;
 use owncord_client::moderation::{ActionKind, ModerationError};
 use owncord_client::standing::OwnAction;
 use owncord_client::types::SessionId;
@@ -23,7 +24,6 @@ use owncord_ui::{Theme, UserText};
 use owncord_viewmodel::{SettingsTab, ViewModels};
 
 use crate::NoticeActions;
-use crate::actions::ask;
 
 /// How long a read that failed waits before it is tried again; twice as
 /// long each time, up to sixteen times this.
@@ -127,7 +127,11 @@ impl Notices {
         let Some(api) = self.actions.standing(session, cx) else {
             return;
         };
-        let answer = ask(&*self.actions, async move { api.history().await }, cx);
+        let answer = ask(
+            cx,
+            ModerationError::Failed,
+            async move { api.history().await },
+        );
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| this.land(session, asked, answer, cx))
@@ -179,7 +183,9 @@ impl Notices {
         }
         self.refused.remove(&(session, id));
         cx.notify();
-        let answer = ask(&*self.actions, async move { api.acknowledge(id).await }, cx);
+        let answer = ask(cx, ModerationError::Failed, async move {
+            api.acknowledge(id).await
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
@@ -219,7 +225,11 @@ impl Notices {
         };
         own.lock = Lock::Asked(nth);
         cx.notify();
-        let answer = ask(&*self.actions, async move { api.lock_down().await }, cx);
+        let answer = ask(
+            cx,
+            ModerationError::Failed,
+            async move { api.lock_down().await },
+        );
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {

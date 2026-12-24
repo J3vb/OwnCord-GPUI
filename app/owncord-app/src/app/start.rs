@@ -219,7 +219,7 @@ pub(super) fn notices(
     cx: &mut App,
 ) -> Rc<[AnyView]> {
     let (client, settings) = (&base.client, &actions.settings);
-    let profiles = feat_profiles::start(models.clone(), Rc::clone(&actions.chat) as _, cx);
+    let profiles = feat_profiles::init(models.clone(), Rc::clone(&actions.chat) as _, cx);
     let call_card = cx.new(|cx| CallCard::new(models.clone(), Rc::clone(&actions.chat) as _, cx));
     keep.watchers.push(crate::voice::ring_keys::start(
         call_card.clone(),

@@ -35,7 +35,7 @@ use crate::note::NoteField;
 
 const WIDTH: Pixels = px(320.);
 /// The panel beside a direct message.
-pub const PANEL_WIDTH: Pixels = px(340.);
+const PANEL_WIDTH: Pixels = px(340.);
 const BANNER: Pixels = px(104.);
 const PICTURE: Pixels = px(76.);
 /// The picture's edge, in the card's colour.

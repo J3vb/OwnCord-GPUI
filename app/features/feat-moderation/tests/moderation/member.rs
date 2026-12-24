@@ -1,105 +1,33 @@
 //! Acting on a member from their profile or menu (UI-118).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
 use feat_moderation::member::{ask_sign_out, ask_time_out, ask_warn, set_role};
-use feat_moderation::{BanDialog, Member, MemberActions, NicknameDialog, StandingActions};
-use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Task, TestAppContext, VisualTestContext, Window, div, px, size,
-};
-use owncord_client::account::BoxFuture;
-use owncord_client::member_actions::MemberApi;
+use feat_moderation::{BanDialog, Member, MemberActions, NicknameDialog};
+use gpui::{App, Entity, TestAppContext, Window};
 use owncord_client::moderation::ModerationError;
-use owncord_client::standing::StandingApi;
-use owncord_client::types::{RoleId, SessionId, UserId};
+use owncord_client::types::{RoleId, UserId};
 use owncord_ui::OverlayHost;
-use owncord_ui::toast::Toasts;
 
-struct Around(RefCell<Option<Arc<FakeMembers>>>);
+use super::common::members::FakeMembers;
+use super::common::{DialogWindow, One, TestWindow as _, session};
 
-impl StandingActions for Around {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        None
-    }
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
-    }
-}
-
-impl MemberActions for Around {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
-        Some(self.0.borrow().clone()? as Arc<dyn MemberApi>)
-    }
-}
-
-struct Host(Entity<OverlayHost>);
-
-impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let toasts = Toasts::global(cx);
-        div().size_full().child(self.0.clone()).children(toasts)
-    }
-}
-
-struct Screen {
-    api: Arc<FakeMembers>,
-    actions: Rc<dyn MemberActions>,
-    overlay: Entity<OverlayHost>,
-    vcx: VisualTestContext,
-}
+type Screen = DialogWindow<FakeMembers>;
 
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
-    let api = Arc::new(FakeMembers::default());
-    let actions = Rc::new(Around(RefCell::new(Some(Arc::clone(&api)))));
-    let (host, _, vcx) = owncord_ui::testing::open_window(cx, size(px(900.), px(800.)), |_, cx| {
-        let overlay = cx.new(OverlayHost::new);
-        cx.new(|_| Host(overlay))
-    });
-    let overlay = host.read_with(&vcx, |h, _| h.0.clone());
-    Screen {
-        api,
-        actions,
-        overlay,
-        vcx,
-    }
+    Screen::new(cx)
 }
 
 fn alex() -> Member {
     Member {
-        session: SessionId::new(1).unwrap(),
+        session: session(1),
         user: UserId::new(9).unwrap(),
         name: "alex".into(),
     }
 }
 
 impl Screen {
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
-        self.vcx.run_until_parked();
-    }
-
     fn open(
         &mut self,
         what: impl FnOnce(&Entity<OverlayHost>, Rc<dyn MemberActions>, Member, &mut Window, &mut App),
@@ -284,6 +212,24 @@ fn a_nickname_is_set_and_taken_away(cx: &mut TestAppContext) {
     assert!(s.shows("mod-nickname-error") && s.api.calls().is_empty());
 }
 
+/// The server signed out while the window was open.
+#[gpui::test]
+fn without_a_session_the_window_stays(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.actions = Rc::new(One(None));
+    s.ban(false);
+    s.click("mod-ban-confirm");
+    assert!(s.shows("mod-ban-error"));
+    s.click("mod-ban-cancel");
+    assert!(!s.shows("mod-ban"));
+
+    s.open(|host, actions, member, w, cx| {
+        NicknameDialog::open(host, actions, member, None, w, cx);
+    });
+    s.click("mod-nickname-confirm");
+    assert!(s.shows("mod-nickname-error"));
+}
+
 #[gpui::test]
 fn signing_out_asks_first_and_a_role_does_not(cx: &mut TestAppContext) {
     let mut s = screen(cx);
@@ -291,7 +237,7 @@ fn signing_out_asks_first_and_a_role_does_not(cx: &mut TestAppContext) {
     assert!(s.api.calls().is_empty());
     s.click("mod-sign-out-confirm");
     assert_eq!(s.api.calls(), ["sign out 9"]);
-    let actions = Rc::clone(&s.actions);
+    let actions: Rc<dyn MemberActions> = s.actions.clone();
     let role = (RoleId::new(4).unwrap(), "Helper".into());
     s.vcx
         .update(|_, cx| set_role(&actions, &alex(), role, false, cx));

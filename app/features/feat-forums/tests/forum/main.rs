@@ -8,11 +8,8 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-#[path = "forum/new_post.rs"]
 mod new_post;
-#[path = "forum/sample.rs"]
 mod sample;
-#[path = "forum/settings.rs"]
 mod settings;
 
 use std::sync::Arc;

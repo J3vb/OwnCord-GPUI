@@ -1,35 +1,28 @@
 //! The lists of the Moderation Center, the open item and one change at a
 //! time.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::{Fake, FakeModeration, appeal, report, user};
 use feat_moderation::center::appeals::{AppealWrite, Appeals};
 use feat_moderation::center::queue::{Load, Queue, QueueEvent, Said, Source};
 use feat_moderation::center::reports::{ReportWrite, Reports};
 use gpui::{AppContext as _, Entity, TestAppContext};
+use owncord_bridge::Tokio;
 use owncord_client::moderation::{
     Act, Decision, ModerationError, Outcome, QueueState, ReportFilter, VoiceHalf,
 };
+
+use super::common::{FakeModeration, appeal, report, user};
 
 fn queue<S: Source>(cx: &mut TestAppContext) -> (Arc<FakeModeration>, Entity<Queue<S>>) {
     let api = Arc::new(FakeModeration::default());
     api.put(report("a", "{}"));
     api.put(report("b", r#"{"state":"assigned","assignee_id":2}"#));
     api.put_appeal(appeal("x", r#"{"state":"assigned","assignee_id":2}"#));
-    let actions = Rc::new(Fake(Arc::clone(&api), Default::default()));
-    let q = cx.update(|cx| cx.new(|cx| Queue::new(api.clone(), actions, cx)));
+    cx.update(Tokio::for_tests);
+    let q = cx.update(|cx| cx.new(|cx| Queue::new(api.clone(), cx)));
     cx.run_until_parked();
     (api, q)
 }
@@ -276,7 +269,7 @@ fn an_appeal_is_decided_and_ones_own_does_not_open(cx: &mut TestAppContext) {
     q.update(cx, |q, cx| q.write(decide, cx));
     cx.run_until_parked();
     assert_eq!(api.calls()[0], "decide x Overturn Sorry");
-    q.update(cx, Queue::close);
+    let (api, q) = queue::<Appeals>(cx);
     api.fail_reads(Some(ModerationError::OwnCase));
     open(&q, "x", cx);
     q.read_with(cx, |q, _| {

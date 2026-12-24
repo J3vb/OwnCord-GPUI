@@ -147,11 +147,7 @@ impl Profiles {
             Some(open) => open.back,
             None => window.focused(cx),
         };
-        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-        let layer = (cx.entity().downgrade(), self.overlay.clone());
-        let shape = Shape::Beside(beside);
-        let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
-        self.share_note(&card, window, cx);
+        let card = self.new_card(person, Shape::Beside(beside), window, cx);
         window.focus(&card.read(cx).focus_handle(), cx);
         self.window = Some(window.window_handle());
         self.open = Some(Open { card, person, back });
@@ -177,11 +173,7 @@ impl Profiles {
             old.card.update(cx, |c, cx| c.closed(cx));
         }
         member(self.models.read(cx), person, cx)?;
-        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
-        let layer = (cx.entity().downgrade(), self.overlay.clone());
-        let shape = Shape::Panel(hide);
-        let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
-        self.share_note(&card, window, cx);
+        let card = self.new_card(person, Shape::Panel(hide), window, cx);
         let view = card.clone().into();
         self.panel = Some(Panel {
             card,
@@ -189,6 +181,20 @@ impl Profiles {
             window: here,
         });
         Some(view)
+    }
+
+    fn new_card(
+        &self,
+        person: Person,
+        shape: Shape,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ProfileCard> {
+        let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+        let layer = (cx.entity().downgrade(), self.overlay.clone());
+        let card = cx.new(|cx| ProfileCard::new(models, actions, layer, person, shape, window, cx));
+        self.share_note(&card, window, cx);
+        card
     }
 
     /// The panel's profile.

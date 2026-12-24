@@ -9,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use owncord_bridge::ask;
 use owncord_client::moderation::{ModerationError, ReportReason};
 use owncord_client::standing::{MAX_REPORT_CHARS, REPORT_REASONS, Reported};
 use owncord_client::types::SessionId;
@@ -19,7 +20,6 @@ use owncord_ui::{
 };
 
 use crate::StandingActions;
-use crate::actions::ask;
 
 /// One of the things a report can be about, and its name in the choice.
 pub type Subject = (Reported, SharedString);
@@ -165,11 +165,9 @@ impl ReportDialog {
         self.busy = true;
         self.error = None;
         let what = self.subjects[self.subject].0.clone();
-        let answer = ask(
-            &*self.actions,
-            async move { api.report(what, reason, detail).await },
-            cx,
-        );
+        let answer = ask(cx, ModerationError::Failed, async move {
+            api.report(what, reason, detail).await
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {

@@ -1,13 +1,10 @@
-//! What the moderation of a server asks of the app, one trait per part, and
-//! the one way a call of it is made.
+//! What the moderation of a server asks of the app, one trait per part.
 
-use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use gpui::{App, Task};
-use owncord_client::account::BoxFuture;
+use gpui::App;
 use owncord_client::member_actions::MemberApi;
-use owncord_client::moderation::{ModerationApi, ModerationError};
+use owncord_client::moderation::ModerationApi;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::SessionId;
 
@@ -16,14 +13,10 @@ pub trait StandingActions: 'static {
     /// The calls about the user's own standing on `session`; `None` when it
     /// is not signed in.
     fn standing(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn StandingApi>>;
-
-    /// Runs `work` where the client's calls may run; dropping the task stops
-    /// it.
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()>;
 }
 
 /// What the Moderation Center asks of the app.
-pub trait ModerationActions: StandingActions {
+pub trait ModerationActions: 'static {
     /// The moderation calls of `session`; `None` when it is not signed in.
     fn api(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn ModerationApi>>;
 
@@ -31,7 +24,8 @@ pub trait ModerationActions: StandingActions {
     fn rights(&self, session: SessionId, cx: &App) -> ActRights;
 }
 
-/// What acting on a member asks of the app.
+/// What acting on a member asks of the app. Reporting them is in the same
+/// menu.
 pub trait MemberActions: StandingActions {
     /// The calls of `session`; `None` when it is not signed in.
     fn members(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn MemberApi>>;
@@ -55,27 +49,4 @@ pub struct ActRights {
     pub kick: bool,
     /// Ban members.
     pub ban: bool,
-}
-
-/// Makes `call` and brings its answer to the UI thread.
-pub(crate) fn ask<T: Send + 'static>(
-    actions: &dyn StandingActions,
-    call: impl Future<Output = Result<T, ModerationError>> + Send + 'static,
-    cx: &mut App,
-) -> Task<Result<T, ModerationError>> {
-    let slot = Arc::new(Mutex::new(None));
-    let put = Arc::clone(&slot);
-    let work = actions.run(
-        Box::pin(async move {
-            let answer = call.await;
-            *put.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
-        }),
-        cx,
-    );
-    cx.spawn(async move |_| {
-        work.await;
-        let answer = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
-        // Without an answer the app is closing.
-        answer.unwrap_or(Err(ModerationError::Failed))
-    })
 }

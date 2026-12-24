@@ -1,46 +1,19 @@
 //! What a moderator finds in a member's menu.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::members::FakeMembers;
-use feat_moderation::{MemberActions, StandingActions, member_items, role_items};
-use gpui::{App, AppContext as _, Entity, Task, TestAppContext};
-use owncord_client::account::BoxFuture;
-use owncord_client::member_actions::MemberApi;
-use owncord_client::standing::StandingApi;
+use feat_moderation::{MemberActions, member_items, role_items};
+use gpui::{App, AppContext as _, Entity, TestAppContext};
 use owncord_client::types::{
-    DeltaGroup, DeltaKind, MemberRow, MemberTimeout, PresenceRow, Rev, RoleId, RoleRow, SessionId,
-    UserId, UserStatus,
+    DeltaGroup, DeltaKind, MemberRow, MemberTimeout, PresenceRow, Rev, RoleId, RoleRow, UserId,
+    UserStatus,
 };
 use owncord_ui::OverlayHost;
 use owncord_viewmodel::{Right, ViewModels, fixtures};
 
-struct Around(Arc<FakeMembers>);
-
-impl StandingActions for Around {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        None
-    }
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
-    }
-}
-
-impl MemberActions for Around {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
-        Some(Arc::clone(&self.0) as Arc<dyn MemberApi>)
-    }
-}
+use super::common::members::FakeMembers;
+use super::common::{One, init, session};
 
 const ME: i64 = 1;
 /// The roles, by position: a member, a moderator's helper, the viewer's own
@@ -52,16 +25,12 @@ const ROLES: [(i64, &str, i64); 4] = [
     (1, "Owner", 100),
 ];
 
-fn session() -> SessionId {
-    SessionId::new(1).unwrap()
-}
-
 /// The viewer holds Moderator with `rights`; user 2 is a member with the
 /// helper's role, user 3 another moderator, user 4 the owner and user 5 a
 /// member.
 fn models(rights: &[Right], timed_out: bool, cx: &mut App) -> Entity<ViewModels> {
     let m = fixtures::models(cx);
-    fixtures::load(&m, session(), 1, cx);
+    fixtures::load(&m, session(1), 1, cx);
     let roles: Vec<_> = (ROLES.iter())
         .map(|(id, name, position)| {
             let mut r = RoleRow::new(RoleId::new(*id).unwrap(), name, *position);
@@ -106,19 +75,19 @@ fn models(rights: &[Right], timed_out: bool, cx: &mut App) -> Entity<ViewModels>
     ];
     m.update(cx, |m, cx| {
         m.servers
-            .update(cx, |s, _| s.set_user(session(), UserId::new(ME).unwrap()));
-        m.apply_group(DeltaGroup::new(session(), Rev(90), kinds), cx);
+            .update(cx, |s, _| s.set_user(session(1), UserId::new(ME).unwrap()));
+        m.apply_group(DeltaGroup::new(session(1), Rev(90), kinds), cx);
     });
     m
 }
 
 fn labels(rights: &[Right], timed_out: bool, user: i64, cx: &mut TestAppContext) -> Vec<String> {
-    owncord_ui::testing::init(cx);
-    let actions: Rc<dyn MemberActions> = Rc::new(Around(Arc::default()));
+    init(cx);
+    let actions: Rc<dyn MemberActions> = Rc::new(One::<FakeMembers>(Some(Arc::default())));
     cx.update(|cx| {
         let overlay = cx.new(OverlayHost::new);
         let m = models(rights, timed_out, cx);
-        let who = (session(), UserId::new(user).unwrap());
+        let who = (session(1), UserId::new(user).unwrap());
         let items = member_items(m.read(cx), &actions, &overlay, who, cx);
         items.iter().map(|i| i.label().to_owned()).collect()
     })
@@ -166,16 +135,16 @@ fn nothing_is_offered_against_an_equal(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn only_roles_below_the_viewers_own_can_change(cx: &mut TestAppContext) {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let api = Arc::new(FakeMembers::default());
-    let actions: Rc<dyn MemberActions> = Rc::new(Around(Arc::clone(&api)));
+    let actions: Rc<dyn MemberActions> = Rc::new(One(Some(Arc::clone(&api))));
     let of = |rights: &[Right], user: i64, cx: &mut TestAppContext| {
         cx.update(|cx| {
             let m = models(rights, false, cx);
             role_items(
                 m.read(cx),
                 &actions,
-                (session(), UserId::new(user).unwrap()),
+                (session(1), UserId::new(user).unwrap()),
                 cx,
             )
         })
@@ -203,12 +172,12 @@ fn only_roles_below_the_viewers_own_can_change(cx: &mut TestAppContext) {
 /// there to take away, not to give.
 #[gpui::test]
 fn a_role_with_more_rights_is_not_offered(cx: &mut TestAppContext) {
-    owncord_ui::testing::init(cx);
-    let actions: Rc<dyn MemberActions> = Rc::new(Around(Arc::default()));
+    init(cx);
+    let actions: Rc<dyn MemberActions> = Rc::new(One::<FakeMembers>(Some(Arc::default())));
     let to_somebody_without = |rights: &[Right]| {
         cx.update(|cx| {
             let m = models(rights, false, cx);
-            let who = (session(), UserId::new(5).unwrap());
+            let who = (session(1), UserId::new(5).unwrap());
             let items = role_items(m.read(cx), &actions, who, cx);
             items
                 .iter()

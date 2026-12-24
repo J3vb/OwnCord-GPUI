@@ -1,30 +1,22 @@
 //! The bar with the warnings the user got (UI-119).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
-use common::standing::FakeStanding;
 use feat_moderation::{MemberActions, NoticeActions, Notices, StandingActions};
-use gpui::{App, Entity, Task, TestAppContext, VisualTestContext, px, size};
-use owncord_client::account::BoxFuture;
+use gpui::{App, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
 use owncord_client::types::{DeltaGroup, DeltaKind, JoinAlarm, ModerationChanges, Rev, SessionId};
 use owncord_viewmodel::{SettingsTab, ViewModels, fixtures};
+
+use super::common::members::FakeMembers;
+use super::common::standing::FakeStanding;
+use super::common::{TestWindow, init, session};
 
 struct Servers {
     standing: HashMap<SessionId, Arc<FakeStanding>>,
@@ -36,10 +28,6 @@ struct Servers {
 impl StandingActions for Servers {
     fn standing(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
         Some(Arc::clone(self.standing.get(&session)?) as Arc<dyn StandingApi>)
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
     }
 }
 
@@ -67,10 +55,6 @@ struct Screen {
     vcx: VisualTestContext,
 }
 
-fn session(id: u64) -> SessionId {
-    SessionId::new(id).unwrap()
-}
-
 fn warning(id: i64, more: &str) -> String {
     format!(
         r#"{{"id":{id},"kind":"warning","reason":"Name-calling","created_at":"2026-12-05 10:00:00"{more}}}"#
@@ -79,7 +63,7 @@ fn warning(id: i64, more: &str) -> String {
 
 /// Two servers signed in, neither connected yet.
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let models = cx.update(|cx| {
         let m = fixtures::models(cx);
         fixtures::load(&m, session(1), 2, cx);
@@ -118,6 +102,12 @@ fn screen(cx: &mut TestAppContext) -> Screen {
     }
 }
 
+impl TestWindow for Screen {
+    fn vcx(&mut self) -> &mut VisualTestContext {
+        &mut self.vcx
+    }
+}
+
 impl Screen {
     /// The server on `of` says the standing changed for the `own`th time.
     fn changed(&mut self, of: u64, own: u64) {
@@ -147,18 +137,6 @@ impl Screen {
         self.vcx
             .executor()
             .advance_clock(Duration::from_secs(seconds));
-        self.vcx.run_until_parked();
-    }
-
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
         self.vcx.run_until_parked();
     }
 }

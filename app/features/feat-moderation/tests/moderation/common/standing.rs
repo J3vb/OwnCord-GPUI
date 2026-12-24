@@ -1,14 +1,14 @@
 //! The user's own standing on a server, without one.
 
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use feat_moderation::StandingActions;
-use gpui::{App, Task};
-use owncord_client::account::BoxFuture;
+use gpui::App;
 use owncord_client::moderation::{Answer, ModerationError, ReportReason};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, Reported, StandingApi};
 use owncord_client::types::SessionId;
+
+use super::One;
 
 #[derive(Default)]
 struct State {
@@ -84,15 +84,8 @@ impl StandingApi for FakeStanding {
     }
 }
 
-/// The app around the screens: one server for every session, or none.
-pub struct One(pub RefCell<Option<Arc<FakeStanding>>>);
-
-impl StandingActions for One {
+impl StandingActions for One<FakeStanding> {
     fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        Some(self.0.borrow().clone()? as Arc<dyn StandingApi>)
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
+        Some(self.0.clone()? as Arc<dyn StandingApi>)
     }
 }

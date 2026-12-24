@@ -14,7 +14,7 @@ pub(crate) mod page;
 pub mod queue;
 mod report_view;
 pub mod reports;
-pub mod words;
+mod words;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -116,7 +116,7 @@ impl ModerationCenter {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let reports = cx.new(|cx| Queue::new(Arc::clone(&api), Rc::clone(&actions), cx));
+        let reports = cx.new(|cx| Queue::new(Arc::clone(&api), cx));
         let (queues, me) = {
             let m = models.read(cx);
             (m.moderation_signals.clone(), m.me(session, cx))
@@ -210,12 +210,12 @@ impl ModerationCenter {
     }
 
     /// Shows `tab`.
-    pub fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
         self.missing = None;
         if tab == Tab::Appeals && self.appeals.is_none() && !self.reports.read(cx).denied() {
-            let (api, actions) = (Arc::clone(&self.api), Rc::clone(&self.actions));
-            let appeals = cx.new(|cx| Queue::new(api, actions, cx));
+            let api = Arc::clone(&self.api);
+            let appeals = cx.new(|cx| Queue::new(api, cx));
             let follow = Self::follow_queue(&appeals, window, cx);
             self._subscriptions.extend(follow);
             self.appeals = Some(appeals);

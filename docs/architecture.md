@@ -307,6 +307,8 @@ crate supports gpui 0.3) and is small and heavily tested.
 
 - `Tokio::init(cx, slot)`: stores the `RuntimeSlot` in a GPUI `Global`. The
   runtime is built in `main` before GPUI starts.
+  `Tokio::for_tests(cx)` (feature `test-support`) puts the test's own executor
+  in its place.
 - `spawn_tokio(cx, fut) -> gpui::Task<Result<T, Cancelled>>`: spawns on tokio,
   awaits the `JoinHandle` on the GPUI background executor, aborts the tokio
   task when the GPUI `Task` is dropped.

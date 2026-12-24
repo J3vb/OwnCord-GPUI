@@ -1,47 +1,18 @@
 //! The banned members under the member list.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
-
-mod common;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::members::FakeMembers;
-use common::user;
-use feat_moderation::{BannedList, MemberActions, StandingActions};
-use gpui::{App, AppContext as _, Entity, Task, TestAppContext, VisualTestContext, px, size};
-use owncord_client::account::BoxFuture;
-use owncord_client::member_actions::MemberApi;
+use feat_moderation::BannedList;
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::moderation::ModerationError;
-use owncord_client::standing::StandingApi;
-use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow, SessionId};
+use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow};
 use owncord_viewmodel::{Right, ViewModels, fixtures};
 
-struct Around(Arc<FakeMembers>);
-
-impl StandingActions for Around {
-    fn standing(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn StandingApi>> {
-        None
-    }
-
-    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
-        cx.background_executor().spawn(work)
-    }
-}
-
-impl MemberActions for Around {
-    fn members(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn MemberApi>> {
-        Some(Arc::clone(&self.0) as Arc<dyn MemberApi>)
-    }
-}
+use super::common::members::FakeMembers;
+use super::common::{One, TestWindow, init, session, user};
 
 const BANNED: &str = r#"[
     {"id":70,"username":"rowdy","ban_expires":null,"role_ids":[1]},
@@ -49,10 +20,6 @@ const BANNED: &str = r#"[
     {"id":72,"username":"served","ban_expires":"2020-01-01 00:00:00","role_ids":[1]},
     {"id":73,"username":"boss","ban_expires":null,"role_ids":[1,3]}
 ]"#;
-
-fn session() -> SessionId {
-    SessionId::new(1).unwrap()
-}
 
 struct Screen {
     api: Arc<FakeMembers>,
@@ -63,18 +30,18 @@ struct Screen {
 }
 
 fn screen(cx: &mut TestAppContext) -> Screen {
-    owncord_ui::testing::init(cx);
+    init(cx);
     let models = cx.update(|cx| {
         let m = fixtures::models(cx);
-        fixtures::load(&m, session(), 12, cx);
+        fixtures::load(&m, session(1), 12, cx);
         m.update(cx, |m, cx| {
-            m.servers.update(cx, |s, _| s.set_user(session(), user(2)));
+            m.servers.update(cx, |s, _| s.set_user(session(1), user(2)));
         });
         m
     });
     let api = Arc::new(FakeMembers::default());
     api.banned_are(BANNED);
-    let (m, a) = (models.clone(), Rc::new(Around(Arc::clone(&api))));
+    let (m, a) = (models.clone(), Rc::new(One(Some(Arc::clone(&api)))));
     let (list, _, vcx) = owncord_ui::testing::open_window(cx, size(px(260.), px(600.)), |_, cx| {
         cx.new(|cx| BannedList::new(m, a, cx))
     });
@@ -87,10 +54,16 @@ fn screen(cx: &mut TestAppContext) -> Screen {
     }
 }
 
+impl TestWindow for Screen {
+    fn vcx(&mut self) -> &mut VisualTestContext {
+        &mut self.vcx
+    }
+}
+
 impl Screen {
     fn tell(&mut self, kinds: Vec<DeltaKind>) {
         self.rev += 1;
-        let group = DeltaGroup::new(session(), Rev(self.rev), kinds);
+        let group = DeltaGroup::new(session(1), Rev(self.rev), kinds);
         self.models
             .update(&mut self.vcx, |m, cx| m.apply_group(group, cx));
         self.vcx.run_until_parked();
@@ -121,18 +94,6 @@ impl Screen {
     /// The next read may start.
     fn rest(&mut self) {
         self.vcx.executor().advance_clock(Duration::from_secs(3));
-        self.vcx.run_until_parked();
-    }
-
-    fn shows(&mut self, name: &'static str) -> bool {
-        self.vcx.run_until_parked();
-        self.vcx.debug_bounds(name).is_some()
-    }
-
-    fn click(&mut self, name: &'static str) {
-        self.vcx.run_until_parked();
-        let b = (self.vcx.debug_bounds(name)).unwrap_or_else(|| panic!("{name} was not drawn"));
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
         self.vcx.run_until_parked();
     }
 }
