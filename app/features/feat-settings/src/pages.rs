@@ -265,7 +265,7 @@ pub fn matches(tab: SettingsTab, query: &str) -> bool {
     matches_but(tab, query, |_| false)
 }
 
-/// [`matches`] without the texts `left_out` names: this PC's page has not
+/// [`matches()`] without the texts `left_out` names: this PC's page has not
 /// got them.
 pub(crate) fn matches_but(tab: SettingsTab, query: &str, left_out: impl Fn(Key) -> bool) -> bool {
     let q = normalized(query);
