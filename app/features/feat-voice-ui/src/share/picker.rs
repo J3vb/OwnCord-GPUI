@@ -1,6 +1,8 @@
 //! The share picker (UI-156): the screens and windows with small pictures on
 //! the left, the picked one large on the right, how to send it below.
 
+mod look;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,7 +13,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ObjectFit, ParentElement as _, Render, RenderImage, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity,
-    Window, div, img, prelude::FluentBuilder as _, px, relative,
+    Window, div, img, prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{PictureSize, ScreenShareProblem, ScreenSource, ShareableScreen};
 use owncord_ui::kit::{IconName, Toggle, icon};
@@ -35,8 +37,9 @@ const LARGE: PictureSize = PictureSize {
     width: 760,
     height: 430,
 };
-/// How long the pictures stay before they are taken again.
-const FRESH: Duration = Duration::from_secs(2);
+/// Narrower than this the sources are above how to send them, without the
+/// large picture.
+const NARROW: f32 = 600.;
 /// How long a source stays picked before its large picture is taken: with a
 /// key held down the list runs past many.
 const SETTLED: Duration = Duration::from_millis(150);
@@ -231,66 +234,6 @@ impl SharePicker {
             })
         });
         cx.notify();
-    }
-
-    /// Takes pictures of `sources` into `to`, as they come.
-    fn take(
-        &self,
-        sources: Vec<ScreenSource>,
-        at_least: PictureSize,
-        to: fn(&mut Self) -> &mut Images,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        let me = cx.entity().downgrade();
-        let each = move |source, image, cx: &mut App| {
-            me.update(cx, |p, cx| {
-                if let Some(old) = to(p).insert(source, image) {
-                    cx.drop_image(old, None);
-                }
-                p.drawn.set(false);
-                cx.notify();
-            })
-            .ok();
-        };
-        self.actions
-            .screen_previews(sources, at_least, Box::new(each), cx)
-    }
-
-    /// Keeps the pictures fresh for as long as the picker can be seen; where
-    /// the user sees that they are taken, once is enough.
-    fn look(&mut self, cx: &mut Context<Self>) {
-        let all: Vec<_> = self.all().iter().map(|s| s.source).collect();
-        if all.is_empty() {
-            return;
-        }
-        let once = self.actions.previews_show();
-        self.looking = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(small) =
-                    this.update(cx, |p, cx| p.take(all.clone(), SMALL, |p| &mut p.small, cx))
-                else {
-                    return;
-                };
-                small.await;
-                if once {
-                    return;
-                }
-                cx.background_executor().timer(FRESH).await;
-                // Behind something, or in a window that is not shown.
-                while let Ok(false) = this.read_with(cx, |p, _| p.drawn.get() && !p.hidden) {
-                    cx.background_executor().timer(FRESH).await;
-                }
-                let large = this.update(cx, |p, cx| {
-                    let picked = p.picked()?.source;
-                    Some(p.take(vec![picked], LARGE, |p| &mut p.large, cx))
-                });
-                match large {
-                    Ok(Some(large)) => large.await,
-                    Ok(None) => {}
-                    Err(_) => return,
-                }
-            }
-        }));
     }
 
     /// Whether what is picked can be shared.
@@ -520,7 +463,9 @@ impl SharePicker {
         }
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The tabs with the sources; in a narrow window `below` scrolls with
+    /// them.
+    fn list(&self, narrow: bool, below: Option<AnyElement>, cx: &mut Context<Self>) -> gpui::Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let sources: Vec<_> = self.in_tab(self.tab).cloned().collect();
@@ -528,12 +473,13 @@ impl SharePicker {
             .map(|(at, source)| self.row(at, source, cx))
             .collect();
         div()
-            .flex_none()
-            .w(px(250.))
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
+            .map(|d| match narrow {
+                true => d.flex_1().min_w_0(),
+                false => d.flex_none().w(px(250.)).border_r_1(),
+            })
             .border_color(c.border)
             .child(self.tabs(cx))
             .child(
@@ -556,7 +502,8 @@ impl SharePicker {
                             .text_color(c.text_muted)
                             .child(line)
                     }))
-                    .children(rows),
+                    .children(rows)
+                    .children(below),
             )
     }
 
@@ -592,7 +539,7 @@ impl SharePicker {
             })
     }
 
-    fn choices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn choices(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let choice = self.choice;
@@ -718,18 +665,38 @@ impl Render for SharePicker {
         self.drawn.set(true);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let room = window.viewport_size();
+        let room = window.viewport_size() - size(px(32.), px(32.));
         let changing = self.instead.is_some();
-        let list = self.list(cx);
         let choices = (!changing).then(|| self.choices(cx));
+        let narrow = room.width < px(NARROW);
+        let body = if narrow {
+            let below = choices.map(|d| d.flex_none().mt(t.space.s2).into_any_element());
+            div().child(self.list(true, below, cx))
+        } else {
+            div().child(self.list(false, None, cx)).child(
+                div()
+                    .id("share-how")
+                    .debug_selector(|| "share-how".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p(t.space.s4)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.s2)
+                    .child(self.large(cx))
+                    .children(choices),
+            )
+        };
         div()
             .id("share-picker")
             .debug_selector(|| "share-picker".into())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close(cx)))
-            .w(px(800.).min(room.width - px(32.)))
-            .h(px(600.).min(room.height - px(32.)))
+            .w(px(800.).min(room.width))
+            .h(px(600.).min(room.height))
             .flex()
             .flex_col()
             .rounded(t.radius.lg)
@@ -739,20 +706,7 @@ impl Render for SharePicker {
             .border_color(c.border_strong)
             .shadow_lg()
             .child(self.header(cx))
-            .child(
-                div().flex_1().min_h_0().flex().child(list).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .p(t.space.s4)
-                        .flex()
-                        .flex_col()
-                        .gap(t.space.s2)
-                        .child(self.large(cx))
-                        .children(choices),
-                ),
-            )
+            .child(body.flex_1().min_h_0().flex())
             .child(self.footer(cx))
     }
 }

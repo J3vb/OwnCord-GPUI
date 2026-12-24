@@ -66,7 +66,7 @@ keys! {
     ShareCardAny = "You're sharing";
     /// On the user's own picture.
     ShareWhatOthersSee = "What others see";
-    /// On it until the first picture.
+    /// On it until the first picture, and on the card until others get one.
     ShareStarting = "Starting\u{2026}";
     /// Hides that picture.
     ShareHidePreview = "Hide preview";
@@ -74,6 +74,8 @@ keys! {
     ShareShowPreview = "Show preview";
     /// The sound goes along.
     ShareSoundOn = "Sound on";
+    /// It will in a moment.
+    ShareSoundStarting = "Sound starting\u{2026}";
     /// It does not.
     ShareSoundOff = "Sound off";
     /// Switch on the card, where only the sound of everything can go along.

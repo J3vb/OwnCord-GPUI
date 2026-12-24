@@ -117,7 +117,7 @@ impl Call {
     }
 
     /// What the engine says of the shared screen.
-    fn sharing(&mut self, screen: ScreenShareState, sound: SoundShareState) {
+    pub(super) fn sharing(&mut self, screen: ScreenShareState, sound: SoundShareState) {
         self.vcx.update(|_, cx| {
             let status = self.models.read(cx).voice.read(cx).status().clone();
             let CallStatus::Held {
@@ -159,12 +159,12 @@ fn a_window_is_picked_and_goes_live_as_chosen(cx: &mut TestAppContext) {
     c.click("share-tab-windows");
     c.click("share-source-1");
     c.click("share-source-0");
-    // Smooth motion brings its own size and rate; one is changed after it.
+    // Smooth motion brings its own rate; the quality is changed after it.
     c.click("share-mode-1");
-    c.click("share-quality-2");
+    c.click("share-quality-3");
     c.click("share-sound");
     c.click("share-go");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::Source, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
     assert!(!c.shown("share-picker"));
 }
@@ -187,7 +187,7 @@ fn the_desktops_own_dialog_takes_the_place_of_the_picker(cx: &mut TestAppContext
     c.click("call-screen");
     assert!(c.shown("share-card") && !c.shown("share-card-name"));
     c.click("share-card-mode-1");
-    let motion = share(ask(5), ShareMode::Motion, ShareQuality::Medium, 60);
+    let motion = share(ask(5), ShareMode::Motion, ShareQuality::High, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), false)]);
     c.click("share-card-sound");
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
@@ -266,6 +266,55 @@ fn pictures_are_taken_for_as_long_as_somebody_picks(cx: &mut TestAppContext) {
     c.keys("escape");
     c.pass(Duration::from_secs(10));
     assert_eq!(taken(&c), []);
+}
+
+/// A game that starts while the picker is open comes into the list, and a
+/// window that closes leaves it, also where the pictures are taken once.
+#[gpui::test]
+fn the_list_follows_the_windows(cx: &mut TestAppContext) {
+    for show in [false, true] {
+        let mut c = Call::off(cx);
+        c.screens.show.set(show);
+        c.click("call-screen");
+        c.click("share-tab-windows");
+        c.click("share-source-1");
+        c.pass(SETTLED);
+        c.screens.taken.borrow_mut().clear();
+
+        let new = ScreenSource::Window {
+            window: 9,
+            process: 90,
+        };
+        let all = c.screens.list().unwrap();
+        let mut game = all[1].clone();
+        (game.source, game.title) = (new, "Moonrise".into());
+        // The system has the last used one first.
+        *c.screens.sources.borrow_mut() = Ok(vec![game, all[2].clone(), all[0].clone()]);
+        c.pass(Duration::from_secs(4));
+        assert!(c.shown("share-source-1") && !c.shown("share-source-2"));
+        let taken: HashSet<_> = (c.screens.taken.borrow().iter())
+            .flat_map(|t| t.0.clone())
+            .collect();
+        assert!(taken.contains(&new) && !taken.contains(&GAME), "{taken:?}");
+        assert_eq!(taken.contains(&NOTES), !show, "{taken:?}");
+        // What was picked still is.
+        c.keys("enter");
+        let notes = share(NOTES, ShareMode::Detail, ShareQuality::High, 30);
+        assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+
+        // The picked one closes: no other one goes live in its place.
+        c.click("call-screen");
+        c.click("share-tab-windows");
+        c.click("share-source-0");
+        *c.screens.sources.borrow_mut() = Ok(vec![all[0].clone(), all[2].clone()]);
+        c.pass(Duration::from_secs(2));
+        c.keys("enter");
+        c.click("share-go");
+        assert_eq!(c.asked(), []);
+        c.click("share-source-0");
+        c.click("share-go");
+        assert_eq!(c.asked(), [Asked::Share(Some(notes), true)]);
+    }
 }
 
 /// Edge case: the picker is open and nobody can see it.
@@ -441,7 +490,7 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     c.click("share-preview-toggle");
     assert!(!c.shown("share-preview"));
     c.click("share-card-mode-1");
-    let motion = share(GAME, ShareMode::Motion, ShareQuality::Medium, 60);
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
     assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
 
     // Another window goes on in the same way.
@@ -460,6 +509,39 @@ fn the_card_changes_and_stops_what_is_shared(cx: &mut TestAppContext) {
     c.click("share-stop");
     assert_eq!(c.asked(), [Asked::Share(None, false)]);
     assert!(!c.shown("share-card"));
+}
+
+/// LIVE and "Sound on" only once others get it.
+#[gpui::test]
+fn the_card_says_what_others_get(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::Starting, SoundShareState::Starting);
+    c.click("call-screen");
+    let states = [
+        "share-card-starting",
+        "share-card-live",
+        "share-card-sound-starting",
+        "share-card-sound-on",
+        "share-card-sound-off",
+    ];
+    let mut shown = |screen, sound| {
+        c.sharing(screen, sound);
+        states.map(|name| c.shown(name))
+    };
+    assert_eq!(
+        shown(ScreenShareState::Starting, SoundShareState::Starting),
+        [true, false, true, false, false]
+    );
+    assert_eq!(
+        shown(ScreenShareState::On, SoundShareState::On),
+        [false, true, false, true, false]
+    );
+    assert_eq!(
+        shown(ScreenShareState::On, SoundShareState::Off),
+        [false, true, false, false, true]
+    );
 }
 
 #[gpui::test]

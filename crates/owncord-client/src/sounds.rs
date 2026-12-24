@@ -8,11 +8,13 @@
 //! attack and release; "Classic" keeps the plain tones OwnCord played
 //! before. A sound without a classic version plays its modern one in both.
 
+mod switch;
+
 use std::f64::consts::TAU;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::settings::registry;
+pub use switch::SoundSwitch;
 
 /// The rate of the samples [`Playback::render`] makes.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -51,6 +53,14 @@ pub enum AppSound {
     TalkOn,
     /// The microphone closed again after it.
     TalkOff,
+    /// The user, or someone in their call, shares a screen.
+    StreamStart,
+    /// That share ended.
+    StreamEnd,
+    /// Someone watches the user's own screen.
+    ViewerJoin,
+    /// Someone stopped watching it.
+    ViewerLeave,
 }
 
 /// Which set of sounds plays.
@@ -87,76 +97,6 @@ impl SoundStyle {
     #[must_use]
     pub const fn ringback_every(self) -> Duration {
         Duration::from_secs(3)
-    }
-}
-
-/// The sounds that share one switch in Settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SoundSwitch {
-    /// [`AppSound::Message`].
-    Message,
-    /// [`AppSound::Mention`].
-    Mention,
-    /// [`AppSound::Ring`].
-    Ring,
-    /// [`AppSound::Ringback`] and [`AppSound::CallEnded`].
-    Ringback,
-    /// Joins, leaves and moves.
-    JoinLeave,
-    /// Mute and deafen, both ways.
-    MuteDeafen,
-    /// Push-to-talk, both ways.
-    Talk,
-    /// The call dropping, and coming back.
-    Connection,
-}
-
-impl SoundSwitch {
-    /// Every switch, in the order Settings shows them.
-    pub const ALL: [Self; 8] = [
-        Self::Message,
-        Self::Mention,
-        Self::Ring,
-        Self::Ringback,
-        Self::JoinLeave,
-        Self::MuteDeafen,
-        Self::Talk,
-        Self::Connection,
-    ];
-
-    /// Its setting.
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Message => registry::SOUND_MESSAGE,
-            Self::Mention => registry::SOUND_MENTION,
-            Self::Ring => registry::SOUND_RING,
-            Self::Ringback => registry::SOUND_RINGBACK,
-            Self::JoinLeave => registry::SOUND_JOIN_LEAVE,
-            Self::MuteDeafen => registry::SOUND_MUTE_DEAFEN,
-            Self::Talk => registry::SOUND_TALK,
-            Self::Connection => registry::SOUND_CONNECTION,
-        }
-    }
-
-    /// What its play button plays, in order.
-    #[must_use]
-    pub const fn preview(self) -> &'static [AppSound] {
-        use AppSound::{
-            CallEnded, ConnectionLost, Deafen, Join, Leave, Mention, Message, Moved, Mute, Ring,
-            Ringback, TalkOff, TalkOn, Undeafen, Unmute,
-        };
-        match self {
-            Self::Message => &[Message],
-            Self::Mention => &[Mention],
-            Self::Ring => &[Ring],
-            Self::Ringback => &[Ringback, CallEnded],
-            Self::JoinLeave => &[Join, Leave, Moved],
-            Self::MuteDeafen => &[Mute, Unmute, Deafen, Undeafen],
-            Self::Talk => &[TalkOn, TalkOff],
-            // Coming back sounds as a join.
-            Self::Connection => &[ConnectionLost, Join],
-        }
     }
 }
 
@@ -259,8 +199,10 @@ const E4: f32 = 329.63;
 const G4: f32 = 392.;
 const A4: f32 = 440.;
 const C5: f32 = 523.25;
+const D5: f32 = 587.33;
 const E5: f32 = 659.25;
 const G5: f32 = 783.99;
+const A5: f32 = 880.;
 const C6: f32 = 1_046.5;
 const D6: f32 = 1_174.66;
 const E6: f32 = 1_318.51;
@@ -338,6 +280,18 @@ fn modern(sound: AppSound) -> Vec<Note> {
         ),
         AppSound::TalkOn => phrase(&TICK, 0.168, &[(1_250., 0., 0.035)]),
         AppSound::TalkOff => phrase(&TICK, 0.182, &[(940., 0., 0.035)]),
+        AppSound::StreamStart => phrase(
+            &MALLET,
+            0.185,
+            &[(A4, 0., 0.2), (D5, 0.085, 0.2), (A5, 0.17, 0.36)],
+        ),
+        AppSound::StreamEnd => phrase(
+            &MALLET,
+            0.209,
+            &[(A5, 0., 0.2), (D5, 0.085, 0.2), (A4, 0.17, 0.36)],
+        ),
+        AppSound::ViewerJoin => phrase(&MALLET, 0.099, &[(E5, 0., 0.16), (A5, 0.075, 0.26)]),
+        AppSound::ViewerLeave => phrase(&MALLET, 0.102, &[(A5, 0., 0.16), (E5, 0.075, 0.26)]),
     }
 }
 
@@ -371,6 +325,10 @@ fn classic(sound: AppSound) -> Option<Vec<Note>> {
         AppSound::Unmute => &[(587., 0.)],
         AppSound::Deafen => &[(330., 0.)],
         AppSound::Undeafen => &[(494., 0.)],
+        AppSound::StreamStart => &[(440., 0.), (587., 0.08), (880., 0.16)],
+        AppSound::StreamEnd => &[(880., 0.), (587., 0.08), (440., 0.16)],
+        AppSound::ViewerJoin => &[(659., 0.), (880., 0.07)],
+        AppSound::ViewerLeave => &[(880., 0.), (659., 0.07)],
         AppSound::Ring => {
             return Some(vec![
                 plain(0., 0.16, 0.25, 660.),
@@ -382,10 +340,14 @@ fn classic(sound: AppSound) -> Option<Vec<Note>> {
             return None;
         }
     };
+    let gain = match sound {
+        AppSound::ViewerJoin | AppSound::ViewerLeave => 0.1,
+        _ => 0.2,
+    };
     Some(
         tones
             .iter()
-            .map(|&(hz, at)| plain(at, 0.12, 0.2, hz))
+            .map(|&(hz, at)| plain(at, 0.12, gain, hz))
             .collect(),
     )
 }
@@ -480,7 +442,7 @@ impl Playback {
 mod tests {
     use super::*;
 
-    const ALL: [AppSound; 15] = [
+    const ALL: [AppSound; 19] = [
         AppSound::Message,
         AppSound::Mention,
         AppSound::Join,
@@ -496,6 +458,10 @@ mod tests {
         AppSound::CallEnded,
         AppSound::TalkOn,
         AppSound::TalkOff,
+        AppSound::StreamStart,
+        AppSound::StreamEnd,
+        AppSound::ViewerJoin,
+        AppSound::ViewerLeave,
     ];
 
     fn render(style: SoundStyle, sound: AppSound, volume: f32) -> Arc<[f32]> {
