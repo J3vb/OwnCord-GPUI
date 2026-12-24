@@ -238,6 +238,38 @@ fn many_pins_build_the_cards_in_view(cx: &mut TestAppContext) {
     assert_eq!(id, message(1119));
 }
 
+/// The line about pins of blocked people ends a long list too, and Show puts
+/// them back in their places (UI-190).
+#[gpui::test]
+fn many_pins_say_what_is_left_out(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut pins = many_pins(fixtures::GENERAL);
+    pins[0] = pinned(8);
+    let blocked = pins[0].author;
+    assert_ne!(blocked, pins[1].author);
+    *sent.pins.borrow_mut() = pins;
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let users = vec![blocked];
+            let kinds = vec![DeltaKind::BlocksChanged { users }];
+            m.apply_group(DeltaGroup::new(session(), Rev(2), kinds), cx);
+        });
+    });
+    click(&mut vcx, "toggle-pins");
+    assert!(!shown(&mut vcx, "left-out".into()), "below the cards in view");
+    for _ in 0..90 {
+        wheel(&mut vcx, "pins-panel-list", -150.);
+    }
+    let last = bounds(&mut vcx, "pin-card-118");
+    assert!(bounds(&mut vcx, "left-out").top() >= last.bottom());
+    click(&mut vcx, "left-out-show");
+    assert!(!shown(&mut vcx, "left-out".into()));
+    for _ in 0..90 {
+        wheel(&mut vcx, "pins-panel-list", -150.);
+    }
+    assert!(shown(&mut vcx, "pin-card-119".into()));
+}
+
 #[gpui::test]
 fn many_pins_of_a_thread_build_the_cards_in_view(cx: &mut TestAppContext) {
     let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
