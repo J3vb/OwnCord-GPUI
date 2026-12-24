@@ -122,8 +122,7 @@ pub enum TalkGate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DeviceStatus {
-    /// Works again after [`DeviceStatus::Missing`] or
-    /// [`DeviceStatus::Failed`].
+    /// Works again after one of the last three.
     Working,
     /// The device in use went away or kept stopping, or the chosen one is not
     /// there or did not open; another one took over.
@@ -132,6 +131,8 @@ pub enum DeviceStatus {
     Missing,
     /// Devices are listed, but none can be used.
     Failed,
+    /// The same, because the OS keeps them away from the app.
+    Refused,
 }
 
 /// A device class changed how it does, sent once per change. A call starts

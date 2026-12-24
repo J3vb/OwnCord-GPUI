@@ -33,6 +33,8 @@ pub enum MicProbe {
     Missing,
     /// It did not open, or stopped at once.
     Failed,
+    /// The system keeps it away from the app.
+    Refused,
 }
 
 /// Checks `chosen`, or the default microphone when it is `None` or gone.
@@ -83,7 +85,11 @@ fn probe_on(
         Ok(stream) => stream,
         Err(e) => {
             tracing::warn!(target: "owncord_voice", error = %e, "microphone check: did not open");
-            return MicProbe::Failed;
+            return if health.refused() {
+                MicProbe::Refused
+            } else {
+                MicProbe::Failed
+            };
         }
     };
     let until = Instant::now() + listen;
@@ -115,6 +121,7 @@ mod tests {
         samples: [f32; 4],
         breaks: bool,
         opens: bool,
+        kept_away: bool,
         opened: Vec<String>,
     }
 
@@ -125,6 +132,7 @@ mod tests {
                 samples: [0.0, 0.0, 0.1, 0.0],
                 breaks: false,
                 opens: true,
+                kept_away: false,
                 opened: Vec::new(),
             }
         }
@@ -149,6 +157,9 @@ mod tests {
             health: Arc<StreamHealth>,
         ) -> Result<OpenStream, BackendError> {
             self.opened.push(id.0.to_string());
+            if self.kept_away {
+                health.refuse();
+            }
             if !self.opens {
                 return Err(BackendError("busy".into()));
             }
@@ -200,6 +211,8 @@ mod tests {
         assert_eq!(probe(&mut host, None), MicProbe::Failed);
         host.opens = false;
         assert_eq!(probe(&mut host, None), MicProbe::Failed);
+        host.kept_away = true;
+        assert_eq!(probe(&mut host, None), MicProbe::Refused);
         host.inputs.clear();
         assert_eq!(probe(&mut host, None), MicProbe::Missing);
     }

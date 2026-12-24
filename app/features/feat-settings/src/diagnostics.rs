@@ -952,6 +952,7 @@ const fn finding(detail: StageDetail) -> Key {
         StageDetail::MicrophoneSilent => Key::DiagMicrophoneSilent,
         StageDetail::MicrophoneMissing => Key::DiagMicrophoneMissing,
         StageDetail::MicrophoneFailed => Key::DiagMicrophoneFailed,
+        StageDetail::MicrophoneRefused => Key::VoiceRecordRefused,
         StageDetail::MicrophoneTimeout => Key::DiagMicrophoneTimeout,
         StageDetail::MicrophoneInCall => Key::DiagMicrophoneInCall,
         StageDetail::MicrophoneSkipped => Key::DiagMicrophoneSkipped,

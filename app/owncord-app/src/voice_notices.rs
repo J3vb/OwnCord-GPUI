@@ -259,6 +259,7 @@ fn device(report: DeviceReport) -> Option<(ToastKind, Text)> {
         (DeviceStatus::Missing, false) => (ToastKind::Error, Key::VoiceNoOutput),
         (DeviceStatus::Failed, true) => (ToastKind::Error, Key::VoiceInputFailed),
         (DeviceStatus::Failed, false) => (ToastKind::Error, Key::VoiceOutputFailed),
+        (DeviceStatus::Refused, true) => (ToastKind::Error, Key::VoiceRecordRefused),
         _ => return None,
     };
     Some((kind, Text::new(key)))

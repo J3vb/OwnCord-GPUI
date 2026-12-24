@@ -302,11 +302,13 @@ impl DeviceThread {
         }
     }
 
-    /// Tells the engine once that `direction` has no working device.
-    fn report_failed(&mut self, direction: Direction) {
+    /// Tells the engine once that `direction` has no working device; the
+    /// system may keep them away from the app (`refused`).
+    fn report_failed(&mut self, direction: Direction, refused: bool) {
         let status = match direction {
             Direction::Input if self.inputs.is_empty() => DeviceStatus::Missing,
             Direction::Output if self.outputs.is_empty() => DeviceStatus::Missing,
+            _ if refused => DeviceStatus::Refused,
             _ => DeviceStatus::Failed,
         };
         let call = self.wanted.call;
@@ -373,6 +375,7 @@ impl DeviceThread {
         if direction == Direction::Input {
             lane.open = None;
         }
+        let mut refused = false;
         while let Some((device, fell_back)) = self.target(direction) {
             // Already playing there: keep that stream.
             if self
@@ -387,7 +390,8 @@ impl DeviceThread {
             if fell_back && self.lane(direction).warn.ready(now) {
                 tracing::info!(target: "owncord_voice", ?direction, "chosen audio device unavailable; using the default");
             }
-            match self.open_on(direction, &device, now) {
+            let health = Arc::new(StreamHealth::default());
+            match self.open_on(direction, &device, health.clone(), now) {
                 Ok(open) => {
                     let lane = self.lane(direction);
                     lane.open = Some(open);
@@ -396,6 +400,7 @@ impl DeviceThread {
                     return;
                 }
                 Err(e) => {
+                    refused |= health.refused();
                     let lane = self.lane(direction);
                     if lane.warn.ready(now) {
                         tracing::warn!(target: "owncord_voice", ?direction, error = %e, "audio device did not open");
@@ -409,7 +414,7 @@ impl DeviceThread {
             if lane.expire_at.is_none() {
                 lane.expire_at = Some(now + REFUSE_EXPIRY);
             }
-            self.report_failed(direction);
+            self.report_failed(direction, refused);
         }
     }
 
@@ -417,9 +422,9 @@ impl DeviceThread {
         &mut self,
         direction: Direction,
         device: &DeviceId,
+        health: Arc<StreamHealth>,
         now: Instant,
     ) -> Result<Open, BackendError> {
-        let health = Arc::new(StreamHealth::default());
         let (sender, stream) = match direction {
             Direction::Input => {
                 let capture = self.shared.capture.clone();

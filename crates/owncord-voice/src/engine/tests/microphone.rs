@@ -643,6 +643,7 @@ async fn the_gate_verdict_is_reported_as_the_speaking_ring() {
         (0, DeviceStatus::Switched),
         (1, DeviceStatus::Missing),
         (1, DeviceStatus::Failed),
+        (1, DeviceStatus::Refused),
         (1, DeviceStatus::Working),
     ] {
         let kind = DeviceKind::AudioInput;

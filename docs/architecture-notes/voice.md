@@ -524,7 +524,8 @@ the engine's, as it needs state.
   thread lists again, follows a moved default while none is chosen and
   returns to a chosen device that came back. When no device of a kind can
   be used, the call gets `Device(DeviceReport)` once: `Missing` when none is
-  listed, `Failed` when some are but none can be used. A stream that then
+  listed, `Failed` when some are but none can be used, `Refused` when that is
+  because the system keeps them away from the app. A stream that then
   runs for 3 s is reported `Working`. A device that went away (also
   while muted, and also when its stream reported nothing) or kept
   stopping while another one took over is reported `Switched`; following a

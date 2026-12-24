@@ -238,6 +238,13 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
             device(DeviceKind::AudioInput, DeviceStatus::Missing),
             Some((Error, "No audio input device available")),
         ),
+        (
+            device(DeviceKind::AudioInput, DeviceStatus::Refused),
+            Some((
+                Error,
+                "Microphone access was denied \u{2014} allow it in your system settings and try again",
+            )),
+        ),
         (device(DeviceKind::AudioOutput, DeviceStatus::Working), None),
     ] {
         let want = want.map(|(kind, text)| (kind, text.to_owned()));

@@ -187,7 +187,10 @@ impl Call {
     /// reported down again.
     pub(super) fn device_news(&mut self, report: DeviceReport) -> bool {
         let known = self.devices_down.contains(&report.kind);
-        let down = matches!(report.status, DeviceStatus::Failed | DeviceStatus::Missing);
+        let down = !matches!(
+            report.status,
+            DeviceStatus::Working | DeviceStatus::Switched
+        );
         match (known, down) {
             (false, true) => self.devices_down.push(report.kind),
             (true, false) => self.devices_down.retain(|k| *k != report.kind),

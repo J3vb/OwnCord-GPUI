@@ -86,6 +86,40 @@ fn a_chosen_microphone_that_is_not_there_at_the_join_is_told_once() {
     assert_eq!(told, [AudioEvent::Device { call: 1, report }]);
 }
 
+/// The system keeps the microphones away from the app: told as that, and as
+/// working again once the user allowed it.
+#[test]
+fn a_microphone_the_system_keeps_from_the_app_is_told_as_refused() {
+    let rig = rig();
+    rig.lock().unwrap().kept_away = true;
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.start_call(1);
+    a.attach_microphone(Some(Arc::new(Frames::default())));
+    let mut next = |what: &str| {
+        let mut told = None;
+        wait_until(what, || {
+            told = events.try_recv().ok();
+            told.is_some()
+        });
+        told.unwrap()
+    };
+    let of = |status| AudioEvent::Device {
+        call: 1,
+        report: DeviceReport {
+            kind: DeviceKind::AudioInput,
+            status,
+        },
+    };
+    assert_eq!(next("the refusal"), of(DeviceStatus::Refused));
+    rig.lock().unwrap().kept_away = false;
+    a.select(&DeviceSelection {
+        input: Some(id("mic-2")),
+        ..DeviceSelection::default()
+    });
+    wait_until("open", || open_input(&rig).as_deref() == Some("mic-2"));
+}
+
 /// The only microphone takes the stream and sends nothing, until its start is
 /// given up: the call is heard meanwhile, the failure is told, and another
 /// microphone that is chosen then opens.

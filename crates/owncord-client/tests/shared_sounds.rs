@@ -408,7 +408,7 @@ async fn shares_and_their_problems_are_shown() {
 /// the next call starts without.
 #[tokio::test(start_paused = true)]
 async fn what_the_user_cannot_send_is_shown() {
-    use DeviceStatus::{Failed, Missing, Switched, Working};
+    use DeviceStatus::{Failed, Missing, Refused, Switched, Working};
     let server = server();
     let (client, engine) = start();
     let h = client.handle();
@@ -432,6 +432,7 @@ async fn what_the_user_cannot_send_is_shown() {
         (DeviceKind::AudioInput, Switched, false),
         (DeviceKind::AudioInput, Failed, true),
         (DeviceKind::AudioInput, Working, false),
+        (DeviceKind::AudioInput, Refused, true),
         (DeviceKind::AudioInput, Missing, true),
     ] {
         let report = DeviceReport { kind, status };

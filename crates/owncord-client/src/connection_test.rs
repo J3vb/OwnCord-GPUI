@@ -110,6 +110,8 @@ pub enum StageDetail {
     MicrophoneMissing,
     /// It did not open.
     MicrophoneFailed,
+    /// The system keeps it away from the app.
+    MicrophoneRefused,
     /// It took too long.
     MicrophoneTimeout,
     /// A call uses it now.
@@ -178,6 +180,8 @@ pub enum MicrophoneFound {
     Missing,
     /// It did not open.
     Failed,
+    /// The system keeps it away from the app.
+    Refused,
 }
 
 /// Opens the microphone for a moment. Implemented over the voice crate by
@@ -376,6 +380,7 @@ impl ConnectionTest {
                 MicrophoneFound::Silent => (StageStatus::Failed, StageDetail::MicrophoneSilent),
                 MicrophoneFound::Missing => (StageStatus::Failed, StageDetail::MicrophoneMissing),
                 MicrophoneFound::Failed => (StageStatus::Failed, StageDetail::MicrophoneFailed),
+                MicrophoneFound::Refused => (StageStatus::Failed, StageDetail::MicrophoneRefused),
             },
         }
     }
@@ -570,6 +575,14 @@ mod tests {
                 StageDetail::MediaNoVoice,
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_microphone_kept_away_from_the_app_is_told_as_that() {
+        let (_tx, call) = watch::channel(CallStatus::Idle);
+        let got = run(None, mic(MicrophoneFound::Refused), call).await;
+        assert_eq!(got[3].detail, StageDetail::MicrophoneRefused);
+        assert_eq!(got[3].status, StageStatus::Failed);
     }
 
     /// A microphone that stays silent until it is told to stop.
