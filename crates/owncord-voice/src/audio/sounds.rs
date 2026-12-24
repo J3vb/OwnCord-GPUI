@@ -74,7 +74,7 @@ impl Default for SoundOutput {
 impl SoundOutput {
     /// A player on the system's devices. Starts nothing yet.
     pub fn new() -> Self {
-        Self::with_host(Box::new(|| Box::new(CpalHost::new())))
+        Self::with_host(Box::new(|| Box::new(CpalHost::beside_the_call())))
     }
 
     pub(super) fn with_host(host: HostFactory) -> Self {

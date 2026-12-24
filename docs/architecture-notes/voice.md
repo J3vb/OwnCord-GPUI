@@ -392,7 +392,9 @@ the engine's, as it needs state.
 - Processing (D-258, `audio/process.rs`, on the sender thread): one
   `Processor` per capture stream. Echo cancellation first gets what the
   output callback played since the last frame (a ring of its own; what
-  played while no microphone ran is thrown away), then the frame goes
+  played while no microphone ran is thrown away), and with it what clips
+  and the app's own sounds played on their streams (`audio/beside.rs`),
+  then the frame goes
   through the APM, RNNoise, the input volume (a ramp over one frame) and
   the gate. RNNoise always runs while a gate does, because the gate wants
   its speech probability; its output is used only with the enhanced

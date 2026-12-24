@@ -14,6 +14,7 @@
 //! ```
 
 mod backend;
+mod beside;
 mod capture;
 mod clip;
 mod frames;

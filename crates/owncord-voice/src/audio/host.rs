@@ -23,6 +23,7 @@ use super::backend::{
     Backend, BackendError, Direction, Fault, InputCallback, InputFactory, OpenStream,
     OutputCallback, StreamHealth,
 };
+use super::beside::Beside;
 use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
 use super::start::{Stuck, start_within};
 
@@ -191,6 +192,8 @@ pub(crate) struct CpalHost {
     renewed: bool,
     /// No new connection before this, after one that failed.
     retry_at: Option<Instant>,
+    /// Its output streams are not the call's: what they play goes here.
+    beside: Option<Arc<Beside>>,
 }
 
 impl CpalHost {
@@ -199,6 +202,15 @@ impl CpalHost {
             host: cpal::default_host(),
             renewed: false,
             retry_at: None,
+            beside: None,
+        }
+    }
+
+    /// For streams beside the call.
+    pub(super) fn beside_the_call() -> Self {
+        Self {
+            beside: Some(Beside::app()),
+            ..Self::new()
         }
     }
 
@@ -288,7 +300,7 @@ static SPARE: Mutex<Vec<CpalHost>> = Mutex::new(Vec::new());
 pub(crate) fn with_shared_host<T>(with: impl FnOnce(&mut CpalHost) -> T) -> T {
     let spare = || SPARE.lock().unwrap_or_else(PoisonError::into_inner);
     let taken = spare().pop();
-    let mut host = taken.unwrap_or_else(CpalHost::new);
+    let mut host = taken.unwrap_or_else(CpalHost::beside_the_call);
     let done = with(&mut host);
     spare().push(host);
     done
@@ -376,6 +388,10 @@ impl Backend for CpalHost {
         let channels = device.default_output_config().ok().map(|c| c.channels());
         let (config, format) = pick_config(supported, SAMPLE_RATE, channels)
             .ok_or_else(|| BackendError("no 48 kHz output format".into()))?;
+        let data = match &self.beside {
+            Some(line) => Arc::clone(line).noted(data),
+            None => data,
+        };
         let slot: CallbackSlot<OutputCallback> = Arc::new(Mutex::new(Some(data)));
         let build = |buffer_size| {
             let config = StreamConfig {

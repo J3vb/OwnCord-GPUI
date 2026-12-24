@@ -11,12 +11,13 @@
 //! side on a return ring to be dropped there.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use owncord_proto::UserId;
 use owncord_voice_api::SharedSound;
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use super::beside::Beside;
 use super::frames::{MAX_QUEUED, MIX_FRAMES, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
 use super::loudness::{Limiter, gain};
 use super::pace::{Level, Pace};
@@ -250,6 +251,8 @@ pub(crate) struct Mixer {
     deafened: bool,
     /// Where what is played goes, for the echo canceller.
     played: Producer<i16>,
+    /// What the app plays on other streams, for the echo canceller too.
+    beside: Arc<Beside>,
 }
 
 impl Mixer {
@@ -269,6 +272,7 @@ impl Mixer {
             limiter: Limiter::new(),
             deafened: false,
             played,
+            beside: Arc::default(),
         }
     }
 
@@ -354,19 +358,22 @@ impl Mixer {
         self.note_played(out, channels, out.len() / channels);
     }
 
-    /// Queues what the device was handed, mixed to mono. What does not fit
-    /// (no microphone takes it) is dropped.
+    /// Queues what the device was handed and what the app plays beside it,
+    /// mixed to mono. What does not fit (no microphone takes it) is dropped.
     fn note_played(&mut self, out: &[f32], channels: usize, frames: usize) {
+        let mut beside = self.beside.take(frames);
         let fits = frames.min(self.played.slots());
         if let Ok(chunk) = self.played.write_chunk_uninit(fits) {
-            chunk.fill_from_iter(out.chunks_exact(channels).map(|f| {
+            chunk.fill_from_iter(out.chunks_exact(channels).zip(&mut beside).map(|(f, b)| {
                 to_i16(match f {
-                    [l, r, ..] => f32::midpoint(*l, *r),
-                    [one] => *one,
+                    [l, r, ..] => f32::midpoint(*l, *r) + b,
+                    [one] => one + b,
                     [] => 0.0,
                 })
             }));
         }
+        // The rest is over too.
+        beside.for_each(drop);
     }
 
     #[cfg(test)]
@@ -396,6 +403,11 @@ impl SharedMixer {
             Err(TryLockError::Poisoned(p)) => p.into_inner().mix(out, channels),
             Err(TryLockError::WouldBlock) => out.fill(0.0),
         }
+    }
+
+    /// The call goes with what the app plays on the streams of `beside`.
+    pub(super) fn hear(&self, beside: Arc<Beside>) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).beside = beside;
     }
 
     #[cfg(test)]

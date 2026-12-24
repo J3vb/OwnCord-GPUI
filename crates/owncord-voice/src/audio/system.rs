@@ -29,6 +29,7 @@ use tokio::sync::mpsc;
 use super::backend::{
     Backend, BackendError, BackendFactory, Direction, InputCallback, OpenStream, StreamHealth,
 };
+use super::beside::Beside;
 use super::capture::{CaptureShared, FrameSink, Sender, StageFactory};
 use super::frames::{CHECK_EVERY, FOLLOW_EVERY};
 use super::host::CpalHost;
@@ -186,10 +187,12 @@ impl SystemAudio {
     /// The audio path on cpal's preferred host. Nothing is opened until the
     /// first device list or call.
     pub fn new() -> Arc<Self> {
-        Arc::new(Self::with_backend(
+        let audio = Self::with_backend(
             Arc::new(|| Box::new(CpalHost::new()) as Box<dyn Backend>),
             Arc::new(|processing| Box::new(Processor::new(processing.clone()))),
-        ))
+        );
+        audio.shared.mixer.hear(Beside::app());
+        Arc::new(audio)
     }
 
     pub(crate) fn with_backend(factory: BackendFactory, stage: StageFactory) -> Self {
