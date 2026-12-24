@@ -48,8 +48,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let open = (shell.shown_channel(cx)).filter(|_| !m.navigator.read(cx).moderation_open());
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
-    let online = (members.session() == session && !members.members().is_empty())
-        .then(|| online_count(members.groups()));
+    let online =
+        (members.session() == session && !members.members().is_empty()).then(|| members.online());
     let plan = Plan::new(shell, open, cx);
     let manages = plan.manages;
     let empty = session.filter(|_| plan.is_empty()).map(|s| {
@@ -108,12 +108,6 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             )
         }))
         .child(shell.voice_panel.clone())
-}
-
-/// How many members are not offline.
-fn online_count(groups: &[MemberGroup]) -> usize {
-    let present = groups.iter().filter(|g| g.kind != GroupKind::Offline);
-    present.map(|g| g.entries.len()).sum()
 }
 
 /// The server's icon and name over the channels, with how many are online:

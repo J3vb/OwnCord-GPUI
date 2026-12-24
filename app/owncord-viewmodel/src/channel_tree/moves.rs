@@ -129,6 +129,7 @@ impl ChannelTree {
     /// Groups the channels again, after they changed. A channel the server
     /// put somewhere else than expected is where the server says.
     pub(super) fn regroup(&mut self) {
+        self.rows_changed();
         let channels = &self.channels;
         self.moved.retain(|id, moved| {
             let row = channels.iter().find(|c| c.id == *id);

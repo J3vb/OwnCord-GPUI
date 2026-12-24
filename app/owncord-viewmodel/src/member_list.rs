@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use crate::member_groups::{MemberGroup, group};
+use crate::member_groups::{GroupKind, MemberGroup, group};
+use crate::revision::Revision;
 
 use owncord_client::types::{
     Delta, DeltaKind, MemberRow, MemberTimeout, PresenceRow, RoleRow, SessionId, UserId, UserStatus,
@@ -41,6 +42,8 @@ pub struct MemberList {
     groups: Arc<[MemberGroup]>,
     /// Rows changed since the groups were made.
     regroup_due: bool,
+    /// Moves with everything but who is present.
+    rows: Revision,
 }
 
 fn order(a: &Member, b: &Member) -> std::cmp::Ordering {
@@ -101,6 +104,18 @@ impl MemberList {
         &self.groups
     }
 
+    /// How many members are not offline.
+    pub fn online(&self) -> usize {
+        let present = self.groups.iter().filter(|g| g.kind != GroupKind::Offline);
+        present.map(|g| g.entries.len()).sum()
+    }
+
+    /// Changes with the members' profiles, the roles and the timeouts, and
+    /// not with who is present or what they do.
+    pub fn rows_rev(&self) -> Revision {
+        self.rows
+    }
+
     /// The server's roles, highest position first.
     pub fn roles(&self) -> &[Arc<RoleRow>] {
         &self.roles
@@ -133,6 +148,9 @@ impl MemberList {
     pub fn apply_later(&mut self, delta: &Delta) -> bool {
         let changed = self.apply_rows(delta);
         self.regroup_due |= changed;
+        if changed && !matches!(delta.kind, DeltaKind::PresenceChanged { .. }) {
+            self.rows.bump();
+        }
         changed
     }
 

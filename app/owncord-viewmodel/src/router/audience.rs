@@ -15,6 +15,7 @@ use crate::direct::DirectMessages;
 use crate::navigator::Navigator;
 use crate::server_list::ServerList;
 use crate::threads::ThreadList;
+use crate::voice::VoiceCall;
 
 /// Whose draws a change is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,12 +170,29 @@ impl ViewModels {
         // Every message of a DM changes the list of them.
         let dm_people = || moved(|d: &DirectMessages, s| s.map(|s| d.people_rev(s)));
         let threads_here = || moved(|t: &ThreadList, s| s.map(|s| t.rev(s)));
+        let call_place = || moved(|v: &VoiceCall, _| v.place());
         // The bar of whose music plays is in the voice panel.
         let heard = moved(|g: &CallGrid, _| g.hears().map(|p| (p.user, Arc::clone(&p.name))));
         vec![
             by.on(servers, std::array::from_fn(|_| servers_but_counts())),
-            by.on(shown_tree, [Every, Every, Every]),
-            by.on(shown_members, [Every, Every, Every]),
+            // Only the sidebar shows who speaks.
+            by.on(
+                shown_tree,
+                [
+                    Every,
+                    moved(|t, _| (t.rows_rev(), t.places_rev())),
+                    moved(|t, _| t.rows_rev()),
+                ],
+            ),
+            // Only the member list shows who is present; the sidebar counts.
+            by.on(
+                shown_members,
+                [
+                    moved(|m, _| (m.rows_rev(), m.online())),
+                    Every,
+                    moved(|m, _| m.rows_rev()),
+                ],
+            ),
             // Typing, read pointers and other servers show elsewhere.
             by.on(
                 activity,
@@ -185,7 +203,8 @@ impl ViewModels {
             by.on(blocks, [Every, Every, Every]),
             by.on(navigator, [Every, Every, Every]),
             by.on(drafts, [Every, Every, Every]),
-            by.on(voice, [Every, Every, Every]),
+            // The figures and the buttons of the call are views of their own.
+            by.on(voice, std::array::from_fn(|_| call_place())),
             by.on(calls, [Never, Never, Never]),
             by.on(call_grid, [heard, Never, Never]),
             by.on(pins, [Every, Every, Every]),

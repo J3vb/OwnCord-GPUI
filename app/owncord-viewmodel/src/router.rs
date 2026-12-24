@@ -743,7 +743,8 @@ impl ViewModels {
         let mut names = false;
         let mut pins = false;
         let mut calls = false;
-        let mut emoji_set = false;
+        // The server's policies or emoji moved.
+        let mut rows = false;
         let mut sidebar = false;
         let mut chat = false;
         let counted = self.activity.read(cx).unread_rev();
@@ -824,7 +825,7 @@ impl ViewModels {
                     // Whether a channel takes messages follows the first two,
                     // and whether it lists its threads the last.
                     let held = self.policies(session);
-                    out.tree |= held.voice_text_chat != policies.voice_text_chat
+                    rows |= held.voice_text_chat != policies.voice_text_chat
                         || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
                         || held.threads != policies.threads;
                     let followed = held.upload != policies.upload
@@ -857,7 +858,7 @@ impl ViewModels {
                 }
                 DeltaKind::EmojiChanged { emoji } => {
                     self.emoji.insert(session, Arc::clone(emoji));
-                    emoji_set = true;
+                    rows = true;
                     // A shortcode in a message or a reaction turns into its
                     // picture, or back into text.
                     for (key, w) in &self.windows {
@@ -995,8 +996,13 @@ impl ViewModels {
             self.refresh_call_grid(cx);
         }
         // The tree's observers index the names rows show, emoji included.
-        if out.tree || emoji_set {
-            self.shown_tree.update(cx, |_, cx| cx.notify());
+        if out.tree || rows {
+            self.shown_tree.update(cx, |t, cx| {
+                if rows {
+                    t.rows_changed();
+                }
+                cx.notify();
+            });
         }
         if out.members {
             self.shown_members.update(cx, |m, cx| {

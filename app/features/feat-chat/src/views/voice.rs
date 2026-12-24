@@ -21,7 +21,7 @@ use owncord_client::types::{CameraState, ScreenShareState, SoundShareState};
 use owncord_ui::kit::{IconName, icon, tooltip};
 pub use owncord_ui::voice::{PhaseTone, phase_text, tone_color};
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::{PanelPhase, ViewModels, VoicePanel, format_call_timer};
+use owncord_viewmodel::{CallQuality, PanelPhase, ViewModels, VoicePanel, format_call_timer};
 
 use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
@@ -32,7 +32,7 @@ type Shown = Option<(
     VoicePanel,
     Option<Arc<str>>,
     (CameraState, ScreenShareState, SoundShareState),
-    bool,
+    (bool, Option<CallQuality>),
 )>;
 
 /// The buttons and the bar of calls with video, from the feature that draws
@@ -87,7 +87,7 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
             },
             call.channel_name(),
             (call.camera(), call.screen(), call.music()),
-            call.held(),
+            (call.held(), call.ping().map(|p| p.quality)),
         )
     })
 }

@@ -24,6 +24,7 @@ mod drafts;
 mod moves;
 #[cfg(test)]
 mod moves_tests;
+mod revisions;
 
 pub use drafts::ChannelDraft;
 pub use moves::ChannelSpot;
@@ -126,6 +127,7 @@ pub struct ChannelTree {
     moves: u64,
     voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
     rooms: Arc<[VoiceRoom]>,
+    revs: revisions::Revisions,
 }
 
 fn is_text_like(kind: ChannelKind) -> bool {
@@ -436,25 +438,6 @@ impl ChannelTree {
             .collect()
     }
 
-    /// Sets the participants of a voice channel. Returns whether anything
-    /// changed. The voice lane feeds this from roster deltas.
-    pub fn set_voice_participants(
-        &mut self,
-        channel: ChannelId,
-        people: Vec<VoiceParticipant>,
-    ) -> bool {
-        let same = self.voice_participants(channel) == people.as_slice();
-        if same {
-            return false;
-        }
-        if people.is_empty() {
-            self.voice.remove(&channel);
-        } else {
-            self.voice.insert(channel, Arc::from(people));
-        }
-        true
-    }
-
     /// Replaces every voice channel's participants (the roster). Returns
     /// whether anything changed.
     pub fn set_voice(&mut self, voice: HashMap<ChannelId, Vec<VoiceParticipant>>) -> bool {
@@ -465,6 +448,7 @@ impl ChannelTree {
         if same {
             return false;
         }
+        self.note_places(&voice);
         self.voice = voice
             .into_iter()
             .filter(|(_, people)| !people.is_empty())
@@ -761,19 +745,17 @@ pub(crate) mod tests {
         let shut = |k: &GroupKey| *k == GroupKey::Uncategorized;
         assert_eq!(t.step_text_channel(Some(c2), 1, none, shut, |_| true), None);
         let v = ChannelId::new(10).unwrap();
-        assert!(t.set_voice_participants(
-            v,
-            vec![VoiceParticipant {
-                user: UserId::new(3).unwrap(),
-                name: Arc::from("Mira"),
-                speaking: false,
-                camera: false,
-                live: false,
-                music: false,
-                silence: None,
-                shield: None,
-            }],
-        ));
+        let mira = VoiceParticipant {
+            user: UserId::new(3).unwrap(),
+            name: Arc::from("Mira"),
+            speaking: false,
+            camera: false,
+            live: false,
+            music: false,
+            silence: None,
+            shield: None,
+        };
+        assert!(t.set_voice(HashMap::from([(v, vec![mira])])));
         assert_eq!(t.voice_participants(v).len(), 1);
         assert!(t.voice_users().contains(&UserId::new(3).unwrap()));
         assert!(!t.voice_users().contains(&UserId::new(4).unwrap()));

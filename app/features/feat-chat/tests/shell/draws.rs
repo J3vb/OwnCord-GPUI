@@ -2,7 +2,9 @@
 //! (D-565): for each change, those of the three that show it and no others.
 
 use owncord_client::PeerSound;
-use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, UnreadRow, UserId};
+use owncord_client::types::{
+    CallStatus, DeltaGroup, DeltaKind, MemberRow, PresenceRow, Rev, UnreadRow, UserId, UserStatus,
+};
 
 use super::*;
 
@@ -189,4 +191,57 @@ fn the_member_search_draws_the_member_list(cx: &mut TestAppContext) {
     assert_eq!(typed, MEMBERS);
     let ids = ["member-2", "member-3"].map(|m| p.vcx.debug_bounds(m).is_some());
     assert_eq!(ids, [false, true]);
+}
+
+/// Who speaks in the call of the sample user.
+fn speak(models: &Entity<ViewModels>, users: &[i64], cx: &mut App) {
+    let mut status = models.read(cx).voice.read(cx).status().clone();
+    let CallStatus::Held { media, .. } = &mut status else {
+        panic!("no call");
+    };
+    media.speaking = (users.iter()).filter_map(|u| UserId::new(*u)).collect();
+    let now = std::time::Instant::now();
+    models.update(cx, |m, cx| m.set_call_status(status, now, cx));
+}
+
+/// Who speaks changes several times a second and shows in the sidebar only.
+/// The ping comes every two seconds: it stands in the voice panel there and
+/// in Room Info under the members.
+#[gpui::test]
+fn a_call_leaves_the_messages_alone(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let start = std::time::Duration::from_millis(100);
+    let joined = p.changed(|p| p.models(|m, cx| fixtures::call(m, session(), start, cx)));
+    assert_eq!(joined, [true; 3], "the button of a call's row follows it");
+    let speaking = p.changed(|p| p.models(|m, cx| speak(m, &[2, 3], cx)));
+    assert_eq!(speaking, SIDEBAR);
+    let measured = p.changed(|p| p.models(|m, cx| fixtures::measure(m, &[40, 90, 220], cx)));
+    assert_eq!(measured, [true, true, false]);
+
+    // Nothing of what the client only keeps for its connection card shows.
+    let kept = p.changed(|p| {
+        p.models(|m, cx| {
+            let mut status = m.read(cx).voice.read(cx).status().clone();
+            if let CallStatus::Held { media, .. } = &mut status {
+                media.sent.total_bytes += 4_000;
+            }
+            let now = std::time::Instant::now();
+            m.update(cx, |m, cx| m.set_call_status(status, now, cx));
+        });
+    });
+    assert_eq!(kept, NONE);
+}
+
+/// Who is online shows in the member list, and as a number in the sidebar.
+#[gpui::test]
+fn presence_draws_the_member_list(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let presence = |status| DeltaKind::PresenceChanged {
+        user: UserId::new(4).unwrap(),
+        presence: Arc::new(PresenceRow::new(status)),
+    };
+    let idle = p.changed(|p| p.apply(session(), presence(UserStatus::Idle)));
+    assert_eq!(idle, MEMBERS);
+    let gone = p.changed(|p| p.apply(session(), presence(UserStatus::Offline)));
+    assert_eq!(gone, [true, true, false], "one fewer online");
 }
