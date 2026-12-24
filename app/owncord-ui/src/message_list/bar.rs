@@ -3,23 +3,24 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Bounds, Div, ListOffset, ListState, Pixels, Point, Size, point, px};
+use gpui::{Bounds, Context, Div, ListOffset, ListState, Pixels, Point, Size, point, px};
 use gpui_kit::component::scroll::ScrollbarHandle;
 
+use super::MessageList;
 use crate::scroll_bar::{Bar, scroll_bar};
 
 /// The list as its bar sees it. Rows that were never in reach have no height
 /// yet, so the bar gets shorter as older messages come into view.
 #[derive(Clone)]
-pub(super) struct Rows {
-    pub list: ListState,
+struct Rows {
+    list: ListState,
     /// The space below the last row.
-    pub padding: Pixels,
+    padding: Pixels,
     /// Whether the list may be left at its very end: deep in history it
     /// would stay there as pages arrive below, and ask for the next one.
-    pub may_end: bool,
+    may_end: bool,
     /// Set when the bar moved the list.
-    pub moved: Rc<Cell<bool>>,
+    moved: Rc<Cell<bool>>,
 }
 
 impl Rows {
@@ -74,6 +75,22 @@ impl ScrollbarHandle for Rows {
     }
 }
 
-pub(super) fn bar(rows: &Rows) -> Div {
-    scroll_bar("messages-bar", rows, Bar::Page)
+impl MessageList {
+    pub(super) fn scroll_bar(&self) -> Div {
+        let rows = Rows {
+            list: self.list.clone(),
+            padding: self.list_padding(),
+            may_end: self.attached,
+            moved: Rc::clone(&self.bar_moved),
+        };
+        scroll_bar("messages-bar", &rows, Bar::Page)
+    }
+
+    /// Takes in that the reader moved the list with the bar.
+    pub(super) fn follow_bar(&mut self, cx: &mut Context<Self>) {
+        if self.bar_moved.take() {
+            self.to_end = false;
+            self.check_edges(self.viewport(), cx);
+        }
+    }
 }

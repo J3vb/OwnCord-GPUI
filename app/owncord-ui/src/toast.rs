@@ -28,6 +28,9 @@ use crate::kit::{Button, ButtonKind, IconName, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
 
+mod marks;
+pub use marks::{above_here, beside_here};
+
 /// Most toasts shown at once.
 pub const MAX_TOASTS: usize = 5;
 /// How long a toast that leaves by itself shows.
@@ -677,30 +680,4 @@ impl Render for Toasts {
         .size_full();
         deferred(layer)
     }
-}
-
-/// Marks the element it is put in as the bottom bar: the toasts sit above
-/// it in this frame.
-pub fn above_here() -> impl IntoElement {
-    mark(|marks, bounds| marks.bar = Some(bounds))
-}
-
-/// Marks the element it is put in as the DM popup: the toasts sit beside it
-/// in this frame.
-pub fn beside_here() -> impl IntoElement {
-    mark(|marks, bounds| marks.popup = Some(bounds))
-}
-
-fn mark(set: fn(&mut Marks, Bounds<Pixels>)) -> impl IntoElement {
-    canvas(
-        move |bounds, _, cx| {
-            if let Some(toasts) = Toasts::global(cx) {
-                toasts.update(cx, |t, _| set(&mut t.marks, bounds));
-            }
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
 }

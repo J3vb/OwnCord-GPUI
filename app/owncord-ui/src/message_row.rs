@@ -20,6 +20,9 @@ use crate::components::{AuthorTag, ClickHandler, HoverBar, HoverSlot, OnPerson, 
 use crate::row_focus::{pressable_if, stops};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
+use tinted::tinted;
+
+mod tinted;
 
 /// How a list draws its rows now: the user's density, as far as the list's
 /// place and width allow it.
@@ -476,25 +479,7 @@ impl RenderOnce for MessageRowView {
             .pl(m.left)
             .pr(m.right)
             .py(px(2.))
-            .map(|row| {
-                if !self.highlight {
-                    return row
-                        .when(self.picked || self.lit, |d| d.bg(c.modifier_hover))
-                        .hover(move |s| s.bg(c.modifier_hover));
-                }
-                row.bg(c.yellow.opacity(if self.lit { 0.12 } else { 0.08 }))
-                    .hover(move |s| s.bg(c.yellow.opacity(0.12)))
-                    .child(
-                        div()
-                            .debug_selector(|| "mention-row".into())
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(px(2.))
-                            .bg(c.yellow),
-                    )
-            })
+            .map(|row| tinted(row, self.highlight, self.picked, self.lit, c))
             .children(self.lit.then(|| lit_line(cx)))
             .children(self.toolbar.map(|bar| bar.shown(self.picked)));
         let row = if self.starts_group {

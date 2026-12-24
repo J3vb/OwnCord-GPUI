@@ -675,10 +675,7 @@ impl MessageList {
     /// rows below the reader all fit follows it again without a scroll),
     /// the newest message in view, and how far the end is.
     fn after_layout(&mut self, cx: &mut Context<Self>) {
-        if self.bar_moved.take() {
-            self.to_end = false;
-            self.check_edges(self.viewport(), cx);
-        }
+        self.follow_bar(cx);
         let following = self.list.is_following_tail();
         self.check_bottom(following, cx);
         let last = self.keys.len().checked_sub(1);
@@ -870,12 +867,6 @@ impl Render for MessageList {
         })
         .size_full()
         .pb(self.list_padding());
-        let scrolled = bar::Rows {
-            list: self.list.clone(),
-            padding: self.list_padding(),
-            may_end: self.attached,
-            moved: Rc::clone(&self.bar_moved),
-        };
         div()
             .relative()
             .size_full()
@@ -883,7 +874,7 @@ impl Render for MessageList {
             .child(width)
             .child(rows)
             .child(laid_out)
-            .child(bar::bar(&scrolled))
+            .child(self.scroll_bar())
             .children(self.end_notes(cx))
             .into_any_element()
     }

@@ -34,7 +34,6 @@ use owncord_text::{
     TimestampStyle, is_bidi_control, is_zero_width,
 };
 
-use crate::link_stops::{PressLink, link_stops};
 use crate::row_focus::{focus_ring, pressable_if, stops};
 use crate::selectable::{Selectable, ends_a_selection};
 use crate::span_tips::SpanTips;
@@ -42,7 +41,12 @@ use owncord_viewmodel::emoji_catalog::count_emoji;
 
 use crate::fonts::MONO_FONT;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme};
+use crate::theme::Theme;
+
+mod chips;
+mod links;
+pub(crate) use chips::{chip_colors, spoiler_bar};
+use links::{closed_spoilers, follow_spoilers, stops_of, with_layers};
 
 /// What the renderer looks up. Every method answers from the live stores;
 /// `None` means "does not resolve" and the run shows its fallback.
@@ -727,12 +731,9 @@ pub fn selected_in(order: u64, window: &mut Window, cx: &mut App) -> Option<Stri
     crate::selectable::selected_in(&blocks, window, cx)
 }
 
-/// How much of the text's colour the ground of code, the bar over a closed
-/// spoiler and that bar under the mouse have. The colours of the theme's
-/// surfaces are too near the chat's, in Midnight the same.
+/// How much of the text's colour the ground of code has. The colours of the
+/// theme's surfaces are too near the chat's, in Midnight the same.
 const CODE_GROUND: f32 = 0.1;
-const SPOILER_BAR: f32 = 0.24;
-const SPOILER_HOVER: f32 = 0.4;
 
 /// How long a code block's button says "Copied!".
 const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -1012,40 +1013,6 @@ fn code_block(
         .into_any_element()
 }
 
-/// The colours of the words and the ground of `chip` in a text of the colour
-/// `normal`.
-pub(crate) fn chip_colors(chip: Chip, normal: Hsla, cx: &App) -> (Hsla, Option<Hsla>) {
-    let c = Theme::of(cx).colors;
-    let boxed = |ink, tint, most| {
-        let (ink, ground) = c.chip(ink, tint, most);
-        (ink, Some(ground))
-    };
-    match chip {
-        Chip::Mention { me: true } => boxed(c.text_warning, c.yellow, 0.28),
-        Chip::Mention { me: false } => boxed(c.text_link, c.accent, 0.3),
-        Chip::Channel => boxed(c.text_link, c.accent, 0.26),
-        Chip::MessageLink | Chip::Invite => boxed(c.text_link, c.accent, 0.18),
-        Chip::Role { me, color } => {
-            let color = Theme::name_color(color, cx);
-            let role = color.unwrap_or(if me { c.text_warning } else { c.text_link });
-            let (tint, most) = if me {
-                (c.yellow, 0.28)
-            } else {
-                (color.unwrap_or(c.accent), 0.25)
-            };
-            boxed(mix(role, c.text_normal, 0.65), tint, most)
-        }
-        Chip::Timestamp => (normal, Some(c.modifier_hover)),
-        Chip::Edited => (c.text_muted, None),
-    }
-}
-
-/// The bar over a closed spoiler, lighter while the mouse is on it.
-pub(crate) fn spoiler_bar(hovered: bool, c: &Colors) -> Hsla {
-    let share = if hovered { SPOILER_HOVER } else { SPOILER_BAR };
-    c.text_normal.opacity(share)
-}
-
 /// A block's text as styled runs, with its clickable spans.
 fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
@@ -1056,15 +1023,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         std::sync::Arc::new(ctx.id.clone()),
         format!("text-{ix}").into(),
     );
-    // The closed spoilers, and the one the mouse is on.
-    let closed: Vec<(Range<usize>, u32)> = b
-        .spans
-        .iter()
-        .filter_map(|s| Some((s.range.clone(), s.spoiler?)))
-        .filter(|(_, id)| !ctx.revealed.contains(id))
-        .collect();
-    let hover =
-        (!closed.is_empty()).then(|| window.use_keyed_state(id.clone(), cx, |_, _| None::<u32>));
+    let (closed, hover) = closed_spoilers(b, &ctx.revealed, &id, window, cx);
     let hovered = hover.as_ref().and_then(|h| *h.read(cx));
     let runs: Vec<TextRun> = b
         .spans
@@ -1142,14 +1101,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
     let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
     let mut layers: Vec<AnyElement> = emoji.into_iter().collect();
     if ctx.stops {
-        let (ranges, actions): (Vec<_>, Vec<_>) = whole_links(&clickable).into_iter().unzip();
-        let on_action = Rc::clone(&on_action);
-        let press: PressLink = Rc::new(move |n, window, cx| {
-            if let Some(a) = actions.get(n) {
-                on_action(a.clone(), window, cx);
-            }
-        });
-        layers.extend(link_stops(&id, &ranges, &layout, &press, window, cx));
+        layers.extend(stops_of(&id, &clickable, &layout, &on_action, window, cx));
     }
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
     let selectable = ctx.order.is_some();
@@ -1163,16 +1115,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
     });
     let text = match hover {
         None => text,
-        Some(hover) => text.on_hover(move |at, _, _, cx| {
-            let on = at.and_then(|at| closed.iter().find(|(range, _)| range.contains(&at)));
-            let on = on.map(|(_, id)| *id);
-            if *hover.read(cx) != on {
-                hover.update(cx, |h, cx| {
-                    *h = on;
-                    cx.notify();
-                });
-            }
-        }),
+        Some(hover) => follow_spoilers(text, hover, closed),
     };
     let Some((on_press, targets)) = press else {
         return ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx);
@@ -1189,27 +1132,6 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         })
         .child(text);
     ctx.finish(ix, b, layout, with_layers(text, layers), titles, cx)
-}
-
-/// What can be clicked, one entry for each thing: a link with bold words in
-/// it is several spans.
-fn whole_links(clickable: &[(Range<usize>, RichAction)]) -> Vec<(Range<usize>, RichAction)> {
-    let mut out: Vec<(Range<usize>, RichAction)> = Vec::new();
-    for (range, action) in clickable {
-        match out.last_mut() {
-            Some((last, a)) if last.end == range.start && a == action => last.end = range.end,
-            _ => out.push((range.clone(), action.clone())),
-        }
-    }
-    out
-}
-
-/// `text` with what is drawn over it: the emoji pictures, the rings of links.
-fn with_layers(text: impl IntoElement, layers: Vec<AnyElement>) -> AnyElement {
-    if layers.is_empty() {
-        return text.into_any_element();
-    }
-    (div().relative().child(text).children(layers)).into_any_element()
 }
 
 /// The server emoji of `b`, painted where the laid-out text keeps their

@@ -30,6 +30,9 @@ use crate::server_marks::Ground;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme, ThemeTokens};
 
+mod channel_glyph;
+pub use channel_glyph::ChannelGlyph;
+
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
 pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
@@ -216,39 +219,6 @@ impl RenderOnce for CategoryHeader {
 
 /// A click handler with no event data.
 pub type ClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
-
-/// What a channel row shows as its glyph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChannelGlyph {
-    /// `#`.
-    Text,
-    /// A megaphone: an announcement channel.
-    Announcement,
-    /// A speech bubble: a forum.
-    Forum,
-    /// A speaker.
-    Voice,
-    /// A moon: the server moves idle people here.
-    Afk,
-    /// Two speech bubbles: a followed thread, drawn smaller and indented
-    /// under its channel.
-    Thread,
-}
-
-impl ChannelGlyph {
-    /// The icon `size` wide, in the colour of the text around it.
-    pub fn mark(self, size: f32) -> AnyElement {
-        let name = match self {
-            Self::Text => return div().child("#").into_any_element(),
-            Self::Announcement => IconName::Megaphone,
-            Self::Forum => IconName::MessageSquare,
-            Self::Voice => IconName::Volume2,
-            Self::Afk => IconName::Moon,
-            Self::Thread => IconName::MessagesSquare,
-        };
-        icon(name).size(px(size)).into_any_element()
-    }
-}
 
 /// One channel in the tree.
 #[derive(IntoElement)]
