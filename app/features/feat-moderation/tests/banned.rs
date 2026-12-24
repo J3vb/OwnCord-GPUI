@@ -22,7 +22,9 @@ use owncord_client::account::BoxFuture;
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
-use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow, SessionId};
+use owncord_client::types::{
+    AttemptId, ConnectionState, DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow, SessionId,
+};
 use owncord_viewmodel::{Right, TimeZone, ViewModels, fixtures};
 
 struct Around(Arc<FakeMembers>);
@@ -113,6 +115,24 @@ impl Screen {
         ]);
     }
 
+    /// The connection is lost and comes back, with the same members.
+    fn reconnect(&mut self) {
+        let back = ConnectionState::Connected {
+            attempt: AttemptId(2),
+            restart_at: None,
+        };
+        for state in [ConnectionState::Closed, back] {
+            self.vcx.update(|_, cx| {
+                let servers = self.models.read(cx).servers.clone();
+                servers.update(cx, |s, cx| {
+                    assert!(s.set_state(session(), &state));
+                    cx.notify();
+                });
+            });
+            self.vcx.run_until_parked();
+        }
+    }
+
     fn joins(&mut self, id: i64) {
         let row = Arc::new(MemberRow::new(user(id), "somebody"));
         self.tell(vec![DeltaKind::MemberChanged { row }]);
@@ -178,6 +198,58 @@ fn a_refused_unban_stays_and_a_change_reads_again(cx: &mut TestAppContext) {
     assert!(s.api.calls().is_empty(), "a change of a member is no ban");
 }
 
+/// A list that could not be read is read again once the connection is back;
+/// one that was read is not.
+#[gpui::test]
+fn a_failed_read_is_made_up_after_a_reconnect(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.api.refuse(Some(ModerationError::Failed));
+    s.hold(Right::BAN_MEMBERS);
+    assert_eq!(s.api.calls(), ["banned"]);
+    assert!(!s.shows("banned-members"));
+
+    s.api.refuse(None);
+    s.reconnect();
+    assert_eq!(s.api.calls(), ["banned"]);
+    assert!(s.shows("banned-70"));
+
+    s.reconnect();
+    assert!(s.api.calls().is_empty());
+}
+
+/// A server that was busy is asked again half a minute later, once.
+#[gpui::test]
+fn a_failed_read_is_made_up_without_a_reconnect(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.reconnect();
+    s.api.refuse(Some(ModerationError::RateLimited));
+    s.hold(Right::BAN_MEMBERS);
+    assert_eq!(s.api.calls(), ["banned"]);
+    s.api.refuse(None);
+    let wait = |s: &mut Screen, seconds| {
+        s.vcx.executor().advance_clock(Duration::from_secs(seconds));
+        s.vcx.run_until_parked();
+    };
+    wait(&mut s, 29);
+    assert!(s.api.calls().is_empty());
+    wait(&mut s, 1);
+    assert_eq!(s.api.calls(), ["banned"]);
+    assert!(s.shows("banned-70"));
+    wait(&mut s, 60);
+    assert!(s.api.calls().is_empty());
+
+    // Who comes or goes meanwhile does not wait that long.
+    s.api.refuse(Some(ModerationError::RateLimited));
+    s.joins(1000);
+    s.api.refuse(None);
+    s.joins(1001);
+    assert_eq!(s.api.calls(), ["banned"]);
+    s.rest();
+    assert_eq!(s.api.calls(), ["banned"]);
+    wait(&mut s, 60);
+    assert!(s.api.calls().is_empty(), "nothing left to make up");
+}
+
 /// A raid: the list is read at once, then once in three seconds however many
 /// come, and an answer that changes nothing draws nothing.
 #[gpui::test]
@@ -231,4 +303,18 @@ fn a_long_list_builds_the_rows_in_view(cx: &mut TestAppContext) {
     s.click("unban-399");
     assert!(!s.shows("banned-399"));
     assert_eq!(s.api.calls(), ["unban 399"]);
+}
+
+/// Two people can have one nickname: the username says who is unbanned.
+#[gpui::test]
+fn two_banned_with_one_nickname_are_told_apart(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.api.banned_are(
+        r#"[{"id":70,"username":"alex","display_name":"Al","role_ids":[1]},
+            {"id":71,"username":"mallory.b","display_name":"Al","role_ids":[1]}]"#,
+    );
+    s.hold(Right::BAN_MEMBERS);
+    s.click("unban-71");
+    let said = (s.vcx).update(|_, cx| owncord_ui::toast::shown(cx).pop().unwrap().message);
+    assert!(said.contains("Al (@mallory.b)"), "{said}");
 }

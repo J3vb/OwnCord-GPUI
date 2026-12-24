@@ -25,6 +25,10 @@ use owncord_viewmodel::time::now_unix;
 
 use super::channel_fields::label;
 use super::channel_menu::MenuSource;
+use super::refused::{close_without, invite_change};
+use words::{about, hours_label, uses_label};
+
+mod words;
 
 mod others;
 
@@ -48,7 +52,7 @@ fn short_code(code: &str) -> String {
 }
 
 impl MenuSource {
-    /// "Invite People", for those who may.
+    /// "Invite people", for those who may.
     pub(super) fn invite_item(&self, cx: &App) -> Option<MenuItem> {
         let rights = self.models.read(cx).rights(self.session, cx);
         let source = self.clone();
@@ -72,6 +76,13 @@ impl MenuSource {
                 copy: cx.focus_handle(),
                 drawn: CappedRows::default(),
                 scroll: ScrollHandle::new(),
+                _subs: close_without(
+                    &self.models,
+                    self.session,
+                    Right::MANAGE_INVITES,
+                    Invites::close,
+                    cx,
+                ),
             };
             dialog.load(cx);
             dialog
@@ -108,60 +119,7 @@ struct Invites {
     /// The links in their box.
     drawn: CappedRows<others::RowId>,
     scroll: ScrollHandle,
-}
-
-/// "3 days", "1 hour".
-fn duration(hours: i64) -> Text {
-    let (one, many, count) = if hours >= 24 {
-        (Key::InviteDay, Key::InviteDays, (hours + 12) / 24)
-    } else {
-        (Key::InviteHour, Key::InviteHours, hours)
-    };
-    match count {
-        ..=1 => Text::new(one),
-        n => Text::new(many).arg("count", n.to_string()),
-    }
-}
-
-fn hours_label(hours: u32) -> UserText {
-    let text = match hours {
-        0 => Text::new(Key::InviteNever),
-        h => duration(h.into()),
-    };
-    UserText::new(text.resolve())
-}
-
-fn uses_label(most: u32) -> UserText {
-    match most {
-        0 => UserText::new(Text::new(Key::InviteNoLimit).resolve()),
-        n => UserText::new(n.to_string()),
-    }
-}
-
-/// "Made by ann · 1 use · Expires in 7 days"; the maker only when `maker`.
-fn about(invite: &Invite, state: InviteState, maker: bool) -> String {
-    let made = (maker && !invite.made_by.is_empty())
-        .then(|| Text::new(Key::InviteMadeBy).arg("name", invite.made_by.clone()));
-    let used = match (invite.max_uses, invite.uses) {
-        (Some(most), n) => Text::new(Key::InviteUsesOfMax)
-            .arg("count", n.to_string())
-            .arg("max", most.to_string()),
-        (None, 0) => Text::new(Key::InviteNotUsed),
-        (None, 1) => Text::new(Key::InviteUse),
-        (None, n) => Text::new(Key::InviteUses).arg("count", n.to_string()),
-    };
-    let ends = match state {
-        InviteState::Lasting => Some(Text::new(Key::InviteNeverExpires)),
-        InviteState::Until(left) => {
-            let when = duration((left + 1800) / 3600).resolve();
-            Some(Text::new(Key::InviteExpiresIn).arg("when", when.to_string()))
-        }
-        // The mark says it.
-        InviteState::UsedUp | InviteState::Expired => None,
-    };
-    let parts = made.into_iter().chain([used]).chain(ends);
-    let parts: Vec<String> = parts.map(|t| t.resolve().to_string()).collect();
-    parts.join(" \u{b7} ")
+    _subs: [gpui::Subscription; 2],
 }
 
 fn copy(link: &str, cx: &mut App) {
@@ -169,16 +127,17 @@ fn copy(link: &str, cx: &mut App) {
     Toast::new(ToastKind::Success, Text::new(Key::InviteCopied)).show(cx);
 }
 
-/// Says that `what` failed, or that it was too often.
+/// Says that `what` failed, or why.
 fn failed(what: Key, error: ModerationError, cx: &mut App) {
-    let why = match error {
-        ModerationError::RateLimited => Key::ErrorRateLimited,
-        _ => what,
-    };
-    Toast::new(ToastKind::Error, Text::new(why)).show(cx);
+    Toast::new(ToastKind::Error, Text::new(invite_change(error, what))).show(cx);
 }
 
 impl Invites {
+    fn close(&self, cx: &mut Context<Self>) {
+        let host = self.source.overlay.clone();
+        close_later(&host, cx.entity_id(), self.window, cx);
+    }
+
     /// The user's name to sign in with, as the server names who made a link.
     fn me(&self, cx: &App) -> String {
         let m = self.source.models.read(cx);
@@ -257,7 +216,8 @@ impl Invites {
         cx.notify();
     }
 
-    /// Links the user just made: the server does not say by whom.
+    /// Links the user just made, at the top as the server lists them. It does
+    /// not say by whom.
     fn add(&mut self, mut new: Vec<Invite>, cx: &App) {
         let me = self.me(cx);
         for i in &mut new {
@@ -266,7 +226,8 @@ impl Invites {
             }
         }
         if let Links::Known { all, .. } = &mut self.links {
-            all.extend(new);
+            all.splice(0..0, new);
+            self.drawn.to_start(&self.scroll);
         }
     }
 
@@ -324,20 +285,22 @@ impl Invites {
         let answer = self.call(InviteCall::Revoke { id, code }, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            // Somebody else ended it first.
+            let refused = answer.err().filter(|e| *e != ModerationError::Gone);
             this.update(cx, |d, cx| {
                 d.revoking.remove(&id);
-                match answer {
-                    // Somebody else ended it first.
-                    Ok(_) | Err(ModerationError::Gone) => {
-                        if let Links::Known { all, .. } = &mut d.links {
-                            all.retain(|i| i.id != id);
-                        }
-                    }
-                    Err(e) => failed(Key::InviteRevokeFailed, e, cx),
+                if refused.is_none()
+                    && let Links::Known { all, .. } = &mut d.links
+                {
+                    all.retain(|i| i.id != id);
                 }
                 cx.notify();
             })
             .ok();
+            // Told also when the window closed meanwhile.
+            if let Some(e) = refused {
+                cx.update(|cx| failed(Key::InviteRevokeFailed, e, cx));
+            }
         })
         .detach();
     }
@@ -346,10 +309,11 @@ impl Invites {
     fn lead(&self, cx: &App) -> StyledText {
         let m = self.source.models.read(cx);
         let entry = m.servers.read(cx).entry(self.source.session);
-        let name = entry.map(|e| e.name.to_string()).unwrap_or_default();
+        let name = entry.map(|e| streamer::server_text(&e.key, &e.name, cx));
+        let name = name.unwrap_or_default();
         let text = Text::new(Key::InviteLead).arg("server", name.clone());
         let text = text.resolve();
-        let at = text.rfind(&name).unwrap_or_default();
+        let at = text.rfind(name.as_ref()).unwrap_or_default();
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
             ..HighlightStyle::default()
@@ -564,7 +528,6 @@ impl Invites {
                         div()
                             .text_size(t.text.sm)
                             .text_color(c.text_muted)
-                            .truncate()
                             .child(about(invite, state, true)),
                     ),
             )

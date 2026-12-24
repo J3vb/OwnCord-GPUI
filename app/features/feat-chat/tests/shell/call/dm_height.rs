@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui::{Modifiers, MouseButton};
-use owncord_client::types::{UserId, VoiceStateRow};
+use owncord_client::types::{RosterCounts, UserId, VoiceStateRow};
 
 use super::*;
 
@@ -27,7 +27,7 @@ impl Open {
         });
         let roster = DeltaKind::VoiceRosterChanged {
             roster: roster.into(),
-            resyncs: 0,
+            counts: RosterCounts::default(),
         };
         o.vcx.update(|_, cx| {
             let dms = vec![fixtures::dm(DM, "ann", 2, "hello")];

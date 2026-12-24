@@ -37,12 +37,16 @@ impl VoiceOrchestrator {
         let held_here = self.keep_after(st, held, away);
         self.keep_lost_call_after(st, session, away);
         Self::retry_lost_call(st, session, Duration::ZERO);
+        // Without `complete`, the entry that could not be read may be the
+        // user's own: the call goes on, with the others listed.
+        let listed = |c| (roster.iter()).any(|r| r.user_id == me && r.channel_id == c);
+        let kept = held_here.filter(|o| !after_restart && (!complete || listed(o.channel)));
         if let Some(s) = st.sessions.get_mut(&session) {
             s.server_left = None;
             // A new socket: no older `voice_leave` comes any more. A join of
             // the lost call can be out on it already, behind a leave.
             if s.outstanding.is_none_or(|o| o.why != JoinWhy::Lost) {
-                s.stays.clear();
+                s.keep_only_stay(kept.map(|o| o.request_id));
             }
             s.spare = None;
             s.late_refresh = None;
@@ -50,15 +54,8 @@ impl VoiceOrchestrator {
         }
         if let Some(owner) = held_here
             && !after_restart
-            && !roster
-                .iter()
-                .any(|r| r.user_id == me && r.channel_id == owner.channel)
+            && kept.is_none()
         {
-            if !complete {
-                // The entry that could not be read may be the
-                // user's own: the call goes on.
-                return;
-            }
             let mine = roster.iter().find(|r| r.user_id == me);
             let cut = mine.and_then(|row| st.take_cut(session, row.channel_id));
             if let Some(join) = cut {

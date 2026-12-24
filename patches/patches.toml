@@ -9,28 +9,28 @@ name = "gpui"
 version = "0.3.0"
 sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 licence = "Apache-2.0"
-reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. NativeView::from_web_view shows a web view on Windows"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller. A list keeps its row heights as estimates when its width changes. A hover style on an element without an id redraws its view. A part of a line without colour draws no colour glyphs, and right-to-left lines keep the style of each part. NativeView::from_web_view shows a web view on Windows"
 
 [[crate]]
 name = "gpui_platform_linux"
 version = "0.3.0"
 sha256 = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
 licence = "Apache-2.0"
-reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret. Wayland: a token from the desktop activates the window"
+reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret. Wayland: a token from the desktop activates the window. Programs that open links get no stream or start-up id of ours, and a dragged link is not logged"
 
 [[crate]]
 name = "gpui-base"
 version = "1.0.0"
 sha256 = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
 licence = "Apache-2.0"
-reason = "IME: draw the caret where the input method put it inside the marked text"
+reason = "IME: draw the caret where the input method put it inside the marked text. Tab scrolls to focusable elements that are no controls of the kit"
 
 [[crate]]
 name = "gpui-component"
 version = "1.0.0"
 sha256 = "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339"
 licence = "Apache-2.0"
-reason = "A context menu stays open when the row it was opened on moves"
+reason = "A context menu stays open when the row it was opened on moves. The system menu of text fields follows the colours in use"
 
 [[crate]]
 name = "gpui_renderer_d3d11"
@@ -44,14 +44,21 @@ name = "gpui_platform_windows"
 version = "0.3.0"
 sha256 = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 licence = "Apache-2.0"
-reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files"
+reason = "Native views: a WebView2 composition controller shows beneath the window's content. Explorer opens links and files. A link or path that does not open is not logged"
 
 [[crate]]
 name = "livekit"
 version = "0.13.0"
 sha256 = "f165c34523d3ce90c548da82a3cea4f8380524c6758bf9d84b4b4fa3b7e02398"
 licence = "Apache-2.0"
-reason = "Stereo sound: TrackPublishOptions::stereo, stereo reception with two peer connections, and LocalParticipant::renegotiate_publisher. Video: LocalVideoTrack::change_sending"
+reason = "Stereo sound: TrackPublishOptions::stereo, stereo reception with two peer connections, and LocalParticipant::renegotiate_publisher. Video: LocalVideoTrack::change_sending. No data packets are taken. E2eeManager encrypts every local track and keeps the send key slot. Received tracks get their cryptor before their first packet, and nothing takes its place. Only relays are taken from the server's list of ICE servers. Server input is checked"
+
+[[crate]]
+name = "image-webp"
+version = "0.2.5"
+sha256 = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+licence = "MIT OR Apache-2.0"
+reason = "WebP: a lossless image has no more Huffman groups than blocks, and at most 4,096. The second chunk of an animation frame is read where it starts"
 
 [[crate]]
 name = "gpui_renderer_wgpu"
@@ -65,6 +72,6 @@ name = "cosmic-text"
 version = "0.19.0"
 sha256 = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
 licence = "MIT OR Apache-2.0"
-reason = "Linux: fonts are read when they are needed. The weight range of a font is read when its family is asked for, and a character no fallback list covers loads only a font that has it"
+reason = "Linux: fonts are read when they are needed. The weight range of a font is read when its family is asked for, and a character no fallback list covers loads only a font that has it. A very long word is shaped in parts"
 # Not needed to build it, and its fonts are Git LFS files.
 omit = [".gitattributes", ".gitignore", ".github", "benches", "deny.toml", "fonts", "sample", "screenshots", "tests", "ci.sh", "editor-test.sh", "editor.sh", "multiview.sh", "redoxer.sh", "rich-text.sh", "terminal.sh", "test.sh"]

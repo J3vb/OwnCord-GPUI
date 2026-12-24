@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
 # Writes the seeds of each target into corpus/<target>/: the frames of the
-# protocol transcripts, the sample pictures and a few links.
+# protocol transcripts, the sample pictures and sounds, and a few links, pages
+# and themes.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-mkdir -p "$here/corpus/frames" "$here/corpus/images" "$here/corpus/deep_link"
+mkdir -p "$here"/corpus/{frames,images,clip,page,theme,deep_link}
 cp "$here"/seeds/images/* "$here/corpus/images/"
+cp "$here"/seeds/clip/* "$here/corpus/clip/"
+cat > "$here/corpus/page/seed-html" <<'EOF'
+<html><head><title>A page</title><!-- <title>no</title> -->
+<meta property="og:title" content="A &amp; B"><meta content="x" name="description">
+<meta property="og:image" content="/a.png"><meta property="og:image:width" content="640">
+<script>var a = "<meta property='og:title'>";</script></head><body></body></html>
+EOF
+printf '{"type":"video","version":"1.0","title":"A video"}' > "$here/corpus/page/seed-json"
+cat > "$here/corpus/theme/seed" <<'EOF'
+/* Night */ @import url("x.css");
+:root, body { --bg-primary: #101418; --text-normal: rgb(200 210 220 / 90%); --accent: hsl(210, 40%, 50%); }
+.other { color: red; background: url(https://example.org/a.png); }
+EOF
 python3 - "$here/../crates/owncord-proto/fixtures/epoch-2" "$here/corpus/frames" <<'PY'
 import json, pathlib, sys
 

@@ -22,8 +22,8 @@ use owncord_client::types::{
     ChannelId, Delta, DeltaKind, HISTORY_ROWS, HistoryEdge, MessageId, MessageKey, MessageRow, Rev,
     SessionId, UserId, WindowKey,
 };
-use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow};
-use owncord_viewmodel::{Fold, MessageWindow, TimeZone, fixtures};
+use owncord_ui::{MessageList, MessageListEvent, RenderRow};
+use owncord_viewmodel::{Anchor, Fold, MessageWindow, TimeZone, fixtures};
 
 const PAGE: usize = 100;
 const SPAM: i64 = 9;

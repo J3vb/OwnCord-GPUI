@@ -20,7 +20,8 @@ use crate::ChatActions;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
 
 /// Why a change to a thread did not go through; `None` when it did.
-pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
+/// `not_taken` says what is wrong with a change the server does not take.
+pub(crate) fn edit_error(outcome: Option<ActionOutcome>, not_taken: Key) -> Option<Key> {
     match outcome {
         Some(ActionOutcome::Done) => None,
         Some(ActionOutcome::Refused(code)) => Some(refusal(
@@ -28,12 +29,13 @@ pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
             &[
                 (WsErrorCode::Forbidden, Key::ThreadEditForbidden),
                 (WsErrorCode::NotFound, Key::ThreadEditGone),
-                (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
+                (WsErrorCode::BadRequest, not_taken),
+                (WsErrorCode::ThreadLocked, Key::ThreadEditLocked),
             ],
             Key::ThreadEditFailed,
         )),
         Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
-        Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
+        Some(ActionOutcome::NotSent) => Some(Key::ErrorNotConnected),
         None => Some(Key::ThreadEditFailed),
     }
 }
@@ -41,7 +43,7 @@ pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
 /// Says with a notice why a change to a thread did not go through.
 pub(super) fn report(answer: Task<Option<ActionOutcome>>, cx: &mut App) {
     cx.spawn(async move |cx| {
-        if let Some(key) = edit_error(answer.await) {
+        if let Some(key) = edit_error(answer.await, Key::ThreadEditFailed) {
             cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
         }
     })
@@ -134,7 +136,13 @@ impl RenameThreadDialog {
         );
         cx.spawn(async move |me, cx| {
             let outcome = task.await;
-            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
+            // The dialog was closed before the answer came.
+            if told.is_err()
+                && let Some(key) = edit_error(outcome, Key::ThreadCreateBadRequest)
+            {
+                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+            }
         })
         .detach();
     }
@@ -142,7 +150,7 @@ impl RenameThreadDialog {
     /// The client's answer: close, or show the refusal in place.
     fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
         self.busy = false;
-        match edit_error(outcome) {
+        match edit_error(outcome, Key::ThreadCreateBadRequest) {
             None => close_later(&self.host, cx.entity_id(), self.window, cx),
             Some(key) => {
                 self.error = Some(Text::new(key));

@@ -20,7 +20,7 @@ use owncord_client::types::{
 };
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
-use owncord_viewmodel::{DmCallView, ViewModels, call_channel, title_of};
+use owncord_viewmodel::{DmCallView, ViewModels, call_channel};
 
 use crate::alerts::ModelView;
 use crate::sounds;
@@ -225,7 +225,7 @@ fn dm_name(
     cx: &App,
 ) -> Option<gpui::SharedString> {
     let dm = m.direct.read(cx).entry(session, dm)?;
-    Some(UserText::new(title_of(&dm.row).to_string()).0)
+    Some(UserText::new(dm.title.to_string()).0)
 }
 
 /// Whether the DM's conversation is what the user looks at.
@@ -379,18 +379,21 @@ impl CallNotices {
                 }
                 Told {
                     flash: false,
-                    toast: Some(missed(call, view)),
+                    toast: Some(on_server(missed(call, view), view)),
                 }
             }
             // The newer call's notice is the one to act on.
             CallEvent::Replaced(call) => Told {
                 flash: false,
-                toast: Some(match view.group_name(call.channel) {
-                    Some(name) => {
-                        Text::new(Key::CallMissedGroup).arg("name", UserText::new(name).0)
-                    }
-                    None => missed(call, view),
-                }),
+                toast: Some(on_server(
+                    match view.group_name(call.channel) {
+                        Some(name) => {
+                            Text::new(Key::CallMissedGroup).arg("name", UserText::new(name).0)
+                        }
+                        None => missed(call, view),
+                    },
+                    view,
+                )),
             },
         }
     }
@@ -426,6 +429,16 @@ fn missed(call: &IncomingCall, view: &ModelView<'_>) -> Text {
     Text::new(Key::NoticeMissedCall).arg("name", UserText::new(caller(call, view)).0)
 }
 
+/// `text` with the server's name, once the user is signed in to more than one.
+fn on_server(text: Text, view: &ModelView<'_>) -> Text {
+    match view.server_label() {
+        Some(server) => Text::new(Key::CallOnServer)
+            .arg("text", text.resolve())
+            .arg("server", UserText::new(server).0),
+        None => text,
+    }
+}
+
 fn notice(
     call: &IncomingCall,
     missed: bool,
@@ -442,6 +455,7 @@ fn notice(
         &caller(call, view),
         missed,
         view.server_label().as_deref(),
+        view.streamer_mode(),
         target,
     )
 }

@@ -1,4 +1,5 @@
-//! The devices of the Voice & video page follow what is plugged in.
+//! Voice & video: devices that come and go while the page shows, and what a
+//! share mode brings along.
 
 #![allow(clippy::unwrap_used, reason = "G-071: helpers are not #[test] fns")]
 
@@ -6,13 +7,36 @@ mod common;
 
 use std::time::Duration;
 
-use common::{click, device, open, open_tab};
+use common::{bounds, click, device, open, open_tab, reveal};
 use gpui::{TestAppContext, VisualTestContext};
 use owncord_client::settings::registry;
 use owncord_client::types::DeviceKind;
 use owncord_viewmodel::SettingsTab;
 
 const MIC: DeviceKind = DeviceKind::AudioInput;
+
+/// Edge case: a size and rate picked before the mode follow it, one picked
+/// after stays.
+#[gpui::test]
+fn a_share_mode_brings_its_size_and_rate(cx: &mut TestAppContext) {
+    let (_view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let saved = || [registry::SHARE_QUALITY, registry::SHARE_FPS].map(|key| fake.store.text(key));
+    reveal(&mut vcx, "settings-share_mode-motion");
+    bounds(&mut vcx, "settings-share_mode-motion");
+    click(&mut vcx, "settings-share_quality-source");
+    click(&mut vcx, "settings-share_mode-motion");
+    assert_eq!(saved(), ["source", "60"], "as in the share picker");
+    click(&mut vcx, "settings-share_mode-detail");
+    click(&mut vcx, "settings-share_quality-low");
+    click(&mut vcx, "settings-share_mode-motion");
+    assert_eq!(saved(), ["high", "60"]);
+    click(&mut vcx, "settings-share_quality-medium");
+    assert_eq!(fake.store.text(registry::SHARE_MODE), "motion");
+    assert_eq!(saved(), ["medium", "60"]);
+    click(&mut vcx, "settings-share_mode-detail");
+    assert_eq!(saved(), ["high", "30"]);
+}
 
 #[gpui::test]
 fn a_headset_plugged_in_while_the_page_shows_is_offered(cx: &mut TestAppContext) {

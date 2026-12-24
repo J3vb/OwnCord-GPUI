@@ -57,6 +57,7 @@ fn seed() -> WarmStart {
         last_channel: Some(99),
         idle_chosen: false,
         status_timer: None,
+        status_told: None,
     })
 }
 

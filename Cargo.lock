@@ -269,6 +269,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-build"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9fc9904ad2ad097c3c1cfe2eacaaf0fc24710936fa9ed941cb310b7c6ed2ab7"
+dependencies = [
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4913,8 +4922,6 @@ dependencies = [
 [[package]]
 name = "image-webp"
 version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 dependencies = [
  "byteorder-lite",
  "quick-error 2.0.1",
@@ -6121,6 +6128,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "netwatcher"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "407d9dd4b11dd93484ef769ca060f8e42c135b1a3931592daec5522e08302e55"
+dependencies = [
+ "aligned-vec",
+ "android-build",
+ "jni 0.22.5",
+ "ndk-context",
+ "nix 0.31.4",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6136,6 +6157,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -6958,6 +6980,7 @@ dependencies = [
  "owncord-client",
  "owncord-services",
  "owncord-testserver",
+ "owncord-testutil",
  "owncord-ui",
  "owncord-viewmodel",
  "owncord-voice",
@@ -6993,6 +7016,7 @@ dependencies = [
  "cssparser",
  "cssparser-color",
  "fastrand",
+ "gif",
  "image",
  "jiff 1.1.1",
  "minisign",
@@ -7006,6 +7030,7 @@ dependencies = [
  "owncord-platform",
  "owncord-proto",
  "owncord-testserver",
+ "owncord-testutil",
  "owncord-text",
  "owncord-transport",
  "owncord-voice-api",
@@ -7137,7 +7162,9 @@ dependencies = [
  "keyring-core",
  "ksni",
  "libc",
+ "netwatcher",
  "owncord-proto",
+ "owncord-testutil",
  "proptest",
  "pulseaudio",
  "secrecy",
@@ -7215,6 +7242,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "owncord-testutil"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "owncord-text"
 version = "0.1.0"
 dependencies = [
@@ -7225,6 +7259,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "unicode-normalization",
+ "unicode-properties",
  "unicode-security",
  "url",
 ]
@@ -7261,6 +7296,7 @@ dependencies = [
  "gpui",
  "gpui-kit",
  "owncord-client",
+ "owncord-testutil",
  "owncord-text",
  "owncord-viewmodel",
  "qrcode",
@@ -7299,6 +7335,7 @@ dependencies = [
  "owncord-parse",
  "owncord-platform",
  "owncord-proto",
+ "owncord-testutil",
  "owncord-transport",
  "owncord-voice-api",
  "proptest",

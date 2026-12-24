@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): files copied in a file manager are read.
 /*
  * Copyright 2022 - 2025 Zed Industries, Inc.
  * License: Apache-2.0
@@ -47,6 +48,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
+use crate::linux::platform::{COPIED_FILES_MIME_TYPES, copied_files};
 use gpui::{ClipboardItem, Image, ImageFormat, hash};
 use gpui_util::collections::FxHashMap;
 use strum::IntoEnumIterator;
@@ -90,6 +92,11 @@ x11rb::atom_manager! {
         TIFF_MIME: ImageFormat::mime_type(ImageFormat::Tiff).as_bytes(),
         ICO__MIME: ImageFormat::mime_type(ImageFormat::Ico ).as_bytes(),
         PNM__MIME: ImageFormat::mime_type(ImageFormat::Pnm ).as_bytes(),
+
+        GNOME_FILES: COPIED_FILES_MIME_TYPES[0].as_bytes(),
+        MATE_FILES: COPIED_FILES_MIME_TYPES[1].as_bytes(),
+        KDE_FILES: COPIED_FILES_MIME_TYPES[2].as_bytes(),
+
         // This is just some random name for the property on our window, into which
         // the clipboard owner writes the data we requested.
         ARBOARD_CLIPBOARD,
@@ -1025,6 +1032,17 @@ impl Clipboard {
     }
 
     pub(crate) fn get_any(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
+        // Files are copied, never only selected.
+        let atoms = &self.inner.atoms;
+        let files = [atoms.GNOME_FILES, atoms.MATE_FILES, atoms.KDE_FILES];
+        let wanted: &[Atom] = match selection {
+            ClipboardKind::Clipboard => &files,
+            _ => &[],
+        };
+        self.get_first(wanted, selection)
+    }
+
+    fn get_first(&self, files: &[Atom], selection: ClipboardKind) -> Result<ClipboardItem> {
         let image_entries = ImageFormat::iter()
             .map(|format| (self.image_format_atom(format), format))
             .collect::<Vec<_>>();
@@ -1038,9 +1056,9 @@ impl Clipboard {
             self.inner.atoms.TEXT_MIME_UNKNOWN,
         ];
 
-        // image formats first, as they are more specific, and read will return the first
+        // files and image formats first, as they are more specific, and read will return the first
         // format that the contents can be converted to
-        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
+        let mut format_atoms = files.to_vec();
         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
         format_atoms.extend_from_slice(text_format_atoms);
 
@@ -1050,6 +1068,13 @@ impl Clipboard {
             "read clipboard as format {:?}",
             self.inner.atom_name(result.format)
         );
+
+        if files.contains(&result.format) {
+            return match copied_files(&result.bytes) {
+                Some(item) => Ok(item),
+                None => self.get_first(&[], selection),
+            };
+        }
 
         for (format_atom, image_format) in image_entries {
             if result.format == format_atom {

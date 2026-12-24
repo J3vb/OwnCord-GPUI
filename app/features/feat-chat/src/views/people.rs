@@ -60,7 +60,7 @@ impl MessageBox {
             label: row.name.clone(),
             role: row.top_role.clone(),
         };
-        self.composer.focus(window, cx);
+        self.focus_box(window, cx);
         let before = self.composer.text_before_caret(window, cx);
         let apart = before.is_some_and(|b| b.ends_with(|c: char| !c.is_whitespace()));
         let gap = if apart { " " } else { "" };

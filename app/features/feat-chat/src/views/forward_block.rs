@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, MessageForward, SessionId};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, time_text};
+use owncord_ui::{Key, Text, Theme, streamer, time_text};
 use owncord_viewmodel::{ViewModels, server_time_label};
 
 use super::shell::ServerShell;
@@ -24,7 +24,7 @@ fn place(m: &ViewModels, session: SessionId, id: ChannelId, cx: &App) -> Option<
         return Some(format!("@{}", dm.title).into());
     }
     if let Some(thread) = m.threads.read(cx).get(session, id) {
-        return Some(format!("#{}", thread.name).into());
+        return Some(format!("#{}", streamer::line(&thread.name, cx).0).into());
     }
     let tree = m.shown_tree().read(cx);
     let row = (tree.session() == Some(session)).then(|| tree.channel(id))??;
@@ -48,8 +48,7 @@ pub(crate) fn framed(
     let from: Vec<SharedString> = (known.iter().cloned()).chain(when.map(time_text)).collect();
     let jump = known.and(forward.source_message_id).map(|message| {
         let (shell, channel) = (shell.clone(), forward.source_channel_id);
-        div()
-            .id(("forward-jump", ix))
+        owncord_ui::pressable(div().id(("forward-jump", ix)), cx)
             .debug_selector(move || format!("forward-jump-{ix}"))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.colors.text_link)

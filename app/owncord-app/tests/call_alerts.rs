@@ -297,6 +297,44 @@ fn a_caller_nobody_knows_is_named_by_the_handle(cx: &mut TestAppContext) {
     assert_eq!(said(cx), ["Missed call from ab_1987"]);
 }
 
+/// With more servers the toast says which one, but not its address while
+/// streaming.
+#[gpui::test]
+fn a_missed_call_names_its_server_when_there_are_more(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let miss = |cx: &mut TestAppContext| {
+        rig.ring(DM, cx);
+        let missed = vec![CallEvent::Missed(incoming(DM))];
+        rig.turn(CallsView::default(), missed, cx);
+        said(cx)
+    };
+    rig.models.update(cx, |m, cx| {
+        m.servers.update(cx, |s, _| {
+            s.signed_in("club:8443", "Book club", SessionId::new(2).unwrap());
+        });
+    });
+    assert_eq!(miss(cx), ["Missed call from ann \u{b7} chat.example:8443"]);
+    cx.update(|cx| owncord_ui::streamer::set(true, cx));
+    let covered = miss(cx).remove(0);
+    assert!(!covered.contains("chat.example"), "{covered}");
+}
+
+/// The system's notices of a call name nobody while streaming.
+#[gpui::test]
+fn call_notices_name_no_caller_while_streaming(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| owncord_ui::streamer::set(true, cx));
+    rig.ring(DM, cx);
+    let missed = vec![CallEvent::Missed(incoming(DM))];
+    rig.turn(CallsView::default(), missed, cx);
+    let notices = std::mem::take(&mut *rig.out.notices.lock().unwrap());
+    let said: Vec<_> = (notices.iter().map(|n| (&*n.title, &*n.body))).collect();
+    assert_eq!(
+        said,
+        [("OwnCord", "Incoming call"), ("OwnCord", "Missed call")]
+    );
+}
+
 /// Edge case: a call that ends in the turn it began in leaves no notice.
 #[gpui::test]
 fn a_call_that_is_over_at_once_shows_no_ringing_notice(cx: &mut TestAppContext) {
@@ -519,6 +557,18 @@ fn a_call_nobody_takes_ends_with_a_tone_and_says_why(cx: &mut TestAppContext) {
     assert!(rig.heard().is_empty() && said(cx).is_empty());
 }
 
+/// The status goes to every server, so the notice names the one that said no.
+#[gpui::test]
+fn a_refused_status_names_its_server(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.queue.offer(session(), LiveAlert::StatusRefused);
+    cx.update(|cx| alerts::drain(&rig.queue, &rig.models, cx));
+    assert_eq!(
+        said(cx),
+        ["Couldn't change your status on chat.example:8443. Try again."]
+    );
+}
+
 #[gpui::test]
 fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
     let rig = rig(cx);
@@ -550,11 +600,11 @@ fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
     for (warning, text) in [
         (
             room(fixtures::LOUNGE, 50),
-            "Lounge has 45 people in voice. Its limit is 50; you can change it in the admin panel.",
+            "Lounge has 45 people in voice. Its limit is 50. You can change it in the admin panel.",
         ),
         (
             room(999, 0),
-            "A voice room has 45 people in voice. Rooms above 40 were not tested on a small server.",
+            "A voice channel has 45 people in voice. Voice channels with more than 40 were not tested on a small server.",
         ),
     ] {
         rig.queue

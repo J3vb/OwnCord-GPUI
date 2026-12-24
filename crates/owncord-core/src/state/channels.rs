@@ -100,6 +100,7 @@ impl DomainState {
             ));
             out.extend(self.read_sync());
         }
+        out.extend(self.bring_back(c.id));
         out
     }
 
@@ -109,7 +110,7 @@ impl DomainState {
         self.read.channel_gone(id);
         let had = self.channels.remove(&id).is_some();
         let had_window = self.windows.remove(&WindowKey(id)).is_some();
-        let mut out = self.drop_threads_of(id);
+        let mut out = if had { self.take_away(id) } else { Vec::new() };
         if had || had_window {
             out.push(DeltaKind::ChannelRemoved { channel: id });
         } else if had_typing {

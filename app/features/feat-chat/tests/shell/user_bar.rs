@@ -1,5 +1,7 @@
 //! Log out, the user bar and server link cards.
 
+use gpui::Modifiers;
+
 use super::*;
 
 /// UI-17: Log out in the status menu asks first, with Cancel focused;
@@ -257,4 +259,56 @@ fn a_session_without_a_server_key_keeps_its_server_cards(cx: &mut TestAppContext
         vcx.debug_bounds("link-card-12-1").is_some(),
         "the server card still shows"
     );
+}
+
+/// Whether hovering over `name` shows a name whole.
+fn says_the_whole_name(vcx: &mut VisualTestContext, name: &'static str) -> bool {
+    vcx.simulate_mouse_move(gpui::point(px(640.), px(300.)), None, Modifiers::none());
+    vcx.run_until_parked();
+    hover(vcx, name);
+    let clock = vcx.executor();
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    vcx.debug_bounds("whole-name").is_some()
+}
+
+/// The user bar follows the own name; one that does not fit shows whole on
+/// hover.
+#[gpui::test]
+fn the_user_bar_follows_the_own_name_and_says_a_cut_one(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, UserId};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(!says_the_whole_name(&mut vcx, "user-identity"));
+    let row = MemberRow::new(UserId::new(1).unwrap(), "owl")
+        .with_display_name(Some("Owl of the northern lights"));
+    vcx.update(|_, cx| {
+        let kinds = vec![DeltaKind::MemberChanged {
+            row: std::sync::Arc::new(row),
+        }];
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(2), kinds), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert!(says_the_whole_name(&mut vcx, "user-identity"));
+}
+
+/// A server tab whose name does not fit shows it whole on hover, whether it
+/// is cut or an icon; one that fits says nothing.
+#[gpui::test]
+fn a_cut_server_tab_says_the_whole_name(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
+    vcx.update(|_, cx| {
+        servers.update(cx, |s, cx| {
+            let long = "The society of patient bird watchers";
+            s.signed_in("birds:8443", long, SessionId::new(100).unwrap());
+            s.activate(session());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(!says_the_whole_name(&mut vcx, "server-tab-0"));
+    assert!(says_the_whole_name(&mut vcx, "server-tab-1"));
 }

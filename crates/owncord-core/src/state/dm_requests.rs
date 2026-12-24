@@ -181,11 +181,6 @@ impl RequestState {
 impl DomainState {
     // ----- DM message requests ---------------------------------------------
 
-    /// The waiting message requests, newest first.
-    pub fn request_list(&self) -> Arc<[Arc<RequestRow>]> {
-        self.requests.list()
-    }
-
     /// One waiting request.
     pub fn request(&self, id: DmRequestId) -> Option<Arc<RequestRow>> {
         self.requests.get(id).cloned()

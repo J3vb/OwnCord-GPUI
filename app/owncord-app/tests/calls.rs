@@ -183,6 +183,28 @@ fn a_ringing_call_shows_until_it_ends(cx: &mut TestAppContext) {
     assert!(!r.shown("call-card") && !r.shown("direct-button-ringing"));
 }
 
+/// UI-62: the card names the server once there are two to tell apart.
+#[gpui::test]
+fn the_card_names_the_server_when_there_are_more(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.ring(1, DM, 30);
+    assert!(r.shown("call-card") && !r.shown("call-server"));
+    r.with(|m, cx| {
+        let servers = m.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", sid(2));
+            cx.notify();
+        });
+    });
+    assert!(r.shown("call-server"));
+    let (card, line) = (
+        r.vcx.debug_bounds("call-card").unwrap(),
+        r.vcx.debug_bounds("call-server").unwrap(),
+    );
+    let accept = r.vcx.debug_bounds("call-card-accept").unwrap();
+    assert!(line.right() < card.right() && line.bottom() < accept.top());
+}
+
 /// Edge case: two servers ring at once. The newest call shows, and when it
 /// ends the other one, also when its server is not on screen.
 #[gpui::test]
@@ -335,7 +357,7 @@ fn the_dm_on_screen_answers_in_its_panel(cx: &mut TestAppContext) {
     r.nav(|n| {
         n.toggle_moderation();
     });
-    assert!(r.shown("call-card"), "so does the Moderation Center");
+    assert!(r.shown("call-card"), "so does the Moderation centre");
 }
 
 #[gpui::test]
@@ -467,7 +489,7 @@ fn a_call_that_ends_with_its_group_says_so(cx: &mut TestAppContext) {
             said
         })
     };
-    let text = [("You're no longer in this group conversation".to_owned(), 1)];
+    let text = [("You're no longer in this group conversation.".to_owned(), 1)];
     assert_eq!(taken_out(true, false, DM), text);
     assert_eq!(taken_out(false, false, DM), text);
     assert_eq!(taken_out(false, false, GROUP), text, "on screen: once");

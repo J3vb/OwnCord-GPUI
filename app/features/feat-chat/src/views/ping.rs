@@ -21,7 +21,7 @@ use super::shell::{Fold, ServerShell};
 pub(super) fn quality_look(quality: CallQuality, cx: &App) -> (Hsla, Key) {
     let c = Theme::of(cx).colors;
     match quality {
-        CallQuality::Good => (c.green, Key::QualityGood),
+        CallQuality::Good => (c.text_positive, Key::QualityGood),
         CallQuality::Fair => (c.text_warning, Key::QualityFair),
         CallQuality::Poor => (c.text_danger, Key::QualityPoor),
         CallQuality::Bad => (c.text_danger, Key::QualityBad),
@@ -78,7 +78,7 @@ impl Render for PingView {
                 .w(px(3.))
                 .h(px(f32::from(n + 1) * 3.))
                 .rounded(px(0.5))
-                .bg(if n < lit { color } else { c.bg_active })
+                .bg(if n < lit { color } else { c.border_control })
         });
         div()
             .id("call-ping")

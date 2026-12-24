@@ -7,18 +7,19 @@ use owncord_proto::UserId;
 use owncord_voice_api::KeyRole;
 
 use super::{
-    Action, E2eeMachine, KeySource, RESUME_CONFIRM_WAIT, cap_roster, lowest_id, retire, stand_down,
+    Action, E2eeMachine, KeySource, MAX_PEERS, RESUME_CONFIRM_WAIT, await_offer, list, lowest_id,
+    retire, stand_down,
 };
 
 impl<K: KeySource> E2eeMachine<K> {
-    pub(super) fn snapshot(&mut self, now: Instant, list: Vec<UserId>, out: &mut Vec<Action>) {
+    pub(super) fn snapshot(&mut self, now: Instant, users: Vec<UserId>, out: &mut Vec<Action>) {
         let me = self.me;
-        let mut next: BTreeSet<UserId> = list.into_iter().filter(|u| *u != me).collect();
-        cap_roster(&mut next);
+        let all: BTreeSet<UserId> = users.into_iter().filter(|u| *u != me).collect();
+        let next: BTreeSet<UserId> = all.into_iter().take(MAX_PEERS).collect();
         let gone: BTreeSet<UserId> = match &self.join {
             Some(j) => j
                 .roster
-                .iter()
+                .keys()
                 .chain(j.announces.keys())
                 .chain(j.peers.keys())
                 .filter(|u| !next.contains(u))
@@ -31,7 +32,10 @@ impl<K: KeySource> E2eeMachine<K> {
             had_key |= self.forget(user, out);
         }
         self.with_join(|j| {
-            j.roster = next;
+            j.roster.retain(|u, _| next.contains(u));
+            for user in next {
+                list(j, user, now);
+            }
             j.snapshot_seen = true;
         });
         self.derive_role(now, had_key, out);
@@ -71,23 +75,20 @@ impl<K: KeySource> E2eeMachine<K> {
     ) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
+        if keyed_peer_left {
+            j.left = true;
+            j.asked_anew = false;
+        }
         match j.role {
             KeyRole::Member if j.snapshot_seen && lowest_id(j, me) == me => {
                 j.role = KeyRole::Holder;
                 self.rotate(now, out);
             }
             KeyRole::Holder if j.peers.keys().next().is_some_and(|user| *user < me) => {
-                stand_down(j);
+                stand_down(j, now);
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
-            KeyRole::Member if keyed_peer_left => {
-                // A check already waiting for this key keeps its time.
-                if let Some(room) = &j.room
-                    && j.confirm.is_none_or(|(_, serial)| serial != room.serial)
-                {
-                    j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
-                }
-            }
+            KeyRole::Member if keyed_peer_left => await_offer(j, now, RESUME_CONFIRM_WAIT),
             KeyRole::Member | KeyRole::Holder => {}
         }
     }

@@ -1,0 +1,6 @@
+id: test-nap
+valid:
+  - "fn t() { nap(D); }"
+invalid:
+  - "fn t() { std::thread::park_timeout(D); }"
+  - "fn t() { thread::park_timeout(D); }"

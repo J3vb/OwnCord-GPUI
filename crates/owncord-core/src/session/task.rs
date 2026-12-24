@@ -9,13 +9,22 @@ use crate::session::{
 };
 use crate::state::DomainState;
 use owncord_proto::payloads::Auth;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+
+/// Nothing but what the last run left unsent.
+fn starting_state(unsent: Option<crate::outbox::Unsent>) -> DomainState {
+    let mut domain = DomainState::new();
+    if let Some(unsent) = unsent {
+        domain.outbox_mut().restore(unsent);
+    }
+    domain
+}
 
 impl Task {
     pub(super) fn new(
@@ -33,13 +42,7 @@ impl Task {
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = actions::call_limits();
         let now = Instant::now();
-        let seed = p.warm.as_ref().and_then(|w| w.seed.as_ref());
-        let idle_chosen = seed.is_some_and(|s| s.idle_chosen);
-        let status_timer = seed.and_then(|s| s.status_timer);
-        let mut domain = DomainState::new();
-        if let Some(unsent) = p.unsent {
-            domain.outbox_mut().restore(unsent);
-        }
+        let seed = p.warm.as_ref().and_then(|w| w.seed.clone());
         Self {
             id: p.session_id,
             token: p.token,
@@ -62,7 +65,8 @@ impl Task {
             assets: p.assets,
             lists_tx,
             lists_rx,
-            warm_seed: p.warm.as_ref().and_then(|w| w.seed.clone()),
+            presence: crate::session::PresenceOut::resumed(seed.as_ref()),
+            warm_seed: seed,
             warm_sink: p.warm.map(|w| w.sink),
             warm_saved: None,
             warm_next: None,
@@ -77,6 +81,7 @@ impl Task {
             alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
+            voice_told: BTreeMap::new(),
             user_away: false,
             voice_lost: false,
             voice_resync_after: false,
@@ -92,12 +97,14 @@ impl Task {
             rng: p
                 .rng_seed
                 .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
-            domain,
+            domain: starting_state(p.unsent),
             subs: Subscriptions::new(),
             seq: SeqState::default(),
             rev: Rev::default(),
             attempts: 0,
             full_state_owed: false,
+            screen_behind: false,
+            told: crate::session::told::Told::default(),
             unreadable: false,
             unreached: None,
             wake_next_dial: false,
@@ -105,6 +112,7 @@ impl Task {
             thread_focus_sent: None,
             thread_focus_at: None,
             late_reads: Vec::new(),
+            landed: Vec::new(),
             lists_missing: false,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,
@@ -119,11 +127,11 @@ impl Task {
             video_cap: 0,
             watching: Arc::default(),
             watching_anew: false,
-            presence: crate::session::PresenceOut::new(idle_chosen, status_timer),
             game: crate::session::GameOut::default(),
             typing_out: crate::session::TypingOut::default(),
             pings: Vec::new(),
             terminal: None,
+            cert_forgotten: false,
             close_reply: None,
             history_tx,
             history_rx,
@@ -161,7 +169,12 @@ impl Task {
             return;
         }
         self.rev = self.rev.next();
-        let outcome = self.sink.push(DeltaGroup::new(self.id, self.rev, kinds));
+        let group = DeltaGroup::new(self.id, self.rev, kinds);
+        let told = self.told.after(&group);
+        let outcome = self.sink.push(group);
+        if let Some(told) = told {
+            self.told = told;
+        }
         for w in outcome.overflowed {
             self.rev = self.rev.next();
             let snap = self.domain.snapshot(w, self.rev);

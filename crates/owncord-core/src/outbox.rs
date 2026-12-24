@@ -27,10 +27,12 @@ mod echo;
 mod enqueue;
 mod entry;
 mod held;
+mod remint;
 mod unsent;
 
 pub use entry::Ack;
 use entry::{Entry, EntryState};
+pub use remint::Reminted;
 pub use unsent::{StoredSend, Unsent, UnsentSink};
 
 /// Most entries per (server, account).
@@ -433,30 +435,6 @@ impl Outbox {
                 Ok(())
             }
         }
-    }
-
-    /// Gives every waiting text no connection has had an id minted from
-    /// `millis`, once the server's clock is known. Returns each old id, the
-    /// new one and the channel.
-    pub fn remint(
-        &mut self,
-        millis: u64,
-        random: impl Fn() -> [u8; 16],
-    ) -> Vec<(ClientMessageId, ClientMessageId, ChannelId)> {
-        let mut out = Vec::new();
-        for e in &mut self.entries {
-            if e.sent || e.held || !e.files.is_empty() || e.state != EntryState::Pending {
-                continue;
-            }
-            if let Some(id) = ClientMessageId::new(millis, random()) {
-                out.push((e.id, id, e.channel));
-                e.id = id;
-            }
-        }
-        if !out.is_empty() {
-            self.keep();
-        }
-        out
     }
 
     /// Whether there is no room for `content`.

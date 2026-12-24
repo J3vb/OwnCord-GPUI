@@ -7,11 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{App, ClipboardEntry, ClipboardItem, Image, ImageFormat};
-use owncord_client::images::bmp_to_png;
 use owncord_client::types::{UploadError, UploadPolicy};
 use owncord_client::uploads::{
-    AddRefusal, MAX_ATTACHMENTS, UploadData, UploadFailure, UploadFile, files_of_uri_list,
-    plain_name,
+    AddRefusal, Bitmap, MAX_ATTACHMENTS, UploadData, UploadFailure, UploadFile, plain_name,
 };
 use owncord_ui::{Key, Text};
 use owncord_viewmodel::DraftKey;
@@ -96,14 +94,12 @@ pub fn add_files(
 pub enum Pasted {
     /// Copied files.
     Files(Vec<PathBuf>),
-    /// Text that names files, if they are here
-    /// ([`owncord_client::uploads::are_files`]); else it is text.
-    Addresses(Vec<PathBuf>, String),
     /// A picture; [`picture_file`] makes a file of it.
     Picture(Image),
 }
 
-/// The files or the picture of a paste; `None` when it is text. Text goes
+/// The files or the picture of a paste; `None` when it is text, also when
+/// that text names files: a web page can put any text there. Text goes
 /// before a picture: an office program offers a picture of the text it
 /// copied.
 pub fn pasted(item: &ClipboardItem) -> Option<Pasted> {
@@ -117,8 +113,8 @@ pub fn pasted(item: &ClipboardItem) -> Option<Pasted> {
     if !paths.is_empty() {
         return Some(Pasted::Files(paths));
     }
-    if let Some(text) = item.text().filter(|t| !t.trim().is_empty()) {
-        return files_of_uri_list(&text).map(|paths| Pasted::Addresses(paths, text));
+    if item.text().is_some_and(|t| !t.trim().is_empty()) {
+        return None;
     }
     item.entries().iter().find_map(|e| match e {
         ClipboardEntry::Image(i) => Some(Pasted::Picture(i.clone())),
@@ -126,8 +122,8 @@ pub fn pasted(item: &ClipboardItem) -> Option<Pasted> {
     })
 }
 
-/// A pasted picture as a file. A bitmap (a Windows screen capture) becomes a
-/// PNG first, which others can see inline; call it off the UI thread.
+/// A pasted picture as a file. A bitmap (a Windows screen capture) goes up as
+/// a PNG, which others can see inline.
 pub fn picture_file(image: Image) -> UploadFile {
     let ext = match image.format {
         ImageFormat::Png => "png",
@@ -140,10 +136,12 @@ pub fn picture_file(image: Image) -> UploadFile {
         ImageFormat::Ico => "ico",
         ImageFormat::Pnm => "pnm",
     };
-    let png = (ext == "bmp").then(|| bmp_to_png(&image.bytes)).flatten();
-    let ext = if png.is_some() { "png" } else { ext };
+    let (ext, data) = match Bitmap::new(image.bytes) {
+        Ok(bitmap) => ("png", UploadData::Bitmap(bitmap)),
+        Err(bytes) => (ext, UploadData::Bytes(Arc::from(bytes))),
+    };
     UploadFile {
         name: format!("image.{ext}"),
-        data: UploadData::Bytes(Arc::from(png.unwrap_or(image.bytes))),
+        data,
     }
 }

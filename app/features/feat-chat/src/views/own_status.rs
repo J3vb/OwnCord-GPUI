@@ -15,17 +15,24 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
     point, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{PresenceChange, UserStatus};
+use owncord_client::types::{PresenceChange, SessionId, UserStatus};
 use owncord_services::avatars::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::status_color;
 use owncord_ui::dialog::popup;
 use owncord_ui::kit::{self, Button, ButtonKind, IconName, MenuItem, MenuSide, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Key, Text, TextField, Theme};
-use owncord_viewmodel::{TimeZone, ViewModels, now_unix_ms, until_tomorrow};
+use owncord_viewmodel::{TimeZone, now_unix_ms, until_tomorrow};
 
 use super::channel_menu::until;
+use super::chat_bar::{Place, note_place};
 use super::shell::ServerShell;
+use ends::{clears_line, when};
+use times::status_times;
+
+mod ends;
+mod times;
 use super::status_menu::{CUSTOM_STATUS_MAX, OwnPresence, one_line, status_name};
 
 const MINUTE: i64 = 60_000;
@@ -101,6 +108,9 @@ fn midnight(now: i64, tz: &TimeZone) -> i64 {
 
 /// What the status menu holds while it is open.
 pub(crate) struct OwnStatus {
+    /// The sign-in it was opened for: what is typed or picked is for that
+    /// one.
+    session: Option<SessionId>,
     /// The custom status being typed.
     pub(crate) field: TextField,
     /// The custom status last read or sent.
@@ -112,16 +122,20 @@ pub(crate) struct OwnStatus {
     /// The press outside that closed the menu, which on the user bar would
     /// open it again.
     shut_at: Option<Point<Pixels>>,
+    /// Where the button of the emoji picker is.
+    pub(super) emoji_at: Place,
 }
 
 impl OwnStatus {
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
+            session: None,
             field: TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx),
             sent: String::new(),
             clear: None,
             times_of: None,
             shut_at: None,
+            emoji_at: Place::default(),
         }
     }
 }
@@ -141,7 +155,9 @@ impl ServerShell {
         if self.own_status.shut_at.take() == Some(window.mouse_position()) {
             return;
         }
-        let custom = self.own_presence(cx).custom.unwrap_or_default();
+        let own = self.own_presence(cx);
+        self.own_status.session = own.session;
+        let custom = own.custom.unwrap_or_default();
         self.own_status
             .field
             .set_value(custom.to_string(), window, cx);
@@ -174,7 +190,7 @@ impl ServerShell {
     }
 
     /// Closes the menu with what was typed in it.
-    fn shut_status_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn shut_status_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(change) = self.typed_status(false, cx) {
             self.send_presence(change, cx);
         }
@@ -182,8 +198,17 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// The server on screen changed under the open menu: it goes, and what
+    /// was typed for the other one with it.
+    pub(crate) fn drop_stale_status_menu(&mut self, cx: &mut Context<Self>) {
+        if self.status_menu && self.own_presence(cx).session != self.own_status.session {
+            self.status_menu = false;
+            cx.notify();
+        }
+    }
+
     fn send_presence(&mut self, change: PresenceChange, cx: &mut Context<Self>) {
-        if let Some(session) = self.own_presence(cx).session {
+        if let Some(session) = self.own_status.session {
             self.chat.set_presence(session, change, cx);
         }
     }
@@ -254,30 +279,6 @@ impl ServerShell {
             self.own_status.shut_at = Some(ev.position);
             self.shut_status_menu(cx);
         }
-    }
-}
-
-/// "Clears at 15:30", with the date when that is not today.
-fn clears_line(models: &ViewModels, at: i64, midnight: i64, cx: &App) -> Option<SharedString> {
-    if is_midnight(at, midnight) {
-        return Some(Text::new(Key::StatusClearsToday).resolve());
-    }
-    let (time, date) = models.times.read(cx).time_and_day(at, models.tz())?;
-    Some(match date {
-        None => Text::new(Key::StatusClearsAt).arg("time", time).resolve(),
-        Some(date) => Text::new(Key::StatusClearsOn)
-            .arg("date", date)
-            .arg("time", time)
-            .resolve(),
-    })
-}
-
-/// The time an end is at, with the date when that is not today.
-fn when(models: &ViewModels, at: i64, cx: &App) -> String {
-    match models.times.read(cx).time_and_day(at, models.tz()) {
-        Some((time, None)) => time,
-        Some((time, Some(date))) => format!("{date} {time}"),
-        None => String::new(),
     }
 }
 
@@ -361,19 +362,23 @@ fn custom_row(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement 
         .border_1()
         .border_color(if over { c.red } else { c.border })
         .child(
-            div().debug_selector(|| "custom-status-emoji".into()).child(
-                Button::icon(
-                    "custom-status-emoji",
-                    IconName::FaceSlightlySmiling,
-                    Text::new(Key::StatusEmoji),
-                )
-                .small()
-                .on_click(move |window, cx| {
-                    emoji
-                        .update(cx, |s, cx| s.open_status_emoji(window, cx))
-                        .ok();
-                }),
-            ),
+            div()
+                .debug_selector(|| "custom-status-emoji".into())
+                .relative()
+                .child(note_place(&shell.own_status.emoji_at))
+                .child(
+                    Button::icon(
+                        "custom-status-emoji",
+                        IconName::FaceSlightlySmiling,
+                        Text::new(Key::StatusEmoji),
+                    )
+                    .small()
+                    .on_click(move |window, cx| {
+                        emoji
+                            .update(cx, |s, cx| s.open_status_emoji(window, cx))
+                            .ok();
+                    }),
+                ),
         )
         .child(
             div()
@@ -412,7 +417,7 @@ fn custom_row(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement 
                     .debug_selector(|| "custom-status-count".into())
                     .pt(px(2.))
                     .text_size(t.text.xs)
-                    .text_color(if over { c.red } else { c.text_muted })
+                    .text_color(if over { c.text_danger } else { c.text_muted })
                     .child(line.resolve()),
             )
         })
@@ -551,7 +556,11 @@ fn status_entry(
                 .children(ends.map(|text| line(text).debug_selector(|| "status-until".into()))),
         )
         .when(current, |d| {
-            d.child(icon(IconName::Check).size(px(16.)).text_color(c.accent))
+            d.child(
+                icon(IconName::Check)
+                    .size(px(16.))
+                    .text_color(c.accent_text),
+            )
         });
     let fold = timed.then(|| {
         let me = cx.entity().downgrade();
@@ -575,23 +584,7 @@ fn status_entry(
                 }),
             )
     });
-    let times = open.then(|| {
-        div().children(TIMES.map(|(id, key, ms)| {
-            owncord_ui::pressable(div().id(SharedString::from(format!("status-for-{id}"))), cx)
-                .debug_selector(move || format!("status-for-{id}"))
-                .pl(px(26.))
-                .pr(t.space.s2)
-                .py(px(4.))
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .text_color(c.text_normal)
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.pick_status(status, ms, cx);
-                }))
-                .child(Text::new(key).resolve())
-        }))
-    });
+    let times = open.then(|| status_times(status, cx));
     div()
         .child(div().flex().items_center().child(row).children(fold))
         .children(times)
@@ -628,7 +621,7 @@ fn actions(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
         })
         .child(
             action("log-out", Key::LogOut)
-                .text_color(c.red)
+                .text_color(c.text_danger)
                 .on_click(cx.listener(|this, _, window, cx| this.confirm_log_out(window, cx))),
         )
         .into_any_element()
@@ -677,7 +670,8 @@ pub(super) fn status_menu(
                     .child(divider())
                     .child(div().p(t.space.s2).children(rows))
                     .child(divider())
-                    .child(actions(shell, cx)),
+                    .child(actions(shell, cx))
+                    .with_bar(Bar::List),
             ),
     )
     .with_priority(1)

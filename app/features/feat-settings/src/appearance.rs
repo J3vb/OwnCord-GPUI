@@ -14,6 +14,7 @@ use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{Key, RichTextView, Text, Theme, UserText, parse_hex, time_text};
 use owncord_viewmodel::{ViewModels, today};
 
+use crate::narrow::{BESIDE_ROWS, narrow, tight};
 use crate::pages::{Setting, section};
 use crate::search::marked;
 use crate::window::SettingsWindow;
@@ -105,7 +106,8 @@ fn preview(models: &ViewModels, window: &Window, cx: &App) -> AnyElement {
     let times = models.times.read(cx);
     let day = today(models.tz());
     // About what is left of the window beside the settings' own columns.
-    let width = window.viewport_size().width - px(520.);
+    let beside = if narrow(cx) { BESIDE_ROWS } else { 520. };
+    let width = window.viewport_size().width - px(beside);
     let look = RowLook::default().settle(t.adjust.density, true, width.max(px(1.)));
     let rows = SAMPLE
         .iter()
@@ -143,7 +145,7 @@ pub(crate) fn page(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     if let Some(editor) = view.own_themes.read(cx).editor().cloned() {
-        return editor.update(cx, |e, cx| e.sections(cx));
+        return editor.update(cx, |e, cx| e.sections(window, cx));
     }
     let tiles = view.theme_tiles(window, cx).into_any_element();
     let accent = accent_row(view, window, cx);
@@ -213,7 +215,6 @@ fn accent_row(
                 .on_key_down(
                     cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
                         match ev.keystroke.key.as_str() {
-                            "enter" | "space" => this.pick_accent(value, window, cx),
                             "left" | "up" => this.step_accent(i, ACCENT_CHOICES - 1, window, cx),
                             "right" | "down" => this.step_accent(i, 1, window, cx),
                             _ => return,
@@ -231,8 +232,8 @@ fn accent_row(
         .children(swatches)
         .child(
             div()
-                .ml(px(8.))
-                .child(view.accent_field.render("settings-accent-hex", cx)),
+                .when(!tight(cx), |d| d.ml(px(8.)))
+                .child(view.accent_field.render("settings-accent-hex", window, cx)),
         );
     div()
         .py(px(10.))

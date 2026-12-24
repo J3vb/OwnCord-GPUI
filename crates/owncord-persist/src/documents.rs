@@ -4,6 +4,7 @@ pub mod games;
 pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
+pub mod leftovers;
 pub mod notify_choices;
 pub mod peer_volumes;
 pub mod pins;

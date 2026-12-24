@@ -2,6 +2,12 @@
 
 use super::*;
 
+impl Chat {
+    pub(super) fn voice(&self, ask: VoiceAsk) {
+        self.0.voice.borrow_mut().push(ask);
+    }
+}
+
 /// A voice channel's row asks to join it once; a click on the channel the
 /// call is already in (or joining) asks nothing.
 #[gpui::test]
@@ -68,7 +74,7 @@ fn a_voice_channel_click_during_a_timeout_says_until_when(cx: &mut TestAppContex
 /// one who shares their screen; both go when they stop.
 #[gpui::test]
 fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
-    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, VoiceStateRow};
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, RosterCounts, VoiceStateRow};
     let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let roster = |vcx: &mut VisualTestContext, rev, camera, screenshare| {
         let row = VoiceStateRow {
@@ -83,7 +89,7 @@ fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
         };
         let kinds = vec![DeltaKind::VoiceRosterChanged {
             roster: vec![row].into(),
-            resyncs: 0,
+            counts: RosterCounts::default(),
         }];
         let group = DeltaGroup::new(session(), Rev(rev), kinds);
         vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
@@ -130,6 +136,32 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
     }
     click(&mut vcx, "voice-leave");
     assert_eq!(sent.voice.borrow().as_slice(), [VoiceAsk::Leave(session())]);
+}
+
+/// UI-11: the panel names the call's server once the user is signed in to
+/// another, also when that happens during the call.
+#[gpui::test]
+fn the_voice_panel_names_the_server_when_there_are_more(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(761), cx);
+    });
+    vcx.run_until_parked();
+    let before = bounds(&mut vcx, "voice-panel");
+    assert!(vcx.debug_bounds("call-server").is_none(), "one server");
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", SessionId::new(2).unwrap());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    let line = bounds(&mut vcx, "call-server");
+    let after = bounds(&mut vcx, "voice-panel");
+    assert!(after.size.height > before.size.height);
+    assert!(line.top() > bounds(&mut vcx, "voice-timer").bottom());
+    assert!(line.right() <= after.right() && line.bottom() < after.bottom());
 }
 
 /// UI-10: below 900 px a held call is a strip in the bottom bar, between
@@ -401,7 +433,7 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
     use feat_chat::views::chrome::VoiceButton;
-    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId, VoiceStateRow};
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, RosterCounts, UserId, VoiceStateRow};
     use owncord_ui::{Key, kit::IconName};
 
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -424,7 +456,7 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
                     Rev(50),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: std::sync::Arc::from(vec![row]),
-                        resyncs: 0,
+                        counts: RosterCounts::default(),
                     }],
                 ),
                 cx,

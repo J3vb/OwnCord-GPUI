@@ -63,6 +63,32 @@ impl RawClient {
         seq: u64,
         features: &[&str],
     ) -> Self {
+        let mut c = Self::socket(t, name, token).await;
+        let mut auth = json!({
+            "token": c.token.expose_secret(), "last_seq": seq,
+            "epoch": owncord_proto::PROTOCOL_EPOCH,
+        });
+        if !features.is_empty() {
+            auth["features"] = json!(features);
+        }
+        c.send("auth", auth).await;
+        let ok = c.wait("auth_ok").await;
+        if ok["replay_source"] == "none" {
+            c.wait("ready").await;
+        }
+        c
+    }
+
+    /// Opens a socket with an `auth` the server refuses.
+    pub async fn refused(t: &Arc<Transport>, auth: Value) -> Self {
+        let mut c = Self::socket(t, "nobody", SecretString::from("")).await;
+        c.send("auth", auth).await;
+        c.wait("auth_error").await;
+        c
+    }
+
+    /// A socket nothing was sent on yet.
+    async fn socket(t: &Arc<Transport>, name: &str, token: SecretString) -> Self {
         let (mut r, writer) = t.connect_ws().await.unwrap();
         let frames = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&frames);
@@ -79,7 +105,7 @@ impl RawClient {
                 }
             }
         });
-        let mut c = Self {
+        Self {
             name: name.to_owned(),
             t: Arc::clone(t),
             token,
@@ -89,20 +115,7 @@ impl RawClient {
             reader,
             next_id: 0,
             replies: Vec::new(),
-        };
-        let mut auth = json!({
-            "token": c.token.expose_secret(), "last_seq": seq,
-            "epoch": owncord_proto::PROTOCOL_EPOCH,
-        });
-        if !features.is_empty() {
-            auth["features"] = json!(features);
         }
-        c.send("auth", auth).await;
-        let ok = c.wait("auth_ok").await;
-        if ok["replay_source"] == "none" {
-            c.wait("ready").await;
-        }
-        c
     }
 
     /// Sends a command with a request id.

@@ -11,6 +11,7 @@
 
 mod fake_account;
 mod fake_keys;
+pub mod fake_phones;
 mod fake_standing;
 pub mod fake_updates;
 mod fake_uploads;
@@ -59,7 +60,12 @@ pub struct Fake {
     pub profile_hold: std::cell::Cell<bool>,
     pub dm: std::cell::Cell<DmPrivacy>,
     pub dm_unavailable: std::cell::Cell<bool>,
+    /// How long the server takes to change them.
+    pub dm_delay: std::cell::Cell<Duration>,
     pub blocked: RefCell<Vec<UserId>>,
+    /// The microphones, speakers and cameras that are connected.
+    pub devices: RefCell<Vec<DeviceInfo>>,
+    pub shares_screens: std::cell::Cell<bool>,
     /// The previews asked for; the n-th has id n.
     pub played: RefCell<Vec<AppSound>>,
     pub stopped: RefCell<Vec<u64>>,
@@ -96,8 +102,6 @@ pub struct Fake {
     pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
     /// The camera; each preview holds a clone.
     pub camera: Rc<()>,
-    /// What is plugged in.
-    pub devices: RefCell<Vec<DeviceInfo>>,
     /// The graphics cards of the PC, and what is wrong with the picked one.
     pub cards: RefCell<(Vec<GraphicsCard>, Option<CardProblem>)>,
 }
@@ -146,7 +150,7 @@ impl SettingsActions for Actions {
         (Task::ready(cards), problem)
     }
     fn can_share_screens(&self) -> bool {
-        true
+        self.0.shares_screens.get()
     }
     fn camera_preview(&self, _: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|_| Preview(Rc::clone(&self.0.camera))).into()
@@ -182,13 +186,21 @@ impl SettingsActions for Actions {
         &self,
         _: SessionId,
         value: DmPrivacy,
-        _: &mut App,
+        cx: &mut App,
     ) -> Task<Result<DmPrivacy, PrivacyError>> {
         if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
             return Task::ready(Err(e));
         }
         self.0.dm.set(value);
-        Task::ready(Ok(value))
+        let delay = self.0.dm_delay.get();
+        if delay.is_zero() {
+            return Task::ready(Ok(value));
+        }
+        let timer = cx.background_executor().timer(delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            Ok(value)
+        })
     }
     fn blocked_users(&self, _: SessionId, _: &mut App) -> Task<Result<Vec<UserId>, PrivacyError>> {
         Task::ready(Ok(self.0.blocked.borrow().clone()))
@@ -357,7 +369,14 @@ pub fn fake() -> Fake {
             message_requests: true,
         }),
         dm_unavailable: std::cell::Cell::new(false),
+        dm_delay: std::cell::Cell::default(),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
+        devices: RefCell::new(vec![
+            device("mic-1", "Desk mic", DeviceKind::AudioInput),
+            device("out-1", "Headset", DeviceKind::AudioOutput),
+            device("cam-1", "Webcam", DeviceKind::Camera),
+        ]),
+        shares_screens: std::cell::Cell::new(true),
         played: RefCell::default(),
         stopped: RefCell::default(),
         allowed: std::cell::Cell::default(),
@@ -384,11 +403,6 @@ pub fn fake() -> Fake {
         level: Rc::default(),
         keys: std::cell::OnceCell::new(),
         camera: Rc::default(),
-        devices: RefCell::new(vec![
-            device("mic-1", "Desk mic", DeviceKind::AudioInput),
-            device("out-1", "Headset", DeviceKind::AudioOutput),
-            device("cam-1", "Webcam", DeviceKind::Camera),
-        ]),
         cards: RefCell::default(),
     }
 }
@@ -484,6 +498,26 @@ pub fn click(vcx: &mut VisualTestContext, name: &'static str) {
     let b = bounds(vcx, name);
     vcx.simulate_click(b.center(), gpui::Modifiers::none());
     vcx.run_until_parked();
+}
+
+/// A double click at the place of `name`, whatever is there by the second
+/// press.
+pub fn double_click(vcx: &mut VisualTestContext, name: &'static str) {
+    reveal(vcx, name);
+    let position = bounds(vcx, name).center();
+    for click_count in [1, 2] {
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(gpui::MouseUpEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
 }
 
 pub fn open_now(vcx: &mut VisualTestContext, models: &Entity<ViewModels>) -> Option<SettingsTab> {

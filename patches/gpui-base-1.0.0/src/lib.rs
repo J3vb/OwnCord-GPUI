@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `revealed`, for elements that are no control of the kit.
 //! Behavior and infrastructure foundations for GPUI applications.
 //!
 //! Primitives deliberately avoid presentation styles. Layout, positioning,
@@ -185,6 +186,8 @@ pub use resizable::{
     ResizeHandle, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, h_resizable,
     resizable_panel, resize_handle, v_resizable,
 };
+#[doc(hidden)]
+pub use reveal_tab_focus::revealed;
 pub use root::{Root, RootPlugin};
 pub use scroll_bounce::{ScrollBounce, ScrollBounceMotion};
 pub use scrollable_mask::{

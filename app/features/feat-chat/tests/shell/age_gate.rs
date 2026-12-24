@@ -183,3 +183,18 @@ fn what_shows_a_closed_channel_elsewhere_closes(cx: &mut TestAppContext) {
     assert!(!shown(&mut vcx, "delete-message-confirm"));
     assert!(shown(&mut vcx, "age-gate"));
 }
+
+/// The consent can be taken back with the keyboard, once per answer.
+#[gpui::test]
+fn the_consent_is_withdrawn_with_the_keyboard(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    restrict(&models, &mut vcx, 2, &[(1, true)]);
+    assert!(shown(&mut vcx, "age-bar"));
+    let ok = (Duration::from_secs(5), Ok(()));
+    sent.age_answers.borrow_mut().push_back(ok);
+    // From the message box, Shift+Tab picks a message first.
+    row_keys::press(&mut vcx, "shift-tab shift-tab enter");
+    assert_eq!(*sent.age_asks.borrow(), [(ch(1), false)]);
+    row_keys::press(&mut vcx, "enter");
+    assert_eq!(sent.age_asks.borrow().len(), 1, "one ask is under way");
+}

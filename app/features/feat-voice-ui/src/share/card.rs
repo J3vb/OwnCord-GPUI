@@ -237,7 +237,7 @@ fn heading(key: Key, cx: &App) -> gpui::Div {
         .text_size(px(11.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(t.colors.text_muted)
-        .child(words(key))
+        .child(words(key).to_uppercase())
 }
 
 /// What is shared, and whether it is on its way or the desktop still asks what

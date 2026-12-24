@@ -11,13 +11,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, ListState, MouseButton, ParentElement as _, Pixels, Point, ScrollHandle,
-    Stateful, Styled as _, Window, canvas, div, point, px,
+    App, Bounds, BoxShadow, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement as _, KeyDownEvent, ListState, MouseButton, ParentElement as _, Pixels, Point,
+    ScrollHandle, Stateful, Styled as _, Window, canvas, div, point, px,
 };
 
-use crate::Theme;
 use crate::virtual_rows::bring_edge;
+use crate::{Button, Theme};
 
 /// The width of the ring, which lies inside the row: a list clips its rows.
 const RING: f32 = 2.;
@@ -28,7 +28,12 @@ const TRIES: u8 = 3;
 
 /// The ring around what has the keyboard, inside its bounds.
 pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
-    let color = Theme::of(cx).colors.focus_ring;
+    focus_ring_in(Theme::of(cx).colors.focus_ring)
+}
+
+/// That ring in `color`, for what is filled with the accent: in some themes
+/// the ring's own colour is the accent.
+pub fn focus_ring_in(color: Hsla) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color,
         offset: point(px(0.), px(0.)),
@@ -38,13 +43,56 @@ pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
     }]
 }
 
-/// Makes `el` a stop for Tab that Enter and Space click. A press of the
-/// mouse leaves the focus where it is, as a press of a button does.
+thread_local! {
+    /// Whether Tab stops at what is built now ([`with_stops`]).
+    static STOPS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Runs `build`. Tab stops at the buttons and [`pressable`]s made in it only
+/// if `on`: a long list keeps one stop, and the parts of its picked row are
+/// the only others.
+pub fn with_stops<R>(on: bool, build: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            STOPS.set(self.0);
+        }
+    }
+    let _before = Before(STOPS.replace(on));
+    build()
+}
+
+/// Whether Tab stops at what is built now. A component that is drawn later
+/// than it is made asks for this when it is made.
+pub(crate) fn stops() -> bool {
+    STOPS.get()
+}
+
+/// Makes `el` a stop for Tab that Enter and Space click, unless
+/// [`with_stops`] says no. A press of the mouse leaves the focus where it
+/// is, as a press of a button does.
 pub fn pressable(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
-    let ring = focus_ring(cx);
-    el.tab_index(0)
-        .focus_visible(move |s| s.shadow(ring))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    pressable_if(stops(), el, cx)
+}
+
+/// A [`pressable`] filled with a strong colour, whose ring is `ring`: the
+/// colour of its text, as on the kit's buttons.
+pub fn pressable_on(el: Stateful<Div>, ring: Hsla) -> Stateful<Div> {
+    pressable_with(stops(), el, focus_ring_in(ring))
+}
+
+/// A [`pressable`] that Tab stops at only if `stop`.
+pub(crate) fn pressable_if(stop: bool, el: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    pressable_with(stop, el, focus_ring(cx))
+}
+
+fn pressable_with(stop: bool, el: Stateful<Div>, ring: Vec<BoxShadow>) -> Stateful<Div> {
+    let el = el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+    if !stop {
+        return el;
+    }
+    // In a list Tab brings it into view.
+    gpui_kit::base::revealed(el.tab_index(0).focus_visible(move |s| s.shadow(ring)))
 }
 
 /// Which arrows go to another row.
@@ -103,6 +151,12 @@ impl RowHandle {
     pub fn home(mut self, home: &FocusHandle) -> Self {
         self.home = Some(home.clone());
         self
+    }
+
+    /// Gives the focus to `button`, which is the row.
+    #[must_use]
+    pub fn on_button(&self, button: Button) -> Button {
+        button.track_focus(&self.focus)
     }
 
     /// Gives the focus to `el`, the element whose click the row is.
@@ -329,16 +383,6 @@ impl RowFocus {
             .any(|r| r.id == *id && r.handle.focus.is_focused(window))
     }
 
-    /// Puts the keyboard on the row `id`; returns whether there is one.
-    pub fn go_to(&self, id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
-        let rows = self.rows.borrow();
-        let Some(row) = rows.iter().find(|r| r.id == *id) else {
-            return false;
-        };
-        window.focus(&row.handle.focus, cx);
-        true
-    }
-
     /// The nearest row on the side of `here` that `key` points to.
     fn beside(rows: &[Row], here: usize, key: &str) -> Option<usize> {
         let from = rows.get(here)?.handle.at.bounds.get().center();
@@ -358,6 +402,44 @@ impl RowFocus {
             .filter_map(|(at, row)| Some((at, far(row)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(at, _)| at)
+    }
+
+    /// Gives the keyboard to the row Tab stops at, of rows that are drawn.
+    pub fn enter(&self, window: &mut Window, cx: &mut App) {
+        let rows = self.rows.borrow();
+        let stop = self.stop.borrow().clone().or(self.active.borrow().clone());
+        let row = (rows.iter().find(|r| Some(&r.id) == stop.as_ref())).or(rows.first());
+        if let Some(row) = row {
+            window.focus(&row.handle.focus, cx);
+        }
+    }
+
+    /// The row the keyboard is on.
+    pub fn focused(&self, window: &Window) -> Option<ElementId> {
+        let rows = self.rows.borrow();
+        (rows.iter().find(|r| r.handle.focus.is_focused(window))).map(|r| r.id.clone())
+    }
+
+    /// Puts the keyboard on the row `id`; returns whether the last draw had
+    /// it.
+    pub fn focus(&self, id: &ElementId, window: &mut Window, cx: &mut App) -> bool {
+        let rows = self.rows.borrow();
+        let Some(next) = rows.iter().find(|r| r.id == *id) else {
+            return false;
+        };
+        for row in &*rows {
+            let _ = (row.handle.focus.clone()).tab_stop(row.id == next.id);
+        }
+        *self.stop.borrow_mut() = Some(next.id.clone());
+        window.focus(&next.handle.focus, cx);
+        match (&*self.list.borrow(), next.item) {
+            (Some(list), Some(item)) => {
+                bring_edge(list, item);
+                next.handle.at.wanted.set(true);
+            }
+            _ => self.reveal(next.handle.at.bounds.get()),
+        }
+        true
     }
 
     /// Goes to another row; returns whether `ev` asked for that.
@@ -382,22 +464,9 @@ impl RowFocus {
             ("down", Arrows::Down) | ("right", Arrows::Across) => (here + 1).min(last),
             _ => return false,
         };
-        let Some(next) = rows.get(to) else {
-            return false;
-        };
-        for row in &*rows {
-            let _ = (row.handle.focus.clone()).tab_stop(row.id == next.id);
-        }
-        *self.stop.borrow_mut() = Some(next.id.clone());
-        window.focus(&next.handle.focus, cx);
-        match (&*self.list.borrow(), next.item) {
-            (Some(list), Some(item)) => {
-                bring_edge(list, item);
-                next.handle.at.wanted.set(true);
-            }
-            _ => self.reveal(next.handle.at.bounds.get()),
-        }
-        true
+        let next = rows.get(to).map(|r| r.id.clone());
+        drop(rows);
+        next.is_some_and(|id| self.focus(&id, window, cx))
     }
 
     /// Scrolls just far enough to show what is at `row`.

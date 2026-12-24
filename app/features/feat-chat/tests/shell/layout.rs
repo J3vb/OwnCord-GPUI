@@ -241,7 +241,7 @@ fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
             author_name: Arc::from("CI"),
             byline: owncord_client::types::Byline::Webhook { avatar_id: None },
             avatar: None,
-            text: Arc::clone(&rows[11].content),
+            text: Arc::clone(&rows[11].rich),
             has_attachments: false,
         }),
     }));
@@ -286,4 +286,128 @@ fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
             },
         )]
     );
+}
+
+/// A folded list closes on a press in the chat, which still does what it does
+/// there, and when another channel opens. A press in the list and its menu
+/// leaves it open.
+#[gpui::test]
+fn folded_lists_close_when_the_chat_is_used(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(800.), px(600.)));
+    let channels = |vcx: &mut VisualTestContext| vcx.debug_bounds("sidebar-overlay").is_some();
+    click(&mut vcx, "sidebar-menu");
+    let row = bounds(&mut vcx, "channel-3").center();
+    let (right, none) = (gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.simulate_mouse_down(row, right, none);
+    vcx.simulate_mouse_up(row, right, none);
+    vcx.run_until_parked();
+    assert!(channels(&mut vcx), "the menu of a row leaves the list open");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(channels(&mut vcx), "Escape closed the menu only");
+
+    // The composer takes the focus and the list closes.
+    vcx.update(|w, cx| w.blur(cx));
+    let composer = bounds(&mut vcx, "composer");
+    let beside = gpui::point(composer.right() - px(200.), composer.center().y);
+    vcx.simulate_click(beside, none);
+    vcx.run_until_parked();
+    assert!(!channels(&mut vcx));
+    assert!(vcx.update(|w, cx| shell.read(cx).composer().is_focused(w, cx)));
+
+    // Another channel by its key.
+    click(&mut vcx, "sidebar-menu");
+    assert!(channels(&mut vcx));
+    vcx.dispatch_action(feat_chat::actions::NextChannel);
+    vcx.run_until_parked();
+    assert!(!channels(&mut vcx));
+
+    vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("member-overlay").is_some());
+    vcx.dispatch_action(feat_chat::actions::NextChannel);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("member-overlay").is_none());
+}
+
+/// A list the user opened before the server's channels came stays open when
+/// the first channel opens by itself.
+#[gpui::test]
+fn the_first_channel_leaves_a_folded_list_open(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    cx.update(feat_chat::actions::bind_keys);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    cx.update(|cx| {
+        let nav = models.read(cx).navigator.clone();
+        nav.update(cx, |n, _| n.open_server(session()));
+    });
+    let m = models.clone();
+    let (shell, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(800.), px(600.)), move |w, cx| {
+            cx.new(|cx| ServerShell::new(m, Rc::new(Chat(Rc::default())), w, cx))
+        });
+    click(&mut vcx, "sidebar-menu");
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(fixtures::ready(session(), 3), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    bounds(&mut vcx, "sidebar-overlay");
+}
+
+/// Before a server sent its channels and members their places are grey rows
+/// under its name (UI-07); while it cannot be reached the member list says so.
+#[gpui::test]
+fn lists_to_come_are_grey_rows(cx: &mut TestAppContext) {
+    use owncord_client::types::{ConnectionState, DeltaGroup, DeltaKind, Rev};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let shown = |vcx: &mut VisualTestContext| {
+        ["channel-skeleton", "member-skeleton", "member-list-empty"]
+            .map(|name| vcx.debug_bounds(name).is_some())
+    };
+    assert_eq!(shown(&mut vcx), [false; 3]);
+
+    let new = SessionId::new(100).unwrap();
+    let nav = vcx.read_entity(&models, |m, _| m.navigator.clone());
+    let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
+    vcx.update(|_, cx| {
+        servers.update(cx, |s, cx| {
+            s.signed_in("club:8443", "Book club", new);
+            s.activate(new);
+            cx.notify();
+        });
+        nav.update(cx, |n, cx| {
+            n.open_server(new);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(shown(&mut vcx), [true, true, false]);
+    bounds(&mut vcx, "server-icon");
+
+    // The channels it had last time, while the server does not answer.
+    let state = ConnectionState::Reconnecting {
+        failures: 1,
+        retry_at: std::time::Instant::now() + std::time::Duration::from_secs(9),
+        why: None,
+        can_retry_now: true,
+    };
+    let channels = fixtures::channels();
+    let kept = DeltaGroup::new(
+        new,
+        Rev(1),
+        vec![DeltaKind::ChannelTreeChanged { channels }],
+    );
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| m.apply_group(kept, cx));
+        servers.update(cx, |s, cx| {
+            s.set_state(new, &state);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(shown(&mut vcx), [false, false, true]);
 }

@@ -2,7 +2,7 @@
 //!
 //! Values are checked against the [`super::registry`]. One `watch`
 //! per key group carries the group's effective values (the user's value, or
-//! the default); typed views (voice devices, network) have their own
+//! the default); typed views (voice devices, video) have their own
 //! `watch` for the consumers that predate the registry.
 //!
 //! Saving: after every change the store hands its saved values to a
@@ -23,13 +23,6 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 
 use super::registry::{self, SettingDef, SettingGroup, SettingValue};
-
-/// Network settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct NetworkSettings {
-    /// Developer setting (NET-2): allow `http://` to a loopback address.
-    pub allow_plain_loopback: bool,
-}
 
 /// Why a change was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -53,6 +46,13 @@ pub trait SettingsSink: Send + Sync {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GroupValues(Arc<BTreeMap<&'static str, SettingValue>>);
 
+/// A setting's value. None is a wrong key or type in our own code: tests
+/// stop there, the app goes on with nothing.
+fn known<T: Default>(key: &str, found: Option<T>) -> T {
+    debug_assert!(found.is_some(), "`{key}` is no setting of this type here");
+    found.unwrap_or_default()
+}
+
 impl GroupValues {
     /// The value of `key`, if it is in this group.
     #[must_use]
@@ -63,21 +63,19 @@ impl GroupValues {
     /// The bool of `key`; `false` if it is not a bool of this group.
     #[must_use]
     pub fn bool(&self, key: &str) -> bool {
-        self.get(key)
-            .and_then(SettingValue::as_bool)
-            .unwrap_or(false)
+        known(key, self.get(key).and_then(SettingValue::as_bool))
     }
 
     /// The number of `key`; `0` if it is not a number of this group.
     #[must_use]
     pub fn int(&self, key: &str) -> i64 {
-        self.get(key).and_then(SettingValue::as_int).unwrap_or(0)
+        known(key, self.get(key).and_then(SettingValue::as_int))
     }
 
     /// The text of `key`; empty if it is not text of this group.
     #[must_use]
     pub fn text(&self, key: &str) -> &str {
-        self.get(key).and_then(SettingValue::as_text).unwrap_or("")
+        known(key, self.get(key).and_then(SettingValue::as_text))
     }
 }
 
@@ -126,7 +124,6 @@ pub struct SettingsStore {
     voice: watch::Sender<DeviceSelection>,
     processing: watch::Sender<AudioProcessing>,
     video: watch::Sender<VideoSettings>,
-    network: watch::Sender<NetworkSettings>,
     /// The names of the cameras another was picked in place of, by id.
     pub(super) cameras_before: Mutex<HashMap<String, String>>,
 }
@@ -190,12 +187,6 @@ fn video_view(group: &GroupValues) -> VideoSettings {
     }
 }
 
-fn network_view(group: &GroupValues) -> NetworkSettings {
-    NetworkSettings {
-        allow_plain_loopback: group.bool(registry::ALLOW_PLAIN_LOOPBACK),
-    }
-}
-
 fn publish<T: PartialEq>(tx: &watch::Sender<T>, value: T) {
     tx.send_if_modified(|v| {
         let changed = *v != value;
@@ -213,14 +204,12 @@ impl SettingsStore {
         let voice = voice_view(&state.group(SettingGroup::Voice));
         let processing = processing_view(&state.group(SettingGroup::Voice));
         let video = video_view(&state.group(SettingGroup::Voice));
-        let network = network_view(&state.group(SettingGroup::Network));
         Self {
             state: Mutex::new(state),
             groups,
             voice: watch::Sender::new(voice),
             processing: watch::Sender::new(processing),
             video: watch::Sender::new(video),
-            network: watch::Sender::new(network),
             cameras_before: Mutex::default(),
         }
     }
@@ -240,14 +229,13 @@ impl SettingsStore {
                     publish(&self.processing, processing_view(&values));
                     publish(&self.video, video_view(&values));
                 }
-                SettingGroup::Network => publish(&self.network, network_view(&values)),
                 SettingGroup::Appearance
                 | SettingGroup::TextImages
                 | SettingGroup::Notifications
                 | SettingGroup::Logs
                 | SettingGroup::App => {}
             }
-            publish(&self.groups[g.index()], values);
+            publish(self.sender(g), values);
         }
     }
 
@@ -283,21 +271,20 @@ impl SettingsStore {
     /// The effective bool of `key`; `false` if it is not a bool setting.
     #[must_use]
     pub fn bool(&self, key: &str) -> bool {
-        self.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+        known(key, self.get(key).and_then(|v| v.as_bool()))
     }
 
     /// The effective number of `key`; `0` if it is not a number setting.
     #[must_use]
     pub fn int(&self, key: &str) -> i64 {
-        self.get(key).and_then(|v| v.as_int()).unwrap_or(0)
+        known(key, self.get(key).and_then(|v| v.as_int()))
     }
 
     /// The effective text of `key`; empty if it is not a text setting.
     #[must_use]
     pub fn text(&self, key: &str) -> String {
-        self.get(key)
-            .and_then(|v| v.as_text().map(str::to_owned))
-            .unwrap_or_default()
+        let found = self.get(key).and_then(|v| v.as_text().map(str::to_owned));
+        known(key, found)
     }
 
     /// Whether the user changed `key` (it is not following its default).
@@ -309,14 +296,22 @@ impl SettingsStore {
     /// A group's effective values.
     #[must_use]
     pub fn group(&self, group: SettingGroup) -> GroupValues {
-        self.groups[group.index()].borrow().clone()
+        self.sender(group).borrow().clone()
     }
 
     /// Follows a group. Clone values out of `borrow()` and drop the guard
     /// before changing a setting: the store sends while it holds its lock.
     #[must_use]
     pub fn subscribe(&self, group: SettingGroup) -> watch::Receiver<GroupValues> {
-        self.groups[group.index()].subscribe()
+        self.sender(group).subscribe()
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "one sender per group: a test holds `index` to its place in `ALL`"
+    )]
+    fn sender(&self, group: SettingGroup) -> &watch::Sender<GroupValues> {
+        &self.groups[group.index()]
     }
 
     /// The saved values as `settings.json` holds them.
@@ -454,27 +449,6 @@ impl SettingsStore {
             (registry::CAMERA_DEVICE, id(&value.camera)),
         ])
     }
-
-    /// The network group.
-    #[must_use]
-    pub fn network(&self) -> NetworkSettings {
-        *self.network.borrow()
-    }
-
-    /// Follows the network group.
-    #[must_use]
-    pub fn subscribe_network(&self) -> watch::Receiver<NetworkSettings> {
-        self.network.subscribe()
-    }
-
-    /// Replaces the network group.
-    pub fn set_network(&self, value: NetworkSettings) {
-        // A bool is always valid for this key.
-        let _ = self.set(
-            registry::ALLOW_PLAIN_LOOPBACK,
-            SettingValue::Bool(value.allow_plain_loopback),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -501,14 +475,15 @@ mod tests {
     #[test]
     fn unchanged_values_do_not_notify() {
         let s = SettingsStore::new();
-        let rx = s.subscribe_network();
-        s.set_network(NetworkSettings::default());
-        assert!(!rx.has_changed().unwrap_or(true));
-        s.set_network(NetworkSettings {
-            allow_plain_loopback: true,
-        });
-        assert!(rx.has_changed().unwrap_or(false));
-        assert!(s.network().allow_plain_loopback);
+        let rx = s.subscribe_video();
+        let set = |quality: &str| {
+            let quality = SettingValue::Text(Arc::from(quality));
+            s.set(registry::CAMERA_QUALITY, quality).unwrap();
+            rx.has_changed().unwrap()
+        };
+        assert!(!set("medium"), "the default");
+        assert!(set("low"));
+        assert_eq!(rx.borrow().camera, CameraQuality::Low);
     }
 
     #[test]

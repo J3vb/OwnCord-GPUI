@@ -13,7 +13,7 @@ use windows::Win32::Media::Audio::{
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX,
 };
@@ -48,10 +48,60 @@ fn event() -> Result<Owned> {
     unsafe { CreateEventW(None, false, false, None) }.map(Owned)
 }
 
+/// What the client is opened with. Windows may read it until it answers.
+struct Asked {
+    variant: ManuallyDrop<PROPVARIANT>,
+    /// What `variant` points to.
+    _params: Arc<AUDIOCLIENT_ACTIVATION_PARAMS>,
+}
+
+// SAFETY: nothing changes it after it was made, and the pointer in it leads
+// to what it holds itself.
+unsafe impl Send for Asked {}
+// SAFETY: as above.
+unsafe impl Sync for Asked {}
+
+impl Asked {
+    fn new(process: u32, mode: PROCESS_LOOPBACK_MODE) -> Self {
+        let params = Arc::new(AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: process,
+                    ProcessLoopbackMode: mode,
+                },
+            },
+        });
+        let blob = BLOB {
+            cbSize: size::<AUDIOCLIENT_ACTIVATION_PARAMS>(),
+            pBlobData: Arc::as_ptr(&params).cast_mut().cast(),
+        };
+        // Never dropped: that would free `params`, which is not COM's.
+        let variant = ManuallyDrop::new(PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_BLOB,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { blob },
+                }),
+            },
+        });
+        Self {
+            variant,
+            _params: params,
+        }
+    }
+}
+
 /// Told when Windows opened the client, on a thread of Windows.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Opened {
     event: Arc<Owned>,
+    /// Windows keeps this handler until it answers, also when nobody waits
+    /// for that any more.
+    _asked: Arc<Asked>,
 }
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Opened_Impl {
@@ -76,43 +126,20 @@ fn activate(of: &Of) -> core::result::Result<IAudioClient, SoundProblem> {
             PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
         ),
     };
-    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
-        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: process,
-                ProcessLoopbackMode: mode,
-            },
-        },
-    };
-    let blob = BLOB {
-        cbSize: size::<AUDIOCLIENT_ACTIVATION_PARAMS>(),
-        pBlobData: (&raw mut params).cast(),
-    };
-    // Never dropped: that would free `params`, which is not COM's.
-    let params = ManuallyDrop::new(PROPVARIANT {
-        Anonymous: PROPVARIANT_0 {
-            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
-                vt: VT_BLOB,
-                wReserved1: 0,
-                wReserved2: 0,
-                wReserved3: 0,
-                Anonymous: PROPVARIANT_0_0_0 { blob },
-            }),
-        },
-    });
+    let asked = Arc::new(Asked::new(process, mode));
     let event = Arc::new(event().map_err(failed("event"))?);
     let handler: IActivateAudioInterfaceCompletionHandler = Opened {
         event: Arc::clone(&event),
+        _asked: Arc::clone(&asked),
     }
     .into();
-    // SAFETY: the parameters outlive the call, and the handler is a live
-    // object that any thread may use.
+    // SAFETY: the handler is a live object that any thread may use, and it
+    // holds the parameters.
     let operation = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&raw const *params),
+            Some(&raw const *asked.variant),
             &handler,
         )
     }

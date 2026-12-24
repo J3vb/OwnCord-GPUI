@@ -57,6 +57,8 @@ async fn hold(
         return None;
     }
     let (_end, ended) = oneshot::channel::<()>();
+    // detached: ends with the hold; without it the desktop frees the display
+    // when this process ends.
     tokio::spawn(async move {
         let _ = ended.await;
         drop(x);

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle,
     IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, WeakEntity, Window,
     div,
 };
@@ -24,6 +24,8 @@ struct Panel {
     card: Entity<ProfileCard>,
     person: Person,
     window: AnyWindowHandle,
+    /// Names the time it is on screen without a break.
+    showing: EntityId,
 }
 
 struct Open {
@@ -82,11 +84,15 @@ pub(crate) fn is_me(models: &ViewModels, person: Person, cx: &App) -> bool {
     models.servers.read(cx).user(person.session) == Some(person.user)
 }
 
+/// Whether the server of `person` is connected.
+pub(crate) fn connected(models: &ViewModels, person: Person, cx: &App) -> bool {
+    (models.servers.read(cx).entry(person.session))
+        .is_some_and(|e| e.badge == ConnectionBadge::Connected)
+}
+
 /// Why `person` cannot be messaged or called now.
 pub(crate) fn talk_off(models: &ViewModels, person: Person, cx: &App) -> Option<Key> {
-    let connected = (models.servers.read(cx).entry(person.session))
-        .is_some_and(|e| e.badge == ConnectionBadge::Connected);
-    if !connected {
+    if !connected(models, person, cx) {
         Some(Key::PersonOffline)
     } else if (models.blocks.read(cx)).is_blocked(person.session, person.user) {
         Some(Key::PersonBlockedReason)
@@ -156,7 +162,8 @@ impl Profiles {
     }
 
     /// The profile of `person` as a panel, made once and kept until another
-    /// person or another window asks.
+    /// person or another window asks. Asked for in every frame that shows it:
+    /// after a break its note is read again.
     fn panel(
         &mut self,
         person: Person,
@@ -165,9 +172,14 @@ impl Profiles {
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
         let here = window.window_handle();
-        if let Some(p) = &self.panel
+        // The window drops this in the first frame that does not ask for it.
+        let showing = (window.use_keyed_state("docked-profile", cx, |_, _| ())).entity_id();
+        if let Some(p) = &mut self.panel
             && (p.person, p.window) == (person, here)
         {
+            if std::mem::replace(&mut p.showing, showing) != showing {
+                (p.card).update(cx, |c, cx| c.read_note_again(window, cx));
+            }
             return Some(p.card.clone().into());
         }
         if let Some(old) = self.panel.take() {
@@ -184,6 +196,7 @@ impl Profiles {
             card,
             person,
             window: here,
+            showing,
         });
         Some(view)
     }
@@ -335,6 +348,9 @@ fn set_blocked(
                 Ok(()) => Toast::new(ToastKind::Success, Text::new(done).arg("name", name)),
                 Err(PrivacyError::RateLimited) => {
                     Toast::new(ToastKind::Error, Text::new(Key::ErrorRateLimited))
+                }
+                Err(PrivacyError::Unconfirmed) => {
+                    Toast::new(ToastKind::Error, Text::new(Key::AccountUnconfirmed))
                 }
                 Err(_) => Toast::new(ToastKind::Error, Text::new(failed)),
             };

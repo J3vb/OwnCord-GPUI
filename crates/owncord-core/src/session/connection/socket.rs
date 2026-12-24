@@ -1,6 +1,7 @@
 //! The socket of one attempt: its reader and writer tasks, the `auth` frame and
 //! how frames are read and queued.
 
+use super::heard::Heard;
 use crate::session::{
     AUTH_FRAME_ROOM, FrameReader, FrameWriter, LeaveOutcome, Live, READER_QUEUE_BYTES,
 };
@@ -10,10 +11,9 @@ use owncord_transport::WsEvent;
 use secrecy::ExposeSecret;
 use secrecy::zeroize::Zeroizing;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinSet;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 pub(in crate::session) enum Inbound {
@@ -38,11 +38,6 @@ pub(in crate::session) enum Outbound {
     Close,
 }
 
-/// The whole milliseconds from `base` to `at`, as `last_rx` counts them.
-pub(super) fn since(base: Instant, at: Instant) -> u64 {
-    u64::try_from(at.saturating_duration_since(base).as_millis()).unwrap_or(u64::MAX)
-}
-
 /// The reader: always reads, so pings are answered and the server never
 /// sees a stalled consumer (G-037). Never waits on the reducer: a full
 /// queue ends the attempt deliberately.
@@ -50,8 +45,7 @@ pub(in crate::session) async fn reader_task(
     mut reader: Box<dyn FrameReader>,
     tx: mpsc::Sender<Inbound>,
     cancel: CancellationToken,
-    base: Instant,
-    last_rx: Arc<AtomicU64>,
+    heard: Arc<Heard>,
     overflow: Arc<Notify>,
     overflowed: Arc<AtomicBool>,
 ) {
@@ -63,7 +57,7 @@ pub(in crate::session) async fn reader_task(
             () = cancel.cancelled() => return,
             ev = reader.next() => ev,
         };
-        last_rx.store(since(base, Instant::now()), Ordering::Release);
+        heard.note();
         let (msg, last) = match ev {
             Ok(WsEvent::Text(t)) => {
                 let size = u32::try_from(t.len()).unwrap_or(u32::MAX);
@@ -196,6 +190,7 @@ mod tests {
     use owncord_proto::PROTOCOL_EPOCH;
     use owncord_transport::TransportError;
     use secrecy::SecretString;
+    use tokio::time::Instant;
 
     /// A connection that only ever has large frames.
     struct Flood;
@@ -218,8 +213,7 @@ mod tests {
             Box::new(Flood),
             tx,
             CancellationToken::new(),
-            Instant::now(),
-            Arc::default(),
+            Arc::new(Heard::new(Instant::now())),
             Arc::default(),
             Arc::clone(&overflowed),
         )

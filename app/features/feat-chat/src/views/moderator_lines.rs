@@ -7,6 +7,7 @@
 //! (`appendModerationSection`).
 
 use owncord_ui::dialog::popup;
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -214,7 +215,8 @@ impl ModeratorLines {
             .p(t.space.s1)
             .text_size(t.text.sm)
             .text_color(c.text_normal)
-            .children(rows);
+            .children(rows)
+            .with_bar(Bar::List);
         let measured = div().relative().child(list).child(
             canvas(move |b, _, _| bounds.set(b), |_, (), _, _| {})
                 .absolute()
@@ -252,7 +254,7 @@ impl Render for ModeratorLines {
                     .text_size(t.text.xs)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(c.text_faint)
-                    .child(Text::new(Key::ModeratorHeading).resolve()),
+                    .child(Text::new(Key::ModeratorHeading).resolve().to_uppercase()),
             )
             .when_some(away, |d, why| {
                 d.child(

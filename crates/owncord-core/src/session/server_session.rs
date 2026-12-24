@@ -4,6 +4,7 @@ use crate::accumulator::DeltaSink;
 use crate::asset_api::AssetSource;
 use crate::dm_api::DmSource;
 use crate::history::HistorySource;
+use crate::session::failure::FailureWatch;
 use crate::session::{
     AlertSink, AttemptId, COMMAND_QUEUE, ConnectionState, Connector, KILL_GRACE, SessionCommand,
     SessionConfig, SessionCounters, SessionExit, SessionHandle, Task, VisiblePanes, VoiceSignal,
@@ -54,7 +55,7 @@ pub struct SessionParams {
     pub sink: Arc<dyn DeltaSink>,
     /// Receives alert inputs for notifications; never blocks.
     pub alerts: Option<Arc<dyn AlertSink>>,
-    /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`](super::VOICE_QUEUE)).
+    /// Voice signals to the orchestrator.
     pub voice: mpsc::Sender<VoiceSignal>,
     /// The visible panes.
     pub panes: watch::Receiver<VisiblePanes>,
@@ -112,6 +113,7 @@ impl ServerSession {
             counters: Arc::clone(&counters),
         };
         let kill = CancellationToken::new();
+        let watch = FailureWatch::new(state_tx.clone());
         let task = Task::new(
             params,
             cmd_rx,
@@ -124,7 +126,10 @@ impl ServerSession {
             handle,
             stop,
             kill,
-            task: Some(tokio::spawn(task.run())),
+            task: Some(tokio::spawn(async move {
+                let _watch = watch;
+                task.run().await
+            })),
         }
     }
 

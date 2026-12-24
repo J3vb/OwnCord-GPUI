@@ -83,6 +83,27 @@ pub enum ShareMode {
     Motion,
 }
 
+impl ShareMode {
+    /// The size a new share gets when this mode is picked while it had
+    /// `quality`: moving pictures keep it, but are not sent in the lowest.
+    #[must_use]
+    pub const fn quality(self, quality: ShareQuality) -> ShareQuality {
+        match (self, quality) {
+            (Self::Detail, _) | (_, ShareQuality::Low) => ShareQuality::High,
+            (Self::Motion, quality) => quality,
+        }
+    }
+
+    /// The pictures a second that go with it.
+    #[must_use]
+    pub const fn fps(self) -> u32 {
+        match self {
+            Self::Detail => 30,
+            Self::Motion => 60,
+        }
+    }
+}
+
 /// How large a shared screen is sent. It is never made larger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShareQuality {

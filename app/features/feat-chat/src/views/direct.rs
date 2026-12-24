@@ -7,39 +7,47 @@
 //! line and nothing else of the shell.
 
 mod escape;
+mod presses;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Render,
-    Styled as _, Subscription, WeakEntity, Window, canvas, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
-use owncord_ui::kit::menu_focused;
-use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
-use owncord_viewmodel::{Date, Navigator, ViewModels, now_unix};
+use owncord_client::types::{ChannelId, SessionId};
+use owncord_ui::{FieldEvent, Key, MessageList, OverlayHost, Text, TextField, Theme};
+use owncord_viewmodel::{Date, Navigator, OnScreen, ViewModels, now_unix};
 
-use super::call_card::on_card;
-use super::call_panel::{CallPanel, CallPlace};
-use super::dm_data::{ChatLine, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit};
+use super::call_panel::CallPanel;
+use super::conversation::PaneShared;
+use super::dm_bar::width_probe;
+use super::dm_data::{
+    ChatLine, DIRECT_W, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right, tabs_fit,
+};
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
 use super::dm_waiting::WaitingNotice;
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{Names, TypingLine, TypingPane};
+use super::messages::{Names, TypingLine};
 use super::rich::SeenNames;
 use super::shell::ServerShell;
-use super::upload_tray::{Pane, UploadTray};
+use super::upload_tray::UploadTray;
 use crate::ChatActions;
+use popup_parts::popup_parts;
+
+mod popup_parts;
 
 /// The DM tabs, the Direct button and what opens from them.
 pub struct DirectDock {
     pub(super) models: Entity<ViewModels>,
     pub(super) chat: Rc<dyn ChatActions>,
     pub(super) shell: WeakEntity<ServerShell>,
+    /// The window's dialogs.
+    pub(super) overlay: Entity<OverlayHost>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
     /// Its autocomplete list and reply.
@@ -47,7 +55,6 @@ pub struct DirectDock {
     pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
     /// Where the reader left each conversation, shared with the main pane.
-    pub(super) places: super::conversation::Places,
     /// Its box with its files (UI-23).
     pub(super) tray: Entity<UploadTray>,
     /// The line above it naming who types.
@@ -103,17 +110,21 @@ pub struct DirectDock {
 }
 
 impl DirectDock {
-    /// The dock over `models`, sending through `chat`; `today` and `names`
-    /// are the shell's, so the popup's rows read as the main pane's.
+    /// The dock over `models`, sending through `chat`; `shared` is the
+    /// shell's, so the popup's rows read as the main pane's.
     pub(crate) fn new(
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
         shell: WeakEntity<ServerShell>,
-        today: Rc<Cell<Date>>,
-        names: Names,
+        shared: PaneShared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let PaneShared {
+            names,
+            today,
+            overlay,
+        } = shared;
         let composer = owncord_ui::ComposerEditor::new(
             Text::new(Key::ComposerPlaceholderDm).arg("name", ""),
             window,
@@ -141,7 +152,7 @@ impl DirectDock {
         );
         let levels = m.notify_levels.clone();
         let blocks = m.blocks.clone();
-        let calls = m.calls.clone();
+        let (calls, threads) = (m.calls.clone(), m.threads.clone());
         let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
@@ -149,11 +160,13 @@ impl DirectDock {
                 owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
-                this.requests_moved(cx);
+                this.requests_moved(window, cx);
                 this.clear_searches(window, cx);
                 this.sync(window, cx);
             }),
-            cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
+            cx.observe_in(&requests, window, |this, _, window, cx| {
+                this.requests_moved(window, cx);
+            }),
             cx.observe_in(&blocks, window, |this, _, window, cx| {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -165,9 +178,9 @@ impl DirectDock {
                 cx.notify();
             }),
             cx.observe_in(&direct, window, |this, _, window, cx| {
-                this.update_placeholder(window, cx);
-                cx.notify();
+                this.names_moved(window, cx);
             }),
+            cx.observe(&threads, |this, _, cx| this.places_moved(cx)),
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&calls, |_, _, cx| cx.notify()),
             cx.observe(&message_box, |_, _, cx| cx.notify()),
@@ -181,44 +194,21 @@ impl DirectDock {
             cx.observe_in(&tree, window, |this, _, window, cx| {
                 this.names_moved(window, cx);
             }),
-            chat_search.subscribe(window, cx, |_, ev, _, cx| {
-                if ev == FieldEvent::Changed {
-                    cx.notify();
-                }
-            }),
+            chat_search.subscribe(window, cx, Self::search_typed),
             cx.observe_in(&times, window, |this, _, window, cx| {
                 this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
-            people_search.subscribe(window, cx, |_, ev, _, cx| {
-                if ev == FieldEvent::Changed {
-                    cx.notify();
-                }
-            }),
+            people_search.subscribe(window, cx, Self::search_typed),
         ];
-        let typing = {
-            let models = models.clone();
-            cx.new(|cx| TypingLine::new(models, TypingPane::Dm, cx))
-        };
-        let waiting_notice = {
-            let models = models.clone();
-            cx.new(|cx| WaitingNotice::new(models, CallPlace::Popup, cx))
-        };
-        let call = {
-            let (models, chat, shell) = (models.clone(), Rc::clone(&chat), shell.clone());
-            cx.new(|cx| CallPanel::new(models, chat, shell, CallPlace::Popup, cx))
-        };
-        let tray = {
-            let (models, message_box) = (models.clone(), message_box.clone());
-            let shell = shell.clone();
-            cx.new(|cx| UploadTray::new(models, &message_box, shell, Pane::Dm, window, cx))
-        };
+        let (typing, waiting_notice, call, tray) =
+            popup_parts(&models, &chat, &shell, &message_box, window, cx);
         let mut dock = Self {
             models,
             tray,
-            places: Rc::default(),
             chat,
             shell,
+            overlay,
             composer,
             message_box,
             posting: super::posting::PostingGate::default(),
@@ -270,9 +260,9 @@ impl DirectDock {
     }
 
     /// The box a letter typed with the popup focused goes to.
-    pub(super) fn typing_box(&self, window: &Window) -> Option<owncord_ui::ComposerEditor> {
+    pub(super) fn typing_box(&self, window: &Window) -> Option<Entity<MessageBox>> {
         let writes = self.popup.is_some() && !self.posting.locked();
-        (self.popup_focus.is_focused(window) && writes).then(|| self.composer.clone())
+        (self.popup_focus.is_focused(window) && writes).then(|| self.message_box.clone())
     }
 
     /// The popup's composer (tests).
@@ -294,11 +284,13 @@ impl DirectDock {
         })
     }
 
-    /// See [`super::conversation::Conversation::forget_seen`].
-    pub(super) fn forget_seen(&self, channel: ChannelId, cx: &mut App) {
-        if let Some(open) = self.popup.as_ref().filter(|p| p.channel == channel) {
-            open.pane.update(cx, |c, _| c.forget_seen());
-        }
+    /// The conversation, while the popup shows `channel`.
+    pub(super) fn conversation(
+        &self,
+        channel: ChannelId,
+    ) -> Option<&Entity<super::conversation::Conversation>> {
+        let open = self.popup.as_ref().filter(|p| p.channel == channel)?;
+        Some(&open.pane)
     }
 
     /// The popup's files (tests).
@@ -319,11 +311,6 @@ impl DirectDock {
     /// The popup list (tests).
     pub fn popup_list(&self) -> Option<&Entity<MessageList>> {
         self.popup.as_ref().map(|p| &p.list)
-    }
-
-    /// The window of the popup's conversation (tests).
-    pub fn popup_window_key(&self) -> Option<WindowKey> {
-        self.popup.as_ref().map(|p| WindowKey(p.channel))
     }
 
     /// What `channel`'s tab shows besides its title: the second line
@@ -364,6 +351,12 @@ impl DirectDock {
         cx.notify();
     }
 
+    fn search_typed(&mut self, ev: FieldEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev == FieldEvent::Changed {
+            cx.notify();
+        }
+    }
+
     /// The panel closed: the next look starts with the whole lists.
     fn clear_searches(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.models.read(cx).navigator.read(cx).direct_open() {
@@ -383,17 +376,26 @@ impl DirectDock {
         }
     }
 
-    /// A group the picker created in `session`: shown as a pick in the
-    /// Direct panel is, unless the viewer is no longer on `session` (the
-    /// answer of a request may come after a server switch, D-134).
-    pub(crate) fn show_created(
+    /// A conversation asked of `session` while `asked_at` was on screen (a
+    /// new group, an accepted request): shown as a pick in the Direct panel
+    /// is. Whoever opened another one since keeps it, and this one gets its
+    /// tab; on another server nothing changes (D-134).
+    pub(crate) fn show_asked(
         &mut self,
         session: SessionId,
         channel: ChannelId,
+        asked_at: OnScreen,
         narrow: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.models.read(cx).navigator.read(cx).session() == Some(session) {
+        let nav = self.models.read(cx).navigator.read(cx);
+        if nav.session() != Some(session) {
+            return;
+        }
+        if nav.moved_on(asked_at) {
+            self.nav_update(cx, |n| n.add_dm_tab(channel));
+            cx.notify();
+        } else {
             self.pick_chat(channel, narrow, cx);
         }
     }
@@ -508,88 +510,6 @@ impl DirectDock {
         self.close_tab(channel, cx);
     }
 
-    /// A press outside the Direct panel closes it, unless it landed on the
-    /// Direct button (whose click toggles it).
-    pub(super) fn press_outside_panel(
-        &mut self,
-        ev: &MouseDownEvent,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.direct_bounds.get().contains(&ev.position)
-            || on_card(ev.position, cx)
-            || menu_focused(window, cx)
-        {
-            return;
-        }
-        // A Delete or Block confirm opened from the panel is over it: a press
-        // on that dialog is not a click away from the panel (G-560).
-        if self.request_confirm_open() || self.covered(cx) {
-            return;
-        }
-        let open = self.models.read(cx).navigator.read(cx).direct_open();
-        if open {
-            self.toggle_direct(cx);
-        }
-    }
-
-    /// Whether a dialog or the image viewer covers the window.
-    fn covered(&self, cx: &App) -> bool {
-        self.shell
-            .upgrade()
-            .is_some_and(|s| s.read(cx).overlay.read(cx).depth() > 0)
-    }
-
-    /// A press outside the popup minimises it (a click away, as Esc and the
-    /// "-" button do), unless it landed on what shows or toggles it: its
-    /// own tab, the Direct and "+N" buttons (whose clicks act on their own,
-    /// G-402) and the panel and menu they open. A press on another tab
-    /// minimises too, and that tab's click then shows its popup. A press on
-    /// a dialog or the image viewer over the window is not a click away.
-    pub(super) fn press_outside_popup(
-        &mut self,
-        ev: &MouseDownEvent,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let on = |b: &Rc<Cell<Bounds<Pixels>>>| b.get().contains(&ev.position);
-        if self.covered(cx)
-            || menu_focused(window, cx)
-            || on_card(ev.position, cx)
-            || self.drag.is_some()
-            || self
-                .tab_bounds
-                .get()
-                .is_some_and(|b| b.contains(&ev.position))
-            || on(&self.direct_bounds)
-            || on(&self.more_bounds)
-            || on(&self.panel_bounds)
-            || on(&self.menu_bounds)
-        {
-            return;
-        }
-        // The emoji picker of the popup's message box is over it: a press
-        // there picks, and one elsewhere closes the picker only.
-        let shell = self.shell.clone();
-        if shell
-            .read_with(cx, |s, _| s.picker_takes_press(ev.position))
-            .unwrap_or(false)
-        {
-            return;
-        }
-        self.minimise(cx);
-    }
-
-    /// A press outside the "+N" menu closes it, unless it landed on its
-    /// button.
-    pub(super) fn press_outside_more(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        if self.more_bounds.get().contains(&ev.position) {
-            return;
-        }
-        self.more_open = false;
-        cx.notify();
-    }
-
     // ---- data ----------------------------------------------------------
 
     /// `channel`'s line, `None` when it is no open DM of `session`.
@@ -672,7 +592,6 @@ impl Render for DirectDock {
                 .position(|l| l.id == open)
                 .map_or(0., |k| tab_right(visible.len(), more, k))
         });
-        let width = Rc::clone(&self.width);
         let on_row: Vec<ChannelId> = visible.iter().map(|l| l.id).collect();
         let ring = (self.tabs_focus.is_focused(window) && window.last_input_was_keyboard())
             .then(|| self.key_tab_index(&on_row));
@@ -707,7 +626,10 @@ impl Render for DirectDock {
             let calls = self.models.read(cx).calls.read(cx);
             calls.of(s).is_some_and(|c| c.incoming.is_some())
         });
-        let button = session.map(|_| self.direct_button(direct_open, unread, waiting, ringing, cx));
+        // At a high zoom in a small window: else it covers the settings button.
+        let small = (1. ..DIRECT_W).contains(&self.width.get());
+        let state = (direct_open, small);
+        let button = session.map(|_| self.direct_button(state, unread, waiting, ringing, cx));
         let panel = session
             .filter(|_| direct_open)
             .map(|session| self.panel(session, now, waiting, bottom, window, cx));
@@ -732,20 +654,7 @@ impl Render for DirectDock {
             .items_center()
             .justify_end()
             .gap(px(GAP))
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let w = f32::from(bounds.size.width);
-                        if (width.get() - w).abs() > 0.5 {
-                            width.set(w);
-                            window.refresh();
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .child(width_probe(Rc::clone(&self.width)))
             .children(tabs)
             .children(more_button)
             .children(button)

@@ -4,14 +4,15 @@
 //! version) and the page. Sizes as the current client's Deck settings
 //! (`Client/src/styles/app/deck-settings.css` in J3vb/OwnCord): at most
 //! 1280 x 960, inset by `clamp(24, 9vw, 120)` and `clamp(24, 6.4vh, 60)`;
-//! below 900 px wide or 600 px tall it fills the app.
+//! below 900 px wide or 600 px tall it fills the app. Where the nav does not
+//! fit beside the page it folds into a row (`narrow`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
@@ -21,15 +22,15 @@ use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceKind, SessionId, UserStatus};
-use owncord_services::{Spot, ThemeDesk, member_picture};
-use owncord_ui::Avatar;
+use owncord_services::ThemeDesk;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
 use owncord_ui::kit::{FocusTrapElement as _, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::OWN_THEME;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
-    TextField, Theme, ThemeTokens, UserText, retention_text,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, RowFocus,
+    SliderField, Text, TextField, Theme, ThemeTokens, Toast, ToastKind, retention_text,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -38,12 +39,14 @@ use crate::about::AboutPage;
 use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
-use crate::controls::{level_at, level_place, slider_place};
+use crate::controls::slider_place;
 use crate::devices::Devices;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
+use crate::keep_focus::Lost;
 use crate::keybinds;
 use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
+use crate::narrow::{narrow, tight};
 use crate::notifications::NotificationsPage;
 use crate::own_themes::OwnThemes;
 use crate::pages::{self, BUILT, row, section, tab_label};
@@ -53,10 +56,17 @@ use crate::profile::ProfileEditor;
 use crate::profile_page::ProfilePage;
 use crate::search::{self, marked};
 use crate::standing::Standing;
+use crate::trusted_servers::TrustedServersList;
 use crate::trusted_sites::TrustedSitesList;
 use crate::voice_keys::VoiceKeys;
 use crate::your_games::YourGames;
 use crate::{accessibility, appearance, text_images};
+use sliders::page_sliders;
+use theme_swatch::theme_swatch;
+
+mod nav;
+mod sliders;
+mod theme_swatch;
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -73,6 +83,11 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
 /// the scrolled part, px.
 const PIN_PREVIEW_MIN: f32 = 560.;
 
+/// The name of `tab`'s row in the nav.
+pub(crate) fn tab_row(tab: SettingsTab) -> gpui::ElementId {
+    SharedString::from(format!("settings-tab-{}", tab.id())).into()
+}
+
 /// Where a guarded move goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leave {
@@ -84,16 +99,27 @@ enum Leave {
 pub struct SettingsWindow {
     pub(crate) models: Entity<ViewModels>,
     pub(crate) actions: Rc<dyn SettingsActions>,
-    search: TextField,
+    pub(crate) search: TextField,
+    /// The search field was asked for where only its icon has room.
+    pub(crate) search_open: bool,
     /// The words the pages mark, as [`search::normalized`].
-    query: String,
-    focus: FocusHandle,
+    pub(crate) query: String,
+    pub(crate) focus: FocusHandle,
+    /// What lost the focus last, till it has it again.
+    pub(crate) lost: Option<Lost>,
     overlay: Entity<OverlayHost>,
     pub(crate) devices: Devices,
     /// What had the focus before the window opened; it gets it back.
     back: Option<FocusHandle>,
-    /// One focus stop per nav tab, in `SettingsTab::ALL` order.
-    tab_focus: Vec<FocusHandle>,
+    /// The keyboard in the nav: one stop, on the open page.
+    pub(crate) tab_rows: RowFocus,
+    /// Whether the folded nav shows its list.
+    pub(crate) menu_open: bool,
+    /// The row of that list the keyboard goes to once it is drawn.
+    pub(crate) menu_enter: Option<SettingsTab>,
+    /// The row the nav folds into, and its list.
+    pub(crate) menu_focus: FocusHandle,
+    pub(crate) list_focus: FocusHandle,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
     /// The On and Off segments of each on/off setting.
@@ -112,6 +138,8 @@ pub struct SettingsWindow {
     pub(crate) consent_reset: bool,
     /// Text & images: the trusted sites.
     pub(crate) trusted_sites: Entity<TrustedSitesList>,
+    /// Privacy & safety: the servers whose certificate is trusted.
+    pub(crate) trusted_servers: Entity<TrustedServersList>,
     /// The slider of each number a page sets with one.
     pub(crate) sliders: HashMap<&'static str, SliderField>,
     /// The zoom level the slider was last moved to.
@@ -135,8 +163,8 @@ pub struct SettingsWindow {
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
     profile: Entity<ProfilePage>,
-    /// The nav's Edit profile link.
-    edit_profile_focus: FocusHandle,
+    /// The name over the tabs, as last drawn.
+    own_name: Option<Arc<str>>,
     /// The microphone part of Voice & video; there only while that page
     /// shows, as it keeps the microphone open.
     microphone: Option<Entity<MicrophoneSettings>>,
@@ -162,6 +190,7 @@ impl SettingsWindow {
     ) -> Self {
         let search = TextField::new(Text::new(Key::SettingsSearch), false, window, cx);
         let navigator = models.read(cx).navigator.clone();
+        let list_focus = cx.focus_handle();
         let (members, servers) = {
             let m = models.read(cx);
             (m.shown_members().clone(), m.servers.clone())
@@ -191,6 +220,7 @@ impl SettingsWindow {
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
         let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
+        let trusted_servers = cx.new(|cx| TrustedServersList::new(overlay.clone(), cx));
         let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
             cx.observe(&your_games, |_, _, cx| cx.notify()),
@@ -202,7 +232,11 @@ impl SettingsWindow {
             cx.observe(&privacy, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
-                if this.shown_tab(cx) == Some(SettingsTab::Account) {
+                let m = this.models.read(cx);
+                let name = (m.servers.read(cx).active()).and_then(|e| m.own_name(e, cx));
+                let renamed = this.own_name != name;
+                this.own_name = name;
+                if renamed || this.shown_tab(cx) == Some(SettingsTab::Account) {
                     // The status can change while the page shows it.
                     cx.notify();
                 }
@@ -215,6 +249,12 @@ impl SettingsWindow {
             search.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Changed => this.searched(cx),
                 FieldEvent::Submit if this.query.is_empty() => {}
+                // The list shows what is left; Enter picks the first of it.
+                FieldEvent::Submit if narrow(cx) => {
+                    if let Some(&first) = this.visible_tabs(cx).first() {
+                        this.pick(first, window, cx);
+                    }
+                }
                 FieldEvent::Submit => this.enter_tabs(false, window, cx),
             }),
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
@@ -244,6 +284,10 @@ impl SettingsWindow {
                 }
                 cx.notify();
             }),
+            cx.on_focus_lost(window, Self::keep_focus),
+            cx.on_focus_out(&list_focus, window, |this, _, window, cx| {
+                this.left_menu(window, cx);
+            }),
             // Its rows are drawn as part of this window's page.
             cx.observe_in(&account, window, |this, _, window, cx| {
                 this.sync_pages(window, cx);
@@ -258,38 +302,9 @@ impl SettingsWindow {
                 }
             }),
         );
-        let mut sliders = HashMap::new();
-        for key in pages::SLIDERS {
-            let kind = registry::find(key).map(|d| &d.kind);
-            if let Some(SettingKind::Level(levels)) = kind {
-                let at = level_place(levels, actions.store().int(key));
-                let last = i64::try_from(levels.len()).unwrap_or(1) - 1;
-                let slider = SliderField::new(0, last, 1, at, cx);
-                // Applied when the thumb is let go: a level that moves the
-                // page under the mouse would drag the thumb along.
-                subs.push(slider.subscribe_released(
-                    window,
-                    cx,
-                    move |this: &mut Self, at, _, cx| {
-                        this.set_int(key, level_at(levels, at), cx);
-                    },
-                ));
-                sliders.insert(*key, slider);
-                continue;
-            }
-            let Some(SettingKind::Int { min, max }) = kind else {
-                continue;
-            };
-            let slider = SliderField::new(*min, *max, 1, actions.store().int(key), cx);
-            subs.push(
-                slider.subscribe(window, cx, move |this: &mut Self, value, _, cx| {
-                    this.actions.store().set(key, SettingValue::Int(value)).ok();
-                    cx.notify();
-                }),
-            );
-            sliders.insert(*key, slider);
-        }
+        let sliders = page_sliders(&actions, &mut subs, window, cx);
         let zoom_shown = actions.store().int(registry::ZOOM);
+        let focus = cx.focus_handle();
         let notifications = {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             cx.new(|cx| NotificationsPage::new(models, actions, window, cx))
@@ -300,14 +315,17 @@ impl SettingsWindow {
             actions,
             zoom_shown,
             search,
+            search_open: false,
             query: String::new(),
-            focus: cx.focus_handle(),
+            tab_rows: RowFocus::within(focus.clone()),
+            menu_open: false,
+            menu_enter: None,
+            menu_focus: cx.focus_handle(),
+            list_focus,
+            focus,
+            lost: None,
             overlay,
             devices: Devices::default(),
-            tab_focus: SettingsTab::ALL
-                .iter()
-                .map(|_| cx.focus_handle().tab_stop(true))
-                .collect(),
             privacy,
             switch_focus: registry::all()
                 .iter()
@@ -335,13 +353,14 @@ impl SettingsWindow {
             your_games,
             consent_reset: false,
             trusted_sites: cx.new(|cx| TrustedSitesList::new(cx)),
+            trusted_servers,
             sliders,
             notifications,
             theme_focus: pages::THEME_TILES
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            edit_profile_focus: cx.focus_handle().tab_stop(true),
+            own_name: None,
             back: None,
             microphone: None,
             about: None,
@@ -402,6 +421,8 @@ impl SettingsWindow {
         }
         let accent = self.text_setting(registry::ACCENT);
         self.accent_field.set_value(&accent, window, cx);
+        self.notifications
+            .update(cx, |n, cx| n.show_saved_volume(window, cx));
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
@@ -414,6 +435,9 @@ impl SettingsWindow {
         self.own_themes.update(cx, OwnThemes::close_editor);
         self.your_games.update(cx, YourGames::close);
         self.close_import(cx);
+        self.lost = None;
+        self.menu_open = false;
+        self.search_open = false;
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
         }
@@ -460,13 +484,22 @@ impl SettingsWindow {
         }
         let me = cx.entity().downgrade();
         // A secret shown once costs most, so it is asked about first.
-        let dialog = match self.account.read(cx).hold() {
-            Hold::Waiting => return,
-            Hold::Secret => ConfirmDialog::ask(
+        let hold = self.account.read(cx).hold();
+        let (title, body) = if hold == Hold::Setup {
+            (Key::AccountSetupTitle, Key::AccountSetupBody)
+        } else {
+            (Key::AccountSecretTitle, Key::AccountSecretBody)
+        };
+        let dialog = match hold {
+            Hold::Waiting => {
+                Toast::new(ToastKind::Info, Text::new(Key::AccountSecretWait)).show(cx);
+                return;
+            }
+            Hold::Secret | Hold::Setup => ConfirmDialog::ask(
                 &self.overlay,
                 "settings-secret",
-                Text::new(Key::AccountSecretTitle),
-                vec![Text::new(Key::AccountSecretBody)],
+                Text::new(title),
+                vec![Text::new(body)],
                 Text::new(Key::AccountSecretClose),
                 ButtonKind::Danger,
                 move |window, cx| {
@@ -525,6 +558,10 @@ impl SettingsWindow {
             return;
         }
         self.query.clone_from(&query);
+        if narrow(cx) {
+            // The list is where the pages that match are seen.
+            self.menu_open = !query.is_empty();
+        }
         search::mark(query, &self.scroll, cx);
         let tabs = self.visible_tabs(cx);
         let shown = self.shown_tab(cx);
@@ -550,15 +587,47 @@ impl SettingsWindow {
         } else {
             tabs.first().copied()
         };
-        let Some(tab) = picked else {
-            return;
-        };
+        match picked {
+            Some(tab) if narrow(cx) => self.open_menu(tab, cx),
+            Some(tab) => self.show_in_nav(tab, window, cx),
+            None => {}
+        }
+    }
+
+    /// Shows `tab` and puts the keyboard on it in the nav; not when it asked
+    /// about unsaved edits first.
+    fn show_in_nav(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.show(tab, window, cx);
-        // Not when it asked about unsaved edits first.
-        if self.tab(cx) == Some(tab)
-            && let Some(at) = SettingsTab::ALL.iter().position(|x| *x == tab)
-        {
-            window.focus(&self.tab_focus[at], cx);
+        if self.tab(cx) == Some(tab) {
+            self.tab_rows.focus(&tab_row(tab), window, cx);
+        }
+    }
+
+    /// Up, Down, Home and End in the nav show another page. In the list of a
+    /// folded nav, which covers the page, they only move the keyboard.
+    pub(crate) fn nav_key(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.tab_rows.focused(window);
+        if !self.tab_rows.on_key(ev, window, cx) {
+            return;
+        }
+        cx.stop_propagation();
+        if self.menu_open {
+            return;
+        }
+        let to = self.tab_rows.focused(window);
+        // A question about unsaved edits gives the keyboard back to where it
+        // was, on the page that is still open.
+        if let Some(from) = from {
+            self.tab_rows.focus(&from, window, cx);
+        }
+        let tab = (SettingsTab::ALL.iter()).find(|t| to == Some(tab_row(**t)));
+        if let Some(tab) = tab {
+            self.show_in_nav(*tab, window, cx);
         }
     }
 
@@ -569,10 +638,15 @@ impl SettingsWindow {
         self.search.focus(window, cx);
     }
 
-    /// Escape: the first one in a search field with words clears it, and one
-    /// with a game's name or the list of programs open closes that.
+    /// Escape: the first one folds an open list of pages, clears a search
+    /// field with words, or closes a game's name or the list of programs.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
+        if self.menu_open && self.search.is_focused(window, cx) {
+            self.menu_open = false;
+            cx.notify();
+        } else if self.menu_open {
+            self.fold_menu(window, cx);
+        } else if self.search.is_focused(window, cx) && !self.search.value(cx).is_empty() {
             self.clear_search(window, cx);
         } else if self.your_games.update(cx, YourGames::close) {
             window.focus(&self.focus, cx);
@@ -606,6 +680,9 @@ impl SettingsWindow {
             .then(|| self.active_session_id(cx))
             .flatten();
         self.account.update(cx, |a, cx| a.show(session, window, cx));
+        if self.shown_tab(cx) == Some(SettingsTab::Appearance) {
+            self.own_themes.update(cx, |o, cx| o.resume(window, cx));
+        }
         let standing = (self.shown_tab(cx) == Some(SettingsTab::PrivacySafety))
             .then(|| self.active_session_id(cx))
             .flatten();
@@ -698,9 +775,11 @@ impl SettingsWindow {
     }
 
     /// The pages about an account need one: before a sign-in only the app's
-    /// own settings are there.
+    /// own settings are there, and the certificates trusted so far.
     fn offers(&self, tab: SettingsTab, cx: &App) -> bool {
-        tab.group() == SettingsGroup::App || self.active_session_id(cx).is_some()
+        tab.group() == SettingsGroup::App
+            || self.active_session_id(cx).is_some()
+            || (tab == SettingsTab::PrivacySafety && crate::trusted_servers::any(cx))
     }
 
     /// The built tabs the search keeps, in nav order.
@@ -711,7 +790,10 @@ impl SettingsWindow {
             .iter()
             .copied()
             .filter(|t| self.offers(*t, cx))
-            .filter(|t| pages::matches(*t, &q) || self.advanced.matches(*t, &q))
+            .filter(|t| {
+                pages::matches_but(*t, &q, |label| self.left_out(label))
+                    || self.advanced.matches(*t, &q)
+            })
             .collect()
     }
 
@@ -720,12 +802,13 @@ impl SettingsWindow {
         &self.notifications
     }
 
-    /// The active server's live session and name.
-    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, String)> {
+    /// The active server's live session and its name, for a text.
+    fn active_session(&self, cx: &gpui::App) -> Option<(SessionId, SharedString)> {
         let m = self.models.read(cx);
         let servers = m.servers.read(cx);
         let e = servers.active()?;
-        Some((e.session?, e.name.to_string()))
+        let name = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
+        Some((e.session?, name))
     }
 
     fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -757,6 +840,49 @@ impl SettingsWindow {
         );
     }
 
+    /// The field that searches the settings, as wide as its place.
+    fn search_box(&self, cx: &mut Context<Self>) -> Div {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        div()
+            .debug_selector(|| "settings-search".into())
+            .capture_key_down(cx.listener(Self::search_key))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.border)
+            .bg(c.bg_tertiary)
+            .child(icon(owncord_ui::kit::IconName::Search).size(px(14.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.search.render_plain("settings-search-field".into())),
+            )
+            .when(!self.search.value(cx).is_empty(), |d| {
+                let me = cx.entity().downgrade();
+                d.child(
+                    div()
+                        .debug_selector(|| "settings-search-clear".into())
+                        .child(
+                            Button::icon(
+                                "settings-search-clear",
+                                owncord_ui::kit::IconName::X,
+                                Text::new(Key::SettingsSearchClear),
+                            )
+                            .small()
+                            .on_click(move |window, cx| {
+                                me.update(cx, |s, cx| s.clear_search(window, cx)).ok();
+                            }),
+                        ),
+                )
+            })
+    }
+
     fn title_bar(&self, tab: SettingsTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
@@ -764,7 +890,12 @@ impl SettingsWindow {
             SettingsGroup::User => Key::SettingsCrumbUser,
             SettingsGroup::App => Key::SettingsCrumbApp,
         };
-        div()
+        let name = div()
+            .text_size(t.text.xs)
+            .font_weight(FontWeight::BOLD)
+            .text_color(c.header_primary)
+            .child(Text::new(Key::Settings).resolve().to_uppercase());
+        let bar = div()
             .h(px(42.))
             .flex_none()
             .flex()
@@ -773,307 +904,66 @@ impl SettingsWindow {
             .px(px(14.))
             .border_b_1()
             .border_color(c.border)
-            .bg(c.bg_secondary)
-            .child(
-                div()
-                    .text_size(t.text.xs)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.header_primary)
-                    .child(Text::new(Key::Settings).resolve().to_uppercase()),
-            )
-            .child(div().text_color(c.text_muted).child("/"))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(t.text.sm)
-                    .text_color(c.text_muted)
-                    .child(format!("{} · ", Text::new(group).resolve()))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(c.header_primary)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(Text::new(tab_label(tab)).resolve()),
-                    )
-                    .flex()
-                    .items_center(),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "settings-search".into())
-                    .capture_key_down(cx.listener(Self::search_key))
-                    .w(px(240.))
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .rounded(t.radius.sm)
-                    .border_1()
-                    .border_color(c.border)
-                    .bg(c.bg_tertiary)
-                    .child(icon(owncord_ui::kit::IconName::Search).size(px(14.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.search.render_plain("settings-search-field".into())),
-                    )
-                    .when(!self.search.value(cx).is_empty(), |d| {
-                        let me = cx.entity().downgrade();
-                        d.child(
-                            div()
-                                .debug_selector(|| "settings-search-clear".into())
-                                .child(
-                                    Button::icon(
-                                        "settings-search-clear",
-                                        owncord_ui::kit::IconName::X,
-                                        Text::new(Key::SettingsSearchClear),
-                                    )
-                                    .small()
-                                    .on_click(
-                                        move |window, cx| {
-                                            me.update(cx, |s, cx| s.clear_search(window, cx)).ok();
-                                        },
-                                    ),
-                                ),
-                        )
-                    }),
-            )
-            .child(pages::key_chip("ESC", cx))
-            .child(
-                div().debug_selector(|| "settings-close".into()).child(
-                    Button::icon(
-                        "settings-close",
-                        owncord_ui::kit::IconName::X,
-                        Text::new(Key::SettingsClose),
-                    )
-                    .on_click({
-                        let me = cx.entity().downgrade();
-                        move |window, cx| {
-                            me.update(cx, |s, cx| s.close(window, cx)).ok();
-                        }
-                    }),
-                ),
-            )
-    }
-
-    fn nav(
-        &self,
-        active: SettingsTab,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let tabs = self.visible_tabs(cx);
-        let m = self.models.read(cx);
-        let name = m
-            .servers
-            .read(cx)
-            .active()
-            .and_then(|e| e.user_name.clone())
-            .map(|n| SharedString::from(n.to_string()))
-            .unwrap_or_default();
-        let picture = m
-            .servers
-            .read(cx)
-            .active()
-            .and_then(|e| e.session.zip(e.user))
-            .and_then(|(s, user)| member_picture(m, s, user, Spot("settings-user", 0), cx));
-        let signed_in = m
-            .servers
-            .read(cx)
-            .active()
-            .is_some_and(|e| e.session.is_some());
-        let heading = |key: Key| {
-            div()
-                .px(px(8.))
-                .pt(px(10.))
-                .pb(px(5.))
-                .text_size(t.text.xxs)
-                .font_weight(FontWeight::BOLD)
-                .text_color(c.text_muted)
-                .child(Text::new(key).resolve().to_uppercase())
-        };
-        let mut items: Vec<AnyElement> = Vec::new();
-        for (group, key) in [
-            (SettingsGroup::User, Key::SettingsUserHeading),
-            (SettingsGroup::App, Key::SettingsAppHeading),
-        ] {
-            let in_group: Vec<SettingsTab> = tabs
-                .iter()
-                .copied()
-                .filter(|x| x.group() == group)
-                .collect();
-            if in_group.is_empty() {
-                continue;
-            }
-            items.push(heading(key).into_any_element());
-            for tab in in_group {
-                let on = tab == active;
-                let id = SharedString::from(format!("settings-tab-{}", tab.id()));
-                let sel = id.to_string();
-                let focus = SettingsTab::ALL
-                    .iter()
-                    .position(|x| *x == tab)
-                    .and_then(|i| self.tab_focus.get(i).cloned());
-                items.push(
+            .bg(c.bg_secondary);
+        let bar = if !tight(cx) {
+            bar.child(name)
+                .child(div().text_color(c.text_muted).child("/"))
+                .child(
                     div()
-                        .id(id)
-                        .debug_selector(move || sel.clone())
-                        .when_some(focus, |d, f| {
-                            d.track_focus(&f)
-                                .when(f.is_focused(window), |d| d.bg(c.bg_hover))
-                        })
-                        .on_key_down(cx.listener(
-                            move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                    this.show(tab, window, cx);
-                                    cx.stop_propagation();
-                                }
-                            },
-                        ))
-                        .min_h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(t.radius.sm)
-                        .cursor_pointer()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(t.text.sm)
-                        .text_color(if on { c.header_primary } else { c.text_normal })
-                        .when(on, |d| {
-                            d.bg(c.bg_active)
+                        .text_color(c.text_muted)
+                        .child(format!("{} · ", Text::new(group).resolve()))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(c.header_primary)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .border_l(px(3.))
-                                .border_color(c.accent_text)
-                        })
-                        .hover(move |s| s.bg(c.bg_hover))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.show(tab, window, cx)),
+                                .child(Text::new(tab_label(tab)).resolve()),
                         )
-                        .child(Text::new(tab_label(tab)).resolve())
-                        .into_any_element(),
-                );
-            }
-        }
-        if tabs.is_empty() {
-            items.push(
-                div()
-                    .debug_selector(|| "settings-no-match".into())
-                    .p(px(8.))
-                    .text_size(t.text.sm)
-                    .text_color(c.text_muted)
-                    .child(Text::new(Key::SettingsNoMatch).resolve())
-                    .into_any_element(),
-            );
-        }
-        div()
-            .w(px(224.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .px(px(8.))
-            .py(px(10.))
-            .border_r_1()
-            .border_color(c.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .px(px(8.))
-                    .pt(px(6.))
-                    .pb(px(10.))
-                    .mb(px(8.))
-                    .border_b_1()
-                    .border_color(c.border)
-                    .child(Avatar::new(name.clone(), px(32.)).picture(picture))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(UserText::new(name).0),
-                            )
-                            .when(signed_in, |d| {
-                                d.child(
-                                    div()
-                                        .id("settings-edit-profile")
-                                        .debug_selector(|| "settings-edit-profile".into())
-                                        .track_focus(&self.edit_profile_focus)
-                                        .cursor_pointer()
-                                        .text_size(t.text.xs)
-                                        .text_color(c.accent_text)
-                                        .hover(|s| s.underline())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.show(SettingsTab::Account, window, cx);
-                                        }))
-                                        .on_key_down(cx.listener(
-                                            |this, ev: &gpui::KeyDownEvent, window, cx| {
-                                                if matches!(
-                                                    ev.keystroke.key.as_str(),
-                                                    "enter" | "space"
-                                                ) {
-                                                    this.show(SettingsTab::Account, window, cx);
-                                                    cx.stop_propagation();
-                                                }
-                                            },
-                                        ))
-                                        .child(Text::new(Key::EditProfile).resolve()),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("settings-nav-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(items),
-            )
-            .child(div().my(px(8.)).h(px(1.)).bg(c.border))
-            .when(signed_in, |d| {
-                d.child(
-                    owncord_ui::pressable(div().id("settings-log-out"), cx)
-                        .debug_selector(|| "settings-log-out".into())
-                        .min_h(px(28.))
-                        .px(px(8.))
                         .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .rounded(t.radius.sm)
-                        .cursor_pointer()
-                        .text_size(t.text.sm)
-                        .text_color(c.red)
-                        .hover(move |s| s.bg(c.bg_hover))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.confirm_log_out(window, cx);
-                        }))
-                        .child(icon(owncord_ui::kit::IconName::LogOut).size(px(16.)))
-                        .child(Text::new(Key::LogOut).resolve()),
+                        .items_center(),
                 )
-            })
-            .child(
-                div()
-                    .px(px(8.))
-                    .pt(px(6.))
-                    .text_size(t.text.xs)
-                    .text_color(c.text_muted)
-                    .child(
-                        Text::new(Key::SettingsVersion)
-                            .arg("version", self.actions.version())
-                            .resolve(),
-                    ),
+                .child(
+                    self.search_box(cx)
+                        .w(px(if narrow(cx) { 190. } else { 240. })),
+                )
+                .child(pages::key_chip("ESC", cx))
+        } else if self.search_open || !self.query.is_empty() {
+            bar.child(self.search_box(cx).flex_1().min_w_0())
+        } else {
+            let me = cx.entity().downgrade();
+            let find = Button::icon(
+                "settings-search-open",
+                owncord_ui::kit::IconName::Search,
+                Text::new(Key::SettingsSearch),
             )
+            .on_click(move |window, cx| {
+                me.update(cx, |s, cx| s.find(window, cx)).ok();
+            });
+            bar.child(name.flex_1()).child(
+                div()
+                    .debug_selector(|| "settings-search-open".into())
+                    .child(find),
+            )
+        };
+        bar.child(
+            div().debug_selector(|| "settings-close".into()).child(
+                Button::icon(
+                    "settings-close",
+                    owncord_ui::kit::IconName::X,
+                    Text::new(Key::SettingsClose),
+                )
+                .on_click({
+                    let me = cx.entity().downgrade();
+                    move |window, cx| {
+                        me.update(cx, |s, cx| s.close(window, cx)).ok();
+                    }
+                }),
+            ),
+        )
     }
 
     /// The statuses to pick from, as in the user bar's menu.
@@ -1197,44 +1087,6 @@ impl SettingsWindow {
         let c = t.colors;
         let own = t.name == OWN_THEME;
         let chosen = self.theme_choice();
-        let picture = |p: ThemeTokens| {
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .bg(p.colors.bg_tertiary)
-                .child(div().w(px(14.)).h_full().bg(p.colors.bg_secondary))
-                .child(
-                    div()
-                        .flex_1()
-                        .p(px(5.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .bg(p.colors.bg_primary)
-                        .child(
-                            div()
-                                .h(px(4.))
-                                .w(px(28.))
-                                .rounded_full()
-                                .bg(p.colors.text_normal),
-                        )
-                        .child(
-                            div()
-                                .h(px(4.))
-                                .w(px(20.))
-                                .rounded_full()
-                                .bg(p.colors.text_muted),
-                        )
-                        .child(
-                            div()
-                                .h(px(6.))
-                                .w(px(16.))
-                                .rounded_full()
-                                .bg(p.colors.accent),
-                        ),
-                )
-        };
         let tiles = pages::THEME_TILES
             .iter()
             .enumerate()
@@ -1247,18 +1099,25 @@ impl SettingsWindow {
                     div()
                         .size_full()
                         .flex()
-                        .child(picture(ThemeTokens::for_setting("dark", true)))
-                        .child(picture(ThemeTokens::for_setting("light", false)))
+                        .child(theme_swatch(ThemeTokens::for_setting("dark", true)))
+                        .child(theme_swatch(ThemeTokens::for_setting("light", false)))
                 } else {
                     div()
                         .size_full()
                         .flex()
-                        .child(picture(ThemeTokens::for_setting(value, true)))
+                        .child(theme_swatch(ThemeTokens::for_setting(value, true)))
                 };
                 div()
                     .id(id)
                     .debug_selector(move || sel.clone())
-                    .w(px(112.))
+                    .map(|d| {
+                        if narrow(cx) {
+                            // As many as fit, all of the same width.
+                            d.flex_1().min_w(px(76.)).max_w(px(112.))
+                        } else {
+                            d.w(px(112.))
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(6.))
@@ -1268,7 +1127,6 @@ impl SettingsWindow {
                     .on_key_down(
                         cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
                             match ev.keystroke.key.as_str() {
-                                "enter" | "space" => this.pick_theme(value, cx),
                                 "left" | "up" => this.step_theme(-1, window, cx),
                                 "right" | "down" => this.step_theme(1, window, cx),
                                 _ => return,
@@ -1283,7 +1141,11 @@ impl SettingsWindow {
                             .rounded(t.radius.sm)
                             .border_2()
                             .border_color(if on { c.accent } else { c.border })
-                            .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
+                            .when(focus.is_focused(window), |d| {
+                                // Its edge is the accent, which can be the
+                                // colour of the ring.
+                                d.border_color(if on { c.header_primary } else { c.focus_ring })
+                            })
                             .child(art),
                     )
                     .child(
@@ -1357,7 +1219,10 @@ impl SettingsWindow {
         match tab {
             SettingsTab::PrivacySafety => {
                 let mut page = self.standing.update(cx, |s, cx| s.sections(cx));
-                page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                if self.active_session_id(cx).is_some() {
+                    page.extend(self.privacy.update(cx, |p, cx| p.sections(window, cx)));
+                }
+                page.push(self.trusted_servers.clone().into_any_element());
                 page
             }
             SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
@@ -1465,25 +1330,68 @@ impl Render for SettingsWindow {
             return div().id("settings-closed").into_any_element();
         };
         self.follow_zoom(window, cx);
+        self.give_focus_back(window, cx);
         let t = *Theme::of(cx);
         let c = t.colors;
         let area = window.viewport_size();
         let (w, h) = window_size(f32::from(area.width), f32::from(area.height));
+        self.measure(w, window, cx);
+        let folded = narrow(cx);
         let mut page = self.page(tab, window, cx);
         // The sample chat stays in sight while the page scrolls, where there
         // is room for both.
         let mut pinned =
             (tab == SettingsTab::Appearance).then(|| appearance::pinned(self, window, cx));
-        if h < PIN_PREVIEW_MIN {
+        if folded || h < PIN_PREVIEW_MIN {
             page.splice(0..0, pinned.take());
         }
+        let page = div()
+            .id("settings-page")
+            .debug_selector(|| "settings-page".into())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(18.))
+            .pb(px(24.))
+            // The folded menu's row stands close over it.
+            .when(folded, |d| d.pt(px(12.)))
+            .children(page)
+            .with_bar_of(&self.scroll, Bar::Page);
+        let body = if folded {
+            self.folded(tab, page, cx)
+        } else {
+            let title = div()
+                .flex_none()
+                .px(px(18.))
+                .pb(px(12.))
+                .text_size(t.text.lg)
+                .font_weight(FontWeight::BOLD)
+                .text_color(c.header_primary)
+                .child(Text::new(tab_label(tab)).resolve());
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.nav(tab, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .pt(px(16.))
+                        .child(title)
+                        .children(pinned.map(|p| div().flex_none().px(px(18.)).child(p)))
+                        .child(page),
+                )
+        };
         div()
             .key_context(SETTINGS_CONTEXT)
             .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &FindSetting, window, cx| {
                 // A dialog over the window keeps the keys.
                 if this.overlay.read(cx).depth() == 0 {
-                    this.search.focus_all(window, cx);
+                    this.find(window, cx);
                 }
             }))
             .absolute()
@@ -1517,46 +1425,7 @@ impl Render for SettingsWindow {
                     .bg(c.bg_primary)
                     .text_color(c.text_normal)
                     .child(self.title_bar(tab, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .child(self.nav(tab, window, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .pt(px(16.))
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .px(px(18.))
-                                            .pb(px(12.))
-                                            .text_size(t.text.lg)
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(c.header_primary)
-                                            .child(Text::new(tab_label(tab)).resolve()),
-                                    )
-                                    .children(
-                                        pinned.map(|p| div().flex_none().px(px(18.)).child(p)),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("settings-page")
-                                            .debug_selector(|| "settings-page".into())
-                                            .flex_1()
-                                            .min_h_0()
-                                            .overflow_y_scroll()
-                                            .track_scroll(&self.scroll)
-                                            .px(px(18.))
-                                            .pb(px(24.))
-                                            .children(page),
-                                    ),
-                            ),
-                    ),
+                    .child(body),
             )
             .child(self.overlay.clone())
             // Tab stays in the settings window.

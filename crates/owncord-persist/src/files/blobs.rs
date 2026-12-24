@@ -14,12 +14,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::atomic::{read_capped, write_atomic};
+use crate::atomic::{read_capped, remove_dir_if_present, write_atomic};
 use crate::error::{PersistError, io_err};
 use crate::paths::AppPaths;
 
 /// The folder of the blob cache inside an account's cache folder.
 pub const BLOBS_DIR: &str = "blobs";
+
+/// The folder beside it, with the files the user opened in another app.
+pub const OPENED_DIR: &str = "opened";
 
 /// Default cap of one account's blob cache, in bytes.
 pub const DEFAULT_BLOB_CACHE_BYTES: u64 = 256 * 1024 * 1024;
@@ -84,15 +87,34 @@ fn folders(dir: &Path) -> (Vec<PathBuf>, bool) {
 /// opens meanwhile sees the deleted blobs as missing. Returns whether every
 /// blob went.
 pub fn clear_blob_folders(paths: &AppPaths) -> bool {
-    let (servers, mut all) = folders(&paths.cache_dir().join("accounts"));
+    let (accounts, mut all) = account_folders(paths.cache_dir());
+    for account in accounts {
+        all &= delete_blobs(&account.join(BLOBS_DIR));
+    }
+    all
+}
+
+/// Deletes the files that were opened in another app, of every account under
+/// `paths`. Returns whether all went: an app may still hold one open.
+pub fn clear_opened_folders(paths: &AppPaths) -> bool {
+    let (accounts, mut all) = account_folders(paths.cache_dir());
+    for account in accounts {
+        all &= remove_dir_if_present(&account.join(OPENED_DIR)).is_ok();
+    }
+    all
+}
+
+/// The accounts' folders under `root`, the data or the cache folder, and
+/// whether all could be listed.
+pub(crate) fn account_folders(root: &Path) -> (Vec<PathBuf>, bool) {
+    let (servers, mut all) = folders(&root.join("accounts"));
+    let mut found = Vec::new();
     for server in servers {
         let (accounts, read) = folders(&server);
         all &= read;
-        for account in accounts {
-            all &= delete_blobs(&account.join(BLOBS_DIR));
-        }
+        found.extend(accounts);
     }
-    all
+    (found, all)
 }
 
 #[derive(Debug, Clone, Copy)]

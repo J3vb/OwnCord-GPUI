@@ -37,6 +37,16 @@ const COLORS: [(&str, &str, Key); PICKED.len()] = [
 /// The editor is done: saved or cancelled.
 pub(crate) struct EditorClosed;
 
+/// Changes that were not saved yet when the window closed to the tray.
+pub(crate) struct ThemeDraft {
+    /// The theme as it was opened.
+    start: SavedTheme,
+    /// As it was then, with the name typed.
+    edited: SavedTheme,
+}
+
+impl gpui::Global for ThemeDraft {}
+
 pub(crate) struct ThemeEditor {
     desk: Entity<ThemeDesk>,
     /// The theme as it was opened.
@@ -64,8 +74,26 @@ impl ThemeEditor {
             base: base_now(cx),
             ..SavedTheme::default()
         });
+        let edited = start.clone();
+        let this = Self::resume(desk, ThemeDraft { start, edited }, window, cx);
+        this.name.focus(window, cx);
+        this
+    }
+
+    /// Goes on with what a closed window left.
+    pub(crate) fn resume(
+        desk: Entity<ThemeDesk>,
+        kept: ThemeDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let ThemeDraft { start, edited } = kept;
         let name = TextField::new(Text::new(Key::ThemeName), false, window, cx);
-        name.set_value(start.name.clone(), window, cx);
+        name.set_value(edited.name.clone(), window, cx);
+        let draft = SavedTheme {
+            name: start.name.clone(),
+            ..edited
+        };
         let mut subs = vec![
             name.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
                 this.error = None;
@@ -90,15 +118,14 @@ impl ThemeEditor {
             })
             .collect();
         let picture =
-            cx.new(|cx| PicturePart::new(desk.clone(), start.picture.clone(), window, cx));
+            cx.new(|cx| PicturePart::new(desk.clone(), draft.picture.clone(), window, cx));
         subs.push(cx.observe(&picture, |this, picture, cx| {
             this.draft.picture = picture.read(cx).now().cloned();
             cx.notify();
         }));
-        name.focus(window, cx);
         let this = Self {
             desk,
-            draft: start.clone(),
+            draft,
             start,
             name,
             colors,
@@ -113,6 +140,17 @@ impl ThemeEditor {
     /// Whether leaving now would lose something.
     pub(crate) fn dirty(&self, cx: &App) -> bool {
         self.draft != self.start || self.name.value(cx).trim() != self.start.name
+    }
+
+    /// What to go on with later; `None` without changes.
+    pub(crate) fn kept(&self, cx: &App) -> Option<ThemeDraft> {
+        self.dirty(cx).then(|| ThemeDraft {
+            start: self.start.clone(),
+            edited: SavedTheme {
+                name: self.name.value(cx).to_string(),
+                ..self.draft.clone()
+            },
+        })
     }
 
     /// The part with the picture.
@@ -220,12 +258,14 @@ impl ThemeEditor {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .child(
                         div()
                             .debug_selector(|| "own-theme-name".into())
                             .w(px(260.))
+                            .max_w_full()
                             .child(self.name.render("own-theme-name".into())),
                     )
                     .child(div().flex_1())
@@ -284,24 +324,27 @@ impl ThemeEditor {
     }
 
     /// The parts that scroll.
-    pub(crate) fn sections(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn sections(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = *Theme::of(cx);
         let cell = |&(name, id, label): &(&'static str, &'static str, Key)| {
             div()
                 .flex_1()
+                // Two of them beside each other, or one under the other.
+                .min_w(px(200.))
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(10.))
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(t.text.sm)
                         .text_color(t.colors.text_normal)
                         .child(Text::new(label).resolve()),
                 )
-                .children(self.colors.get(name).map(|f| f.render(id, cx)))
+                .children(self.colors.get(name).map(|f| f.render(id, window, cx)))
         };
         let rows: Vec<AnyElement> = COLORS
             .chunks(2)
@@ -309,7 +352,9 @@ impl ThemeEditor {
                 div()
                     .py(px(6.))
                     .flex()
-                    .gap(px(28.))
+                    .flex_wrap()
+                    .gap_x(px(28.))
+                    .gap_y(px(12.))
                     .children(pair.iter().map(cell))
                     .into_any_element()
             })

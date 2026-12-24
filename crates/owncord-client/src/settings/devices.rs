@@ -80,6 +80,8 @@ impl SettingsStore {
 
 #[cfg(test)]
 mod tests {
+    use owncord_voice_api::DeviceId;
+
     use super::*;
 
     #[test]

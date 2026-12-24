@@ -16,17 +16,17 @@ use owncord_client::event_log::{CallPhase, Event, EventLog, Link};
 use owncord_client::last_run::{LeftRun, RunWatch};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::settings::registry as setting;
-use owncord_client::types::{CallStatus, ConnectionState, SessionId, WindowKey};
+use owncord_client::types::{CallStatus, ConnectionState, SessionId};
 use owncord_client::{ClientHandle, PersistRoot, Persistence, SettingGroup, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::text::{Key, Text};
-use owncord_viewmodel::{Layout, MainContent, NotifyLevels, TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{Layout, MainContent, NotifyLevels, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
 use crate::logging::Logs;
-use crate::platform::{InstanceListener, JumpTo, MainWindow, ReopenMain};
+use crate::platform::{InstanceListener, MainWindow, ReopenMain};
 use crate::settings::ClientSettings;
 use crate::shell::AppShell;
 use feat_chat::CallCard;
@@ -198,6 +198,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
         owncord_services::init_trusted_sites(Arc::clone(&persistence.trusted_sites), cx);
+        crate::certificates::init(&persistence, handle.clone(), cx);
         owncord_services::init_clips(
             handle.clip_fetch(),
             std::sync::Arc::new(crate::voice::ClipDevice),
@@ -226,8 +227,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_services::init_games(Arc::clone(&persistence.games), &handle, &models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
-        // A queued alert wakes the pump too; draining after the turn finds
-        // the view models holding that turn's deltas.
+        // A queued alert wakes the pump too; draining once no deltas are
+        // left over finds the view models holding what it is about.
         let drain = move |cx: &mut App| {
             if let Some(models) = weak.upgrade() {
                 alerts::drain(&queue, &models, cx);
@@ -250,6 +251,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
         watchers.push(ViewModels::follow_layout(&models, cx));
+        crate::server_choices::follow(&models, cx);
         watch_call(&handle, &models, cx);
         crate::voice_notices::follow(&handle, &models, cx);
         // Before any call: the first join starts with them.
@@ -274,9 +276,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         ));
         watchers.push(crate::call_alerts::install(&handle.settings(), &models, cx));
-        let save_notice = persistence
-            .disk()
-            .map(|(_, writer)| crate::save_notice::follow(writer.unsaved(), cx));
+        watchers.extend(crate::saved_files::follow(
+            persistence.problems(),
+            &models,
+            cx,
+        ));
+        let mut unsaved = vec![handle.unsent_unwritten()];
+        unsaved.extend(persistence.disk().map(|(_, writer)| writer.unsaved()));
+        let save_notice = crate::save_notice::follow(unsaved, cx);
         let connect = ClientConnect::new(handle.clone(), &persistence);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
@@ -369,18 +376,17 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let ([idle_poll, idle_voice], idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
-        tasks.extend([dispatch, idle_poll, idle_voice]);
+        let network = spawn_tokio(cx, handle.clone().follow_network());
+        let network = cx.spawn(async move |_| {
+            network.await.ok();
+        });
+        tasks.extend([dispatch, idle_poll, idle_voice, network]);
         keep_for_app_lifetime(tasks, watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }
         keep_reopening(config.window_size, &models, &registry, &notices, cx);
-        let jumper = handle.clone();
-        cx.set_global(JumpTo(Rc::new(move |session, channel, message, _| {
-            if let Err(e) = jumper.jump_to_message(session, WindowKey(channel), message) {
-                tracing::debug!(error = %e, "jump not asked for");
-            }
-        })));
+        crate::thread_links::set_jumps(&handle, cx);
         cx.set_global(MainWindow::default());
         if hidden {
             crate::platform::start_hidden(cx);
@@ -412,11 +418,11 @@ fn follow_event_switch(store: &SettingsStore, events: Arc<EventLog>, cx: &mut Ap
 
 fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
     let ack = client.clone();
-    let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
+    let tz = crate::time_format::system_zone();
     let pictures = owncord_services::Pictures::session_ender(cx);
     let clips = owncord_services::Clips::session_ender(cx);
     let recordings = owncord_services::recording_ender(cx);
-    cx.new(|cx| {
+    let models = cx.new(|cx| {
         ViewModels::new(
             cx,
             tz,
@@ -427,7 +433,10 @@ fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
                 ack.ack_session_ended(s);
             }),
         )
-    })
+    });
+    let empty_group = Text::new(Key::GroupEmptyName).resolve().to_string();
+    (models.read(cx).direct.clone()).update(cx, |d, _| d.call_empty_groups(Arc::from(empty_group)));
+    models
 }
 
 fn destinations(
@@ -683,9 +692,12 @@ fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) 
     .detach();
 }
 
+/// How long after the start the link handler is looked at.
+const REGISTER_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Serves later launches (design note section 2) and, in release builds,
-/// registers this binary as the `owncord-next://` handler. Runs inside the
-/// runtime's context.
+/// registers this binary as the `owncord-next://` handler a little later.
+/// Runs inside the runtime's context.
 fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx: &mut App) {
     match lock.serve(os::instance_handler(events)) {
         Ok(server) => {
@@ -700,8 +712,13 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
+        // detached: ends by itself; without it the next start repairs the entry.
         tokio::task::spawn_blocking(os::repair_login_entry);
+        // detached: ends by itself; without it the next start registers the handler.
         tokio::spawn(async move {
+            // The desktop's tool for it is a slow script: not beside the
+            // first window.
+            tokio::time::sleep(REGISTER_AFTER).await;
             match os::register_link_handler(&exe).await {
                 Ok(r) => tracing::debug!(?r, "link handler registration"),
                 Err(e) => tracing::warn!(error = %e, "could not register the link handler"),
@@ -714,8 +731,11 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
 #[expect(clippy::exit, reason = "the orderly way out hangs")]
 fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
-    // The log has its own writer thread.
-    std::thread::park_timeout(crate::logging::FLUSH);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the last thing this process does; the log has its own writer thread"
+    )]
+    std::thread::sleep(crate::logging::FLUSH);
     std::process::exit(1);
 }
 
@@ -860,9 +880,10 @@ fn open_shell(
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
     let saved = models.read(cx).layout.read(cx).window();
-    let place = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
+    let (place, display_id) = crate::window_place::opening(saved, size, MIN_WINDOW, cx);
     let options = WindowOptions {
         window_bounds: Some(place),
+        display_id,
         window_min_size: Some(MIN_WINDOW),
         app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
@@ -875,6 +896,7 @@ fn open_shell(
             crate::appearance::follow_os(window, cx);
             crate::health::follow_window(window, cx);
             crate::window_place::follow(&m, window, cx);
+            crate::time_format::follow_zone(&m, window, cx);
             crate::platform::watch_focus(window, cx);
             AppShell::new(m, registry, window, cx).with_notices(notices)
         })
@@ -929,7 +951,7 @@ const TRAY_ICON: &[u8; 32 * 32 * 4] = include_bytes!("../assets/icon-32.rgba");
 #[cfg(test)]
 mod tests {
     use owncord_client::types::{DeltaSink as _, SessionId, SharedAccumulator, WindowKey};
-    use owncord_viewmodel::fixtures;
+    use owncord_viewmodel::{TimeZone, fixtures};
 
     use super::*;
 

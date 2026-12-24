@@ -7,7 +7,7 @@ keys! {
     ShareGame = "Share the game you are playing";
     /// What it does.
     ShareGameDesc =
-        "Show other members which game you are playing. While this is on, OwnCord checks the programs running on this computer for a known game and sends only the game's name. While it is off, nothing is checked or sent.";
+        "Show other members which game you are playing. While this is on, OwnCord checks the programs running on this PC for a known game and sends only the game's name. While it is off, nothing is checked or sent.";
     /// What was found.
     GameDetected = "Detected now: {game}";
     /// Nothing was found.
@@ -18,7 +18,7 @@ keys! {
     YourGames = "Your games";
     /// What the list is.
     YourGamesDesc =
-        "The games seen on this computer and the ones you added. Rename a game to show a different name, or turn Show to others off to never show it. These choices stay on this computer.";
+        "The games seen on this PC and the ones you added. Rename a game to show a different name, or turn Show to others off to never show it. These choices stay on this PC.";
     /// The list has no game.
     YourGamesEmpty =
         "No games yet. A game shows up here once it has been detected, or add one yourself.";
@@ -42,15 +42,14 @@ keys! {
     /// The heading over the programs.
     GamePick = "Pick a running program";
     /// What the programs are.
-    GamePickDesc =
-        "These are the programs running on this computer now. The list stays on this computer.";
+    GamePickDesc = "These are the programs running on this PC now. The list stays on this PC.";
     /// The filter of the programs.
     GameFilter = "Filter programs";
     /// The programs are being read.
-    GameLooking = "Looking at running programs";
+    GameLooking = "Looking at running programs…";
     /// There are none.
     GameNoPrograms =
-        "No programs found. Start the game first, then open this list again. Finding programs is not available on every computer.";
+        "No programs found. Start the game first, then open this list again. OwnCord can't find programs on every PC.";
     /// The filter hides them all.
     GameNoMatch = "No program matches the filter.";
     /// The name cannot be used.

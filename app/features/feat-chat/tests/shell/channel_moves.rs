@@ -60,20 +60,20 @@ fn a_menu_step_shows_at_once(cx: &mut TestAppContext) {
     let menu = |vcx: &mut VisualTestContext| {
         shell.read_with(vcx, |s, cx| s.channel_menu(ChannelId::new(2).unwrap(), cx))
     };
-    assert!(!labels(&menu(&mut vcx)).contains(&"Move Down".into()));
+    assert!(!labels(&menu(&mut vcx)).contains(&"Move down".into()));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     let items = menu(&mut vcx);
     (sent.manage_answers.borrow_mut()).push_back(Err(ChannelError::Forbidden));
     let step = items
         .iter()
-        .find(|i| labels(std::slice::from_ref(i)) == ["Move Down"]);
+        .find(|i| labels(std::slice::from_ref(i)) == ["Move down"]);
     assert!(step.unwrap().is_enabled());
     let start = ["channel-2", "channel-3", "channel-4"];
     assert!(order(&mut vcx, start));
-    choose(&mut vcx, &items, &["Move Down"]);
+    choose(&mut vcx, &items, &["Move down"]);
     assert!(!moved(&sent).is_empty());
     assert!(order(&mut vcx, start), "refused, so back");
-    choose(&mut vcx, &items, &["Move Down"]);
+    choose(&mut vcx, &items, &["Move down"]);
     assert!(order(&mut vcx, ["channel-3", "channel-2", "channel-4"]));
     // The server took it and never says so: its own order is back.
     let wait = std::time::Duration::from_secs(3);

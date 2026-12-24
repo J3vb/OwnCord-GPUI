@@ -3,10 +3,8 @@
 keys! {
     /// "Sign in" (title and button).
     SignInTitle = "Sign in";
-    /// "Connect to your server".
-    SignInSubtitle = "Connect to your server";
-    /// "Server Address".
-    HostLabel = "Server Address";
+    /// "Server address".
+    HostLabel = "Server address";
     /// "e.g. chat.example.com:8443".
     HostPlaceholder = "e.g. chat.example.com:8443";
     /// "Username".
@@ -15,13 +13,15 @@ keys! {
     PasswordLabel = "Password";
     /// "Signing in…".
     SigningIn = "Signing in…";
-    /// "Signing out…": `connect` waits for a sign-out of the same profile.
-    SigningOut = "Signing out…";
-    /// "Two-Factor Authentication".
-    TotpTitle = "Two-Factor Authentication";
-    /// The TOTP explanation.
+    /// "Logging out…": `connect` waits for a sign-out of the same profile.
+    SigningOut = "Logging out…";
+    /// "Two-factor authentication".
+    TotpTitle = "Two-factor authentication";
+    /// The TOTP explanation; `{server}` asks for the code.
     TotpDescription =
-        "Enter the 6-digit code from your authenticator app, or an emergency recovery code.";
+        "Enter the 6-digit code for {server} from your authenticator app, or a recovery code.";
+    /// Under the code field.
+    TotpHint = "Signs in by itself after the sixth digit.";
     /// "Authentication or recovery code".
     TotpLabel = "Authentication or recovery code";
     /// "000000 or XXXXX-XXXXX".
@@ -30,32 +30,30 @@ keys! {
     TotpVerify = "Verify";
     /// "Verifying…".
     TotpVerifying = "Verifying…";
-    /// "Verification failed.".
-    TotpFailed = "Verification failed.";
+    /// "Couldn't check the code. Try again.".
+    TotpFailed = "Couldn't check the code. Try again.";
     /// "Cancel".
     Cancel = "Cancel";
-    /// "New Server Certificate".
-    CertFirstUseTitle = "New Server Certificate";
     /// "Confirm the certificate fingerprint".
     CertFirstUseHeading = "Confirm the certificate fingerprint";
     /// First-use explanation.
     CertFirstUseDescription =
-        "This is the first connection to this server, so its certificate is not yet trusted. Verify the fingerprint below out-of-band (e.g. with the server operator) before trusting it — on an untrusted network an attacker could present a fake certificate.";
+        "This is your first connection to this server, so its certificate is not trusted yet. Check the fingerprint below with the server owner first, by phone or in person. On a network you don't trust, someone could show you a fake certificate.";
     /// "Fingerprint".
     CertFingerprint = "Fingerprint";
-    /// "Trust This Certificate".
-    CertFirstUseAccept = "Trust This Certificate";
-    /// "Certificate Changed".
-    CertMismatchHeading = "Certificate Changed";
+    /// "Trust this certificate".
+    CertFirstUseAccept = "Trust this certificate";
+    /// "Certificate changed".
+    CertMismatchHeading = "Certificate changed";
     /// Changed-certificate explanation.
     CertMismatchDescription =
-        "This server is presenting a different certificate from the one you trusted before. Verify the fingerprint with the server owner through another channel before accepting, and accept only if it matches Current below, character for character. If it does not match, or you cannot check, choose Disconnect.";
+        "This server shows a different certificate from the one you trusted before. Check the new fingerprint with the server owner first, by phone or in person. Accept it only if it matches Current below, character for character. If it does not match, or you can't check it, choose Disconnect.";
     /// "Previous".
     CertPrevious = "Previous";
     /// "Current".
     CertCurrent = "Current";
-    /// "Accept New Certificate".
-    CertMismatchAccept = "Accept New Certificate";
+    /// "Accept new certificate".
+    CertMismatchAccept = "Accept new certificate";
     /// "Disconnect".
     CertReject = "Disconnect";
     /// "Host".
@@ -69,21 +67,29 @@ keys! {
     /// The server took too long.
     ErrorNoAnswer = "The server did not answer in time. Try again in a moment.";
     /// This computer has no network.
-    ErrorOffline = "This computer looks offline. Check its network connection.";
+    ErrorOffline = "This PC looks offline. Check its network connection.";
     /// A security filter in front of the server answers instead of it.
     FilterBlocks =
         "The server's security filter is blocking the app. It wants a check that the app can't show, like a captcha. This usually clears on its own. If it keeps happening, the server owner can allow OwnCord in the filter.";
-    /// "Server error".
-    ErrorServer = "Server error";
-    /// "Could not start your session. Try signing in again.".
-    ErrorSessionFailed = "Could not start your session. Try signing in again.";
+    /// "The server had a problem. Try again in a moment.".
+    ErrorServer = "The server had a problem. Try again in a moment.";
+    /// The server answers that it cannot do this now.
+    ErrorUnavailable = "The server is temporarily unavailable. Try again in a moment.";
+    /// Something else than an OwnCord server answers.
+    ErrorNotOwnCord =
+        "Something answers at this address, but it isn't an OwnCord server. Check the address and the port. If they are right, ask the server owner.";
+    /// The server's answer is not one this version knows.
+    ErrorUnreadable =
+        "OwnCord can't read this server's answer. Check for updates, or ask the server owner to update the server.";
+    /// "Couldn't start your session. Sign in again.".
+    ErrorSessionFailed = "Couldn't start your session. Sign in again.";
     /// The remembered password is gone or was refused.
     ErrorSavedPasswordGone = "The saved password no longer works. Type your password.";
     /// The system keyring did not answer.
     ErrorKeychain =
-        "The system keyring did not answer. Unlock it and try again, or type your password.";
+        "Your system's password store did not answer. Unlock it and try again, or type your password.";
     /// A session to come back to is over and no password is saved.
-    ErrorSignInAgain = "Type your password to sign in again.";
+    ErrorSignInAgain = "Your sign-in here has ended. Type your password to sign in again.";
     /// The form names a server that is open with another account.
     ErrorOpenAsAnother =
         "{server} is open as {user}. Log out there first to sign in with another account.";
@@ -129,6 +135,10 @@ keys! {
     EndedNoAnswerTitle = "The server did not answer";
     /// Its explanation; `{server}`.
     EndedNoAnswerBody = "{server} did not finish the sign-in in time.";
+    /// The app's own connection stopped on an error.
+    EndedFailedTitle = "The connection stopped";
+    /// Its explanation; `{server}`.
+    EndedFailedBody = "This app ran into a problem with {server}. Try again to go on.";
     /// Closes the server's tab; it stays saved.
     EndedCloseTab = "Close tab";
     /// Removes the server from this app.
@@ -138,9 +148,19 @@ keys! {
     /// Signs in again.
     EndedSignInAgain = "Sign in again";
     /// Tries the server again.
-    EndedTryAgain = "Try again";
+    EndedTryAgain = "Retry";
     /// "Too many requests. Try again later.".
     ErrorRateLimited = "Too many requests. Try again later.";
+    /// What the user did was not sent: there is no connection.
+    ErrorNotConnected = "Not connected. Try again when you're back online.";
+    /// Refused: the server's wait for new members runs.
+    ErrorNewMember = "New members wait a few minutes before they can do this.";
+    /// Refused: a moderator's timeout runs.
+    ErrorTimedOut = "You can't do this while you are timed out.";
+    /// Refused: too many mentions.
+    ErrorMentions = "Too many mentions: wait a moment.";
+    /// The server gave up on the request; nothing happened.
+    ErrorTookTooLong = "The server took too long. Try again.";
     /// The server address is empty.
     HostRequired = "Server address is required.";
     /// The server address does not parse.
@@ -158,8 +178,8 @@ keys! {
     RegisterSubmit = "Register";
     /// "Registering…".
     Registering = "Registering…";
-    /// "Invite Code".
-    InviteCodeLabel = "Invite Code";
+    /// "Invite code".
+    InviteCodeLabel = "Invite code";
     /// "Invite code is required for registration.".
     InviteRequired = "Invite code is required for registration.";
     /// The rules of a new username (`{min}`, `{max}`).
@@ -195,15 +215,15 @@ keys! {
         "Registration received. An admin has to approve your account before you can sign in.";
     /// How long the server keeps messages: for good.
     RetentionKept =
-        "By default this server keeps messages until they are deleted; attachments are removed with their messages.";
+        "By default this server keeps messages until they are deleted. Attachments are removed with their messages.";
     /// The heading over it on the Account page.
     RetentionHeading = "Message retention";
     /// How long the server keeps messages: one day.
     RetentionDay =
-        "By default this server deletes messages after 1 day; attachments are removed with their messages.";
+        "By default this server deletes messages after 1 day. Attachments are removed with their messages.";
     /// How long the server keeps messages (`{days}`).
     RetentionDays =
-        "By default this server deletes messages after {days} days; attachments are removed with their messages.";
+        "By default this server deletes messages after {days} days. Attachments are removed with their messages.";
     /// The link to account recovery.
     RecoverLink = "Lost your password or 2FA device? Recover your account";
     /// "Account recovery".
@@ -223,8 +243,8 @@ keys! {
     Recovering = "Recovering…";
     /// The secret field is empty.
     RecoverSecretRequired = "Enter your recovery kit secret or recovery credential.";
-    /// "Recovery failed.".
-    RecoverFailed = "Recovery failed.";
+    /// "Couldn't recover your account. Check what you typed and try again.".
+    RecoverFailed = "Couldn't recover your account. Check what you typed and try again.";
     /// "Server busy, retrying…".
     ServerBusyRetrying = "Server busy, retrying…";
     /// The server has no room for another sign-in now.
@@ -247,8 +267,8 @@ keys! {
     /// Too many registrations from this network.
     ErrorRegistrationRateLimited =
         "Too many accounts have been created from this network. Try again later.";
-    /// "Registration failed. Please try again.".
-    ErrorRegistrationFailed = "Registration failed. Please try again.";
+    /// "Couldn't create your account. Try again.".
+    ErrorRegistrationFailed = "Couldn't create your account. Try again.";
     /// The server takes no new members now.
     ErrorRegistrationPaused = "This server isn't taking new members right now. Try again later.";
     /// The account exists; signing in failed.
@@ -290,7 +310,7 @@ keys! {
     /// The code step took too long, or had too many wrong codes.
     ErrorTotpExpired = "This sign-in took too long or had too many wrong codes. Sign in again.";
     /// Remember password is ticked and there is no keychain (UI-153).
-    NoStoreTitle = "No password store on this computer.";
+    NoStoreTitle = "No password store on this PC.";
     /// What can be done about it, and what that means.
     NoStoreHint =
         "OwnCord can keep your sign-in in a locked file instead. Anyone who can open your files could then open it.";
@@ -299,18 +319,27 @@ keys! {
     /// Its button that clears Remember password.
     NoStoreForget = "Don't remember";
     /// The file could not be made.
-    NoStoreFailed = "The file could not be made, so nothing is remembered.";
+    NoStoreFailed = "Couldn't make the file, so nothing is remembered.";
     /// Under the tick boxes once the file was chosen.
-    StoredInFile = "Kept in a file on this computer: there is no password store.";
+    StoredInFile = "Kept in a file on this PC: there is no password store.";
     /// Remember password was ticked and nothing could be saved.
     PasswordNotSaved =
-        "Your password for {server} could not be saved on this PC. You will need it at the next sign-in.";
+        "Couldn't save your password for {server} on this PC. You will need it at the next sign-in.";
+    /// Auto connect was ticked and the session could not be kept.
+    SessionNotKept =
+        "Couldn't keep you signed in to {server} on this PC. You will need your password at the next start.";
     /// The system keychain did not open.
     NoKeychain =
-        "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. If it is locked, unlock it and sign in again.";
+        "Your system's password store is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. If it is locked, unlock it and sign in again.";
+    /// The unsent text of the last run does not open.
+    UnsentSetAside =
+        "Messages and drafts you had not sent on {server} couldn't be read, so they are not back. OwnCord put their file aside.";
+    /// The unsent text of the last run could not be read this time.
+    UnsentNotRead =
+        "Messages and drafts you had not sent on {server} couldn't be read just now. They are still on this PC: restart OwnCord to get them back. Until then nothing you leave unsent is kept.";
     /// A log out left something behind on this PC.
     LogOutNotRemoved =
-        "You are logged out of {server}, but what this PC saved for the account could not all be removed. OwnCord tries again at the next start.";
+        "You are logged out of {server}, but some of what this PC saved for the account is still there. OwnCord tries to remove it again at the next start.";
     /// The server did not get the log out.
     LogOutNotTold =
         "You are logged out on this PC, but {server} did not get the message. The sign-in stays valid there until it expires.";

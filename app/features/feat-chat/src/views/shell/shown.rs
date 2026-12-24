@@ -27,7 +27,7 @@ struct Shown<'a> {
     open: Option<&'a OpenWindow>,
     today: Date,
     waved: &'a HashSet<(SessionId, MessageId)>,
-    all_threads: &'a HashSet<ChannelId>,
+    all_threads: &'a HashSet<(SessionId, ChannelId)>,
     boxes: (
         &'a Entity<MessageBox>,
         &'a Entity<ThreadPanel>,
@@ -54,7 +54,7 @@ impl ServerShell {
             call: _, models: _,
             // Shared with the rows; whoever changes the names measures the
             // rows again.
-            names: _, today_cell: _, places: _,
+            names: _, today_cell: _,
             // Views of their own in the parts.
             voice_panel: _, room_info: _,
             // The rows give and take it; the focus draws the window itself.
@@ -64,7 +64,7 @@ impl ServerShell {
             // The bars, the panes beside the parts, and what lies over them.
             composer: _, tray: _, posting: _, tabs_width: _, tab_over: _,
             search: _, search_pick: _, jump_list: _, jump_scroll: _, search_mode: _,
-            search_suggest: _, members_overlay: _, sidebar_overlay: _,
+            search_suggest: _, search_short: _, members_overlay: _, sidebar_overlay: _,
             status_menu: _, own_status: _, overlay: _, group: _, pins: _, thread_pins_of: _,
             thread_pins: _, threads: _, media: _, popout_focus: _, popout_buttons: _,
             popout_rows: _, reaction_picker: _, picker_shut_at: _, confirm: _,
@@ -73,7 +73,8 @@ impl ServerShell {
             voice_password: _, volume_menu: _, server_tabs: _, halted: _, own_face: _,
             identity_ask: _,
             // Not drawn.
-            own_typing: _, sent_edit: _, edits_sent: _, escape_ends_composition: _,
+            shows: _, own_typing: _, pinning: _, sent_edit: _, edits_sent: _,
+            escape_ends_composition: _,
             pins_ticket: _, reactors: _, flash_seq: _, pending_thread: _, pending_hit: _,
             clock: _, unread_rev: _, sidebar_pane: _, member_pane: _, search_pane: _, _subscriptions: _,
             _new_day: _,
@@ -99,10 +100,11 @@ impl ServerShell {
     pub(in super::super) fn sidebar_shows(&self, cx: &App) -> impl PartialEq + use<> {
         let s = self.shown_fields();
         let timers = (s.rooms.timers.iter()).map(|(c, t)| (*c, t.entity_id()));
-        let editing = s.rooms.editing.as_ref().map(|e| (e.session, e.channel));
+        // The field draws itself, not the line under it.
+        let editing = (s.rooms.editing.as_ref()).map(|e| (e.session, e.channel, e.too_long(cx)));
         (
             s.in_air.map(InAir::shown),
-            // A timer and the field of the status draw themselves.
+            // A timer draws itself.
             (timers.collect::<HashMap<_, _>>(), editing, s.rooms.call),
             s.all_threads.clone(),
             self.preview_id(),

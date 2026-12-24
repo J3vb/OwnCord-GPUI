@@ -59,7 +59,7 @@ impl SessionVoice {
             .iter()
             .position(|s| s.channel == channel && !s.answered && now < s.asked + LATE_ANSWER)?;
         self.answered_up_to(at);
-        Some(self.stays[at].request)
+        self.stays.get(at).map(|stay| stay.request)
     }
 
     /// The join at `at` has its answer, so every join asked before it has
@@ -77,6 +77,16 @@ impl SessionVoice {
         for stay in &mut self.stays {
             stay.answered |= Some(stay.request) != waits;
         }
+    }
+
+    /// A new socket: only the stay of the call `kept` can still end.
+    pub(super) fn keep_only_stay(&mut self, kept: Option<RequestId>) {
+        self.stays.retain(|s| Some(s.request) == kept);
+    }
+
+    /// The `voice_leave` of an earlier stay in `channel` may still come.
+    pub(super) fn leave_is_due(&self, channel: ChannelId, now: Instant) -> bool {
+        (self.stays.iter()).any(|s| s.channel == channel && s.expires.is_some_and(|at| at > now))
     }
 
     /// Keeps `token`, which answered the join `answered` instead of the newer

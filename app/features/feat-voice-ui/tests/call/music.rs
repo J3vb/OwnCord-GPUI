@@ -214,6 +214,11 @@ fn the_keyboard_listens_to_the_music(cx: &mut TestAppContext) {
         if c.asked().contains(&Asked::Listen(Some(user(4)))) {
             break;
         }
+        // A stop before it opened its menu, which the next Tab only closes.
+        let menu = |k: &gpui::KeyContext| k.contains("PopupMenu");
+        if (c.vcx).update(|window, _| window.context_stack().iter().any(menu)) {
+            c.type_keys("tab");
+        }
     }
     assert!(c.shown("listening-bar"));
     c.type_keys("shift-tab end tab enter");

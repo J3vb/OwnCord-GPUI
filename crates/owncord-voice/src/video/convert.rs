@@ -8,7 +8,7 @@ use super::Frame;
 
 /// Whether a frame of this size is drawn (`owncord-parse`'s ceiling, the
 /// current client's). Checked before anything is allocated for it.
-pub(super) fn fits(frame: &Frame) -> bool {
+pub(crate) fn fits(frame: &Frame) -> bool {
     owncord_parse::voice::remote_frame_fits(frame.buffer.width(), frame.buffer.height())
 }
 

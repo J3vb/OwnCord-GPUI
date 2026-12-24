@@ -73,6 +73,8 @@ impl ClientHandle {
             failed
         };
         let (voice, stop) = (Arc::clone(&self.inner.voice), self.inner.root.clone());
+        // detached: ends with the load or the client; a panic leaves calls off until the
+        // next start.
         self.inner.runtime.spawn(async move {
             // Cancel safety: `cancelled` loses nothing, and a load dropped
             // at shutdown is made again at the next start.

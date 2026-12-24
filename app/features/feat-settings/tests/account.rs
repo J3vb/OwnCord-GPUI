@@ -13,7 +13,7 @@ mod common;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::{Fake, bounds, click, open_now, open_tab, session};
+use common::{Fake, bounds, click, double_click, open_now, open_tab, session};
 use feat_settings::account::Hold;
 use feat_settings::{KeptSecret, SettingsWindow};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
@@ -108,6 +108,7 @@ fn two_factor_turns_on_with_the_first_code(cx: &mut TestAppContext) {
     p.click("account-copy-key");
     let copied = p.vcx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+    assert!(p.drawn("account-copy-key"), "the button keeps its name");
 
     p.type_in("account-field-code", "12 34");
     p.click("account-send");
@@ -146,6 +147,8 @@ fn a_recovery_secret_holds_the_window(cx: &mut TestAppContext) {
     p.vcx.simulate_keystrokes("escape");
     p.click("settings-tab-about");
     assert_eq!(p.tab(), Some(SettingsTab::Account));
+    let said = p.vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1, "why it stays, once: {said:?}");
 
     p.fake.account.release();
     p.vcx.run_until_parked();
@@ -220,6 +223,20 @@ fn a_new_password_is_checked_before_it_is_sent(cx: &mut TestAppContext) {
     p.vcx.executor().advance_clock(Duration::from_secs(10));
     p.vcx.run_until_parked();
     assert!(p.drawn("account-others-stay"));
+}
+
+/// Edge case: a revoked token does not come back, and the next one stands
+/// under the pointer by the second press.
+#[gpui::test]
+fn a_double_click_revokes_one_token(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| {
+        f.account.device(1, "owncord-native/0.1.0", true);
+        f.account.token(9, "old");
+        f.account.token(10, "bot");
+    });
+    p.click("account-devices");
+    double_click(&mut p.vcx, "account-token-9");
+    assert_eq!(p.calls(), ["revoke 9"]);
 }
 
 #[gpui::test]
@@ -582,6 +599,32 @@ fn the_backup_codes_stay_while_two_factor_is_turned_on(cx: &mut TestAppContext) 
     p.fake.account.release();
     p.vcx.run_until_parked();
     assert_eq!(p.hold(), Hold::Free);
+}
+
+/// Edge case: the QR code may be scanned already, so a click beside the window
+/// asks first. Its own Cancel does not, and other rows wait.
+#[gpui::test]
+fn a_started_two_factor_setup_is_not_dropped_unasked(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| {});
+    let start = |p: &mut Page| {
+        p.click("account-two-factor");
+        p.type_in("account-field-password", "hunter22");
+        p.click("account-send");
+        assert!(p.drawn("account-qr"));
+    };
+    start(&mut p);
+    p.click("account-password");
+    p.vcx.simulate_keystrokes("escape");
+    p.vcx.run_until_parked();
+    p.click("settings-secret-cancel");
+    assert!(p.drawn("account-qr"), "still the same setup");
+    p.click("account-two-factor");
+    assert!(!p.drawn("account-qr") && !p.drawn("settings-secret-cancel"));
+    assert_eq!(p.hold(), Hold::Free);
+    start(&mut p);
+    p.click("settings-tab-about");
+    p.click("settings-secret-confirm");
+    assert_eq!(p.tab(), Some(SettingsTab::About));
 }
 
 /// The box takes the keyboard while it is up, and Tab stays on its buttons.

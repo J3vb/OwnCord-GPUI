@@ -23,7 +23,7 @@ pub const BASE_TEXT_PX: i64 = 16;
 pub const LARGE_TEXT_PX: i64 = 18;
 /// Tint of a row that mentions the reader, one point over what is drawn so
 /// that rounding never takes a name under the limit.
-const MENTION_TINT: f64 = 0.13;
+pub(super) const MENTION_TINT: f64 = 0.13;
 
 /// Contrast a focus ring needs on every surface it is drawn on.
 const RING_MIN: f64 = 3.;
@@ -171,15 +171,24 @@ impl ThemeTokens {
     fn raise_contrast(&mut self) {
         let k = &mut self.colors;
         let light = k.is_light();
-        if light {
+        let muted = if light {
             k.text_normal = c(0x000000);
-            k.text_muted = c(0x2e3035);
             k.bg_active = ca(0x0000_0026);
+            c(0x2e3035)
         } else {
             k.text_normal = c(0xffffff);
-            k.text_muted = c(0xcccccc);
             k.bg_active = ca(0xffff_ff26);
+            c(0xcccccc)
+        };
+        // The quiet text of an own theme may be clearer already.
+        let on_chat = |ink: Hsla| ratio(rgb8(ink), rgb8(k.bg_primary));
+        if on_chat(muted) > on_chat(k.text_muted) {
+            k.text_muted = muted;
         }
+        // A step below, so that a muted channel still differs.
+        k.text_faint = k.quieter();
+        k.text_micro = k.text_faint;
+        k.scrollbar_thumb = k.text_muted;
         if self.name == OWN_THEME {
             let strong = k.accent_as_text().unwrap_or(k.text_normal);
             k.accent_text = strong;
@@ -451,6 +460,38 @@ mod tests {
                 let k = gpui_kit::component::Theme::global(cx);
                 assert_eq!(k.button, t.colors.bg_input, "{name}");
                 assert_eq!(k.button_foreground, t.colors.text_normal, "{name}");
+            }
+        });
+    }
+
+    /// A mention of the reader in Light, role mentions and the bar over a
+    /// spoiler stand out from the message.
+    #[gpui::test]
+    fn what_is_marked_in_a_message_can_be_seen(cx: &mut gpui::TestAppContext) {
+        use crate::rich_text::{Chip, chip_colors, spoiler_bar};
+        crate::testing::init(cx);
+        cx.update(|cx| {
+            for name in NAMES {
+                Theme::install(ThemeTokens::by_name(name).unwrap(), cx);
+                let k = Theme::of(cx).colors;
+                let chat = rgb8(k.bg_primary);
+                let over = |ground: [f64; 3], color: Hsla| mix(ground, rgb8(color), color.a.into());
+                let bar = |on| ratio(over(chat, spoiler_bar(on, &k)), chat);
+                assert!(bar(false) > 1.5 && bar(true) > bar(false) + 0.5, "{name}");
+                for raw in [0x992d22, 0xf1c40f, 0x2ecc71] {
+                    let color = Some(c(raw));
+                    let role = Chip::Role { me: false, color };
+                    let (ink, ground) = chip_colors(role, k.text_normal, cx);
+                    let on = over(chat, ground.unwrap());
+                    assert!(ratio(rgb8(ink), on) > 4.2, "{name} {raw:06x}");
+                }
+                if name == "light" {
+                    let me = Chip::Mention { me: true };
+                    let (ink, ground) = chip_colors(me, k.text_normal, cx);
+                    let row = mix(chat, rgb8(k.yellow), MENTION_TINT);
+                    let on = over(row, ground.unwrap());
+                    assert!(ratio(rgb8(ink), on) >= TEXT_MIN);
+                }
             }
         });
     }

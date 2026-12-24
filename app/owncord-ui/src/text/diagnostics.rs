@@ -19,7 +19,7 @@ keys! {
     /// The user stopped it.
     DiagCancelled = "Test cancelled.";
     /// It ended before its last step.
-    DiagUnfinished = "The test could not finish. Try again.";
+    DiagUnfinished = "Couldn't finish the test. Try again.";
     /// The server changed while it ran.
     DiagServerChanged = "You changed to another server. Run a new test for this one.";
     /// No step failed.
@@ -50,7 +50,7 @@ keys! {
     DiagLimits = "What this test does not check";
     /// The test's limits.
     DiagLimitsText =
-        "Results describe this device and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently.";
+        "Results describe this PC and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently.";
     /// The first step.
     DiagStepServer = "Server";
     /// The second.
@@ -78,11 +78,12 @@ keys! {
         "The server did not respond in time. Check your connection and server address, then retry.";
     /// The server could not be reached.
     DiagServerRefused =
-        "The server could not be reached through the normal certificate-checked connection. Check the server address and any certificate prompt, then retry.";
+        "Couldn't reach the server through the normal certificate-checked connection. Check the server address and any certificate prompt, then run the test again.";
     /// The sign-in works.
     DiagSignInAccepted = "The server accepted a fresh request for your signed-in account.";
     /// It does not.
-    DiagSignInRefused = "The account request failed. Reconnect or sign in again, then retry.";
+    DiagSignInRefused =
+        "Couldn't ask the server for your account. Reconnect or sign in again, then run the test again.";
     /// Nobody is signed in.
     DiagSignInFirst = "Sign in, then run this test again.";
     /// The live connection answered.
@@ -95,15 +96,15 @@ keys! {
         "Your microphone opened and reported audio. Nothing was recorded or sent.";
     /// The default one works.
     DiagMicrophoneDefaultHeard =
-        "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio; nothing was recorded or sent.";
+        "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio. Nothing was recorded or sent.";
     /// It sent nothing.
     DiagMicrophoneSilent =
-        "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings.";
+        "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Settings > Voice & video.";
     /// There is no microphone.
     DiagMicrophoneMissing = "No input device was found. Plug one in and run the test again.";
     /// It did not open.
     DiagMicrophoneFailed =
-        "The microphone could not open. Allow it in your system's privacy settings, check Voice & video settings and reconnect your device.";
+        "Couldn't open the microphone. Allow it in your system's privacy settings, check Settings > Voice & video and reconnect your device.";
     /// It took too long.
     DiagMicrophoneTimeout = "The microphone did not open in time. Reconnect it, then retry.";
     /// A call uses it.
@@ -140,7 +141,7 @@ keys! {
     HelpNote =
         "Nothing is sent anywhere. Save the report and share it yourself. Read it first: a log line can name your server.";
     /// It could not be shown.
-    HelpFolderFailed = "The log folder could not be opened.";
+    HelpFolderFailed = "Couldn't open the log folder. Use Save report instead.";
     /// Saves the report in a file.
     HelpSave = "Save report";
     /// The report is being made.
@@ -148,13 +149,13 @@ keys! {
     /// The report is on the disk.
     HelpSaved = "Report saved. Share it only with someone who helps you.";
     /// It is not.
-    HelpSaveFailed = "The report could not be saved. Try another folder.";
+    HelpSaveFailed = "Couldn't save the report. Try another folder.";
     /// The last run crashed.
     LastRunCrashed = "OwnCord closed unexpectedly";
     /// The last run was ended while its window hung.
     LastRunFroze = "OwnCord stopped responding";
     /// The system ended the last run to get memory back.
-    LastRunMemory = "Your computer ran out of memory and closed OwnCord";
+    LastRunMemory = "Your PC ran out of memory and closed OwnCord";
     /// When that was, and what the user can do.
     LastRunNotice =
         "{time}. A report can help find out why. It stays on your PC until you share it.";
@@ -168,7 +169,7 @@ keys! {
     EventLogLabel = "Keep a diagnostic event log";
     /// What the event log holds.
     EventLogDesc =
-        "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this device and is part of Copy diagnostics. Turning it off deletes it.";
+        "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this PC and is part of Copy diagnostics. Turning it off deletes it.";
     /// The heading over the folded parts.
     LogsTechnical = "Technical details";
     /// Unfolds the log's lines.

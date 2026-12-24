@@ -1,4 +1,4 @@
-//! "Edit Room" (UI-114): the owner of a temporary voice room changes its
+//! "Edit room" (UI-114): the owner of a temporary voice room changes its
 //! name and its user limit. Everything else about the room follows the
 //! channel it was made from. Ported from J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/features/channels/editRoomDialog.ts`.
@@ -7,17 +7,17 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use owncord_client::ChannelError;
 use owncord_client::types::{ChannelId, ChannelOp};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
 use super::channel_fields::{MAX_NAME_CHARS, MAX_USERS, label, limit};
 use super::channel_menu::MenuSource;
+use super::refused::{channel_change, keep_changed};
 
 impl MenuSource {
-    /// "Edit Room" for the user's own temporary room `channel`.
+    /// "Edit room" for the user's own temporary room `channel`.
     pub(super) fn edit_room_item(&self, channel: ChannelId, cx: &App) -> Option<MenuItem> {
         let m = self.models.read(cx);
         let row = m.channel(self.session, channel)?;
@@ -63,7 +63,12 @@ impl EditRoom {
         let dialog = cx.new(|cx| {
             let on = |this: &mut Self, ev, _: &mut Window, cx: &mut Context<Self>| match ev {
                 FieldEvent::Submit => this.submit(cx),
-                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Changed => {
+                    let typed = (this.name.value(cx), this.users.value(cx));
+                    let changed = *typed.0 != *this.was.0 || *typed.1 != this.was.1.to_string();
+                    keep_changed(&this.source.overlay, changed, cx);
+                    cx.notify();
+                }
             };
             let subs = vec![
                 name.subscribe(window, cx, on),
@@ -136,27 +141,19 @@ impl EditRoom {
         self.busy = true;
         let answer = (self.source.chat).manage_channels(self.source.session, op, cx);
         cx.spawn(async move |me, cx| {
-            let result = answer.await;
-            me.update(cx, |d, cx| {
+            let why = |e| Text::new(channel_change(e, Key::RoomUpdateFailed));
+            let why = answer.await.err().map(why);
+            let told = me.update(cx, |d, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some(Text::new(refusal(e))),
+                d.error.clone_from(&why);
+                if d.error.is_none() {
+                    d.close(cx);
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
-    }
-}
-
-/// What to say when the server refused the change.
-fn refusal(error: ChannelError) -> Key {
-    match error {
-        ChannelError::NameTaken => Key::ChannelNameTaken,
-        ChannelError::RateLimited => Key::ErrorRateLimited,
-        _ => Key::RoomUpdateFailed,
     }
 }
 

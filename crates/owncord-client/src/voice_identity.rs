@@ -213,6 +213,7 @@ impl PeerPinStore {
         if behind && store.disk.is_some() {
             // Subscribed here, before any write can happen.
             let rx = store.changed.subscribe();
+            // detached: ends with the store; after a panic a pin is written at quit.
             tokio::spawn(flush_pins(Arc::downgrade(&store), rx));
         }
         store

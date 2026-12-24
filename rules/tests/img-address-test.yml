@@ -1,0 +1,10 @@
+id: img-address
+valid:
+  - 'let a = img("icons/logo.svg");'
+  - "let a = img(handle.render_image());"
+  - 'let a = label("see https://example.com");'
+invalid:
+  - 'let a = img("https://example.com/a.png");'
+  - 'let a = gpui::img("http://example.com/a.png".to_string());'
+  - 'let a = img(format!("https://{host}/api/v1/files/{id}"));'
+  - 'let a = img(SharedUri::from("wss://example.com"));'

@@ -591,7 +591,7 @@ fn a_call_that_ended_stays_beside_its_time(cx: &mut TestAppContext) {
         }],
     ));
     let line = r.bounds("kind-row-0");
-    let (text, time) = (r.bounds("kind-row-text-0"), r.bounds("kind-row-time-0"));
+    let (text, time) = (r.bounds("kind-text-0"), r.bounds("kind-time-0"));
     assert!(text.right() <= time.left(), "{text:?} {time:?}");
     assert!(time.right() <= line.right(), "{time:?} {line:?}");
     assert!(text.size.height > px(30.), "two lines: {text:?}");
@@ -1056,6 +1056,34 @@ fn tabs_that_do_not_fit_go_behind_a_plus_n_menu(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-tabs-more") && !r.drawn("dm-more-menu"));
 }
 
+/// The dot on "+N" says that a hidden conversation has news: not for a muted
+/// one, but for a mention there.
+#[gpui::test]
+fn the_plus_n_dot_leaves_out_a_muted_conversation(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1000.), px(720.)), 6);
+    let models = r.models.clone();
+    let _levels = (r.vcx).update(|_, cx| ViewModels::follow_levels(&models, cx));
+    for n in 0..6 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    let news = |r: &mut Rig, unread, mentions| {
+        r.vcx
+            .update(|_, cx| fixtures::set_unread(&models, session(), DM, unread, mentions, cx));
+        r.vcx.run_until_parked();
+        r.drawn("dm-tabs-more-dot")
+    };
+    assert!(r.drawn("dm-tabs-more") && !news(&mut r, 0, 0));
+    assert!(news(&mut r, 2, 0));
+    let menu = r.dm_menu(DM);
+    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
+    let forever = mute.unwrap().items().last().unwrap().clone();
+    r.vcx.update(|window, cx| forever.activate(window, cx));
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-tabs-more-dot"));
+    assert!(news(&mut r, 3, 1));
+}
+
 /// Escape and a click outside close the "+N" menu.
 #[gpui::test]
 fn the_plus_n_menu_closes_on_escape_and_a_click_outside(cx: &mut TestAppContext) {
@@ -1149,6 +1177,18 @@ fn a_narrow_window_opens_the_dm_in_the_main_chat(cx: &mut TestAppContext) {
     assert_eq!(open, Some(ch(DM + 1)), "the main pane shows the DM");
 }
 
+/// The smallest window at 200 %: the Direct button is an icon beside the user
+/// card, not a button over it. It still opens the panel.
+#[gpui::test]
+fn at_a_high_zoom_the_direct_button_leaves_the_user_card_free(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(320.), px(240.)), 1);
+    let (card, button) = (r.bounds("user-bar"), r.bounds("direct-button"));
+    assert!(button.left() >= card.right(), "{card:?} {button:?}");
+    assert!(button.right() <= px(320.));
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+}
+
 /// Widening a window with a popup open keeps it; narrowing folds it.
 #[gpui::test]
 fn narrowing_the_window_folds_the_popup(cx: &mut TestAppContext) {
@@ -1181,7 +1221,7 @@ fn the_direct_button_shows_mentions_or_a_dot(cx: &mut TestAppContext) {
 }
 
 /// A tab's second line is "typing…" while someone types, else the last
-/// line; its badge counts unread plus mentions.
+/// line; its badge counts the mentions, else the unread messages.
 #[gpui::test]
 fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
@@ -1198,13 +1238,19 @@ fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
         fixtures::set_typing(&m, session(), DM, &[2], cx);
     });
     r.vcx.run_until_parked();
-    assert_eq!(text(&mut r), Some(("typing…".to_owned(), 3)));
+    assert_eq!(text(&mut r), Some(("typing…".to_owned(), 1)));
     r.vcx.update(|_, cx| {
         let m = r.models.clone();
         fixtures::set_typing(&m, session(), DM, &[], cx);
     });
     r.vcx.run_until_parked();
-    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 3)));
+    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 1)));
+    r.vcx.update(|_, cx| {
+        let m = r.models.clone();
+        fixtures::set_unread(&m, session(), DM, 2, 0, cx);
+    });
+    r.vcx.run_until_parked();
+    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 2)));
 }
 
 /// What the popup shows is read: it reports its scroll state to the
@@ -1243,6 +1289,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
 mod blocked;
 #[path = "direct/chats.rs"]
 mod chats;
+#[path = "direct/drafts.rs"]
+mod drafts;
 #[path = "direct/groups.rs"]
 mod groups;
 #[path = "direct/heading.rs"]

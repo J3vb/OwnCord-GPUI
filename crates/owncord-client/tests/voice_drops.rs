@@ -17,6 +17,7 @@
 
 #[path = "voice_drops/cancelled_join.rs"]
 mod cancelled_join;
+mod common;
 #[path = "voice_drops/lost_call.rs"]
 mod lost_call;
 #[path = "voice_drops/refused_mute.rs"]
@@ -25,19 +26,18 @@ mod refused_mute;
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
-use owncord_core::{ConnectionState, SessionConfig, VoiceSignal};
+use owncord_client::{CallStatus, Client, ClientHandle, ConnectParams, VoiceNotice};
+use owncord_core::{ConnectionState, VoiceSignal};
 use owncord_proto::payloads::CallEnd;
-use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
+use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
-use owncord_voice_api::{
-    CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
-};
+use owncord_voice_api::{CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 use tokio::time::Instant;
 
-const A: &str = "device-a";
+use common::{A, until};
+
 const PHONE: &str = "device-b";
 
 fn ch(id: i64) -> ChannelId {
@@ -58,11 +58,8 @@ struct Setup {
 impl Setup {
     /// Signed in, in no call.
     async fn new() -> Self {
-        let server = FakeServer::new();
-        server.add_account(A, 7, "me");
-        let (tx, rx) = output_channel();
-        let engine = Arc::new(FakeVoiceEngine::new(tx));
-        let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
+        let server = common::server();
+        let (client, engine) = common::start();
         let h = client.handle();
         let clock = ManualClock::new(1_800_000_000_000);
         let conn = MemConnector::new(server.clone());
@@ -154,43 +151,11 @@ async fn sign_in(
 ) -> SessionId {
     let params = ConnectParams {
         profile: profile.to_owned(),
-        token: SecretString::from(A),
         connector: Arc::new(conn.clone()),
-        history: server.history(),
-        dms: server.dms(),
-        assets: server.assets(),
-        warm: None,
-        search: server.search(),
-        uploads: server.uploads(),
-        profile_source: server.profile(),
-        privacy_source: server.privacy(),
-        channels_source: server.channel_routes(),
-        config: SessionConfig::default(),
         clock: Arc::new(clock.clone()),
-        identity_public_key: None,
-        first_sign_in: false,
-        leave_owed: false,
-        account: None,
-        server: None,
-        media: None,
+        ..common::params(server)
     };
-    let sid = h.connect(params).await.unwrap();
-    let state = h.connection_state(sid).unwrap();
-    until("connected", || {
-        matches!(*state.borrow(), ConnectionState::Connected { .. })
-    })
-    .await;
-    h.set_voice_security(sid, test_security(UserId::new(7).unwrap()))
-        .unwrap();
-    sid
-}
-
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    common::sign_in(params, h).await
 }
 
 /// The PC slept for a night in a call. Awake again it stays out of the

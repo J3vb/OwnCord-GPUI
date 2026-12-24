@@ -47,6 +47,9 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      # Built into GPUI: a test fails when it leaves views behind (D-555).
+      GPUI_LEAK_DETECTION: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +68,16 @@ jobs:
         env:
           PROPTEST_CASES: "10000"
         run: cargo nextest run --locked --workspace --profile nightly
+      # The crates whose tests wait for real threads and the real clock, again
+      # and again on a machine that is too busy: what fails here one night
+      # fails on somebody's pull request one day (D-555).
+      - name: Hunt for flaky tests
+        shell: bash
+        run: |
+          trap 'kill $(jobs -p)' EXIT
+          for _ in $(seq "$(nproc)"); do yes > /dev/null & done
+          cargo nextest run --locked --profile nightly --stress-duration 15m \
+            -p owncord-voice -p owncord-client -p owncord-bridge -p feat-chat -p owncord-app
 
   realserver:
     name: Real-server scenarios x3, pinned commit (Linux)
@@ -99,8 +112,7 @@ jobs:
         env:
           GOTOOLCHAIN: auto
         run: scripts/realserver.sh build
-      # Three full passes: a scenario that fails once in three is flaky and
-      # gets fixed or quarantined with a tracking id.
+      # Three full passes: a scenario that fails once in three is flaky.
       - name: Run the scenarios three times
         run: |
           for pass in 1 2 3; do

@@ -97,6 +97,10 @@ pub struct SnapshotFile {
     /// The user's status ends by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_timer: Option<SnapshotTimer>,
+    /// The last status chosen on this computer that the server took, by when
+    /// it was chosen, Unix ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_told: Option<i64>,
 }
 
 /// A status the user chose for a while.
@@ -116,6 +120,7 @@ impl Document for SnapshotFile {
         "last_channel",
         "idle_chosen",
         "status_timer",
+        "status_told",
     ];
 
     fn migrations() -> &'static [Migration] {
@@ -207,6 +212,7 @@ mod tests {
                 status: "dnd".to_owned(),
                 until_ms: 1_800_000_000_000,
             }),
+            status_told: Some(1_799_000_000_000),
         }
     }
 

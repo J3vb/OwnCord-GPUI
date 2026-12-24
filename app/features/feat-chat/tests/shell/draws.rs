@@ -3,7 +3,8 @@
 
 use owncord_client::PeerSound;
 use owncord_client::types::{
-    CallStatus, DeltaGroup, DeltaKind, MemberRow, PresenceRow, Rev, UnreadRow, UserId, UserStatus,
+    CallStatus, DeltaGroup, DeltaKind, MemberRow, PresenceRow, ReplyRef, ReplySnippet, Rev,
+    UnreadRow, UserId, UserStatus,
 };
 
 use super::*;
@@ -355,6 +356,46 @@ fn the_search_results_draw_for_themselves(cx: &mut TestAppContext) {
     let others = p.changed(|p| drawn = p.searched(|p| wheel(&mut p.vcx, "search-body")));
     assert!(drawn, "scrolling them");
     assert_eq!(others, NONE, "scrolling the results");
+}
+
+/// "In 40 seconds" counts on in a reply's quote and in a search result, which
+/// are drawn for nothing else.
+#[gpui::test]
+fn a_near_time_counts_on_in_a_quote_and_a_result(cx: &mut TestAppContext) {
+    let mut p = Parts::open(cx);
+    let text = |ahead: i64| format!("harbour <t:{}:R>", owncord_viewmodel::now_unix() + ahead);
+    let second = |p: &mut Parts| p.vcx.executor().advance_clock(Duration::from_secs(1));
+    let rows = fixtures::messages(fixtures::GENERAL, 13);
+    let mut reply = (*rows[12]).clone();
+    reply.reply = Some(Arc::new(ReplyRef {
+        id: rows[11].server_id().unwrap(),
+        snippet: Some(ReplySnippet::Live {
+            author: Some(rows[11].author),
+            author_name: Arc::from("badger"),
+            byline: owncord_client::types::Byline::Member,
+            avatar: None,
+            text: Arc::new(owncord_ui::parse_markup(&text(40))),
+            has_attachments: false,
+        }),
+    }));
+    assert_eq!(p.changed(second), NONE, "no such time yet");
+    p.apply(
+        session(),
+        DeltaKind::MessagesAppended {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            rows: vec![Arc::new(reply)],
+        },
+    );
+    assert_eq!(p.changed(second), MESSAGES);
+
+    for (ahead, moves) in [(40, true), (86_400 * 3, false)] {
+        let hit = fixtures::search_hit(1, 1, "general", 3, &text(ahead));
+        script(&p.sent, 0, Ok(fixtures::search_page(vec![hit], None)));
+        search_for(&mut p.vcx, "harbour");
+        // The redraw the results before these asked for.
+        second(&mut p);
+        assert_eq!(p.searched(second), moves, "{ahead} s ahead");
+    }
 }
 
 /// The messages of a thread beside the chat and of the DM popup follow the

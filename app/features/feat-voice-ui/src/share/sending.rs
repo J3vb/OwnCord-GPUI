@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(said(&info(None)), well);
         for (limit, why) in [
             (StreamLimit::Upload, "Your upload is the limit."),
-            (StreamLimit::Computer, "Your computer cannot keep up."),
+            (StreamLimit::Computer, "Your PC can't keep up."),
             (
                 StreamLimit::Server(4_000_000),
                 "The server allows no more than 4.0 Mbps.",

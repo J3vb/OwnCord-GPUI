@@ -112,7 +112,7 @@ impl Render for IdentityAskDialog {
                         icon(IconName::KeyRound)
                             .size(px(20.))
                             .flex_none()
-                            .text_color(t.colors.yellow),
+                            .text_color(t.colors.text_warning),
                     )
                     .child(title(&t, Text::new(Key::CallKeyTitle)).mb_0()),
             )

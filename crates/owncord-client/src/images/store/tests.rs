@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
+use owncord_testutil::{until, until_and_stays};
 use tokio::sync::Notify;
 
 use super::super::decode::MAX_INPUT_BYTES;
@@ -273,10 +274,12 @@ fn sources_build_their_paths_from_checked_parts() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_load_per_key_then_cached() {
     let fake = Fake::new(png(200, 100));
+    fake.hold();
     let s = store(&fake, ImageStoreConfig::default());
     let k = key(1, "a");
     assert_eq!(s.get(&k), ImageState::Loading);
     assert_eq!(s.get(&k), ImageState::Loading);
+    fake.release();
     assert_eq!(settled(&s, &k).await, ImageState::Ready((64, 32)));
     assert_eq!(s.get(&k), ImageState::Ready((64, 32)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 1);
@@ -298,8 +301,10 @@ async fn fetches_stay_within_the_session_and_global_limits() {
         s.get(&key(1, &format!("a{i}")));
         s.get(&key(2, &format!("b{i}")));
     }
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 5, "global cap");
+    until_and_stays("the global cap", Duration::from_millis(50), || {
+        fake.in_flight.load(Ordering::SeqCst) == 5
+    })
+    .await;
     fake.release();
     for i in 0..8 {
         assert!(matches!(
@@ -327,8 +332,10 @@ async fn one_session_never_holds_more_than_its_share() {
     for i in 0..10 {
         s.get(&key(1, &format!("a{i}")));
     }
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 3);
+    until_and_stays("the cap of one session", Duration::from_millis(50), || {
+        fake.in_flight.load(Ordering::SeqCst) == 3
+    })
+    .await;
     fake.release();
     for i in 0..10 {
         assert!(matches!(
@@ -384,8 +391,7 @@ async fn a_session_ending_mid_load_keeps_nothing() {
     fake.hold();
     let k = key(1, "a");
     s.get(&k);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 1);
+    until("the fetch", || fake.in_flight.load(Ordering::SeqCst) == 1).await;
     s.end_session(session(1));
     fake.release();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -479,8 +485,10 @@ async fn stalled_sites_never_hold_the_servers_slots() {
     for i in 0..10 {
         s.get(&external(1, &format!("https://slow.example.net/{i}.png")));
     }
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(fake.sites_in_flight.load(Ordering::SeqCst), 2);
+    until_and_stays("two sites at once", Duration::from_millis(50), || {
+        fake.sites_in_flight.load(Ordering::SeqCst) == 2
+    })
+    .await;
     let attachment = key(1, "a");
     assert!(matches!(
         settled(&s, &attachment).await,
@@ -504,8 +512,7 @@ async fn a_session_ending_mid_external_load_leaves_nothing_for_the_next() {
     let url = "https://i.example.net/cat.png";
     let k = external(1, url);
     s.get(&k);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 1);
+    until("the fetch", || fake.in_flight.load(Ordering::SeqCst) == 1).await;
     s.end_session(session(1));
     fake.release();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -530,8 +537,7 @@ async fn forgetting_other_sites_drops_late_answers_and_keeps_the_servers() {
     fake.hold();
     let late = external(1, "https://i.example.net/late.png");
     s.get(&late);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 1);
+    until("the fetch", || fake.in_flight.load(Ordering::SeqCst) == 1).await;
 
     s.forget_external();
     // Asked for again while the first fetch still runs.
@@ -716,8 +722,10 @@ async fn fetched_bodies_waiting_for_a_decoder_stay_within_the_global_limit() {
     for k in &keys {
         assert!(matches!(s.get(k), ImageState::Loading));
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(fake.fetches.load(Ordering::SeqCst), 2, "two bodies held");
+    until_and_stays("two bodies held", Duration::from_millis(50), || {
+        fake.fetches.load(Ordering::SeqCst) == 2
+    })
+    .await;
     drop(busy);
     for k in &keys {
         assert!(matches!(settled(&s, k).await, ImageState::Ready(_)));
@@ -726,14 +734,9 @@ async fn fetched_bodies_waiting_for_a_decoder_stay_within_the_global_limit() {
 }
 
 /// The disk write runs after the picture is shown: waits for it.
-async fn on_disk(disk: &Disk, k: &ImageKey) -> bool {
-    for _ in 0..200 {
-        if disk.cache.get(&k.source.blob_key().unwrap()).is_some() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    false
+async fn on_disk(disk: &Disk, k: &ImageKey) {
+    let key = k.source.blob_key().unwrap();
+    until("the copy on disk", || disk.cache.get(&key).is_some()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -745,7 +748,7 @@ async fn pictures_are_kept_on_disk_and_read_back_without_a_fetch() {
     let first = store(&fake, ImageStoreConfig::default());
     assert!(matches!(settled(&first, &k).await, ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 1);
-    assert!(on_disk(&disk, &k).await);
+    on_disk(&disk, &k).await;
 
     // A new store (a restart) finds the bytes on disk.
     let second = store(&fake, ImageStoreConfig::default());
@@ -773,20 +776,12 @@ async fn bad_bytes_never_reach_the_disk_and_a_damaged_copy_is_fetched_again() {
         settled(&fresh, &k).await,
         ImageState::Failed(ImageFailure::Unavailable)
     ));
-    let mut gone = false;
-    for _ in 0..200 {
-        if disk.cache.used() == 0 {
-            gone = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(gone, "the damaged copy is dropped");
+    until("the damaged copy to go", || disk.cache.used() == 0).await;
     let before = fake.fetches.load(Ordering::SeqCst);
     fresh.retry(&k);
     assert!(matches!(settled(&fresh, &k).await, ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), before + 1);
-    assert!(on_disk(&disk, &k).await);
+    on_disk(&disk, &k).await;
 }
 
 /// A GIF of a 4 x 2 and then, in the same canvas, another picture.

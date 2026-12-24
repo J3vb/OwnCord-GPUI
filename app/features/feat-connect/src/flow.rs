@@ -8,7 +8,7 @@ use owncord_client::RefusalText;
 use owncord_client::types::{FailureKind, Unreached};
 use owncord_ui::{CertPrompt, Key, Text};
 
-use crate::backend::{BackendStep, Registrations, SignedInfo, StepFailure};
+use crate::backend::{BackendStep, PhoneStep, Registrations, SignedInfo, StepFailure};
 
 /// What the running step is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,6 +23,8 @@ pub enum Job {
     /// Asking about the certificate of the form's server before a password
     /// is typed.
     Check,
+    /// Signing in by a phone that scans a code.
+    Phone,
 }
 
 /// What the screen shows.
@@ -67,6 +69,8 @@ pub enum Next {
     SignInInstead,
     /// The launch opened the saved server with this key: show it.
     Open(SharedString),
+    /// Show this step of a phone's sign-in.
+    Phone(PhoneStep),
     /// The session started.
     Connected(SignedInfo),
 }
@@ -112,14 +116,12 @@ impl Default for ConnectFlow {
 }
 
 /// The code as sent: six digits, or a recovery code with its dash, which may
-/// be left out. `None` when it is neither.
+/// be left out. Spaces do not count: many apps show "123 456". `None` when it
+/// is neither.
 pub fn normalized_code(code: &str) -> Option<String> {
-    let code = code.trim();
+    let code: String = code.split_whitespace().collect();
     if code.len() == 6 {
-        return code
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| code.to_owned());
+        return code.bytes().all(|b| b.is_ascii_digit()).then_some(code);
     }
     let (a, b) = match code.split_once('-') {
         Some(halves) => halves,
@@ -150,9 +152,10 @@ fn known_words(words: &str) -> Option<Key> {
 /// Whether only the server's own words say what went wrong.
 fn needs_words(kind: FailureKind, job: Job) -> bool {
     match kind {
-        FailureKind::Refused | FailureKind::InvalidInput | FailureKind::RegistrationRejected => {
-            true
-        }
+        FailureKind::Refused
+        | FailureKind::InvalidInput
+        | FailureKind::RegistrationRejected
+        | FailureKind::Server => true,
         FailureKind::InvalidCredentials => job == Job::Recover,
         _ => false,
     }
@@ -179,6 +182,9 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
             return Key::ErrorRegistrationFailed;
         }
         (FailureKind::InvalidInput, Job::Recover) => return Key::RecoverFailed,
+        (FailureKind::InvalidCredentials | FailureKind::InvalidInput, Job::Phone) => {
+            return Key::ErrorNotApproved;
+        }
         _ => {}
     }
     match kind {
@@ -194,10 +200,15 @@ fn failure_text(kind: FailureKind, job: Job, in_totp: bool) -> Key {
             Unreached::Slow => Key::ErrorNoAnswer,
             Unreached::Filtered => Key::FilterBlocks,
         },
+        FailureKind::Unavailable => Key::ErrorUnavailable,
+        FailureKind::NotOwnCord => Key::ErrorNotOwnCord,
+        FailureKind::Unreadable => Key::ErrorUnreadable,
         FailureKind::Session | FailureKind::SignOutPending => Key::ErrorSessionFailed,
         FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
         FailureKind::SignInAgain => Key::ErrorSignInAgain,
         FailureKind::Keychain => Key::ErrorKeychain,
+        FailureKind::NoPhoneSignIn => Key::ErrorNoPhoneSignIn,
+        FailureKind::NotApproved => Key::ErrorNotApproved,
         _ => Key::ErrorServer,
     }
 }
@@ -377,7 +388,8 @@ impl ConnectFlow {
     /// the wait for a busy server. An account that is being made or
     /// recovered cannot be taken back.
     pub fn can_cancel(&self) -> bool {
-        self.stage == Stage::Busy || (self.is_busy() && self.job == Job::SignIn)
+        self.stage == Stage::Busy
+            || (self.is_busy() && matches!(self.job, Job::SignIn | Job::Phone))
     }
 
     /// The user gave up on the running sign-in: back to the form. Returns
@@ -451,6 +463,10 @@ impl ConnectFlow {
                 *self = Self::default();
                 Next::Open(key)
             }
+            Ok(BackendStep::Phone(step)) => {
+                self.stage = Stage::SigningIn;
+                Next::Phone(step)
+            }
             Ok(BackendStep::NeedsTotp) => {
                 self.stage = Stage::Totp;
                 self.set_error(None);
@@ -490,7 +506,7 @@ impl ConnectFlow {
             Ok(BackendStep::NotConnected(kind)) => {
                 self.stage = Stage::Form;
                 self.set_error(Some(self.no_session_text(kind)));
-                if self.job == Job::SignIn {
+                if matches!(self.job, Job::SignIn | Job::Phone) {
                     Next::Show
                 } else {
                     Next::SignInInstead
@@ -520,7 +536,7 @@ impl ConnectFlow {
     /// The error when the account was accepted but no session started.
     fn no_session_text(&self, kind: FailureKind) -> Key {
         match self.job {
-            Job::SignIn | Job::Check => failure_text(kind, Job::SignIn, false),
+            Job::SignIn | Job::Check | Job::Phone => failure_text(kind, Job::SignIn, false),
             Job::Register => Key::ErrorRegisteredSignInFailed,
             Job::Recover => Key::ErrorRecoveredSignInFailed,
         }
@@ -737,6 +753,20 @@ mod tests {
             lines(said(FailureKind::InvalidCredentials, "wrong", None)),
             [Text::new(Key::ErrorInvalidCredentials).resolve()]
         );
+        // A refusal of a kind this version does not know says why itself; a
+        // server that is only busy or down is not asked to.
+        assert_eq!(
+            lines(said(FailureKind::Server, "come back on monday", None)),
+            [SharedString::from("Come back on monday")]
+        );
+        assert_eq!(
+            lines(said(FailureKind::Unavailable, "internal error", None)),
+            [Text::new(Key::ErrorUnavailable).resolve()]
+        );
+        assert_eq!(
+            lines(FailureKind::NotOwnCord.into()),
+            [Text::new(Key::ErrorNotOwnCord).resolve()]
+        );
     }
 
     /// The wait for a busy server has a floor and a budget, and a new
@@ -766,6 +796,7 @@ mod tests {
     #[test]
     fn a_code_is_six_digits_or_two_halves() {
         assert_eq!(normalized_code(" 123456 ").as_deref(), Some("123456"));
+        assert_eq!(normalized_code("123 456").as_deref(), Some("123456"));
         assert_eq!(
             normalized_code("abcde12345").as_deref(),
             Some("abcde-12345")

@@ -20,7 +20,9 @@ use owncord_client::downloads::shown_file_name;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, Key, Text, Theme, UserText, file_icon};
+use owncord_ui::{
+    Button, Key, Text, Theme, UserText, file_icon, over_picture, over_picture_button,
+};
 use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
@@ -31,13 +33,13 @@ use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
-/// `cover` gives what reveals the n-th file while it is a covered spoiler.
+/// `cover` gives what reveals a file while it is a covered spoiler.
 pub(crate) fn cards(
     session: SessionId,
     place: Option<ClipPlace>,
     row: usize,
     attachments: &Arc<[Attachment]>,
-    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
+    cover: &dyn Fn(&Attachment) -> Option<Reveal>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let files: Vec<&Attachment> = attachments
@@ -53,7 +55,7 @@ pub(crate) fn cards(
             voice_message::card((session, place), a, &clip, (row, ix), cx)
         } else if !is_video(a) {
             card((session, place), a, (row, ix), cx)
-        } else if let Some(reveal) = cover(ix, a) {
+        } else if let Some(reveal) = cover(a) {
             covered_poster((row, ix), reveal, cx)
         } else {
             poster(session, a, (row, ix), cx)
@@ -107,7 +109,9 @@ fn card(
                     div()
                         .id(id("name"))
                         .debug_selector(move || format!("file-name-{row}-{ix}"))
+                        // The end says what kind of file it is.
                         .truncate()
+                        .text_ellipsis_middle()
                         .text_color(c.text_link)
                         .cursor_pointer()
                         .hover(|s| s.underline())
@@ -180,7 +184,6 @@ fn poster(
     cx: &mut App,
 ) -> AnyElement {
     let t = *Theme::of(cx);
-    let c = t.colors;
     let state = Downloads::state(session, &a.id, cx);
     let saving = Downloads::saving(session, &a.id, cx);
     let id = |part: &str| ElementId::NamedInteger(format!("video-{part}-{ix}").into(), row as u64);
@@ -218,18 +221,14 @@ fn poster(
                 .items_center()
                 .justify_center()
                 .child(
-                    div()
-                        .id(id("play"))
+                    over_picture_button(div().id(id("play")), cx)
                         .debug_selector(move || format!("video-play-{row}-{ix}"))
                         .size(px(56.))
                         .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(c.bg_overlay)
-                        .text_color(c.text_normal)
                         .cursor_pointer()
-                        .hover(|s| s.bg(c.bg_active))
                         .tooltip(owncord_ui::kit::tooltip(
                             Text::new(Key::VideoOpen).resolve(),
                         ))
@@ -255,26 +254,23 @@ fn poster(
                 .flex_col()
                 .gap(px(2.))
                 .child(
-                    div()
+                    over_picture(div(), cx)
                         .debug_selector(move || format!("video-label-{row}-{ix}"))
                         .px(px(6.))
                         .py(px(2.))
                         .rounded(t.radius.sm)
-                        .bg(c.bg_overlay)
                         .text_size(t.text.xs)
-                        .text_color(c.text_normal)
                         .truncate()
+                        .text_ellipsis_middle()
                         .child(UserText::new(label).0),
                 )
                 .when_some(failed, |d, failed| {
                     d.child(
-                        div()
+                        over_picture(div(), cx)
                             .px(px(6.))
                             .py(px(2.))
                             .rounded(t.radius.sm)
-                            .bg(c.bg_overlay)
                             .text_size(t.text.xs)
-                            .text_color(c.text_danger)
                             .child(failed.resolve()),
                     )
                 }),

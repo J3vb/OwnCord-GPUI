@@ -11,15 +11,18 @@ use gpui::{
     Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
     px,
 };
-use owncord_client::types::{ChannelId, ChannelRow, ForumBoard, ForumSort, SessionId, TagId};
+use owncord_client::types::{
+    ChannelId, ChannelRow, ForumBoard, ForumSort, SessionId, TagId, UserId,
+};
 use owncord_ui::{OverlayHost, Theme, VirtualRows};
 use owncord_viewmodel::{
-    ForumFoot, ForumLayout, ForumPages, ForumPosts, Lost, MainContent, ViewModels,
+    ForumFoot, ForumLayout, ForumPages, ForumPosts, Lost, MainContent, ShownAgain, ViewModels,
 };
 
 use crate::ForumActions;
 use crate::names::Names;
 use crate::new_post::NewPostDialog;
+use crate::post::author;
 use crate::rows::{self, RowKey, Shape};
 
 /// How often "4 minutes ago" is written again.
@@ -34,6 +37,8 @@ pub struct ForumView {
     /// The forum shown; `None` while the main pane shows something else.
     pub(crate) place: Option<(SessionId, ChannelId)>,
     pub(crate) pages: ForumPages,
+    /// The blocked people whose posts show all the same.
+    shown_again: ShownAgain,
     /// The page on its way. Dropping it drops the page.
     read: Task<()>,
     offline: bool,
@@ -66,7 +71,7 @@ impl ForumView {
         let (navigator, tree) = (m.navigator.clone(), m.shown_tree().clone());
         let (servers, members) = (m.servers.clone(), m.shown_members().clone());
         let (threads, activity) = (m.threads.clone(), m.activity.clone());
-        let choices = m.forum_choices.clone();
+        let (choices, blocks) = (m.forum_choices.clone(), m.blocks.clone());
         let subscriptions = vec![
             cx.observe(&navigator, |v, _, cx| v.sync(cx)),
             cx.observe(&tree, |v, _, cx| v.sync(cx)),
@@ -75,6 +80,12 @@ impl ForumView {
             cx.observe(&threads, |v, _, cx| v.redraw(cx)),
             cx.observe(&activity, |v, _, cx| v.redraw(cx)),
             cx.observe(&choices, |v, _, cx| v.redraw(cx)),
+            cx.observe(&blocks, |v, blocks, cx| {
+                if let Some((session, _)) = v.place {
+                    v.shown_again.follow(blocks.read(cx), session);
+                }
+                v.redraw(cx);
+            }),
         ];
         let tick = cx.spawn(async move |this: WeakEntity<Self>, cx| {
             loop {
@@ -93,6 +104,7 @@ impl ForumView {
             new_post: None,
             place: None,
             pages: ForumPages::new(),
+            shown_again: ShownAgain::default(),
             read: Task::ready(()),
             offline: false,
             rows: Rc::new(VirtualRows::new()),
@@ -139,13 +151,21 @@ impl ForumView {
             entry.and_then(|e| e.lost).is_some_and(Lost::is_offline)
         });
         let back = std::mem::replace(&mut self.offline, offline) && !offline;
+        if let Some(d) = self.new_post() {
+            // Another place took over, maybe by a click on a notification:
+            // the window stays while there is something to lose.
+            let left = place != self.place;
+            d.update(cx, |d, cx| {
+                if d.is_orphan(cx) || (left && !d.is_in_use(cx)) {
+                    d.close(cx);
+                }
+            });
+        }
         if place != self.place {
-            if let Some(d) = self.new_post() {
-                d.update(cx, |d, cx| d.close(cx));
-            }
             self.place = place;
             self.sync_names(cx);
             self.pages = ForumPages::new();
+            self.shown_again = ShownAgain::default();
             self.rows = Rc::new(VirtualRows::new());
             self.read = Task::ready(());
             self.load(cx);
@@ -265,12 +285,38 @@ impl ForumView {
         }
     }
 
-    fn posts(&self, cx: &App) -> ForumPosts {
+    /// The posts shown, and how many of blocked people are left out.
+    fn posts(&self, cx: &App) -> (ForumPosts, usize) {
         let Some((session, forum)) = self.place else {
-            return ForumPosts::default();
+            return (ForumPosts::default(), 0);
         };
         let threads = self.models.read(cx).threads.read(cx);
-        self.pages.posts(forum, threads.all(session))
+        let mut posts = self.pages.posts(forum, threads.all(session));
+        let without = self.without(cx);
+        let mut left_out = 0;
+        for half in [&mut posts.open, &mut posts.archived] {
+            let all = half.len();
+            half.retain(|t| !author(t).is_some_and(|by| without.contains(&by)));
+            left_out += all - half.len();
+        }
+        (posts, left_out)
+    }
+
+    /// The people whose words are left out.
+    pub(crate) fn without(&self, cx: &App) -> Vec<UserId> {
+        let blocks = self.models.read(cx).blocks.read(cx);
+        (self.place).map_or_else(Vec::new, |(session, _)| {
+            self.shown_again.left_out(blocks, session)
+        })
+    }
+
+    /// Shows the posts of blocked people too.
+    pub(crate) fn show_blocked(&mut self, cx: &mut Context<Self>) {
+        let blocks = self.models.read(cx).blocks.clone();
+        if let Some((session, _)) = self.place {
+            self.shown_again.show(blocks.read(cx), session);
+            cx.notify();
+        }
     }
 }
 
@@ -280,12 +326,13 @@ impl Render for ForumView {
         let choices = *self.models.read(cx).forum_choices.read(cx);
         let width = self.width.get();
         let shape = Shape::of(choices.layout, width);
-        let posts = Rc::new(self.posts(cx));
+        let (posts, left_out) = self.posts(cx);
+        let posts = Rc::new(posts);
         let foot = self.pages.foot();
-        let keys = rows::keys(&posts, shape, foot);
-        let columns =
-            shape == Shape::Table && !(posts.open.is_empty() && posts.archived.is_empty());
-        let empty = foot == ForumFoot::End && posts.open.is_empty() && posts.archived.is_empty();
+        let keys = rows::keys(&posts, left_out, shape, foot);
+        let none = posts.open.is_empty() && posts.archived.is_empty();
+        let columns = shape == Shape::Table && !none;
+        let empty = foot == ForumFoot::End && none && left_out == 0;
         self.rows.sync(keys.clone());
         let (seen, me) = (Rc::clone(&self.width), cx.entity().downgrade());
         div()

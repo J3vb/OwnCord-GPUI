@@ -53,6 +53,19 @@ struct Line {
     next: bool,
 }
 
+impl Line {
+    fn add_phone() -> Self {
+        Self {
+            row: Row::Phone,
+            title: Key::AddPhone,
+            state: State::Unknown,
+            result: SharedString::default(),
+            action: Key::AddPhone,
+            next: false,
+        }
+    }
+}
+
 type Cx<'a> = Context<'a, AccountPage>;
 
 fn name_of(row: Row) -> &'static str {
@@ -62,6 +75,7 @@ fn name_of(row: Row) -> &'static str {
         Row::Kit => "kit",
         Row::Password => "password",
         Row::Devices => "devices",
+        Row::Phone => "phone",
         Row::Delete => "delete",
     }
 }
@@ -304,6 +318,7 @@ impl AccountPage {
             action: Key::AccountTwoFactorManage,
             next: false,
         });
+        lines.extend(self.phones.as_ref().map(|_| Line::add_phone()));
         lines
     }
 
@@ -374,7 +389,7 @@ impl AccountPage {
                 Button::new(id, kind, Text::new(label))
                     .small()
                     .track_focus(self.row_handle(row))
-                    .disabled(self.locked() || loading)
+                    .disabled(self.row_waits(row) || loading)
                     .on_click(move |window, cx| {
                         me.update(cx, |this, cx| this.press(row, window, cx)).ok();
                     }),
@@ -386,6 +401,7 @@ impl AccountPage {
         let t = *Theme::of(cx);
         let c = t.colors;
         let (glyph, color) = match line.state {
+            _ if line.row == Row::Phone => (IconName::Smartphone, c.text_muted),
             State::Ok => (IconName::CircleCheck, c.text_positive),
             State::Warn => (IconName::TriangleAlert, c.text_warning),
             State::Unknown => (IconName::CircleCheck, c.text_faint),
@@ -399,13 +415,14 @@ impl AccountPage {
                 div()
                     .min_h(px(28.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(10.))
                     .child(icon(glyph).size(px(16.)).text_color(color))
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(160.))
                             .flex()
                             .flex_wrap()
                             .items_baseline()
@@ -420,6 +437,7 @@ impl AccountPage {
                             .child(
                                 div()
                                     .debug_selector(move || format!("account-{name}-state"))
+                                    .min_w_0()
                                     .text_color(c.text_muted)
                                     .child(line.result),
                             ),
@@ -443,7 +461,12 @@ impl AccountPage {
                     .items_center()
                     .justify_between()
                     .gap(px(10.))
-                    .child(note(Key::AccountDeleteAbout, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(note(Key::AccountDeleteAbout, cx)),
+                    )
                     .child(button),
             )
             .children(self.under(Row::Delete, px(0.), cx));
@@ -618,6 +641,7 @@ impl AccountPage {
             ),
             Form::Password => self.new_password_form(cx),
             Form::Devices { end_all } => self.devices_form(*end_all, cx),
+            Form::AddPhone(form) => form.clone().into_any_element(),
             Form::Delete => self.password_form(
                 Key::AccountDeleteWarning,
                 Key::AccountDeleteConfirm,
@@ -721,7 +745,7 @@ impl AccountPage {
                 Button::new(name, kind, Text::new(label))
                     .small()
                     .disabled(self.busy)
-                    .on_click(move |window, cx| {
+                    .on_first_click(move |window, cx| {
                         me.update(cx, |this, cx| run(this, window, cx)).ok();
                     }),
             )
@@ -756,10 +780,16 @@ impl AccountPage {
 
     /// Text in a box of its own, in the code font.
     fn copy_button(&self, what: Copy, label: Key, cx: &mut Cx) -> AnyElement {
-        let (name, label) = match what {
-            _ if self.copied == Some(what) => ("account-copy", Key::AccountSecurityCopied),
-            Copy::Key => ("account-copy-key", label),
-            Copy::Codes => ("account-copy", label),
+        // The name stays while it says "Copied", and the focus with it.
+        let name = match what {
+            Copy::Key => "account-copy-key",
+            Copy::Codes => "account-copy",
+        };
+        let copied = self.copied == Some(what);
+        let label = if copied {
+            Key::AccountSecurityCopied
+        } else {
+            label
         };
         self.plain_button(
             name.into(),

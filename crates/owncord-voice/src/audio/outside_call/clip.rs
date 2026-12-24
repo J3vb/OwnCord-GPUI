@@ -141,6 +141,7 @@ fn open(host: &mut dyn Backend, on: DeviceId, fill: &Arc<Mutex<ClipFill>>) -> Op
 
 #[cfg(test)]
 mod tests {
+    use owncord_testutil::{nap, until_blocking};
     use owncord_voice_api::{DeviceInfo, DeviceKind};
 
     use super::super::super::backend::{BackendError, Fault, InputFactory};
@@ -207,7 +208,7 @@ mod tests {
         /// The next three samples of the only output that is open now.
         fn hear(&self) -> [f32; 3] {
             let mut out = [9.; 3];
-            wait_until("one output", || {
+            until_blocking("one output", || {
                 let mut rig = self.0.lock().unwrap();
                 rig.open
                     .retain(|(.., stream)| Arc::strong_count(stream) > 1);
@@ -218,15 +219,7 @@ mod tests {
         }
 
         fn wait_opened(&self, outputs: &[&str]) {
-            wait_until("the outputs", || self.0.lock().unwrap().opened == outputs);
-        }
-    }
-
-    fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
-        let until = Instant::now() + Duration::from_secs(10);
-        while !cond() {
-            assert!(Instant::now() < until, "timed out waiting for {what}");
-            std::thread::park_timeout(Duration::from_millis(2));
+            until_blocking("the outputs", || self.0.lock().unwrap().opened == outputs);
         }
     }
 
@@ -258,11 +251,11 @@ mod tests {
         host.set(&["headset", "speakers"]);
         let failed = play(&host, |_| {
             assert_eq!(host.hear(), [0., 1., 2.]);
-            std::thread::park_timeout(SETTLED);
+            nap(SETTLED);
             // Edge case: the system names no other output yet.
             host.set(&[]);
             host.0.lock().unwrap().open[0].1.report(Fault::Fatal);
-            wait_until("it closed", || {
+            until_blocking("it closed", || {
                 let rig = host.0.lock().unwrap();
                 rig.open.iter().all(|(.., s)| Arc::strong_count(s) == 1)
             });
@@ -289,7 +282,7 @@ mod tests {
     #[test]
     fn a_clip_fails_once_no_output_takes_it() {
         let host = Host::default();
-        let fails = |f: &AtomicBool| wait_until("the end", || f.load(Ordering::Acquire));
+        let fails = |f: &AtomicBool| until_blocking("the end", || f.load(Ordering::Acquire));
         assert!(play(&host, fails), "no output at all");
         host.set(&["speakers"]);
         host.0.lock().unwrap().broken = true;
@@ -298,7 +291,7 @@ mod tests {
         host.0.lock().unwrap().broken = false;
         let failed = play(&host, |failed| {
             host.hear();
-            std::thread::park_timeout(SETTLED);
+            nap(SETTLED);
             host.set(&[]);
             host.0.lock().unwrap().open[0].1.report(Fault::Fatal);
             fails(failed);

@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -124,6 +125,19 @@ fn is_simulcasted(info: &proto::TrackInfo) -> bool {
     info.simulcast || info.layers.len() > 1 || info.codecs.iter().any(|c| c.layers.len() > 1)
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+/// The id of a track in a message of the server; none, with a line in the log, for what is no
+/// audio or video track.
+pub(crate) fn sid_of(info: &proto::TrackInfo) -> Option<TrackSid> {
+    let sid = TrackSid::try_from(info.sid.clone()).ok();
+    let sid = sid.filter(|_| TrackKind::try_from(info.r#type()).is_ok());
+    if sid.is_none() {
+        log::error!("not a media track: {:?}, {:?}", info.sid, info.r#type());
+    }
+    sid
+}
+
+/// `info` is one that [`sid_of`] takes.
 pub(super) fn new_inner(
     info: proto::TrackInfo,
     track: Option<Track>,
@@ -163,7 +177,8 @@ pub(super) fn update_info(
     let mut info = inner.info.write();
     info.kind = TrackKind::try_from(new_info.r#type()).unwrap();
     info.source = TrackSource::from(new_info.source());
-    info.encryption_type = new_info.encryption().into();
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    // The encryption type stays what it was when the track was published.
     info.proto_info = new_info.clone();
     info.name = new_info.name.clone();
     info.sid = new_info.sid.clone().try_into().unwrap();

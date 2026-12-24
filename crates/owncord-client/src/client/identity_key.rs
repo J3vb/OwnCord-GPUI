@@ -106,6 +106,8 @@ impl IdentityLoad {
         match key {
             IdentityKeyState::Ready(result) => source.set(&voice, session, result),
             IdentityKeyState::Later(mut load) => {
+                // detached: ends with the load or the client; a panic leaves the session's
+                // calls refused.
                 tokio::spawn(async move {
                     // Cancel safety: `cancelled` loses nothing, and the load
                     // is aborted when the client stops first.
@@ -124,7 +126,7 @@ impl IdentityLoad {
 
 impl ClientHandle {
     /// Loads the voice identity key of `params`' account when the peer pin
-    /// store is set, waiting at most [`ClientTimings::identity`] so the
+    /// store is set, waiting at most [`super::ClientTimings::identity`] so the
     /// session's `auth` carries the public key (E2E-3); a load still
     /// running then goes on in its own task.
     pub(super) async fn load_identity_for(

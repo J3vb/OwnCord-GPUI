@@ -1,0 +1,10 @@
+id: img-address
+language: rust
+severity: error
+message: GPUI never fetches a picture (IMG-7). Give img() a handle of the ImageStore or a file of our own.
+files: ["app/**"]
+rule:
+  kind: call_expression
+  all:
+    - has: { field: function, regex: "(^|::)img$" }
+    - has: { field: arguments, has: { stopBy: end, kind: string_content, regex: "^[A-Za-z][A-Za-z0-9+.-]*://" } }

@@ -6,20 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::wire::patched;
-use super::{FakeServer, Out, State, frame, rows};
-
-impl FakeServer {
-    /// Sends what `Script::hold_ready` held back, and stops holding.
-    pub fn release_ready(&self) {
-        let mut st = self.lock();
-        st.script.hold_ready = false;
-        for conn in std::mem::take(&mut st.held_ready) {
-            st.push_ready(conn);
-        }
-        drop(st);
-        self.touched();
-    }
-}
+use super::{Out, State, frame, rows};
 
 impl State {
     pub(super) fn ready(&self, viewer: Option<i64>) -> Value {
@@ -73,6 +60,11 @@ impl State {
         else {
             return;
         };
+        if let Some(code) = self.script.refuse_presence {
+            let refusal = json!({"code": code, "message": "refused"});
+            self.push(conn, frame("error", refusal, None, None, id));
+            return;
+        }
         let now = tokio::time::Instant::now();
         if self
             .presence_at
@@ -92,6 +84,12 @@ impl State {
             return;
         }
         self.presence_at.insert(user, now);
+        let sets_text = p["custom_status"].as_str().is_some_and(|t| !t.is_empty());
+        if let Some(code) = self.script.refuse_status.filter(|_| sets_text) {
+            let refusal = json!({"code": code, "message": "refused"});
+            self.push(conn, frame("error", refusal, None, None, id));
+            return;
+        }
         let status = p["status"].as_str().unwrap_or("online");
         self.set_status(user, Some(conn), status, p.get("custom_status"));
     }
@@ -107,6 +105,11 @@ impl State {
         custom: Option<&Value>,
     ) {
         self.statuses.insert(user, status.to_owned());
+        match custom.and_then(Value::as_str) {
+            Some("") => drop(self.status_lines.remove(&user)),
+            Some(line) => drop(self.status_lines.insert(user, line.to_owned())),
+            None => {}
+        }
         let mut hidden = false;
         for (id, c) in &mut self.conns {
             if c.account.as_ref().is_some_and(|a| a.id == user) {
@@ -120,11 +123,9 @@ impl State {
         if hidden {
             return;
         }
-        let mut frame =
-            json!({"user_id": user, "status": status, "activity": null, "listening": null});
-        if let Some(text) = custom {
-            frame["custom_status"] = text.clone();
-        }
+        let line = self.status_lines.get(&user);
+        let frame = json!({"user_id": user, "status": status, "custom_status": line,
+            "activity": null, "listening": null});
         // Sent to everyone as is; the real server tells others "offline"
         // for an invisible user.
         self.broadcast("presence", frame, None);
@@ -251,14 +252,12 @@ impl State {
                 self.push_seq(conn, s, &k, &v);
             }
             self.resumed_pins(conn);
-        } else if self.script.hold_ready {
-            self.held_ready.push(conn);
         } else {
-            self.push_ready(conn);
+            self.send_ready(conn);
         }
     }
 
-    fn push_ready(&mut self, conn: u64) {
+    fn send_ready(&mut self, conn: u64) {
         let patch = self.script.ready_patches.pop_front();
         let viewer = self.author(conn);
         let mut ready = self.ready(viewer);
@@ -266,7 +265,11 @@ impl State {
             self.ready_pins(user, &mut ready);
         }
         let wrong = patch.is_some() && self.script.patches_are_wrong;
-        let ready = patched(ready, patch);
-        self.push_patched(conn, frame("ready", ready, None, None, None), wrong);
+        let ready = frame("ready", patched(ready, patch), None, None, None);
+        if self.script.hold_ready {
+            self.held_ready.push((conn, ready, wrong));
+        } else {
+            self.push_patched(conn, ready, wrong);
+        }
     }
 }

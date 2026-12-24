@@ -30,7 +30,7 @@ impl ThreadList {
     }
 
     /// Changes with every change of `session`'s threads.
-    pub(crate) fn rev(&self, session: SessionId) -> Revision {
+    pub fn rev(&self, session: SessionId) -> Revision {
         self.revs.get(&session).copied().unwrap_or_default()
     }
 

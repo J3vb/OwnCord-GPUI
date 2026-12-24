@@ -66,12 +66,12 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
         labels(&items[plain..]),
         [
             "",
-            "Create Channel",
-            "Create Category",
-            "Rename Category",
-            "Move Category Up",
-            "Move Category Down",
-            "Delete Category"
+            "Create channel",
+            "Create category",
+            "Rename category",
+            "Move category up",
+            "Move category down",
+            "Delete category"
         ]
     );
     let enabled =
@@ -90,6 +90,38 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
     assert_eq!(menu(&shell, &mut vcx, 1).len(), plain);
 }
 
+/// Someone who was just let to manage the channels has no list from the
+/// server yet: a category their channels name can be renamed and deleted, and
+/// moves once its place is known.
+#[gpui::test]
+fn a_category_is_managed_before_the_list_arrives(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    let items = menu(&shell, &mut vcx, 1);
+    let entry = |items: &[MenuItem], name: &str| {
+        let at = labels(items).iter().position(|label| label == name);
+        items[at.unwrap_or_else(|| panic!("no {name}"))].is_enabled()
+    };
+    assert!(entry(&items, "Rename category") && entry(&items, "Delete category"));
+    assert!(!entry(&items, "Move category up") && !entry(&items, "Move category down"));
+
+    choose(&mut vcx, &items, &["Rename category"]);
+    vcx.simulate_input("!");
+    vcx.simulate_keystrokes("enter");
+    choose(&mut vcx, &items, &["Delete category"]);
+    click(&mut vcx, "delete-category-confirm");
+    let (category, name) = (cat(1), "Text Channels!".to_owned());
+    let asked = [
+        ChannelOp::RenameCategory { category, name },
+        ChannelOp::DeleteCategory { category },
+    ];
+    assert_eq!(sent.managed.take(), asked);
+
+    categories(&models, &mut vcx, 71, LIST);
+    let items = menu(&shell, &mut vcx, 1);
+    assert!(entry(&items, "Move category down"));
+}
+
 /// A category is made and renamed in a dialog, which keeps what was typed
 /// when the server refuses it, and asks for nothing when nothing changed.
 #[gpui::test]
@@ -98,7 +130,7 @@ fn a_dialog_names_a_category(cx: &mut TestAppContext) {
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
     let items = menu(&shell, &mut vcx, 1);
-    choose(&mut vcx, &items, &["Create Category"]);
+    choose(&mut vcx, &items, &["Create category"]);
     vcx.simulate_keystrokes("enter");
     assert!(shown(&mut vcx, "category-name-error"), "no name");
     vcx.simulate_input("  Empty ");
@@ -114,11 +146,11 @@ fn a_dialog_names_a_category(cx: &mut TestAppContext) {
     let asked = sent.managed.take();
     assert_eq!(asked, [create("Empty"), create("Empty 2")]);
 
-    choose(&mut vcx, &items, &["Rename Category"]);
+    choose(&mut vcx, &items, &["Rename category"]);
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert!(!shown(&mut vcx, "category-name-confirm"), "the same name");
-    choose(&mut vcx, &items, &["Rename Category"]);
+    choose(&mut vcx, &items, &["Rename category"]);
     vcx.simulate_input("!");
     vcx.simulate_keystrokes("enter");
     let (category, name) = (cat(1), "Text Channels!".to_owned());
@@ -135,8 +167,8 @@ fn categories_move_and_go(cx: &mut TestAppContext) {
     categories(&models, &mut vcx, 71, LIST);
     let items = menu(&shell, &mut vcx, 9);
     (sent.manage_answers.borrow_mut()).push_back(Err(ChannelError::Stale));
-    choose(&mut vcx, &items, &["Move Category Up"]);
-    choose(&mut vcx, &items, &["Move Category Down"]);
+    choose(&mut vcx, &items, &["Move category up"]);
+    choose(&mut vcx, &items, &["Move category down"]);
     let order = |ids: [i64; 3]| ChannelOp::OrderCategories {
         order: ids.map(cat).into(),
     };
@@ -144,13 +176,13 @@ fn categories_move_and_go(cx: &mut TestAppContext) {
     // The menu is still open when another manager's order arrives.
     let other = [LIST[2], LIST[0], LIST[1]];
     categories(&models, &mut vcx, 72, &other);
-    choose(&mut vcx, &items, &["Move Category Up"]);
+    choose(&mut vcx, &items, &["Move category up"]);
     assert_eq!(sent.managed.take(), [order([2, 9, 1])]);
 
-    choose(&mut vcx, &items, &["Delete Category"]);
+    choose(&mut vcx, &items, &["Delete category"]);
     click(&mut vcx, "delete-category-cancel");
     assert!(sent.managed.borrow().is_empty());
-    choose(&mut vcx, &items, &["Delete Category"]);
+    choose(&mut vcx, &items, &["Delete category"]);
     click(&mut vcx, "delete-category-confirm");
     let gone = ChannelOp::DeleteCategory { category: cat(9) };
     assert_eq!(sent.managed.take(), [gone]);

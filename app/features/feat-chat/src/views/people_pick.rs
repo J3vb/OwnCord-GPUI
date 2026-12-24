@@ -1,4 +1,4 @@
-//! The people picker of the "New Direct Message" and "Add People" dialogs
+//! The people picker of the "New DM" and "Add people" dialogs
 //! (design UI-55): a search field, the picked people under it as chips, and
 //! the list. Down goes from the field into the list, Up on the first row
 //! goes back; Enter or Space picks the row.
@@ -19,6 +19,7 @@ use owncord_services::{Spot, avatar_picture};
 use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -442,23 +443,21 @@ impl Render for PeoplePick {
                                     .child(Text::new(Key::PickerNoMatches).resolve()),
                             )
                         } else {
-                            d.child(
-                                uniform_list(
-                                    SharedString::from(format!("{id}-rows")),
-                                    count,
-                                    cx.processor(move |this, range: Range<usize>, _, cx| {
-                                        range
-                                            .filter_map(|i| {
-                                                let p = list.get(i)?;
-                                                let on = picked.contains(&p.user);
-                                                Some(this.row(i, p, on, at == Some(i), cx))
-                                            })
-                                            .collect()
-                                    }),
-                                )
-                                .track_scroll(&self.scroll)
-                                .size_full(),
+                            let rows = uniform_list(
+                                SharedString::from(format!("{id}-rows")),
+                                count,
+                                cx.processor(move |this, range: Range<usize>, _, cx| {
+                                    range
+                                        .filter_map(|i| {
+                                            let p = list.get(i)?;
+                                            let on = picked.contains(&p.user);
+                                            Some(this.row(i, p, on, at == Some(i), cx))
+                                        })
+                                        .collect()
+                                }),
                             )
+                            .track_scroll(&self.scroll);
+                            d.child(barred_list(rows, &self.scroll, Bar::List))
                         }
                     }),
             )

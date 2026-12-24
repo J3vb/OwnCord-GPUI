@@ -18,11 +18,10 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::IconName;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, Toast, ToastKind, UserText,
+    Theme, Toast, ToastKind, UserText, ask_remove_server, streamer,
 };
 use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
-use super::categories::create_item;
 use super::server_buttons::open_admin_panel;
 use super::server_folders::place_rows;
 use super::shell::ServerShell;
@@ -51,7 +50,7 @@ fn add_items(
         .into_iter()
         .filter(|s| models.read(cx).session_of(&s.key, cx).is_none())
         .map(|s| {
-            let name = s.shown_name().to_owned();
+            let name = streamer::server_text(&s.key, s.shown_name(), cx);
             let (models, server) = (models.clone(), Arc::<str>::from(s.key));
             MenuItem::user(UserText::new(name), move |_, cx| {
                 let server = Arc::clone(&server);
@@ -159,10 +158,10 @@ pub(super) fn server_items(
     if rights.has(Right::MANAGE_CHANNELS)
         && let Some(shell) = shell.upgrade()
     {
-        let shell = shell.read(cx);
+        let source = shell.read(cx).menu_source(session);
         items.push(MenuItem::separator());
-        items.push(shell.menu_source(session).create_channel_item(None));
-        items.push(create_item(&shell.overlay, &shell.chat, session));
+        items.push(source.create_channel_item(None));
+        items.push(source.create_category_item());
     }
     if rights.has(Right::VIEW_AUDIT_LOG) {
         items.push(MenuItem::separator());
@@ -249,12 +248,18 @@ pub(super) fn tab_items(
 }
 
 impl ServerShell {
-    /// The name of the server of `session`.
-    fn server_name(&self, session: SessionId, cx: &App) -> String {
+    /// The rows of the + menu (tests).
+    pub fn add_menu(shell: &Entity<Self>, cx: &App) -> Vec<MenuItem> {
+        let s = shell.read(cx);
+        add_items(&s.models, &s.chat, &shell.downgrade(), cx)
+    }
+
+    /// The name of the server of `session`, for a text.
+    fn server_name(&self, session: SessionId, cx: &App) -> SharedString {
         let servers = self.models.read(cx).servers.read(cx);
         servers
             .entry(session)
-            .map(|e| e.name.to_string())
+            .map(|e| streamer::server_text(&e.key, &e.name, cx))
             .unwrap_or_default()
     }
 
@@ -309,22 +314,15 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let name = self.server_name(session, cx);
+        let servers = self.models.read(cx).servers.read(cx);
+        let open = (servers.entry(session)).is_some_and(|e| e.ended.is_none());
         let shell = cx.entity().downgrade();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "remove-server",
-            Text::new(Key::ServersRemoveTitle),
-            vec![Text::new(Key::ServersRemoveBody).arg("name", name)],
-            Text::new(Key::ServersRemoveConfirm),
-            ButtonKind::Danger,
-            move |_, cx| {
-                shell
-                    .update(cx, |s, cx| s.chat.remove_server(session, cx))
-                    .ok();
-            },
-            window,
-            cx,
-        );
+        let remove = move |_: &mut Window, cx: &mut App| {
+            shell
+                .update(cx, |s, cx| s.chat.remove_server(session, cx))
+                .ok();
+        };
+        let dialog = ask_remove_server(&self.overlay, name, open, remove, window, cx);
         self.confirm_opened(session, &dialog, cx);
     }
 
@@ -350,14 +348,16 @@ impl ServerShell {
 
     /// Closes a confirm dialog whose session is gone, or that was opened
     /// over another server than the one shown now.
-    pub(crate) fn drop_stale_confirm(&mut self, cx: &mut Context<Self>) {
-        let open = self.confirm.as_ref().is_some_and(|d| d.upgrade().is_some());
+    pub(crate) fn drop_stale_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.confirm.as_ref().map(|d| d.entity_id()) else {
+            return;
+        };
         let shown = self.own_presence(cx).session;
         let fits = self
             .confirm_about
             .is_some_and(|(about, over)| over == shown && self.has_server(about, cx));
-        if open && !fits {
-            self.overlay.update(cx, |o, cx| o.clear(cx));
+        if !fits {
+            self.overlay.update(cx, |o, cx| o.close(dialog, window, cx));
             self.confirm = None;
             self.confirm_about = None;
         }
@@ -379,7 +379,8 @@ pub(crate) struct JoinDialog {
 impl JoinDialog {
     fn open(shell: &ServerShell, window: &mut Window, cx: &mut App) {
         let (models, host) = (shell.models.clone(), shell.overlay.clone());
-        let field = TextField::new(Text::new(Key::JoinPlaceholder), false, window, cx);
+        let field = TextField::new(Text::new(Key::JoinPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {

@@ -46,6 +46,8 @@ pub struct Visit {
     unread: u32,
     pointer: Option<MessageId>,
     placed: bool,
+    /// A jump placed it in old history, away from what is unread.
+    adrift: bool,
     dismissed: bool,
     line: Option<MessageId>,
     since: Option<DateTime>,
@@ -54,6 +56,20 @@ pub struct Visit {
     /// The newest message when the reader was last at the end.
     newest: Option<MessageId>,
     below: u32,
+    /// A Mark Unread without its answer: the message, and what a refusal
+    /// brings back.
+    marked: Option<(MessageId, Opened)>,
+    /// The messages from the marked one on are counted once all are here.
+    count_marked: bool,
+}
+
+/// What decides the line and the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Opened {
+    unread: u32,
+    pointer: Option<MessageId>,
+    dismissed: bool,
+    count_marked: bool,
 }
 
 impl Visit {
@@ -75,8 +91,16 @@ impl Visit {
     /// rows are here, where the conversation opens.
     pub fn follow(&mut self, w: &MessageWindow, me: Option<UserId>) -> Option<OpenAt> {
         self.attached = w.newer() == HistoryEdge::End;
+        if self.count_marked && self.attached {
+            self.count_marked = false;
+            self.unread = self.after_pointer(w, me);
+        }
         self.find_line(w, me);
         self.count_below(w, me);
+        if self.adrift && self.attached && !w.is_stale() {
+            self.adrift = false;
+            self.nothing_unread_left();
+        }
         if self.placed {
             return None;
         }
@@ -86,8 +110,12 @@ impl Visit {
             .is_some_and(|m| w.rows().iter().any(|r| r.row.server_id() == Some(m)));
         if jumped {
             self.placed = true;
-            if self.line.is_none() {
-                self.unread = 0;
+            if self.attached && !w.is_stale() {
+                self.nothing_unread_left();
+            } else {
+                // The line may be further on: it shows once the reader gets
+                // to the newest messages.
+                self.adrift = self.line.is_none();
             }
             return Some(OpenAt::Jump);
         }
@@ -100,11 +128,17 @@ impl Visit {
         match self.line {
             Some(id) => Some(OpenAt::Line(MessageKey::Server(id))),
             None => {
-                // What was unread is gone (deleted): the next arrival is not
-                // the first unread message.
-                self.unread = 0;
+                self.nothing_unread_left();
                 Some(OpenAt::End)
             }
+        }
+    }
+
+    /// The newest rows are here. Without a line, what was unread is gone
+    /// (deleted), and the next arrival is not the first unread message.
+    fn nothing_unread_left(&mut self) {
+        if self.line.is_none() {
+            self.unread = 0;
         }
     }
 
@@ -114,7 +148,7 @@ impl Visit {
         if self.unread == 0 {
             return;
         }
-        if self.pointer.is_none() && !self.placed {
+        if self.pointer.is_none() && (!self.placed || self.adrift) {
             // The rows of an earlier visit do not end with what is unread.
             if w.is_stale() || !self.attached {
                 return;
@@ -150,6 +184,47 @@ impl Visit {
             .last()
     }
 
+    /// How many messages of others are newer than the pointer, up to what
+    /// the server counts.
+    fn after_pointer(&self, w: &MessageWindow, me: Option<UserId>) -> u32 {
+        let n = (w.rows().iter().rev())
+            .take_while(|r| r.row.server_id().is_none_or(|id| Some(id) > self.pointer))
+            .filter(|r| r.row.server_id().is_some() && Some(r.row.author) != me)
+            .count();
+        u32::try_from(n).unwrap_or(UNREAD_CAP).min(UNREAD_CAP)
+    }
+
+    /// The viewer marks `message` unread: the line goes above it and the bar
+    /// counts from there. Call [`Self::follow`] after it.
+    pub fn mark_unread(&mut self, message: MessageId) {
+        if !self.placed {
+            return;
+        }
+        let before = Opened {
+            unread: self.unread,
+            pointer: self.pointer,
+            dismissed: self.dismissed,
+            count_marked: self.count_marked,
+        };
+        self.marked = Some((message, before));
+        self.pointer = MessageId::new(message.get() - 1);
+        self.dismissed = false;
+        self.count_marked = true;
+    }
+
+    /// The answer to [`Self::mark_unread`] of `message`. Refused, the line
+    /// and the bar go back to what they were. Call [`Self::follow`] after it.
+    pub fn marked_unread(&mut self, message: MessageId, done: bool) {
+        if let Some((_, before)) = self.marked.take_if(|(m, _)| *m == message)
+            && !done
+        {
+            self.unread = before.unread;
+            self.pointer = before.pointer;
+            self.dismissed = before.dismissed;
+            self.count_marked = before.count_marked;
+        }
+    }
+
     fn count_below(&mut self, w: &MessageWindow, me: Option<UserId>) {
         let latest = w.rows().iter().rev().find_map(|r| r.row.server_id());
         // Rows of a window deep in history are not arrivals.
@@ -176,7 +251,7 @@ impl Visit {
     /// the unread bar. Call [`Self::follow`] after it.
     pub fn set_at_end(&mut self, at_end: bool) {
         self.at_end = at_end;
-        if at_end && self.placed {
+        if at_end && self.placed && self.attached {
             self.dismissed = true;
         }
     }
@@ -397,6 +472,86 @@ mod tests {
         assert_eq!(v.follow(&w, None), Some(OpenAt::Jump));
         assert_eq!(v.line(), Some(id(&w, 4)));
         assert_eq!(v.follow(&w, None), None);
+    }
+
+    /// A jump far above what is unread: the line and the bar come with the
+    /// newest messages. Edge case: without a read pointer the line is counted
+    /// back from the end, which old history does not hold.
+    #[test]
+    fn the_line_shows_when_the_reader_comes_back_from_a_jump() {
+        for known in [true, false] {
+            let mut w = window(3, MORE, MORE, false);
+            w.apply(&Delta {
+                session_id: SessionId::new(1).unwrap(),
+                rev: Rev(2),
+                kind: DeltaKind::JumpTarget {
+                    window: w.key(),
+                    message: id(&w, 1),
+                    landing: JumpLanding::Found,
+                },
+            });
+            let all = window(8, MORE, END, false);
+            let mut v = Visit::new();
+            v.counters(unread(3, known.then(|| id(&all, 4))));
+            assert_eq!(v.follow(&w, None), Some(OpenAt::Jump));
+            v.set_at_end(true);
+            assert_eq!((v.line(), v.bar()), (None, None));
+            v.set_at_end(false);
+
+            put(&mut w, 8, MORE, END, false);
+            assert_eq!(v.follow(&w, None), None);
+            assert_eq!(v.line(), Some(id(&w, 5)), "pointer known: {known}");
+            assert_eq!(v.bar().map(|b| b.count), Some(3));
+        }
+    }
+
+    /// Mark Unread moves the line and the bar at once. Edge case: a refusal
+    /// brings the earlier ones back, an answer to an older one does nothing.
+    #[test]
+    fn mark_unread_moves_the_line_until_it_is_refused() {
+        let w = window(8, MORE, END, false);
+        let mut v = Visit::new();
+        v.counters(unread(1, Some(id(&w, 6))));
+        v.follow(&w, None);
+        v.set_at_end(true);
+        assert_eq!((v.line(), v.bar()), (Some(id(&w, 7)), None));
+
+        let mark = |v: &mut Visit, ix| {
+            v.mark_unread(id(&w, ix));
+            assert_eq!(v.follow(&w, None), None);
+        };
+        mark(&mut v, 2);
+        assert_eq!(v.line(), Some(id(&w, 2)));
+        assert_eq!(v.bar().map(|b| b.count), Some(6));
+        v.marked_unread(id(&w, 5), false);
+        v.follow(&w, None);
+        assert_eq!(v.line(), Some(id(&w, 2)));
+        v.marked_unread(id(&w, 2), false);
+        v.follow(&w, None);
+        assert_eq!((v.line(), v.bar()), (Some(id(&w, 7)), None));
+
+        mark(&mut v, 4);
+        v.marked_unread(id(&w, 4), true);
+        v.marked_unread(id(&w, 4), false);
+        v.follow(&w, None);
+        assert_eq!(v.line(), Some(id(&w, 4)));
+        assert_eq!(v.bar().map(|b| b.count), Some(4));
+    }
+
+    /// In old history the count waits for the newest messages.
+    #[test]
+    fn a_message_marked_in_old_history_is_counted_when_all_are_here() {
+        let mut w = window(3, MORE, END, false);
+        let mut v = Visit::new();
+        v.follow(&w, None);
+        put(&mut w, 3, MORE, MORE, false);
+        v.mark_unread(id(&w, 1));
+        v.follow(&w, None);
+        assert_eq!(v.bar(), None);
+        put(&mut w, 8, MORE, END, false);
+        v.follow(&w, None);
+        assert_eq!(v.line(), Some(id(&w, 1)));
+        assert_eq!(v.bar().map(|b| b.count), Some(7));
     }
 
     #[test]

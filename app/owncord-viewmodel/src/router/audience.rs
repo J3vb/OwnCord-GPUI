@@ -149,6 +149,8 @@ impl ViewModels {
             layout,
             recent_emoji,
             times,
+            // Read when a conversation opens: nothing draws it.
+            places: _,
             rosters: _,
             channels: _,
             rooms: _,

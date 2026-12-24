@@ -7,6 +7,7 @@
 //! - [`steps_without_store`]: the sign-in steps on a PC without a password
 //!   store.
 //! - [`FakePictures`]: moving pictures in place of the voice engine's.
+//! - [`saved_profiles`]: a server list that counts as saved.
 
 mod account;
 mod no_store;
@@ -21,6 +22,16 @@ pub use owncord_voice_api::{FakePictures, video_channel};
 pub(crate) use scratch::Scratch;
 pub use signin::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
 
+/// An empty server list whose changes count as saved, though nothing is
+/// written.
+pub fn saved_profiles() -> crate::ProfileStore {
+    struct Nowhere;
+    impl crate::profiles::ProfileSink for Nowhere {
+        fn profiles_changed(&self, _: owncord_persist::ProfileFile) {}
+    }
+    crate::ProfileStore::new(Some(std::sync::Arc::new(Nowhere)))
+}
+
 /// The failure of a step whose server could not be reached.
 pub fn unreachable_server() -> crate::FlowError {
     crate::FlowError::from(owncord_transport::TransportError::Connect)
@@ -32,6 +43,11 @@ pub fn refused_password() -> crate::FlowError {
         status: 401,
         api_code: Some(owncord_proto::RestErrorCode::Unauthorized),
     })
+}
+
+/// The failure of a step a web page answered instead of the server.
+pub fn web_page() -> crate::FlowError {
+    crate::FlowError::Transport(owncord_transport::TransportError::WebPage { status: 200 })
 }
 
 /// The failure of a password step a busy server put off (HTTP 429,

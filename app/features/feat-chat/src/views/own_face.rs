@@ -68,7 +68,7 @@ pub(super) fn own_picture(m: &ViewModels, cx: &App) -> Option<AvatarPicture> {
 /// Their name.
 pub(super) fn own_name(m: &ViewModels, cx: &App) -> SharedString {
     (m.servers.read(cx).active())
-        .and_then(|e| e.user_name.as_ref())
+        .and_then(|e| m.own_name(e, cx))
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default()
 }

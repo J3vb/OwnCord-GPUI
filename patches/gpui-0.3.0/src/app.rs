@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `App::quit_mode`, `App::alive_entities`.
 use gpui_scheduler::Instant;
 use std::{
     any::{TypeId, type_name},
@@ -1368,6 +1369,16 @@ impl App {
     #[cfg(all(feature = "test-support", not(any(test, gpui_leak_detection))))]
     pub fn assert_no_new_leaks(&self, _snapshot: &LeakDetectorSnapshot) {}
 
+    /// How many entities of each type have a handle: nothing without leak
+    /// detection compiled in.
+    #[cfg(any(test, feature = "test-support", gpui_leak_detection))]
+    pub fn alive_entities(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        #[cfg(any(test, gpui_leak_detection))]
+        return self.entities.alive();
+        #[cfg(not(any(test, gpui_leak_detection)))]
+        std::collections::BTreeMap::new()
+    }
+
     /// Quit the application gracefully.
     ///
     /// Native applications give handlers registered with [`Context::on_app_quit`]
@@ -2357,6 +2368,11 @@ impl App {
     /// By default, [`QuitMode::Default`] is used.
     pub fn set_quit_mode(&mut self, mode: QuitMode) {
         self.quit_mode = mode;
+    }
+
+    /// When the application quits by itself (G-769).
+    pub fn quit_mode(&self) -> QuitMode {
+        self.quit_mode
     }
 
     /// Sets whether the application participates in the system's foreground UI.

@@ -16,11 +16,10 @@ use gpui::{
 use owncord_client::moderation::{ActionKind, ModerationError, QueueState, ReportOutcome};
 use owncord_client::standing::{MyAppeal, MyReport, OwnAction, StandingApi};
 use owncord_client::types::SessionId;
+use owncord_ui::components::body_text;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::moderation_words::{kind_key, report_title};
-use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, UserText, time_text,
-};
+use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, OverlayHost, Text, Theme, time_text};
 use owncord_viewmodel::{
     ViewModels, local_time, now_unix, now_unix_ms, parse_server_time, server_time_label, today,
 };
@@ -251,7 +250,11 @@ impl Standing {
                 t.colors.text_warning,
                 Text::new(Key::StandTimedOut).arg("time", time),
             ),
-            None => (IconName::Check, t.colors.green, Text::new(Key::StandGood)),
+            None => (
+                IconName::Check,
+                t.colors.text_positive,
+                Text::new(Key::StandGood),
+            ),
         };
         div()
             .debug_selector(move || {
@@ -337,7 +340,7 @@ impl Standing {
         let reason = if a.reason.is_empty() {
             Text::new(Key::StandNoReason)
         } else {
-            Text::new(Key::StandReason).arg("reason", UserText::new(a.reason.clone()).0)
+            Text::new(Key::StandReason).arg("reason", body_text(&a.reason))
         };
         let reason = reason.resolve();
         let kind = Text::new(kind_key(a.kind)).resolve();
@@ -441,7 +444,7 @@ impl Standing {
                 lines.push(self.with_time(Key::StandAppealDecided, &at.0, cx));
             }
             if let Some(note) = own.decision_note.as_ref().filter(|n| !n.is_empty()) {
-                let note = UserText::new(note.clone()).0;
+                let note = body_text(note);
                 lines.push(Text::new(Key::StandAppealNote).arg("note", note).resolve());
             }
         }

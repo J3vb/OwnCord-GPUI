@@ -223,6 +223,55 @@ async fn delete_after_a_timed_out_set_runs_after_it() {
     assert!(patient.get(&acct).await.unwrap().is_none());
 }
 
+/// The caller of the delete gave up too: it still runs, after the write
+/// it was asked behind.
+#[tokio::test]
+async fn a_delete_nobody_waits_for_still_runs() {
+    let (release, gate) = sync_channel(1);
+    let backend = Arc::new(GatedSet {
+        values: Mutex::default(),
+        gate: Mutex::new(gate),
+    });
+    let kc = Keychain::new(backend).with_timeout(Duration::from_millis(50));
+    let patient = kc.clone().with_timeout(Duration::from_secs(10));
+    let acct = account(AccountKind::Password);
+
+    let set = kc.set(&acct, SecretString::from("pw".to_owned())).await;
+    assert_eq!(set, Err(PlatformError::Timeout));
+    assert_eq!(kc.delete(&acct).await, Err(PlatformError::Timeout));
+    release.send(()).unwrap();
+    assert!(patient.get(&acct).await.unwrap().is_none());
+}
+
+/// Edge case: a delete waits behind a slow write, its caller gave up, and
+/// a newer value was asked for since. The calls count in the order they
+/// were made, so the newer value stays.
+#[tokio::test]
+async fn a_waiting_delete_leaves_a_newer_value() {
+    let (release, gate) = sync_channel(2);
+    let backend = Arc::new(GatedSet {
+        values: Mutex::default(),
+        gate: Mutex::new(gate),
+    });
+    let kc = Keychain::new(backend).with_timeout(Duration::from_millis(50));
+    let patient = kc.clone().with_timeout(Duration::from_secs(10));
+    let acct = account(AccountKind::Password);
+
+    let old = kc.set(&acct, SecretString::from("old".to_owned())).await;
+    assert_eq!(old, Err(PlatformError::Timeout));
+    // Asked for one after the other, in one go: neither has run yet.
+    let newer = SecretString::from("new".to_owned());
+    let (deleted, set, ()) = tokio::join!(kc.delete(&acct), patient.set(&acct, newer), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+    });
+    assert_eq!(deleted, Err(PlatformError::Timeout));
+    assert_eq!(set, Ok(()));
+    let left = patient.get(&acct).await.unwrap().unwrap();
+    assert_eq!(left.expose_secret(), "new");
+}
+
 /// Read-back against the real OS keychain (KEY-1). Linux CI has no
 /// Secret Service, so this test is ignored there and runs on Windows CI
 /// and on a Linux desktop with `cargo test -- --ignored`.

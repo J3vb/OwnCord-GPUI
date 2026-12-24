@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use owncord_platform::launchers::{RegKey, game_keys};
@@ -44,7 +45,13 @@ pub(super) fn read_capped(path: &Path, max: u64) -> Option<String> {
     if !meta.is_file() || meta.len() > max {
         return None;
     }
-    let bytes = fs::read(path).ok()?;
+    // It may have grown since.
+    let mut bytes = Vec::new();
+    let mut file = fs::File::open(path).ok()?.take(max + 1);
+    file.read_to_end(&mut bytes).ok()?;
+    if u64::try_from(bytes.len()).ok()? > max {
+        return None;
+    }
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -98,17 +105,12 @@ fn is_too_broad(dir: &str) -> bool {
     let segments: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
     let broad_by_depth = match segments.as_slice() {
         // /home/<user> and one level below; two below when it is a dot folder.
-        ["home" | "users", _user, below @ ..] => {
-            below.len() <= 1 || (below.len() == 2 && below[0].starts_with('.'))
-        }
-        ["home" | "users" | "root" | "mnt" | "media" | "run", ..] => {
-            // The bare roots, /mnt/<disk>, /media/<user>, /run/media/<u>/<disk>.
-            match segments[0] {
-                "mnt" | "media" => segments.len() <= 2,
-                "run" => segments.len() <= 4,
-                _ => segments.len() <= 1,
-            }
-        }
+        ["home" | "users", _user] | ["home" | "users", _user, _] => true,
+        ["home" | "users", _user, below, _] => below.starts_with('.'),
+        // The bare roots, /mnt/<disk>, /media/<user>, /run/media/<u>/<disk>.
+        ["home" | "users" | "root"] => true,
+        ["mnt" | "media", below @ ..] => below.len() <= 1,
+        ["run", below @ ..] => below.len() <= 3,
         _ => false,
     };
     broad_by_depth

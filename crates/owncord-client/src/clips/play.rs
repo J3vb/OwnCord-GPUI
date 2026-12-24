@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::Clip;
+use super::{Clip, length};
 
 /// The rate the output runs at.
 pub const OUT_RATE: u32 = 48_000;
@@ -123,7 +123,7 @@ impl Playhead {
     /// Where playback is.
     pub fn position(&self) -> Duration {
         let at = self.place();
-        Duration::from_secs_f64(at.min(self.frames) as f64 / f64::from(self.rate))
+        length(at.min(self.frames), self.rate)
     }
 
     /// How far along playback is, 0 to 1.

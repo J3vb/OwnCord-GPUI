@@ -211,8 +211,9 @@ impl StatsMeter {
             counters.sent.bytes,
             counters.received.bytes,
         ];
+        let mut before = self.bytes.into_iter();
         let [audio, sent, received] =
-            std::array::from_fn(|i| per_second(bytes[i].saturating_sub(self.bytes[i]), over));
+            bytes.map(|now| per_second(now.saturating_sub(before.next().unwrap_or(now)), over));
         (self.at, self.bytes) = (now, bytes);
         let traffic = |flow: Flow, bytes_per_sec| Traffic {
             bytes_per_sec: u32::try_from(bytes_per_sec).unwrap_or(u32::MAX),

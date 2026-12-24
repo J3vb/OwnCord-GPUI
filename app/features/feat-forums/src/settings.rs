@@ -13,6 +13,7 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Subscription, Window};
 use owncord_client::forums::{ForumSettingsError, MAX_FORUM_TAGS, MAX_TAG_NAME_CHARS};
 use owncord_client::types::{ChannelId, SessionId};
+use owncord_ui::dialog::tell_if_closed;
 use owncord_ui::{FieldEvent, Key, Text, TextField};
 use owncord_viewmodel::{ForumEditor, ForumProblem, TagKey, ViewModels};
 
@@ -253,7 +254,7 @@ impl ForumSettingsView {
         let answer = (self.actions).save_settings(self.session, self.forum, settings, cx);
         cx.spawn(async move |me, cx| {
             let answer = answer.await;
-            me.update(cx, |v, cx| {
+            let told = me.update(cx, |v, cx| {
                 v.saving = false;
                 v.line = Some(match answer {
                     Ok(()) => {
@@ -269,8 +270,9 @@ impl ForumSettingsView {
                     }
                 });
                 cx.notify();
-            })
-            .ok();
+            });
+            let why = answer.err().map(|e| Text::new(why(e)));
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
         cx.notify();

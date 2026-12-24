@@ -81,7 +81,7 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeysCancelled = "Cancelled. No key was changed.";
     /// Keybinds: voice keys.
-    VoiceKeysFailed = "Your desktop could not set up global keys. Try again.";
+    VoiceKeysFailed = "Your desktop couldn't set up global keys. Try again.";
     /// Keybinds: voice keys.
     VoiceKeyTalk = "Push to talk";
     /// Keybinds: voice keys.
@@ -103,18 +103,18 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeySet = "Set";
     /// Keybinds: voice keys.
-    VoiceKeyPress = "Press a key...";
+    VoiceKeyPress = "Press a key…";
     /// Keybinds: voice keys.
-    VoiceKeyPressFunction = "Press F1 to F24...";
+    VoiceKeyPressFunction = "Press F1 to F24…";
     /// Keybinds: voice keys.
-    VoiceKeyAsking = "Waiting for your desktop...";
+    VoiceKeyAsking = "Waiting for your desktop…";
     /// Keybinds: voice keys.
     VoiceKeyTaken = "That combination is already used by another shortcut.";
     /// Keybinds: voice keys.
     VoiceKeyUsedBy = "That key is already used by {action}.";
     /// Keybinds: voice keys.
     VoiceKeyTalkOff =
-        "Push to talk is off, so its key does nothing. Turn it on in Voice & video under Input mode.";
+        "Push to talk is off, so its key does nothing. Turn it on in Settings > Voice & video, under Input mode.";
     /// Keybinds: voice keys.
     VoiceKeyRelease = "Keep talking after release";
     /// Keybinds: voice keys.
@@ -122,9 +122,9 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeyMs = "{ms} ms";
     /// Keybinds: voice keys.
-    VoiceKeyDisconnect = "Disconnect from voice";
+    VoiceKeyDisconnect = "Leave call";
     /// Keybinds: voice keys.
-    VoiceKeyDisconnectDesc = "Ctrl + Shift with this key, while OwnCord is in front.";
+    VoiceKeyDisconnectDesc = "Ctrl+Shift with this key, while OwnCord is in front.";
     /// Keybinds: voice keys.
     KeybindsCommunication = "Communication";
 }

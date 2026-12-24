@@ -15,9 +15,11 @@ use crate::event::NoticeTarget;
 pub use owncord_platform::notify::NotifyOptions;
 
 mod system;
+mod targets;
 mod words;
 
-pub use system::{NoNotifier, Notifier, REMEMBERED_TARGETS, SystemNotifier};
+pub use system::{NoNotifier, Notifier, SystemNotifier};
+pub use targets::REMEMBERED_TARGETS;
 pub use words::{NoticeWords, plain_body};
 
 /// Longest webhook name in a title, in characters: the title is cut at
@@ -141,9 +143,11 @@ pub fn escape_xml(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use owncord_proto::{MessageId, SessionId, UserId};
+    use owncord_proto::{MessageId, SessionId};
+    use owncord_text::RunKind;
 
-    use super::system::{APP_KEY, Targets, clicked_event, notice_link, tag_key};
+    use super::system::{APP_KEY, clicked_event, notice_link, tag_key};
+    use super::targets::Targets;
     use super::words::fill;
     use super::*;
     use crate::event::PlatformEvent;
@@ -263,9 +267,29 @@ mod tests {
         assert_eq!(n.tag.channel, ChannelId::new(4).unwrap());
     }
 
+    #[test]
+    fn streamer_mode_names_no_caller() {
+        let said = |missed, streamer| {
+            let n = NoticeWords::default().call("Ana", missed, Some("Home"), streamer, target());
+            assert!(n.tag.call);
+            (n.title, n.body)
+        };
+        let pair = |title: &str, body: &str| (title.to_owned(), body.to_owned());
+        assert_eq!(
+            said(false, false),
+            pair("Ana is calling you \u{b7} Home", "Voice call")
+        );
+        assert_eq!(said(false, true), pair("OwnCord", "Incoming call"));
+        assert_eq!(said(true, true), pair("OwnCord", "Missed call"));
+    }
+
     fn body_of(text: &str) -> String {
-        let names = |id: UserId| (id.get() == 5).then(|| "Ana".to_owned());
-        plain_body(&owncord_text::parse(text), "Spoiler", &names)
+        let token = |kind: &RunKind| match kind {
+            RunKind::UserMention(Some(id)) if id.get() == 5 => Some("@Ana".to_owned()),
+            RunKind::Timestamp { .. } => Some("noon".to_owned()),
+            _ => None,
+        };
+        plain_body(&owncord_text::parse(text), "Spoiler", &token)
     }
 
     #[test]
@@ -278,6 +302,10 @@ mod tests {
         );
         assert_eq!(body_of("||a **b** c||"), "Spoiler");
         assert_eq!(body_of("hi <@5> and <@6>"), "hi @Ana and <@6>");
+        assert_eq!(
+            body_of("at <t:1700000000:t>, ||<t:5>||"),
+            "at noon, Spoiler"
+        );
         assert_eq!(body_of("# Title\n> quote\n- item"), "Title quote item");
         assert_eq!(body_of(""), "");
     }
@@ -357,7 +385,7 @@ mod tests {
         };
         let key = tag_key(&tag);
         assert_eq!(&*key, format!("{}\u{1f}{}", t.server, t.channel.get()));
-        let call = NoticeWords::default().call("Ana", false, None, t.clone());
+        let call = NoticeWords::default().call("Ana", false, None, false, t.clone());
         assert_ne!(
             tag_key(&call.tag),
             key,
@@ -371,13 +399,21 @@ mod tests {
         };
         targets.remember(Arc::clone(&key), "second".into(), newer.clone());
         assert_eq!(targets.get(&key), Some(newer.clone()));
-        assert_eq!(targets.clicked("second"), Some(newer));
+        assert_eq!(targets.clicked("second"), Some(newer.clone()));
         assert_eq!(targets.clicked("first"), None, "a replaced notice is gone");
+        let other = NoticeTarget {
+            server: "elsewhere:8443".into(),
+            ..t.clone()
+        };
+        targets.remember("elsewhere".into(), "third".into(), other.clone());
+        targets.forget_server(&t.server);
+        assert_eq!(targets.clicked("second"), None);
+        assert_eq!(targets.get("elsewhere"), Some(other), "another server's");
         for n in 0..REMEMBERED_TARGETS {
             targets.remember(format!("other {n}").into(), format!("t{n}"), t.clone());
         }
         assert_eq!(
-            targets.get(&key),
+            targets.get("elsewhere"),
             None,
             "the oldest is forgotten past the cap"
         );

@@ -68,6 +68,11 @@ impl std::fmt::Debug for RoomInfo {
     }
 }
 
+/// A bit rate of the server, in kbit/s.
+fn kbit(bits: u32) -> u32 {
+    bits.saturating_add(500) / 1_000
+}
+
 /// The room of `voice`'s call when it is a voice channel of `tree`'s server;
 /// `me` is the user there, and `playing` who shares music in it.
 pub(crate) fn room_info(
@@ -120,7 +125,7 @@ pub(crate) fn room_info(
         sound: voice
             .sound()
             .filter(|(bits, _)| *bits > 0)
-            .map(|(bits, name)| ((bits + 500) / 1_000, name)),
+            .map(|(bits, name)| (kbit(bits), name)),
         phase: voice.panel(std::time::Instant::now())?.phase,
         blocked,
         new_keys,
@@ -177,5 +182,13 @@ mod tests {
                 (StreamKind::Music, true),
             ]
         );
+    }
+
+    #[test]
+    fn any_bit_rate_of_a_server_reads_in_kbit() {
+        assert_eq!(kbit(64_000), 64);
+        assert_eq!(kbit(1_499), 1);
+        assert_eq!(kbit(1_500), 2);
+        assert_eq!(kbit(u32::MAX), 4_294_967);
     }
 }

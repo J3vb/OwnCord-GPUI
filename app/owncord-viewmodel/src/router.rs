@@ -5,8 +5,11 @@
 mod channels_of_calls;
 mod ended;
 mod music;
+mod own_name;
 mod participants;
+mod people;
 mod show_person;
+mod zone;
 
 pub use ended::ENDED_COVER;
 
@@ -23,9 +26,9 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
-    CallStatus, CameraState, ChannelId, ChannelPlace, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
-    ServerPolicies, SessionId, SharedAccumulator, SoundShareState, StickerRow, UserId, VoiceRoom,
-    WindowKey, voice_chat_on,
+    CallStatus, CameraState, ChannelId, ChannelKind, ChannelPlace, ChannelRow, DeltaGroup,
+    DeltaKind, EmojiRow, ServerPolicies, SessionId, SharedAccumulator, SoundShareState, StickerRow,
+    UserId, VoiceRoom, WindowKey, voice_chat_on,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
@@ -44,8 +47,9 @@ use crate::moderation::ModerationSignals;
 use crate::navigator::{GonePlace, Navigator, OnConnect};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
+use crate::places::Places;
 use crate::requests::DmRequests;
-use crate::rights::{Right, Rights};
+use crate::rights::Right;
 use crate::room_info::{RoomInfo, room_info};
 use crate::server_list::ServerList;
 use crate::sidebar_pins::SidebarPins;
@@ -120,6 +124,8 @@ pub struct ViewModels {
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
     pub drafts: Entity<ComposerDrafts>,
+    /// Where the reader left each conversation (no observers).
+    pub places: Entity<Places>,
     /// The call and the user's own mute and deafen (voice panel, user bar).
     pub voice: Entity<VoiceCall>,
     /// DM calls: what rings, the user's own ring, by session.
@@ -190,8 +196,8 @@ impl std::fmt::Debug for ViewModels {
 }
 
 impl ViewModels {
-    /// Creates the entities. Times are shown in `tz` (read once at start,
-    /// off the frame path).
+    /// Creates the entities. Times are shown in `tz` until
+    /// [`Self::set_tz`].
     pub fn new(cx: &mut Context<Self>, tz: TimeZone, on_ended: OnSessionEnded) -> Self {
         let navigator = cx.new(|_| Navigator::new());
         // Registered before any view's, so they find the session's own tree.
@@ -206,6 +212,7 @@ impl ViewModels {
             blocks: cx.new(|_| Blocks::new()),
             navigator,
             drafts: cx.new(|_| ComposerDrafts::new()),
+            places: cx.new(|_| Places::default()),
             voice: cx.new(|_| VoiceCall::new()),
             calls: cx.new(|_| DmCalls::new()),
             call_grid: cx.new(|_| CallGrid::new()),
@@ -313,11 +320,13 @@ impl ViewModels {
         self.notify_levels.read(cx).muted(key, channel)
     }
 
-    /// `session`'s unread state as the user's mutes and levels leave it.
+    /// `session`'s unread state as its rows and the user's mutes and levels
+    /// leave it.
     pub fn unread_counts(&self, session: SessionId, cx: &App) -> UnreadCounts {
         self.activity.read(cx).counts(session, |channel| Quiet {
             muted: self.muted(session, channel, cx).is_some(),
             nothing: self.notify_level(session, channel, cx) == Level::Nothing,
+            voice: (self.channel(session, channel)).is_some_and(|c| c.kind == ChannelKind::Voice),
         })
     }
 
@@ -325,6 +334,7 @@ impl ViewModels {
     /// because they came before the tab, and the DM tabs its server had.
     pub fn signed_in(&self, session: SessionId, cx: &mut App) {
         self.refresh_unread(session, cx);
+        self.follow_own_name(session, cx);
         let user = self.servers.read(cx).user(session);
         let Some((server, user)) = self.server_key(session, cx).zip(user) else {
             return;
@@ -418,19 +428,6 @@ impl ViewModels {
     /// The server key of `session`: what saved choices are kept under.
     pub fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
         self.servers.read(cx).entry(session).map(|e| &e.key)
-    }
-
-    /// What the signed-in user's roles allow on `session`'s server; nothing
-    /// until its members and roles came.
-    pub fn rights(&self, session: SessionId, cx: &App) -> Rights {
-        let me = self.servers.read(cx).user(session);
-        let list = self.members_of(session, cx);
-        let (Some(me), Some(list)) = (me, list) else {
-            return Rights::default();
-        };
-        list.member(me).map_or(Rights::default(), |m| {
-            Rights::of(list.roles(), &m.row.role_ids)
-        })
     }
 
     /// The groups of the server on screen as `session`'s sidebar draws them:
@@ -648,7 +645,7 @@ impl ViewModels {
             .host
             .as_ref()
             .and_then(server_key_for)
-            .and_then(|key| m.session_of(key.as_str(), cx));
+            .and_then(|key| m.signed_in_to(key.as_str(), cx));
         let navigator = m.navigator.clone();
         navigator.update(cx, |n, cx| {
             match session {
@@ -664,11 +661,6 @@ impl ViewModels {
         } else {
             InviteOutcome::Asked
         }
-    }
-
-    /// The time zone message times are shown in.
-    pub fn tz(&self) -> &TimeZone {
-        &self.tz
     }
 
     /// Tells the open windows whose messages fold away; adds the ones that
@@ -757,13 +749,14 @@ impl ViewModels {
         let mut rows = false;
         let mut sidebar = false;
         let mut chat = false;
+        let mut people = false;
         let counted = self.activity.read(cx).unread_rev();
         for delta in &group.deltas {
             match &delta.kind {
-                DeltaKind::VoiceRosterChanged { roster, resyncs } => {
+                DeltaKind::VoiceRosterChanged { roster, counts } => {
                     let known = self.rosters.entry(session).or_default();
                     known.set(session, Arc::clone(roster));
-                    known.set_resyncs(*resyncs);
+                    known.set_counts(counts.clone());
                     voice = true;
                     // Who is in a DM's call is part of what the DM shows.
                     calls = true;
@@ -782,6 +775,7 @@ impl ViewModels {
                     match &delta.kind {
                         DeltaKind::ChannelTreeChanged { channels } => {
                             self.channels.insert(session, Arc::clone(channels));
+                            self.take_drafts_in(session, channels.iter().map(|c| c.id), cx);
                         }
                         DeltaKind::ChannelRemoved { channel } => {
                             if let Some(list) = self.channels.get_mut(&session) {
@@ -921,29 +915,18 @@ impl ViewModels {
                 | DeltaKind::PresenceChanged { .. }
                 | DeltaKind::RolesChanged { .. }
                 | DeltaKind::TimeoutsChanged { .. } => {
-                    if holds {
-                        let changed = self.shown_members.update(cx, |m, _| m.apply_later(delta));
-                        out.members |= changed;
-                        voice |= changed;
-                    } else {
-                        // Regrouped when the server is shown.
-                        let changed = self
-                            .rest
-                            .entry(session)
-                            .or_default()
-                            .members
-                            .apply_later(delta);
-                        // The call view names these people.
-                        voice |= changed
-                            && (self.voice.read(cx).place()).is_some_and(|p| p.0 == session);
-                    }
+                    people = true;
+                    let shown = self.members_changed(session, delta, cx);
+                    out.members |= shown.list;
+                    voice |= shown.voice;
                 }
                 DeltaKind::UnreadChanged { .. }
                 | DeltaKind::TypingChanged { .. }
                 | DeltaKind::SlowModeStarted { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
-                DeltaKind::DmsChanged { .. } => {
+                DeltaKind::DmsChanged { dms } => {
+                    self.take_drafts_in(session, dms.iter().map(|dm| dm.id), cx);
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                     names = true;
@@ -969,6 +952,9 @@ impl ViewModels {
         }
         if names {
             self.set_channel_names(session, cx);
+        }
+        if people {
+            self.follow_own_name(session, cx);
         }
         if calls {
             self.check_failed_ring(cx);
@@ -1012,6 +998,7 @@ impl ViewModels {
         }
         if out.blocks {
             self.blocks.update(cx, |_, cx| cx.notify());
+            self.refresh_call_grid(cx);
         }
         // Typing and read pointers count nothing.
         let counted = self.activity.read(cx).unread_rev() != counted;
@@ -1037,6 +1024,7 @@ impl ViewModels {
                 self.windows.clear();
             }
             self.drafts.update(cx, |d, _| d.session_ended(session));
+            self.places.update(cx, |p, _| p.session_ended(session));
             self.close_tab(session, cx);
             (self.on_ended)(session);
         }
@@ -1102,7 +1090,7 @@ impl ViewModels {
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
         let place = self.voice.read(cx).view().place;
-        let (me, (others, resyncs), sharing, videos) = place
+        let (me, others, sharing, videos) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
                 let roster = self.rosters.get(&session)?;
@@ -1112,7 +1100,7 @@ impl ViewModels {
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
             if v.set_moderation(moderation)
-                | v.set_others(others, resyncs)
+                | v.set_others(others)
                 | v.set_sharing(sharing, me)
                 | v.set_videos(videos)
             {
@@ -1200,6 +1188,7 @@ impl ViewModels {
             let me = self.me(session, cx);
             let speaking = voice.speaking(session);
             let playing = self.playing(session, cx);
+            let blocks = self.blocks.read(cx);
             let (controls, moderation) = (voice.controls(), voice.moderation());
             let members = self.members_of(session, cx);
             let roster = self.rosters.get(&session);
@@ -1227,6 +1216,7 @@ impl ViewModels {
                         camera: if own { own_camera } else { r.camera },
                         live: r.screenshare,
                         music: playing.contains(&r.user_id),
+                        blocked: blocks.is_blocked(session, r.user_id),
                     }
                 })
                 .collect()
@@ -1508,10 +1498,12 @@ impl ViewModels {
 /// applies whole groups to `models` in budgeted turns (section 3.2). The
 /// returned task owns the loop; dropping it stops the pump.
 ///
-/// `after_turn` runs in the same `cx.update`, right after each turn's
-/// groups were applied, so what it reads from the view models already holds
-/// that turn's deltas. It also runs on a turn that applied nothing (a wake
-/// from another source sharing the same [`Wake`]).
+/// `after_turn` runs in the same `cx.update`, right after a turn's groups
+/// were applied, so what it reads from the view models already holds that
+/// turn's deltas. A turn that spent its budget with groups left over skips
+/// it: the next one follows at once, and until then the view models are
+/// behind what the client said. It also runs on a turn that applied nothing
+/// (a wake from another source sharing the same [`Wake`]).
 pub fn start_pump(
     models: &Entity<ViewModels>,
     deltas: Arc<SharedAccumulator>,
@@ -1533,12 +1525,14 @@ pub fn start_pump(
                     return false;
                 };
                 cx.update(|cx| {
-                    models.update(cx, |m, cx| {
+                    let done = models.update(cx, |m, cx| {
                         p.turn(|g| {
                             m.apply_group(g, cx);
-                        });
+                        })
                     });
-                    after_turn(cx);
+                    if done.pending == 0 {
+                        after_turn(cx);
+                    }
                 });
                 true
             },

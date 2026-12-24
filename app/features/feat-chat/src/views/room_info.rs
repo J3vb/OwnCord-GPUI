@@ -63,10 +63,10 @@ fn security(info: &RoomInfo, cx: &App) -> (Hsla, SharedString) {
     let count = |key, n: usize| Text::new(key).arg("count", n.to_string()).resolve();
     let c = Theme::of(cx).colors;
     if phase == PanelPhase::Connected && info.blocked > 0 {
-        return (c.red, count(Key::RoomInfoBlocked, info.blocked));
+        return (c.text_danger, count(Key::RoomInfoBlocked, info.blocked));
     }
     if phase == PanelPhase::Connected && info.new_keys > 0 {
-        return (c.yellow, count(Key::RoomInfoNewKey, info.new_keys));
+        return (c.text_warning, count(Key::RoomInfoNewKey, info.new_keys));
     }
     let (key, tone) = match phase {
         PanelPhase::Failed(CallFailure::NotSecured) => {
@@ -189,11 +189,11 @@ impl Render for RoomInfoView {
         let c = t.colors;
         let short = window.viewport_size().height <= SHORT;
         let (secure_color, secure) = security(info, cx);
-        let name = SharedString::from(info.name.to_uppercase());
         let title = match short {
-            true => name,
-            false => Text::new(Key::RoomInfoTitle).arg("name", name).resolve(),
+            true => info.name.clone().into(),
+            false => (Text::new(Key::RoomInfoTitle).arg("name", info.name.clone())).resolve(),
         };
+        let title = SharedString::from(title.to_uppercase());
         let count = info.people.to_string();
         let users = match info.limit {
             0 => count.into(),

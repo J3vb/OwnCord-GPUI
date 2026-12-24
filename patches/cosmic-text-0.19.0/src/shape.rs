@@ -1,5 +1,5 @@
 // Modified for OwnCord-GPUI: the font fallback is told which clusters are still
-// missing (D-581).
+// missing, and a very long word is shaped in parts (D-581).
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 #![allow(clippy::too_many_arguments)]
@@ -751,6 +751,23 @@ fn shape_ellipsis(
     glyphs
 }
 
+/// The most characters that are shaped together. The work grows with the square
+/// of their number when they need other fonts.
+const MAX_PIECE: usize = 256;
+
+/// The part of a word that is shaped as one: all of it, or for a very long word
+/// as many whole graphemes as fit.
+fn first_piece(word: &str) -> &str {
+    let Some((end, _)) = word.char_indices().nth(MAX_PIECE) else {
+        return word;
+    };
+    let whole = word[..end]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(start, _)| start);
+    &word[..if whole == 0 { end } else { whole }]
+}
+
 /// A shaped word (for word wrapping)
 #[derive(Clone, Debug)]
 pub struct ShapeWord {
@@ -1050,18 +1067,20 @@ impl ShapeSpan {
                     break;
                 }
             }
-            if start_word < start_lb {
+            while start_word < start_lb {
+                let end_piece = start_word + first_piece(&span[start_word..start_lb]).len();
                 let mut word = cached_words.pop().unwrap_or_else(ShapeWord::empty);
                 word.build(
                     font_system,
                     line,
                     attrs_list,
-                    (span_range.start + start_word)..(span_range.start + start_lb),
+                    (span_range.start + start_word)..(span_range.start + end_piece),
                     level,
                     false,
                     shaping,
                 );
                 words.push(word);
+                start_word = end_piece;
             }
             if start_lb < end_lb {
                 for (i, c) in span[start_lb..end_lb].char_indices() {
@@ -3058,5 +3077,34 @@ impl ShapeLine {
         scratch.visual_lines.append(&mut cached_visual_lines);
         scratch.cached_visual_lines = cached_visual_lines;
         scratch.glyph_sets = cached_glyph_sets;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{first_piece, MAX_PIECE};
+
+    fn pieces(mut word: &str) -> Vec<usize> {
+        let mut lengths = Vec::new();
+        while !word.is_empty() {
+            let piece = first_piece(word);
+            lengths.push(piece.chars().count());
+            word = &word[piece.len()..];
+        }
+        lengths
+    }
+
+    #[test]
+    fn a_long_word_is_shaped_in_pieces_of_whole_graphemes() {
+        assert_eq!(pieces("word"), [4]);
+        assert_eq!(pieces(&"a".repeat(MAX_PIECE)), [MAX_PIECE]);
+        assert_eq!(pieces(&"\u{628}".repeat(600)), [255, 255, 90]);
+        assert_eq!(pieces(&"e\u{301}\u{302}".repeat(200)), [255, 255, 90]);
+    }
+
+    #[test]
+    fn a_grapheme_longer_than_a_piece_is_cut() {
+        let pile = format!("ab{}", "\u{302E}".repeat(600));
+        assert_eq!(pieces(&pile), [1, MAX_PIECE, MAX_PIECE, 89]);
     }
 }

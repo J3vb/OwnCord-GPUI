@@ -16,12 +16,14 @@ use gpui::{
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use owncord_client::types::{
-    ActionOutcome, MessageId, PollAction, PollAnswerRow, PollRow, SessionId, TimeLeft, WsErrorCode,
+    ActionOutcome, MAX_POLL_QUESTION_CHARS, MessageId, PollAction, PollAnswerRow, PollRow,
+    SessionId, TimeLeft, WsErrorCode,
 };
 use owncord_ui::components::{emoji_or_text, label_text};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
+use owncord_ui::streamer;
+use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, pressable};
 use owncord_viewmodel::now_unix_ms;
 
 use super::message_actions::Gates;
@@ -81,7 +83,7 @@ fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
             Key::PollFailed,
         ),
         Some(ActionOutcome::Unconfirmed) => Key::PollUnconfirmed,
-        Some(ActionOutcome::NotSent) | None => Key::PollOffline,
+        Some(ActionOutcome::NotSent) | None => Key::ErrorNotConnected,
     })
 }
 
@@ -251,7 +253,11 @@ pub(super) fn poll_card(
                 .text_size(t.text.md)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.colors.header_primary)
-                .child(label_text(&poll.question)),
+                .child(streamer::one_line(
+                    &poll.question,
+                    MAX_POLL_QUESTION_CHARS,
+                    cx,
+                )),
         )
         .children(hint.map(|key| {
             div()
@@ -290,7 +296,7 @@ fn words(a: &PollAnswerRow, place: &Place<'_>, cx: &App) -> Vec<AnyElement> {
             .child(emoji_or_text(picture, label_text(e), px(18.)))
             .into_any_element()
     });
-    let text = div().min_w_0().child(label_text(&a.text));
+    let text = div().min_w_0().child(streamer::label(&a.text, cx));
     emoji.into_iter().chain([text.into_any_element()]).collect()
 }
 
@@ -312,7 +318,7 @@ fn choice(
         (false, false) => icon(IconName::Circle),
     };
     let mark_color = if picked {
-        t.colors.accent
+        t.colors.accent_text
     } else {
         t.colors.text_muted
     };
@@ -348,7 +354,8 @@ fn choice(
             if !on {
                 return d.opacity(0.6);
             }
-            d.cursor_pointer()
+            pressable(d, cx)
+                .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     drop(shell.update(cx, |s, cx| s.pick_answer(at, id, multi, cx)));
@@ -379,14 +386,14 @@ fn result(
             .id(ElementId::Name(format!("poll-mine-{ix}-{id}").into()))
             .debug_selector(move || format!("poll-mine-{ix}-{id}"))
             .flex_none()
-            .text_color(t.colors.accent)
+            .text_color(t.colors.accent_text)
             .tooltip(tooltip(Text::new(Key::PollYourVote).resolve()))
             .child(icon(IconName::Check).size(px(14.)))
     });
     let fill = if a.mine || won {
         t.colors.accent
     } else {
-        t.colors.interactive_muted
+        t.colors.border_control
     };
     let share = percent as f32 / 100.;
     div()
@@ -484,7 +491,8 @@ fn foot(
             .child(Text::new(key).resolve())
             .when_some(why.filter(|_| !on), |d, why| d.tooltip(tooltip(why)))
             .when(on, |d| {
-                d.cursor_pointer()
+                pressable(d, cx)
+                    .cursor_pointer()
                     .on_click(move |_: &ClickEvent, window, cx| {
                         drop(shell.update(cx, |s, cx| act(s, window, cx)));
                     })
@@ -590,7 +598,20 @@ type Act = Box<dyn Fn(&mut ServerShell, &mut Window, &mut Context<ServerShell>)>
 
 #[cfg(test)]
 mod tests {
+    use owncord_ui::components::line_text;
+
     use super::*;
+
+    #[test]
+    fn a_long_question_is_shown_whole() {
+        let question = |text: &str| line_text(text, MAX_POLL_QUESTION_CHARS);
+        let longest: String = "Shall we go? ".chars().cycle().take(300).collect();
+        assert_eq!(question(&longest), longest);
+        let turned = question("one\n\u{202e}two");
+        assert_eq!(turned, "one two");
+        assert_eq!(question("တော် ညား? ញ៉ាំ?"), "တော် ညား? ញ៉ាំ?");
+        assert_eq!(question(&longest.repeat(2)).chars().count(), 300);
+    }
 
     #[test]
     fn a_vote_that_failed_says_why_and_the_words_count() {
@@ -604,7 +625,7 @@ mod tests {
             outcome_error(refused(WsErrorCode::Internal)),
             Some(Key::PollFailed)
         );
-        assert_eq!(outcome_error(None), Some(Key::PollOffline));
+        assert_eq!(outcome_error(None), Some(Key::ErrorNotConnected));
         assert_eq!(countdown(TimeLeft::Hours(1)).resolve(), "Ends in 1 hour");
         assert_eq!(countdown(TimeLeft::Days(3)).resolve(), "Ends in 3 days");
     }

@@ -6,9 +6,13 @@
 
 mod decode;
 mod long;
+mod ogg;
 mod play;
 mod speed;
 mod voice;
+mod vorbis;
+mod wav;
+mod webm;
 
 pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use long::LongClip;
@@ -49,8 +53,11 @@ impl Sound {
         cancel: &AtomicBool,
     ) -> Result<Self, ClipError> {
         catch_unwind(AssertUnwindSafe(|| {
-            let bytes = decode::SharedBytes::new(bytes);
+            let bytes = decode::SharedBytes::new(bytes)?;
             let long = LongClip::open(bytes.clone(), extension, cancel)?;
+            if !long.playable() {
+                return Err(ClipError::Unsupported);
+            }
             let samples = long.frames().saturating_mul(u64::from(long.channels()));
             if samples <= most.min(MAX_CLIP_SAMPLES) as u64 {
                 match decode::decode(bytes, extension, cancel) {
@@ -59,9 +66,7 @@ impl Sound {
                     done => return done.map(|clip| Self::Whole(Arc::new(clip))),
                 }
             }
-            long.playable()
-                .then(|| Self::Long(Arc::new(long)))
-                .ok_or(ClipError::Unsupported)
+            Ok(Self::Long(Arc::new(long)))
         }))
         .unwrap_or(Err(ClipError::Corrupt))
     }
@@ -70,9 +75,7 @@ impl Sound {
     pub fn duration(&self) -> Duration {
         match self {
             Self::Whole(clip) => clip.duration(),
-            Self::Long(clip) => {
-                Duration::from_secs_f64(clip.frames() as f64 / f64::from(clip.rate().max(1)))
-            }
+            Self::Long(clip) => length(clip.frames(), clip.rate()),
         }
     }
 
@@ -91,6 +94,11 @@ impl Sound {
             Self::Long(clip) => long::fill(Arc::clone(clip), head),
         }
     }
+}
+
+/// How long `frames` at `rate` a second play.
+fn length(frames: u64, rate: u32) -> Duration {
+    Duration::try_from_secs_f64(frames as f64 / f64::from(rate.max(1))).unwrap_or_default()
 }
 
 /// The fetch seam: attachment `id` of `session`, at most `cap` bytes, as an

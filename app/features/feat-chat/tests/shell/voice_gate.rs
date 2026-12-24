@@ -42,7 +42,7 @@ fn a_click_on_a_voice_channel_says_why_it_cannot_be_joined(cx: &mut TestAppConte
     click(&mut vcx, "channel-10");
     assert_eq!(
         toast_texts(&mut vcx).last().map(String::as_str),
-        Some("You can't join voice until 2100-01-01 00:00")
+        Some("You can't join voice until 2100-01-01 00:00.")
     );
     assert!(sent.voice.borrow().is_empty());
 

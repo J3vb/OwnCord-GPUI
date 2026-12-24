@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, ClipboardItem, Entity, Render, SharedString, WeakEntity, Window};
+use gpui::{App, Entity, Render, SharedString, WeakEntity, Window};
 use owncord_client::notify::Level;
 use owncord_client::notify_choices::MUTE_LENGTHS;
 use owncord_client::platform::{DeepLink, LinkHost};
@@ -16,7 +16,7 @@ use owncord_client::types::{ActionOutcome, ChannelId, ChannelKind, SessionId, Ws
 use owncord_ui::dialog::present;
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem};
-use owncord_ui::{Key, OverlayHost, Text, Toast, ToastKind, UserText};
+use owncord_ui::{Key, OverlayHost, Text, Toast, ToastKind, UserText, toast};
 use owncord_viewmodel::{GroupKey, NotifyLevels, ViewModels};
 
 use super::content::BuildForumSettings;
@@ -87,7 +87,7 @@ fn level_label(level: Level) -> Key {
     }
 }
 
-/// "For 15 Minutes", "For 1 Hour", "For 3 Hours".
+/// "For 15 minutes", "For 1 hour", "For 3 hours".
 fn length_label(minutes: u64) -> Text {
     match (minutes / 60, minutes) {
         (0, m) => Text::new(Key::MenuMuteMinutes).arg("count", m.to_string()),
@@ -261,10 +261,28 @@ impl MenuSource {
             .and_then(|key| LinkHost::new(key));
         let link = DeepLink::Channel { channel, host }.format_shared();
         MenuItem::new(Text::new(Key::MenuCopyLink), move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-            Toast::new(ToastKind::Success, Text::new(Key::ToastLinkCopied)).show(cx);
+            toast::copy(link.clone(), Key::ToastLinkCopied, cx);
         })
         .icon(IconName::Link)
+    }
+
+    /// Open Chat of a voice channel that has a chat: a click on the row joins
+    /// the call instead.
+    fn open_chat(&self, channel: ChannelId, cx: &App) -> Option<MenuItem> {
+        let m = self.models.read(cx);
+        if !m.voice_chat_on(self.session, channel, cx) {
+            return None;
+        }
+        let source = self.clone();
+        let item = MenuItem::new(Text::new(Key::MenuOpenChat), move |_, cx| {
+            let navigator = source.models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                if n.open_channel(source.session, channel) {
+                    cx.notify();
+                }
+            });
+        });
+        Some(item.icon(IconName::MessageSquare))
     }
 
     /// Purge Messages…, for who may delete what others wrote there.
@@ -284,8 +302,7 @@ impl MenuSource {
     }
 
     /// The menu of `channel`'s row; empty when there is nothing to offer (a
-    /// voice channel nobody mentioned the user in, on a server without
-    /// pins).
+    /// voice channel without a chat, on a server without pins).
     pub(super) fn channel(&self, channel: ChannelId, cx: &App) -> Vec<MenuItem> {
         let m = self.models.read(cx);
         let Some(row) = m.channel(self.session, channel) else {
@@ -299,9 +316,7 @@ impl MenuSource {
         manage.extend(self.edit_channel_item(channel, cx));
         manage.extend(self.delete_channel_item(channel, cx));
         let invite = self.invite_item(cx);
-        if voice && !badge && pin.is_none() && manage.is_empty() && invite.is_none() {
-            return Vec::new();
-        }
+        let chat = (voice.then(|| self.open_chat(channel, cx))).flatten();
         let name = if voice {
             row.name.to_string()
         } else {
@@ -312,7 +327,9 @@ impl MenuSource {
             Text::new(Key::MenuChannel),
             UserText::new(name.clone()),
         )];
-        if badge || !voice {
+        items.extend(chat);
+        // A forum has nothing of its own to read, only its posts do.
+        if badge || !matches!(row.kind, ChannelKind::Voice | ChannelKind::Forum) {
             items.push(self.mark_read(Key::MenuMarkRead, unread));
         }
         items.extend(pin);
@@ -327,9 +344,23 @@ impl MenuSource {
             }
         }
         items.extend(invite);
-        if !manage.is_empty() {
-            items.push(MenuItem::separator());
-            items.extend(manage);
+        let copy_id = self.chat.developer_mode().then(|| {
+            MenuItem::new(Text::new(Key::MenuCopyChannelId), move |_, cx| {
+                toast::copy(channel.to_string(), Key::ToastChannelIdCopied, cx);
+            })
+            .icon(IconName::Copy)
+        });
+        for last in [manage, copy_id.into_iter().collect()] {
+            if !last.is_empty() {
+                // Never right under the heading.
+                if items.len() > 1 {
+                    items.push(MenuItem::separator());
+                }
+                items.extend(last);
+            }
+        }
+        if items.len() == 1 {
+            return Vec::new();
         }
         items
     }

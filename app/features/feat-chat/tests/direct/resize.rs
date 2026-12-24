@@ -1,6 +1,6 @@
 //! The DM popup's click away and resize (UI-12).
 
-use gpui::{Pixels, TestAppContext, px, size};
+use gpui::{AppContext as _, Pixels, TestAppContext, px, size};
 
 use super::{DM, Rig, ch, open};
 
@@ -13,6 +13,14 @@ fn drag(r: &mut Rig, p: gpui::Point<Pixels>, to: gpui::Point<Pixels>) {
         .simulate_mouse_move(to, Some(gpui::MouseButton::Left), none);
     r.vcx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
     r.vcx.run_until_parked();
+}
+
+/// The size kept for the server shown.
+fn kept(r: &mut Rig) -> Option<(u32, u32)> {
+    r.vcx.read_entity(&r.models, |m, cx| {
+        let server = m.server_key(m.navigator.read(cx).session()?, cx)?;
+        m.layout.read(cx).dm_popup(server)
+    })
 }
 
 fn size_of(r: &mut Rig, name: &'static str) -> (f32, f32) {
@@ -108,7 +116,7 @@ fn dragging_the_corner_grows_the_popup_within_the_page(cx: &mut TestAppContext) 
     // A plain press keeps the default.
     drag(&mut r, corner, corner);
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
-    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+    assert_eq!(kept(&mut r), None);
 
     drag(&mut r, corner, corner + gpui::point(px(-100.), px(-60.)));
     let grown = r.bounds("dm-popup");
@@ -118,7 +126,7 @@ fn dragging_the_corner_grows_the_popup_within_the_page(cx: &mut TestAppContext) 
             && (grown.bottom() - before.bottom()).abs() < px(0.5),
         "anchored at the bottom-right"
     );
-    assert_eq!(r.nav(|n| n.dm_popup_size()), Some((480, 530)));
+    assert_eq!(kept(&mut r), Some((480, 530)));
 
     // Dragging far past the page: up to 8 px from the left edge of the
     // page and just under the top bar.
@@ -146,7 +154,7 @@ fn dragging_the_corner_grows_the_popup_within_the_page(cx: &mut TestAppContext) 
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
 }
 
-/// An edge handle owns one side; the size is per session and stays across
+/// An edge handle owns one side; the size is per server and stays across
 /// a minimise and a smaller window, which only draws it smaller.
 #[gpui::test]
 fn the_edges_resize_one_side_and_a_small_window_only_draws_it_smaller(cx: &mut TestAppContext) {
@@ -181,11 +189,7 @@ fn the_edges_resize_one_side_and_a_small_window_only_draws_it_smaller(cx: &mut T
         (240. ..470.).contains(&h),
         "drawn smaller, not under the floor: {h}"
     );
-    assert_eq!(
-        r.nav(|n| n.dm_popup_size()),
-        Some((470, 540)),
-        "the choice is kept"
-    );
+    assert_eq!(kept(&mut r), Some((470, 540)), "the choice is kept");
     r.vcx.simulate_resize(size(px(1280.), px(720.)));
     r.vcx.run_until_parked();
     assert_eq!(size_of(&mut r, "dm-popup"), (470., 540.));
@@ -219,15 +223,11 @@ fn the_handles_take_arrow_keys_and_home(cx: &mut TestAppContext) {
         (444., 470.),
         "never under the default"
     );
-    assert_eq!(r.nav(|n| n.dm_popup_size()), Some((444, 470)));
+    assert_eq!(kept(&mut r), Some((444, 470)));
 
     r.vcx.simulate_keystrokes("home");
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
-    assert_eq!(
-        r.nav(|n| n.dm_popup_size()),
-        None,
-        "the default is not a choice"
-    );
+    assert_eq!(kept(&mut r), None, "the default is not a choice");
     assert!(r.drawn("dm-popup"), "the keys did not minimise it");
 }
 
@@ -252,11 +252,11 @@ fn escape_during_a_drag_drops_the_drag(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-popup"));
     r.vcx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
     r.vcx.run_until_parked();
-    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+    assert_eq!(kept(&mut r), None);
 
     r.open_tab(0);
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
-    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+    assert_eq!(kept(&mut r), None);
 }
 
 /// A double click on a handle goes back to the default size, as Home does;
@@ -287,7 +287,7 @@ fn a_double_click_on_a_handle_resets_the_size(cx: &mut TestAppContext) {
     }
     r.vcx.run_until_parked();
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
-    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+    assert_eq!(kept(&mut r), None);
     r.vcx.simulate_mouse_move(
         corner + gpui::point(px(-50.), px(-50.)),
         None,
@@ -295,4 +295,21 @@ fn a_double_click_on_a_handle_resets_the_size(cx: &mut TestAppContext) {
     );
     r.vcx.run_until_parked();
     assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
+}
+
+/// The size chosen in an earlier run is the popup's first one, on the server
+/// it was chosen on only.
+#[gpui::test]
+fn the_size_comes_back_at_the_next_start(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        let layout = models.read(cx).layout.clone();
+        layout.update(cx, |l, _| {
+            assert!(l.set_dm_popup("chat.example:8443", Some((480, 530))));
+            assert!(l.set_dm_popup("club:8443", Some((500, 600))));
+        });
+    });
+    r.open_tab(0);
+    assert_eq!(size_of(&mut r, "dm-popup"), (480., 530.));
 }

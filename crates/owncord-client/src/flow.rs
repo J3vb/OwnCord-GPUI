@@ -10,17 +10,20 @@
 //! out").
 
 mod account_hooks;
+mod health;
 mod identity_key;
+mod kept_tokens;
+mod removals;
 mod sign_ins;
 mod steps;
 
-pub(crate) use sign_ins::Live;
+pub use removals::Removed;
 pub use sign_ins::{
     KeepChoice, Registrations, SignInForm, SignInNote, SignIns, Step, StepFailure, StepResult,
 };
+pub(crate) use sign_ins::{Live, RESUME_RETRY};
 pub use steps::{SignInSteps, StepFuture};
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{self, AtomicBool};
@@ -30,9 +33,8 @@ use std::time::{Duration, Instant};
 use owncord_core::Warm;
 use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
-use owncord_proto::decode_json;
-use owncord_proto::payloads::{HealthReply, RestUser, ServerInfo};
-use owncord_proto::{ChannelId, PROTOCOL_EPOCH, RestErrorCode, SessionId, UserId};
+use owncord_proto::payloads::{RestUser, ServerInfo};
+use owncord_proto::{ChannelId, DecodeErrorKind, RestErrorCode, SessionId, UserId};
 use owncord_text::username_input::{UsernameError, check_new_username};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_transport::{
@@ -48,7 +50,7 @@ use crate::signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge,
     check_kept_session, recover, register, sign_in,
 };
-use crate::unsent::SavedDraft;
+use crate::unsent::{SavedDraft, UnsentTrouble};
 use crate::warm::WarmFiles;
 
 /// Why a step of the flow failed.
@@ -77,6 +79,9 @@ pub enum FlowError {
     /// the server may have carried it out.
     #[error("no answer to a request that may have been carried out: {0}")]
     Unconfirmed(TransportError),
+    /// The keychain did not say whether a session is kept; it may be there.
+    #[error("the keychain did not answer")]
+    Keychain,
     /// The username of a new account breaks a rule; nothing was sent.
     #[error(transparent)]
     Username(#[from] UsernameError),
@@ -193,6 +198,12 @@ pub enum FailureKind {
     Unreachable(Unreached),
     /// The server failed the request.
     Server,
+    /// The server is there but cannot do this now (500 to 599).
+    Unavailable,
+    /// Something that is no OwnCord server answers at the address.
+    NotOwnCord,
+    /// The answer is not one this version knows.
+    Unreadable,
     /// A sign-out of the same profile still runs; try again.
     SignOutPending,
     /// The session could not start.
@@ -203,6 +214,10 @@ pub enum FailureKind {
     SignInAgain,
     /// The keychain did not answer (locked, or no Secret Service).
     Keychain,
+    /// The server is too old to sign a PC in with a phone.
+    NoPhoneSignIn,
+    /// The phone did not approve the sign-in.
+    NotApproved,
 }
 
 /// What the keychain answered for a remembered password.
@@ -222,12 +237,32 @@ impl FlowError {
         match self {
             Self::Address(_) => FailureKind::Address,
             Self::Certificate(_) | Self::Pin(_) => FailureKind::Certificate,
+            // Every refusal of an OwnCord server says why, so one without a
+            // word is somebody else's.
+            Self::Transport(TransportError::Http {
+                status: 300..=407 | 409..=428 | 430..=499,
+                api_code: None,
+            }) => FailureKind::NotOwnCord,
             Self::Transport(error) | Self::Refused { error, .. } => transport_kind(error),
             Self::Unconfirmed(_) => FailureKind::Unconfirmed,
+            Self::Keychain => FailureKind::Keychain,
             Self::Username(_) => FailureKind::InvalidInput,
             Self::Client(ClientError::BarrierPending) => FailureKind::SignOutPending,
             Self::Client(_) => FailureKind::Session,
         }
+    }
+
+    /// Whether a website answered, also to a call that may have been carried
+    /// out had it been an OwnCord server.
+    fn is_from_a_website(&self) -> bool {
+        let kind = match self {
+            Self::Unconfirmed(e) => transport_kind(e),
+            _ => self.kind(),
+        };
+        matches!(
+            kind,
+            FailureKind::NotOwnCord | FailureKind::Unreachable(Unreached::Filtered)
+        )
     }
 
     /// What the server said, when it refused a sign-in step with words. Kinds
@@ -252,11 +287,18 @@ impl FlowError {
 }
 
 fn transport_kind(e: &TransportError) -> FailureKind {
+    if let Some(why) = e.unreached() {
+        return FailureKind::Unreachable(why);
+    }
     match e {
         TransportError::Http { status, api_code } => http_kind(*status, *api_code),
         TransportError::Address(_) => FailureKind::Address,
         TransportError::PinRejected(_) => FailureKind::Certificate,
-        e => (e.unreached()).map_or(FailureKind::Server, FailureKind::Unreachable),
+        TransportError::Redirect => FailureKind::NotOwnCord,
+        // An OwnCord server answers in JSON, whatever its version.
+        TransportError::Decode(e) if e.kind() == DecodeErrorKind::Syntax => FailureKind::NotOwnCord,
+        TransportError::Decode(_) | TransportError::BodyTooLarge { .. } => FailureKind::Unreadable,
+        _ => FailureKind::Server,
     }
 }
 
@@ -272,6 +314,7 @@ fn http_kind(status: u16, code: Option<RestErrorCode>) -> FailureKind {
         (403, _) => FailureKind::Refused,
         (429, Some(RestErrorCode::AuthBusy)) => FailureKind::Busy,
         (429, _) => FailureKind::RateLimited,
+        (500..=599, _) => FailureKind::Unavailable,
         _ => FailureKind::Server,
     }
 }
@@ -318,13 +361,6 @@ const FORGET_LOGOUT: Duration = Duration::from_secs(2);
 const SLOW_KEYRING: Duration = Duration::from_secs(5);
 const SLOW_KEYRING_PAUSE: Duration = Duration::from_secs(30);
 
-/// What a log out takes from the keychain; the identity key stays.
-const SIGN_IN_ENTRIES: [AccountKind; 3] = [
-    AccountKind::Token,
-    AccountKind::Password,
-    AccountKind::OutboxKey,
-];
-
 /// A parsed server address and the transport for it.
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -368,6 +404,8 @@ pub struct Connected {
     pub last_channel: Option<ChannelId>,
     /// The drafts the last session of this account left.
     pub drafts: Vec<(ChannelId, SavedDraft)>,
+    /// Why the unsent text of that session did not come back.
+    pub unsent_trouble: Option<UnsentTrouble>,
     /// The server gave no answer yet: the session waits for it.
     pub waiting: bool,
 }
@@ -436,12 +474,6 @@ impl SignInFlow {
     /// keychain: nothing is remembered.
     pub fn in_memory() -> Self {
         Self::new(Arc::new(PinStore::new(None)), None, AddrPolicy::default())
-    }
-
-    /// A flow with an in-memory pin store (pins last for this run) over the
-    /// OS keychain when one opens; without one nothing is remembered.
-    pub async fn open_default() -> Self {
-        Self::open_with_pins(Arc::new(PinStore::new(None)), None).await
     }
 
     /// A flow over `pins` (loaded from and saved to disk by the app) and the
@@ -517,6 +549,11 @@ impl SignInFlow {
         held.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Whether secrets go to the keychain of the system, not to files.
+    fn has_system_keychain(&self) -> bool {
+        self.keychain().is_some() && !self.in_files.load(atomic::Ordering::Relaxed)
+    }
+
     /// The keychain, asked for again when it did not open before (a keyring
     /// still locked at start).
     async fn opened_keychain(&self) -> Option<Keychain> {
@@ -552,95 +589,6 @@ impl SignInFlow {
         held.unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn session_tokens(&self) -> MutexGuard<'_, HashMap<(String, UserId), SecretString>> {
-        let held = self.session_tokens.lock();
-        held.unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Drops the sign-in token of `user` at the server `key`, from memory
-    /// and the keychain. Returns whether it is gone.
-    pub async fn forget_token(&self, key: &str, user: UserId) -> bool {
-        self.session_tokens().remove(&(key.to_owned(), user));
-        let Some(keychain) = self.keychain() else {
-            return true;
-        };
-        match KeychainAccount::new(AccountKind::Token, user, key) {
-            Ok(account) => keychain.delete(&account).await.is_ok(),
-            Err(_) => false,
-        }
-    }
-
-    /// Takes the token of `user` out of the keychain and keeps it for this
-    /// run only.
-    pub async fn keep_for_run(&self, key: &str, user: UserId) {
-        let Some(keychain) = self.keychain() else {
-            return;
-        };
-        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
-            return;
-        };
-        if let Ok(Some(token)) = keychain.get(&account).await {
-            self.session_tokens().insert((key.to_owned(), user), token);
-        }
-        if let Err(e) = keychain.delete(&account).await {
-            tracing::warn!(error = %e, "the token was not removed from the keychain");
-        }
-    }
-
-    /// Files the token of the sign-in of `user` that just connected: it is
-    /// held for this run unless the keychain has it, which is what comes
-    /// back. A sign-in held for this run that it replaces is ended.
-    async fn file_token<F: Future<Output = ()>>(
-        &self,
-        key: &str,
-        user: UserId,
-        token: SecretString,
-        token_saved: bool,
-        kept_as_remembered: bool,
-        logout: impl FnOnce(SecretString) -> F,
-    ) -> bool {
-        let id = (key.to_owned(), user);
-        let held = self.session_tokens().remove(&id);
-        // A token that was held was never in the keychain.
-        let in_keychain = token_saved || (kept_as_remembered && held.is_none());
-        let replaced = held.filter(|old| old.expose_secret() != token.expose_secret());
-        if !in_keychain {
-            self.forget_token(key, user).await;
-            self.session_tokens().insert(id, token);
-        }
-        if let Some(old) = replaced {
-            let _ = tokio::time::timeout(FORGET_LOGOUT, logout(old)).await;
-        }
-        in_keychain
-    }
-
-    /// Ends on their servers the sign-ins kept for this run only; called at
-    /// quit. A remembered one is not among them. A server that does not
-    /// answer is given up on.
-    pub async fn end_run_sessions(&self) {
-        self.end_run_sessions_with(|key, token| {
-            let target = self.target(&key);
-            async move {
-                if let Ok(target) = target {
-                    let _ = target.transport.logout(&token).await;
-                }
-            }
-        })
-        .await;
-    }
-
-    async fn end_run_sessions_with<F>(&self, logout: impl Fn(String, SecretString) -> F)
-    where
-        F: Future<Output = ()> + Send + 'static,
-    {
-        let held: Vec<_> = self.session_tokens().drain().collect();
-        let mut ends = tokio::task::JoinSet::new();
-        for ((key, _), token) in held {
-            ends.spawn(tokio::time::timeout(FORGET_LOGOUT, logout(key, token)));
-        }
-        while ends.join_next().await.is_some() {}
-    }
-
     /// Ends the session of a sign-in that is not going to connect, if the
     /// server answers in time.
     pub async fn end_session(&self, target: &Target, signed: SignedIn) {
@@ -650,23 +598,19 @@ impl SignInFlow {
 
     /// Removes what a log out takes for `user` at the server `key`: the
     /// account's folders, and its token (ended on the server), remembered
-    /// password and outbox key. Returns whether it all went; without a
-    /// keychain nothing can be said, so `false`.
-    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> bool {
-        if self.opened_keychain().await.is_none() {
-            return false;
-        }
+    /// password and outbox key. A keychain that did not open is not asked
+    /// again: [`Self::secret_store`] does that.
+    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> Removed {
         let logout = |token| self.logout(key, token);
-        self.remove_accounts(key, &[user], &SIGN_IN_ENTRIES, logout)
-            .await
+        self.remove_accounts(key, &[user], false, logout).await
     }
 
     /// Removes the folders and keychain entries of `users` at the server
     /// `key`: token, remembered password, outbox key and identity key
     /// (KEY-6, forget). The sign-in of a token found there is then
-    /// ended on the server, if it answers in time. Absent entries count as removed; without a keychain
-    /// there is nothing to remove. Returns whether everything went.
-    pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
+    /// ended on the server, if it answers in time. Absent entries count as
+    /// removed; the keychain is asked as in [`Self::remove_sign_in`].
+    pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> Removed {
         let logout = |token| self.logout(key, token);
         self.forget_accounts_with(key, users, logout).await
     }
@@ -682,23 +626,19 @@ impl SignInFlow {
         key: &str,
         users: &[UserId],
         logout: impl Fn(SecretString) -> F,
-    ) -> bool {
-        let entries = [
-            AccountKind::Token,
-            AccountKind::Password,
-            AccountKind::OutboxKey,
-            AccountKind::Identity,
-        ];
-        self.remove_accounts(key, users, &entries, logout).await
+    ) -> Removed {
+        self.remove_accounts(key, users, true, logout).await
     }
 
+    /// What [`Self::remove_sign_in`] takes, with `identity` the voice
+    /// identity too.
     async fn remove_accounts<F: Future<Output = ()>>(
         &self,
         key: &str,
         users: &[UserId],
-        entries: &[AccountKind],
+        identity: bool,
         logout: impl Fn(SecretString) -> F,
-    ) -> bool {
+    ) -> Removed {
         let mut all = self.remove_account_dirs(key, users).await;
         let mut tokens: Vec<SecretString> = {
             let mut held = self.session_tokens();
@@ -707,29 +647,32 @@ impl SignInFlow {
                 .filter_map(|&user| held.remove(&(key.to_owned(), user)))
                 .collect()
         };
-        let Some(keychain) = self.keychain() else {
-            for token in tokens {
-                let _ = tokio::time::timeout(FORGET_LOGOUT, logout(token)).await;
-            }
-            return all;
-        };
-        for &user in users {
-            if let Ok(name) = KeychainAccount::new(AccountKind::Token, user, key)
-                && let Ok(Some(token)) = keychain.get(&name).await
-            {
-                tokens.push(token);
-            }
-            for &kind in entries {
-                all &= match KeychainAccount::new(kind, user, key) {
+        if let Some(keychain) = self.keychain() {
+            for &user in users {
+                let read = async {
+                    let name = KeychainAccount::new(AccountKind::Token, user, key).ok()?;
+                    keychain.get(&name).await.ok()?
+                };
+                let delete = async |kind| match KeychainAccount::new(kind, user, key) {
                     Ok(name) => keychain.delete(&name).await.is_ok(),
                     Err(_) => false,
                 };
+                // As in `remove_login`: in this order, and waited for once.
+                let (token, t, p, o, i) = tokio::join!(
+                    read,
+                    delete(AccountKind::Token),
+                    delete(AccountKind::Password),
+                    delete(AccountKind::OutboxKey),
+                    async { !identity || delete(AccountKind::Identity).await }
+                );
+                tokens.extend(token);
+                all &= t && p && o && i;
             }
         }
         for token in tokens {
             let _ = tokio::time::timeout(FORGET_LOGOUT, logout(token)).await;
         }
-        all
+        self.reached(all)
     }
 
     /// Removes the folders of `users` at the server `key` (warm start,
@@ -781,7 +724,8 @@ impl SignInFlow {
     /// # Errors
     ///
     /// As [`SignInFlow::password`], when the server did not say whether the
-    /// session still runs. The token stays.
+    /// session still runs, and [`FlowError::Keychain`] when the keychain did
+    /// not say whether there is one. The token stays.
     pub async fn kept_session(
         &self,
         target: &Target,
@@ -803,11 +747,11 @@ impl SignInFlow {
             );
         }
         if !remembered {
-            self.forget_token(key, user).await;
+            self.remove_login(key, user, false).await;
             return Ok(None);
         }
         let Some(keychain) = self.opened_keychain().await else {
-            return Ok(None);
+            return Err(FlowError::Keychain);
         };
         let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
             return Ok(None);
@@ -878,44 +822,6 @@ impl SignInFlow {
             Ok(account) => keychain.delete(&account).await.is_ok(),
             Err(_) => false,
         }
-    }
-
-    /// Asks the server at `address` how it is, timing the answer. No token
-    /// is sent; an unpinned certificate is not offered for trust here. With
-    /// what the server says about itself, when it answered that too.
-    pub async fn health(&self, address: &str) -> (ServerHealth, Option<ServerInfo>) {
-        let Ok(target) = self.target(address) else {
-            return (ServerHealth::Unreachable, None);
-        };
-        let started = std::time::Instant::now();
-        let health = match target
-            .transport
-            .get("/api/v1/health", None, Some(4096))
-            .await
-        {
-            Ok(body) => match std::str::from_utf8(&body)
-                .ok()
-                .and_then(|text| decode_json::<HealthReply>("health", text).ok())
-            {
-                None => ServerHealth::Unreachable,
-                Some(reply) if reply.status == "ok" => {
-                    let latency = started.elapsed();
-                    // Advisory: the refusal at the WebSocket is what counts.
-                    let info = self.server_info(&target).await.ok();
-                    let epoch = info.as_ref().and_then(|i| i.protocol_epoch);
-                    let up = ServerHealth::Up {
-                        online: reply.online_users,
-                        latency,
-                    };
-                    return (needs_update(epoch).unwrap_or(up), info);
-                }
-                Some(_) => ServerHealth::Degraded,
-            },
-            Err(TransportError::Http { status: 503, .. }) => ServerHealth::Degraded,
-            Err(TransportError::PinRejected(_)) => ServerHealth::Untrusted,
-            Err(_) => ServerHealth::Unreachable,
-        };
-        (health, None)
     }
 
     /// Parses `address` and builds its transport.
@@ -1126,19 +1032,25 @@ impl SignInFlow {
             _ => None,
         };
         let (kept, waiting) = (signed.kept, signed.unasked);
-        let account = account.filter(|_| !kept && remembered);
+        let account = account.filter(|_| !kept);
+        // Read before the new token takes its place, and beside the start of
+        // the session.
+        let before = async {
+            let found = keychain.as_ref()?.get(account.as_ref()?).await;
+            found.ok().flatten()
+        };
+        let account = account.clone().filter(|_| remembered);
         let token = signed.token.clone();
-        match connect_then_remember(client, keychain.as_ref(), params, account, token.clone()).await
-        {
+        let started =
+            connect_then_remember(client, keychain.as_ref(), params, account, token.clone());
+        let (before, started) = tokio::join!(before, started);
+        match started {
             Ok((session, token_saved)) => {
                 let in_keychain = match user {
                     Some(user) => {
-                        let logout = async |old| {
-                            let _ = target.transport.logout(&old).await;
-                        };
-                        let kept_as_remembered = kept && remembered;
-                        self.file_token(&key, user, token, token_saved, kept_as_remembered, logout)
-                            .await
+                        let end = |old| self.end_beside(&key, old);
+                        let saved = (token_saved, kept && remembered);
+                        self.file_token(&key, user, token, saved, before, end).await
                     }
                     None => token_saved,
                 };
@@ -1151,6 +1063,7 @@ impl SignInFlow {
                     has_keychain: keychain.is_some(),
                     last_channel,
                     drafts: client.drafts(session),
+                    unsent_trouble: client.unsent_trouble(session),
                     waiting,
                 })
             }
@@ -1160,6 +1073,11 @@ impl SignInFlow {
             })),
         }
     }
+}
+
+/// Whether both hold the same.
+fn same_secret(a: &SecretString, b: &SecretString) -> bool {
+    a.expose_secret() == b.expose_secret()
 }
 
 /// The server key of the profile key `profile`.
@@ -1187,7 +1105,7 @@ async fn kept_session(
         Ok(None) => return Ok(None),
         Err(e) => {
             tracing::warn!(error = %e, "the kept session could not be read");
-            return Ok(None);
+            return Err(FlowError::Keychain);
         }
     };
     match check_kept_session(api, token.clone(), user).await? {
@@ -1196,8 +1114,7 @@ async fn kept_session(
         KeptSession::Ended => {
             // Another window may have signed in and saved its token by now.
             let now = keychain.get(account).await;
-            let same = |t: &SecretString| t.expose_secret() == token.expose_secret();
-            if !matches!(now, Ok(Some(t)) if same(&t)) {
+            if !matches!(now, Ok(Some(t)) if same_secret(&t, &token)) {
                 return Ok(None);
             }
             if let Err(e) = keychain.delete(account).await {
@@ -1235,16 +1152,6 @@ pub async fn connect_then_remember(
     Ok((session, saved))
 }
 
-/// Which side is too old, from the epoch the server says it speaks. Servers
-/// that do not say it pass.
-fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
-    match server?.cmp(&PROTOCOL_EPOCH) {
-        Ordering::Greater => Some(ServerHealth::NeedsAppUpdate),
-        Ordering::Less => Some(ServerHealth::NeedsServerUpdate),
-        Ordering::Equal => None,
-    }
-}
-
 #[cfg(test)]
 #[expect(
     clippy::disallowed_methods,
@@ -1252,19 +1159,10 @@ fn needs_update(server: Option<u32>) -> Option<ServerHealth> {
 )]
 mod tests {
     use owncord_platform::KeyringBackend;
+    use owncord_proto::DecodeError;
 
     use super::*;
     use crate::test_support::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
-
-    #[test]
-    fn a_saved_server_says_which_side_is_too_old() {
-        assert_eq!(needs_update(None), None);
-        assert_eq!(needs_update(Some(PROTOCOL_EPOCH)), None);
-        let older = needs_update(Some(PROTOCOL_EPOCH - 1));
-        assert_eq!(older, Some(ServerHealth::NeedsServerUpdate));
-        let newer = needs_update(Some(PROTOCOL_EPOCH + 1));
-        assert_eq!(newer, Some(ServerHealth::NeedsAppUpdate));
-    }
 
     /// The kept token starts a session for a server that gives no answer, and only
     /// the one of that account.
@@ -1307,10 +1205,11 @@ mod tests {
             "per account"
         );
         assert!(missing(flow.saved_password("t:443", a).await), "per server");
-        assert!(flow.drop_password("s:443", a).await);
+        assert_eq!(flow.remove_login("s:443", a, false).await, Removed::All);
         assert!(missing(flow.saved_password("s:443", a).await));
-        assert!(
-            flow.drop_password("s:443", a).await,
+        assert_eq!(
+            flow.remove_login("s:443", a, false).await,
+            Removed::All,
             "absent counts as removed"
         );
         let none = SignInFlow::in_memory();
@@ -1381,19 +1280,28 @@ mod tests {
         let flow = SignInFlow::in_memory();
         let user = UserId::new(1).unwrap();
         let ended = Mutex::new(Vec::new());
-        let file = async |token: &str, saved: bool, kept: bool| {
-            let logout = async |old: SecretString| {
+        let file = async |token: &str, saved: (bool, bool), before: Option<&str>| {
+            let end = |old: SecretString| {
                 ended.lock().unwrap().push(old.expose_secret().to_owned());
             };
-            flow.file_token("s:443", user, token.into(), saved, kept, logout)
+            let before = before.map(SecretString::from);
+            flow.file_token("s:443", user, token.into(), saved, before, end)
                 .await
         };
-        assert!(!file("first", false, false).await);
-        assert!(!file("second", false, false).await);
-        assert!(!file("second", false, true).await, "held, not saved");
-        assert!(file("third", true, false).await);
+        assert!(!file("first", (false, false), None).await);
+        assert!(!file("second", (false, false), None).await);
+        assert!(
+            !file("second", (false, true), None).await,
+            "held, not saved"
+        );
+        assert!(file("third", (true, false), None).await);
         assert_eq!(*ended.lock().unwrap(), ["first", "second"]);
         assert!(flow.session_tokens().is_empty());
+        // The one the keychain had is replaced as well.
+        assert!(file("fourth", (true, false), Some("third")).await);
+        assert!(!file("fifth", (false, false), Some("fourth")).await);
+        assert!(!file("fifth", (false, false), Some("fifth")).await);
+        assert_eq!(ended.lock().unwrap()[2..], ["third", "fourth"]);
     }
 
     /// Quitting ends the sign-ins that were not to be remembered, once
@@ -1412,7 +1320,7 @@ mod tests {
         for (u, token) in [(kept, "token-kept"), (once, "token-once")] {
             keychain.set(&entry(u), token.into()).await.unwrap();
         }
-        flow.keep_for_run("s:443", once).await;
+        assert_eq!(flow.remove_login("s:443", once, true).await, Removed::All);
         let ended = Arc::new(Mutex::new(Vec::new()));
         for _ in 0..2 {
             let ended = Arc::clone(&ended);
@@ -1426,6 +1334,32 @@ mod tests {
         let once = ("s:443".to_owned(), "token-once".to_owned());
         assert_eq!(*ended.lock().unwrap(), [once]);
         assert!(keychain.get(&entry(kept)).await.unwrap().is_some());
+    }
+
+    /// The sign-in of this run is kept after all: quitting leaves it, and
+    /// the next start finds it. No password is written with it.
+    #[tokio::test]
+    async fn a_session_of_this_run_can_be_kept() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let flow = || {
+            let pins = Arc::new(PinStore::new(None));
+            SignInFlow::new(pins, Some(keychain.clone()), AddrPolicy::default())
+        };
+        let (run, user) = (flow(), UserId::new(1).unwrap());
+        let target = run.target("s").unwrap();
+        let key = target.key().as_str();
+        let token = KeychainAccount::new(AccountKind::Token, user, key).unwrap();
+        assert!(!run.keep_session(key, user).await, "nothing to keep");
+        run.file_token(key, user, "token".into(), (false, false), None, |_| ())
+            .await;
+        assert!(keychain.get(&token).await.unwrap().is_none());
+        assert!(run.keep_session(key, user).await);
+        run.end_run_sessions_with(|_, _| async { panic!("the kept one goes on") })
+            .await;
+        let next = flow().unasked_session(&target, user, "alice".into()).await;
+        assert_eq!(next.unwrap().token.expose_secret(), "token");
+        let password = flow().saved_password(key, user).await;
+        assert!(matches!(password, SavedPassword::Missing));
     }
 
     /// A server removed after a restart: its stored sign-ins end there too,
@@ -1450,7 +1384,7 @@ mod tests {
                 std::future::pending::<()>()
             })
             .await;
-        assert!(all);
+        assert_eq!(all, Removed::All);
         assert_eq!(*ended.lock().unwrap(), ["token-a", "token-b"]);
         for u in [a, b] {
             assert!(keychain.get(&entry(u)).await.unwrap().is_none());
@@ -1474,7 +1408,9 @@ mod tests {
                 std::fs::write(d.join("blobs").join("f-1"), b"x").unwrap();
             }
         }
-        assert!(flow.forget_accounts("s:443", &[a, b]).await);
+        // The folders go; a keychain that is not there may hold the rest.
+        let removed = flow.forget_accounts("s:443", &[a, b]).await;
+        assert_eq!(removed, Removed::Unasked);
         for d in [a, b]
             .iter()
             .flat_map(|u| paths.account_dirs(&hash, u.get()).unwrap())
@@ -1536,9 +1472,23 @@ mod tests {
             })
         };
         // A bare 401 is not the server's word about the password.
-        assert_eq!(http(401).kind(), FailureKind::Server);
+        assert_eq!(http(401).kind(), FailureKind::NotOwnCord);
+        assert_eq!(http(404).kind(), FailureKind::NotOwnCord);
         assert_eq!(http(429).kind(), FailureKind::RateLimited);
-        assert_eq!(http(500).kind(), FailureKind::Server);
+        assert_eq!(http(500).kind(), FailureKind::Unavailable);
+        // A proxy whose server is not there.
+        assert_eq!(http(502).kind(), FailureKind::Unreachable(Unreached::Down));
+        let read = |kind| {
+            FlowError::from(TransportError::Decode(DecodeError::new("reply", kind, ""))).kind()
+        };
+        assert_eq!(read(DecodeErrorKind::Syntax), FailureKind::NotOwnCord);
+        assert_eq!(read(DecodeErrorKind::Shape), FailureKind::Unreadable);
+        assert_eq!(
+            FlowError::from(TransportError::Redirect).kind(),
+            FailureKind::NotOwnCord
+        );
+        // A refusal with words is a server's, also with a code of a newer one.
+        assert_eq!(refused(409, "no", None).kind(), FailureKind::Server);
         let coded = |status, code| http_kind(status, Some(code));
         use RestErrorCode as C;
         for (status, code, kind) in [
@@ -1558,7 +1508,7 @@ mod tests {
                 C::RecoveredSignInRequired,
                 FailureKind::RecoveredSignInRequired,
             ),
-            (500, C::InternalError, FailureKind::Server),
+            (500, C::InternalError, FailureKind::Unavailable),
         ] {
             assert_eq!(coded(status, code), kind, "{status} {code:?}");
         }

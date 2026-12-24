@@ -12,7 +12,9 @@ use gpui::{
     ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _, StyledText, Window,
     canvas, div, px,
 };
-use owncord_ui::Theme;
+use owncord_ui::{Key, Theme};
+
+use crate::SettingsWindow;
 
 /// The words looked for, as they are compared: trimmed, ASCII lower case.
 /// Empty means no search.
@@ -58,6 +60,23 @@ pub(crate) fn mark(query: String, scroll: &ScrollHandle, cx: &mut App) {
         scroll: scroll.clone(),
         jump,
     });
+}
+
+impl SettingsWindow {
+    /// Whether the page leaves out the row or heading `label` on this PC.
+    pub(crate) fn left_out(&self, label: Key) -> bool {
+        match label {
+            Key::ShareHeading
+            | Key::ShareSetMode
+            | Key::ShareSetQuality
+            | Key::ShareSetFps
+            | Key::ShareSetCursor
+            | Key::ShareSetCopy => !self.actions.can_share_screens(),
+            Key::GraphicsCard => self.cards.0.is_empty(),
+            Key::LaunchAtLogin => self.advanced.launch_at_login().is_none(),
+            _ => false,
+        }
+    }
 }
 
 /// How far to scroll so that `hit` stands in the middle of `view`, within

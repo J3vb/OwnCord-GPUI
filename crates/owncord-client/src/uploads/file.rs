@@ -4,10 +4,10 @@
 
 use std::io::Read as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::UploadFailure;
-use crate::images::{DecodedImage, Fit, decode};
+use crate::images::{DecodedImage, Fit, bmp_to_png, decode, is_bmp};
 use owncord_proto::payloads::UploadPolicy;
 use owncord_transport::{UploadBody, UploadError, VoiceNote, upload_name};
 
@@ -30,8 +30,69 @@ pub enum UploadData {
     Path(PathBuf),
     /// Held until the file is sent or removed.
     Bytes(Arc<[u8]>),
+    /// A copied picture without compression; a PNG of it goes up.
+    Bitmap(Bitmap),
     /// A recorded voice message.
     Voice(Arc<[u8]>, VoiceNote),
+}
+
+/// A bitmap from the clipboard (a Windows screen capture). Its PNG is made
+/// when it is first needed, by the upload or the preview, and takes its
+/// place.
+#[derive(Clone)]
+pub struct Bitmap(Arc<Copied>);
+
+struct Copied {
+    /// Empty once the PNG was made.
+    bitmap: Mutex<Vec<u8>>,
+    /// `None` in it: the bitmap was damaged.
+    png: OnceLock<Option<Arc<[u8]>>>,
+}
+
+impl Bitmap {
+    /// Gives `bytes` back when they are no bitmap, or one over the limits of
+    /// [`decode()`].
+    pub fn new(bytes: Vec<u8>) -> Result<Self, Vec<u8>> {
+        if !is_bmp(&bytes) {
+            return Err(bytes);
+        }
+        Ok(Self(Arc::new(Copied {
+            bitmap: Mutex::new(bytes),
+            png: OnceLock::new(),
+        })))
+    }
+
+    /// `None` when the bitmap is damaged. Encodes in place: call it off the
+    /// UI thread.
+    fn png(&self) -> Option<Arc<[u8]>> {
+        let made = self.0.png.get_or_init(|| {
+            let held = self.0.bitmap.lock();
+            let mut bitmap = held.unwrap_or_else(PoisonError::into_inner);
+            bmp_to_png(&std::mem::take(&mut *bitmap)).map(Arc::from)
+        });
+        made.clone()
+    }
+
+    /// The size of the PNG, once it was made.
+    fn size(&self) -> Option<u64> {
+        let png = self.0.png.get()?.as_ref()?;
+        u64::try_from(png.len()).ok()
+    }
+}
+
+impl PartialEq for Bitmap {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Bitmap {}
+
+impl std::fmt::Debug for Bitmap {
+    /// Never the picture (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Bitmap")
+    }
 }
 
 impl std::fmt::Debug for UploadData {
@@ -40,16 +101,18 @@ impl std::fmt::Debug for UploadData {
         match self {
             Self::Path(_) => f.write_str("Path"),
             Self::Bytes(b) => write!(f, "Bytes({})", b.len()),
+            Self::Bitmap(b) => b.fmt(f),
             Self::Voice(b, _) => write!(f, "Voice({})", b.len()),
         }
     }
 }
 
 impl UploadData {
-    /// The size, when it takes no disk access to know.
+    /// The size, when it takes no disk access or encoding to know.
     pub(super) fn known_size(&self) -> Option<u64> {
         match self {
             Self::Path(_) => None,
+            Self::Bitmap(b) => b.size(),
             Self::Bytes(b) | Self::Voice(b, _) => u64::try_from(b.len()).ok(),
         }
     }
@@ -58,8 +121,12 @@ impl UploadData {
     /// [`decode()`]; `None` when it holds none, or one over 15 MiB. Reads and
     /// decodes in place: call it off the UI thread.
     pub fn preview(&self, fit: Fit) -> Option<DecodedImage> {
-        let from_disk;
+        let (from_disk, png);
         let bytes: &[u8] = match self {
+            Self::Bitmap(b) => {
+                png = b.png()?;
+                &png
+            }
             Self::Bytes(b) | Self::Voice(b, _) => b,
             Self::Path(path) => {
                 // Asked before opening: opening a pipe waits for its writer.
@@ -87,6 +154,12 @@ impl UploadData {
         match self {
             Self::Path(p) => UploadBody::open(p).await,
             Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
+            Self::Bitmap(b) => {
+                let b = b.clone();
+                let png = tokio::task::spawn_blocking(move || b.png()).await;
+                let png = png.ok().flatten().ok_or(UploadError::File)?;
+                Ok(UploadBody::bytes(png))
+            }
             Self::Voice(b, note) => Ok(UploadBody::bytes(Arc::clone(b)).with_voice(note.clone())),
         }
     }
@@ -117,28 +190,6 @@ impl UploadFile {
     pub fn refused_by(&self, policy: &UploadPolicy) -> Option<UploadFailure> {
         refusal(&self.name, self.data.known_size().unwrap_or(0), policy)
     }
-}
-
-/// The local files `text` names when it is a list of `file://` addresses, one
-/// per line: what some Linux file managers copy as text. `None` for any
-/// other text, plain paths included, which a user may well mean as text.
-pub fn files_of_uri_list(text: &str) -> Option<Vec<PathBuf>> {
-    let files: Vec<PathBuf> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let url = url::Url::parse(l).ok().filter(|u| u.scheme() == "file")?;
-            url.to_file_path().ok()
-        })
-        .collect::<Option<_>>()?;
-    (!files.is_empty()).then_some(files)
-}
-
-/// Whether every one of `paths` is a file here. Asks the disk: call it off
-/// the UI thread.
-pub fn are_files(paths: &[PathBuf]) -> bool {
-    paths.iter().all(|p| p.is_file())
 }
 
 /// Whether a file named `name` may have an [`UploadData::preview`]; its
@@ -218,6 +269,10 @@ pub(super) fn trusted_for_ms(policy: &UploadPolicy) -> u64 {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
 mod tests {
     use super::*;
 
@@ -271,6 +326,31 @@ mod tests {
         assert_eq!(trusted_for_ms(&policy(&[], &[], Some(86_400))), 72_000_000);
     }
 
+    /// Its size is not known before the PNG is made, so a large bitmap is
+    /// not refused for it.
+    #[tokio::test]
+    async fn a_bitmap_goes_up_as_a_png() {
+        let mut bmp = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(32, 16)
+            .write_to(&mut bmp, image::ImageFormat::Bmp)
+            .unwrap();
+        let bmp = bmp.into_inner();
+        let data = UploadData::Bitmap(Bitmap::new(bmp.clone()).unwrap());
+        assert_eq!(data.known_size(), None);
+        let size = data.open().await.unwrap().size();
+        assert!(size < bmp.len() as u64);
+        assert_eq!(data.known_size(), Some(size));
+        let fit = Fit {
+            width: 8,
+            height: 8,
+        };
+        assert_eq!(data.preview(fit).unwrap().width(), 8);
+
+        assert_eq!(Bitmap::new(vec![1, 2, 3]).unwrap_err(), [1, 2, 3]);
+        let cut = UploadData::Bitmap(Bitmap::new(bmp[..bmp.len() / 2].to_vec()).unwrap());
+        assert!(matches!(cut.open().await, Err(UploadError::File)));
+    }
+
     #[test]
     fn a_preview_fits_its_box_and_has_a_size_limit() {
         let fit = Fit {
@@ -292,27 +372,9 @@ mod tests {
         std::fs::write(&path, &large).unwrap();
         assert!(UploadData::Path(path.clone()).preview(fit).is_none());
         assert!(UploadData::Bytes(large.into()).preview(fit).is_none());
-        assert!(are_files(std::slice::from_ref(&path)));
         std::fs::remove_file(&path).unwrap();
-        assert!(!are_files(std::slice::from_ref(&path)));
         assert!(UploadData::Path(path).preview(fit).is_none());
         assert!(has_preview("a.PNG") && !has_preview("a.svg") && !has_preview("png"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn only_a_list_of_file_addresses_names_files() {
-        let files = files_of_uri_list("file:///tmp/a%20b.png\r\nfile:///tmp/c.txt\n");
-        let want = ["/tmp/a b.png", "/tmp/c.txt"].map(PathBuf::from);
-        assert_eq!(files.as_deref(), Some(want.as_slice()));
-        for text in [
-            "",
-            "/tmp/a.png",
-            "file:///tmp/a\nhello",
-            "https://e.example",
-        ] {
-            assert_eq!(files_of_uri_list(text), None, "{text}");
-        }
     }
 
     #[test]

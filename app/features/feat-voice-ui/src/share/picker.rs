@@ -17,6 +17,7 @@ use gpui::{
 };
 use owncord_client::types::{PictureSize, ScreenShareProblem, ScreenSource, ShareableScreen};
 use owncord_ui::kit::{IconName, Toggle, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::voice::call_name;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::ViewModels;
@@ -310,7 +311,7 @@ impl SharePicker {
         cx.stop_propagation();
     }
 
-    /// "to Lounge · 4 in the room".
+    /// "to Lounge · 4 in call".
     fn room(&self, cx: &App) -> SharedString {
         let m = self.models.read(cx);
         Text::new(Key::ShareTo)
@@ -489,7 +490,6 @@ impl SharePicker {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
                     .p(t.space.s2)
                     .flex()
                     .flex_col()
@@ -503,7 +503,8 @@ impl SharePicker {
                             .child(line)
                     }))
                     .children(rows)
-                    .children(below),
+                    .children(below)
+                    .with_bar_of(&self.scroll, Bar::List),
             )
     }
 

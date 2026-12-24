@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
+pub use owncord_client::device_codes::sign_in::{PhoneNumber, PhoneStep};
 use owncord_client::flow::SecretStore;
 pub use owncord_client::flow::{KeepChoice, SignInForm as SignInRequest};
 pub use owncord_client::flow::{Registrations, SignInNote, StepFailure};
@@ -81,7 +82,10 @@ impl NoteToast for SignInNote {
                 Text::new(Key::RecoveryCodesLeft).arg("count", n.to_string())
             }
             Self::PasswordNotSaved => Text::new(Key::PasswordNotSaved),
+            Self::SessionNotKept => Text::new(Key::SessionNotKept),
             Self::NoKeychain => Text::new(Key::NoKeychain),
+            Self::UnsentSetAside => Text::new(Key::UnsentSetAside),
+            Self::UnsentNotRead => Text::new(Key::UnsentNotRead),
             Self::LogOutNotRemoved => Text::new(Key::LogOutNotRemoved),
             Self::LogOutNotTold => Text::new(Key::LogOutNotTold),
             Self::ServerNotCleared => Text::new(Key::ServerNotCleared),
@@ -116,6 +120,9 @@ pub enum BackendStep {
     /// The launch signed in to the saved server with this key just before:
     /// its tab comes.
     OpenAlready(SharedString),
+    /// Something to show while a phone signs this PC in; go on with
+    /// [`ConnectBackend::wait_for_phone`].
+    Phone(PhoneStep),
     /// The password (and code) were accepted but the session did not
     /// start. Nothing stays pending: the sign-in starts over from the form.
     NotConnected(FailureKind),
@@ -136,7 +143,8 @@ pub enum SavedFileNotice {
     /// The voice peer pins could not be read: voice calls are off this
     /// run (sign-in is not).
     VoicePinsUnreadable(SharedString),
-    /// The settings could not be read: defaults this run, nothing saved.
+    /// The settings could not be read: muted, no game shared and defaults
+    /// for the rest this run, nothing saved.
     SettingsUnreadable(SharedString),
     /// A file from a newer version: read, but not saved this run.
     Newer(SharedString),
@@ -147,6 +155,20 @@ impl SavedFileNotice {
     #[must_use]
     pub fn blocks_sign_in(&self) -> bool {
         matches!(self, Self::PinsUnreadable(_) | Self::FolderUnusable(_))
+    }
+
+    /// What the notice says.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        let (key, path) = match self {
+            Self::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
+            Self::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
+            Self::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
+            Self::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
+            Self::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
+            Self::Newer(p) => (Key::SavedFileNewer, p),
+        };
+        Text::new(key).arg("path", path.clone())
     }
 }
 
@@ -166,6 +188,16 @@ pub trait ConnectBackend: 'static {
     fn come_back(&self, key: &str, user: Option<UserId>, cx: &mut App) -> StepTask;
     /// The TOTP step (then connect).
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask;
+    /// Asks the server at `address` for a code a signed-in phone can scan;
+    /// leads to [`PhoneStep::Code`].
+    fn phone_code(&self, _address: &str, _cx: &mut App) -> StepTask {
+        Task::ready(Err(FailureKind::NoPhoneSignIn.into()))
+    }
+    /// Waits for what the phone does after the [`BackendStep::Phone`] just
+    /// shown (then connect).
+    fn wait_for_phone(&self, _cx: &mut App) -> StepTask {
+        Task::ready(Err(FailureKind::NoPhoneSignIn.into()))
+    }
     /// Asks the server at `address` how it takes registrations, with a
     /// certificate prompt when it is not trusted yet.
     fn look_up(&self, address: &str, cx: &mut App) -> StepTask;
@@ -218,6 +250,9 @@ pub trait ConnectBackend: 'static {
     fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
         Box::new(|_| {})
     }
+    /// Closes `session`, which ended for good, as another sign-in to its
+    /// server starts; the server and what is kept for it stay.
+    fn close_ended(&self, _session: SessionId, _cx: &mut App) {}
     /// The saved servers, in list order (UI-01).
     fn saved_servers(&self) -> Vec<SavedServer>;
     /// Removes a saved server from the list and its accounts' keychain
@@ -252,9 +287,9 @@ pub trait ConnectBackend: 'static {
         address: &str,
         cx: &mut App,
     ) -> Result<String, ProfileError>;
-    /// Turns Auto connect on or off for a saved server; returns whether it
-    /// is on now (it needs a remembered password).
-    fn set_auto_login(&self, key: &str, on: bool) -> bool;
+    /// Turns Auto connect on or off for a saved server; answers whether it
+    /// is on now. It needs a kept sign-in, or one that runs now.
+    fn set_auto_login(&self, key: &str, on: bool, cx: &mut App) -> Task<bool>;
     /// The saved servers to sign in to at launch, in list order.
     fn launch_servers(&self) -> Vec<String> {
         Vec::new()

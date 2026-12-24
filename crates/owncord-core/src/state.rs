@@ -5,10 +5,10 @@
 //! through the reducer functions here, which return the deltas the change
 //! produced. Nothing here does I/O or awaits.
 
-use crate::delta::{HistoryEdge, WindowKey};
+use crate::delta::{HistoryEdge, RosterCounts, WindowKey};
 use crate::outbox::Outbox;
 use crate::rows::{ChannelRow, MessageRow};
-use owncord_proto::payloads::{Capabilities, VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching};
+use owncord_proto::payloads::{Capabilities, VoiceE2eeAnnounceIn, VoiceWatching};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -17,7 +17,10 @@ mod blocks;
 mod channels;
 mod dm_requests;
 mod dms;
+mod everything;
+mod gone;
 mod jump;
+mod loaded;
 mod members;
 mod messages;
 mod moderation;
@@ -38,6 +41,7 @@ mod windows;
 pub use blocks::{BlockRead, BlockState};
 pub use dm_requests::{RequestRead, RequestState};
 pub use dms::{DmDiff, DmState, unread_of};
+use gone::Gone;
 pub use jump::{AroundOutcome, JumpStart};
 pub use members::{Members, ReadyMembers};
 pub use pages::{PageDir, PageOutcome, PageTicket};
@@ -166,6 +170,8 @@ pub struct Window {
     unseen_changes: bool,
     /// Messages activity hints named for this window, not judged yet.
     hinted: BTreeSet<MessageId>,
+    /// Messages were deleted since `take_behind` last looked.
+    thinned: bool,
 }
 
 /// The signed-in user as the reducer needs it.
@@ -184,9 +190,8 @@ pub struct DomainState {
     channels: BTreeMap<ChannelId, Arc<ChannelRow>>,
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
-    voice: BTreeMap<UserId, VoiceStateRow>,
-    /// How often the server sent the whole roster again.
-    voice_resyncs: u64,
+    voice: voice::Roster,
+    voice_counts: RosterCounts,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
@@ -197,6 +202,7 @@ pub struct DomainState {
     server: ServerState,
     moderation: crate::rows::ModerationChanges,
     threads: crate::state::Threads,
+    gone: Gone,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,
@@ -275,6 +281,14 @@ impl DomainState {
     pub fn clock_offset_ms(&self) -> i64 {
         self.clock_offset_ms
     }
+}
+
+/// The first `max` of `ids`, each once: a list the views compare with others
+/// for each drawing.
+fn distinct<T: Copy + Ord>(ids: &[T], max: usize) -> Arc<[T]> {
+    let mut seen = BTreeSet::new();
+    let first = ids.iter().copied().filter(|id| seen.insert(*id));
+    first.take(max).collect()
 }
 
 #[cfg(test)]

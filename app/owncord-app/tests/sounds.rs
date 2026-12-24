@@ -20,7 +20,8 @@ use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{
     AlertSink as _, CallStatus, CallsView, ChannelId, DeltaGroup, DeltaKind, LiveAlert,
-    PresenceRow, Rev, SessionId, SoundShareState, UserId, UserStatus, VoiceStateRow, VoiceWatching,
+    PresenceRow, Rev, RosterCounts, SessionId, SoundShareState, UserId, UserStatus, VoiceStateRow,
+    VoiceWatching,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
@@ -305,7 +306,10 @@ fn a_moderators_deafen_is_quiet_too(cx: &mut TestAppContext) {
     };
     let moderate = |deafened, rev, cx: &mut TestAppContext| {
         let roster = [own_row(deafened)].into();
-        let row = DeltaKind::VoiceRosterChanged { roster, resyncs: 0 };
+        let row = DeltaKind::VoiceRosterChanged {
+            roster,
+            counts: RosterCounts::default(),
+        };
         rig.models.update(cx, |m, cx| {
             m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![row]), cx);
         });

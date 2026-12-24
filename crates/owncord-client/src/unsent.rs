@@ -15,12 +15,13 @@ use owncord_core::outbox::{StoredSend, UnsentSink};
 use owncord_core::{ReplyTo, Unsent};
 use owncord_crypto::FileKey;
 use owncord_persist::{
-    UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend, write_atomic,
+    PersistError, UnsentDraft, UnsentFile, UnsentGif, UnsentMention, UnsentReply, UnsentSend,
+    write_atomic,
 };
 use owncord_platform::keychain::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, UserId};
 use secrecy::{ExposeSecret, SecretString};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::gifs::Gif;
@@ -63,6 +64,44 @@ impl std::fmt::Debug for SavedDraft {
     }
 }
 
+/// Why what the last run left did not come back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsentTrouble {
+    /// The file does not open (another key, damage, a newer client): it was
+    /// moved aside.
+    SetAside,
+    /// The file is there and could not be read now. It stays as it is, so
+    /// nothing is written over it in this run.
+    NotRead,
+}
+
+/// Whether unsent text of any account waits for a disk that refuses it.
+#[derive(Clone, Default)]
+pub(crate) struct Unwritten {
+    /// How many stores do.
+    stores: Arc<Mutex<usize>>,
+    any: watch::Sender<bool>,
+}
+
+impl Unwritten {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<bool> {
+        self.any.subscribe()
+    }
+
+    /// Records what one store found, which said `before` last.
+    fn set(&self, before: &mut bool, failing: bool) {
+        if std::mem::replace(before, failing) == failing {
+            return;
+        }
+        let mut stores = self.stores.lock().unwrap_or_else(PoisonError::into_inner);
+        *stores = match failing {
+            true => *stores + 1,
+            false => stores.saturating_sub(1),
+        };
+        self.any.send_replace(*stores > 0);
+    }
+}
+
 /// One session's unsent text and its file. Writing stops when this drops.
 pub(crate) struct UnsentStore {
     shared: Arc<Shared>,
@@ -74,8 +113,18 @@ struct Shared {
     key: FileKey,
     /// The account the file is sealed for.
     context: Vec<u8>,
+    trouble: Option<UnsentTrouble>,
     state: Mutex<State>,
     changed: Notify,
+    unwritten: Unwritten,
+    /// The last write failed.
+    failing: Mutex<bool>,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.report(false);
+    }
 }
 
 #[derive(Default)]
@@ -94,6 +143,7 @@ impl UnsentStore {
         keychain: &Keychain,
         user: UserId,
         host: &str,
+        unwritten: Unwritten,
     ) -> Option<Self> {
         let key = match load_key(keychain, user, host).await {
             Ok(key) => key,
@@ -103,22 +153,26 @@ impl UnsentStore {
             }
         };
         let context = format!("{}@{host}", user.get()).into_bytes();
+        let found = patiently(|| read(folder.clone())).await;
         let shared = tokio::task::spawn_blocking(move || {
-            let file = folder
-                .while_open(|dir| read(dir, &key, &context))
-                .unwrap_or_default();
+            let (file, trouble) = unseal(found, &folder, &key, &context);
             Shared {
                 folder,
                 key,
                 context,
+                trouble,
                 state: Mutex::new(State { file, dirty: false }),
                 changed: Notify::new(),
+                unwritten,
+                failing: Mutex::new(false),
             }
         })
         .await
         .ok()?;
         let shared = Arc::new(shared);
         let stop = CancellationToken::new();
+        // detached: ends with the drop guard; a panic means unsent messages are no longer
+        // kept for the next start.
         tokio::spawn(write_behind(Arc::clone(&shared), stop.clone()));
         Some(Self {
             shared,
@@ -143,6 +197,12 @@ impl UnsentStore {
         }
     }
 
+    /// Why what the last run left did not come back; `None` when it did, or
+    /// when nothing was left.
+    pub(crate) fn trouble(&self) -> Option<UnsentTrouble> {
+        self.shared.trouble
+    }
+
     /// The drafts now, for a session that starts.
     pub(crate) fn drafts(&self) -> Vec<(ChannelId, SavedDraft)> {
         self.shared
@@ -161,7 +221,7 @@ impl UnsentStore {
         let drafts = &mut state.file.drafts;
         let had = drafts.len();
         drafts.retain(|d| d.channel != channel.get());
-        let empty = draft.text.trim().is_empty() && draft.gif.is_none();
+        let empty = draft.text.trim().is_empty() && draft.gif.is_none() && draft.reply.is_none();
         if empty || draft.text.len() > MAX_DRAFT_BYTES {
             if drafts.len() == had {
                 return;
@@ -193,17 +253,27 @@ impl Shared {
     /// write failed.
     async fn save(self: &Arc<Self>) -> bool {
         let this = Arc::clone(self);
-        tokio::task::spawn_blocking(move || {
+        let saved = tokio::task::spawn_blocking(move || {
             // A closed folder counts as saved: the account was signed out.
             this.folder
                 .while_open(|dir| this.write(dir))
                 .unwrap_or(true)
         })
         .await
-        .unwrap_or(false)
+        .unwrap_or(false);
+        self.report(!saved);
+        saved
+    }
+
+    fn report(&self, failing: bool) {
+        let mut before = self.failing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.unwritten.set(&mut before, failing);
     }
 
     fn write(&self, dir: &Path) -> bool {
+        if self.trouble == Some(UnsentTrouble::NotRead) {
+            return true;
+        }
         let file = {
             let mut state = self.state();
             if !std::mem::take(&mut state.dirty) {
@@ -261,27 +331,71 @@ async fn write_behind(shared: Arc<Shared>, stop: CancellationToken) {
     stop.run_until_cancelled(work).await;
 }
 
-/// Reads the file in `dir`. One that does not open (another key, damage, a
-/// newer client) is moved aside. Blocking.
-fn read(dir: &Path, key: &FileKey, context: &[u8]) -> UnsentFile {
-    let sealed = match UnsentFile::read_sealed(dir) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return UnsentFile::default(),
-        Err(error) => {
-            tracing::warn!(%error, "unsent messages could not be read");
-            UnsentFile::set_aside(dir);
-            return UnsentFile::default();
-        }
+/// How often a file that another program holds is asked for again, and the
+/// wait before each time.
+const READ_TRIES: usize = 4;
+const READ_WAIT: Duration = Duration::from_millis(100);
+
+/// The file in `folder` as it is, when there is one.
+async fn read(folder: WarmFile) -> Result<Option<Vec<u8>>, PersistError> {
+    let job = move || {
+        folder
+            .while_open(UnsentFile::read_sealed)
+            .unwrap_or(Ok(None))
     };
-    let opened = key
-        .open(context, &sealed)
-        .map_err(|e| e.to_string())
-        .and_then(|plain| UnsentFile::decode(&plain).map_err(|e| e.to_string()));
-    opened.unwrap_or_else(|error| {
-        tracing::warn!(%error, "unsent messages could not be read; the file was moved aside");
-        UnsentFile::set_aside(dir);
-        UnsentFile::default()
+    tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| {
+        Err(PersistError::Io {
+            file: owncord_persist::unsent::UNSENT_FILE.to_owned(),
+            source: std::io::Error::other(e),
+        })
     })
+}
+
+/// What was `found` in `folder`. A file that does not open (another key,
+/// damage, a newer client) is moved aside; one that could not be read stays.
+/// Blocking.
+fn unseal(
+    found: Result<Option<Vec<u8>>, PersistError>,
+    folder: &WarmFile,
+    key: &FileKey,
+    context: &[u8],
+) -> (UnsentFile, Option<UnsentTrouble>) {
+    let sealed = match found {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => return (UnsentFile::default(), None),
+        Err(error @ PersistError::Io { .. }) => {
+            tracing::warn!(%error, "unsent messages could not be read; the file stays");
+            return (UnsentFile::default(), Some(UnsentTrouble::NotRead));
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    let opened = sealed
+        .and_then(|sealed| key.open(context, &sealed).map_err(|e| e.to_string()))
+        .and_then(|plain| UnsentFile::decode(&plain).map_err(|e| e.to_string()));
+    match opened {
+        Ok(file) => (file, None),
+        Err(error) => {
+            tracing::warn!(%error, "unsent messages could not be read; the file was moved aside");
+            folder.while_open(UnsentFile::set_aside);
+            (UnsentFile::default(), Some(UnsentTrouble::SetAside))
+        }
+    }
+}
+
+/// `read`, again after a short wait while the system refuses it: a virus
+/// scanner may hold the file.
+async fn patiently<T, F>(mut read: impl FnMut() -> F) -> Result<T, PersistError>
+where
+    F: Future<Output = Result<T, PersistError>>,
+{
+    let mut tries = 1;
+    loop {
+        match read().await {
+            Err(PersistError::Io { .. }) if tries < READ_TRIES => tries += 1,
+            done => return done,
+        }
+        tokio::time::sleep(READ_WAIT).await;
+    }
 }
 
 /// The account's sealing key, made on first use. A stored key that cannot
@@ -421,7 +535,7 @@ mod tests {
     }
 
     async fn open(s: &Scratch, k: &Keychain) -> UnsentStore {
-        UnsentStore::open(s.folder(), k, user(), HOST)
+        UnsentStore::open(s.folder(), k, user(), HOST, Unwritten::default())
             .await
             .unwrap()
     }
@@ -531,9 +645,13 @@ mod tests {
         let dir = Scratch::new("aside");
         let first = open(&dir, &keychain()).await;
         first.for_session().sink.save(vec![send("old")]);
+        let first_trouble = first.trouble();
         first.finish().await;
 
+        assert_eq!(first_trouble, None);
+
         let second = open(&dir, &keychain()).await;
+        assert_eq!(second.trouble(), Some(UnsentTrouble::SetAside));
         assert!(second.for_session().seed.is_empty());
         assert!(!dir.file().exists());
         assert!(
@@ -543,13 +661,119 @@ mod tests {
         );
     }
 
+    /// A file another program holds for a moment is asked for again.
+    #[tokio::test(start_paused = true)]
+    async fn a_passing_read_error_is_waited_out() {
+        let refused = || PersistError::Io {
+            file: String::new(),
+            source: std::io::ErrorKind::PermissionDenied.into(),
+        };
+        let mut tries = 0;
+        let got = patiently(|| {
+            tries += 1;
+            std::future::ready(if tries < READ_TRIES {
+                Err(refused())
+            } else {
+                Ok(tries)
+            })
+        })
+        .await;
+        assert_eq!(got.ok(), Some(READ_TRIES));
+        let never = patiently(|| std::future::ready(Err::<(), _>(refused()))).await;
+        assert!(never.is_err());
+    }
+
+    /// Edge case: the file stays unreadable. It is left where it is, and
+    /// nothing is written over it: the next start may read it. A folder in
+    /// its place is read by no system.
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_now_is_left_alone() {
+        let (dir, k) = (Scratch::new("held"), keychain());
+        std::fs::create_dir_all(dir.file()).unwrap();
+        let store = open(&dir, &k).await;
+        assert_eq!(store.trouble(), Some(UnsentTrouble::NotRead));
+        store.for_session().sink.save(vec![send("new")]);
+        store.finish().await;
+        assert!(dir.file().is_dir());
+        let aside = owncord_persist::unsent::UNSENT_SET_ASIDE;
+        assert!(!dir.file().with_file_name(aside).exists());
+    }
+
+    /// A folder in the file's place gives the read an error of the disk.
+    fn block(dir: &Scratch) -> PathBuf {
+        let kept = dir.file().with_extension("kept");
+        std::fs::rename(dir.file(), &kept).unwrap();
+        std::fs::create_dir(dir.file()).unwrap();
+        kept
+    }
+
+    fn unblock(dir: &Scratch, kept: &Path) {
+        std::fs::remove_dir(dir.file()).unwrap();
+        std::fs::rename(kept, dir.file()).unwrap();
+    }
+
+    /// Edge case: another program holds the file at start and lets it go
+    /// while it is asked for again.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_is_let_go_in_time_comes_back() {
+        let (dir, k) = (Scratch::new("held-a-moment"), keychain());
+        let first = open(&dir, &k).await;
+        first.for_session().sink.save(vec![send("old")]);
+        first.finish().await;
+
+        let kept = block(&dir);
+        let release = async {
+            tokio::time::sleep(READ_WAIT / 2).await;
+            unblock(&dir, &kept);
+        };
+        let (again, ()) = tokio::join!(open(&dir, &k), release);
+        assert_eq!(again.trouble(), None);
+        assert_eq!(again.for_session().seed, [send("old")]);
+    }
+
+    /// The disk refuses the file: that is said until it takes it, or until
+    /// the session with that text is over.
+    #[tokio::test]
+    async fn text_that_cannot_be_written_is_said() {
+        let (dir, k) = (Scratch::new("full"), keychain());
+        let unwritten = Unwritten::default();
+        let said = unwritten.subscribe();
+        let store = async || {
+            UnsentStore::open(dir.folder(), &k, user(), HOST, unwritten.clone())
+                .await
+                .unwrap()
+        };
+        let first = store().await;
+        // A folder in its place takes no file.
+        std::fs::create_dir_all(dir.file().join("in the way")).unwrap();
+        first.for_session().sink.save(vec![send("one")]);
+        assert!(!first.shared.save().await);
+        assert!(*said.borrow());
+        std::fs::remove_dir_all(dir.file()).unwrap();
+        assert!(first.shared.save().await);
+        assert!(!*said.borrow());
+
+        std::fs::remove_file(dir.file()).unwrap();
+        std::fs::create_dir_all(dir.file().join("in the way")).unwrap();
+        first.for_session().sink.save(vec![send("two")]);
+        assert!(!first.shared.save().await);
+        assert!(*said.borrow());
+        let shared = Arc::downgrade(&first.shared);
+        first.finish().await;
+        while shared.strong_count() > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!*said.borrow());
+    }
+
     /// The write behind runs without waiting for the end of the session, and
     /// a closed folder (sign-out) takes no late write.
     #[tokio::test]
     async fn changes_are_written_behind_until_the_folder_closes() {
         let (dir, k) = (Scratch::new("behind"), keychain());
         let folder = dir.folder();
-        let store = UnsentStore::open(folder.clone(), &k, user(), HOST)
+        let none = Unwritten::default();
+        let store = UnsentStore::open(folder.clone(), &k, user(), HOST, none)
             .await
             .unwrap();
         store.for_session().sink.save(vec![send("one")]);

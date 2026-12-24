@@ -1,10 +1,17 @@
 //! A QR code, encoded by the `qrcode` crate and drawn as squares: dark on
-//! white in every theme, with the quiet zone scanners need.
+//! white in every theme, with the quiet zone scanners need. With the texts
+//! beside a code that signs a device in.
+
+use std::time::Duration;
 
 use gpui::{
-    Bounds, IntoElement, Pixels, Styled as _, canvas, fill, point, px, relative, size, white,
+    App, Bounds, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Styled as _, StyledText, canvas, div, fill, point,
+    px, relative, size, white,
 };
 use qrcode::{Color, QrCode as Encoded};
+
+use crate::{Key, Text, Theme};
 
 /// Empty modules around the code (the standard's quiet zone).
 const QUIET: usize = 4;
@@ -88,9 +95,76 @@ impl QrCode {
     }
 }
 
+/// The white card of a sign-in code, `side` wide: the code, or nothing yet.
+pub fn card(code: Option<&QrCode>, side: Pixels, cx: &App) -> impl IntoElement + use<> {
+    let edge = px(8.);
+    div()
+        .debug_selector(|| "qr-card".into())
+        .flex_none()
+        .size(side)
+        .p(edge)
+        .rounded(Theme::of(cx).radius.md)
+        .bg(white())
+        .children(code.map(|c| c.render(side - edge * 2.)))
+}
+
+/// In place of a [`card`] that must not be seen now, with the reason in
+/// `text`.
+pub fn covered(text: Key, side: Pixels, cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "qr-covered".into())
+        .flex_none()
+        .size(side)
+        .p(t.space.s4)
+        .rounded(t.radius.md)
+        .bg(t.colors.bg_tertiary)
+        .flex()
+        .items_center()
+        .text_center()
+        .text_size(t.text.sm)
+        .text_color(t.colors.text_muted)
+        // As wide as the box, or it would stay one line.
+        .child(div().w_full().child(Text::new(text).resolve()))
+}
+
+/// The sentence `key` about a code, with the phone's button in it standing
+/// out.
+pub fn steps(key: Key, cx: &App) -> StyledText {
+    let button = Text::new(Key::QrScanButton).resolve();
+    let text = Text::new(key).arg("button", button.clone()).resolve();
+    let named = text.find(&*button).map(|at| at..at + button.len());
+    let style = HighlightStyle {
+        color: Some(Theme::of(cx).colors.header_primary),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(text).with_highlights(named.map(|r| (r, style)))
+}
+
+/// The time a code has left, as "1:42".
+#[must_use]
+pub fn time_left(left: Duration) -> SharedString {
+    // A second that began counts, so it ends at 0:00.
+    let secs = left.as_millis().div_ceil(1000);
+    format!("{}:{:02}", secs / 60, secs % 60).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_left_ends_at_zero() {
+        for (ms, text) in [
+            (120_000, "2:00"),
+            (101_500, "1:42"),
+            (900, "0:01"),
+            (0, "0:00"),
+        ] {
+            assert_eq!(time_left(Duration::from_millis(ms)), text);
+        }
+    }
 
     #[test]
     fn a_setup_link_encodes_and_its_runs_cover_every_dark_module() {

@@ -1,0 +1,61 @@
+id: detached-task
+language: rust
+severity: error
+message: Nobody holds this task, so nobody sees it panic and nobody stops it.
+note: >-
+  Keep the handle or use a JoinSet (docs/architecture.md section 3.4). If it
+  ends by itself, say so above it, "// detached: <what ends it, and what is
+  missing when it panics>".
+files: ["app/**", "crates/**"]
+ignores:
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+  - "**/tests/**"
+  - "**/examples/**"
+  - "**/test_support.rs"
+  - "**/test_support/**"
+  - "crates/owncord-testserver/**"
+  - "crates/owncord-realserver-tests/**"
+utils:
+  starts-a-task:
+    any:
+      - pattern: tokio::spawn($$$)
+      - pattern: tokio::task::spawn($$$)
+      - pattern: tokio::task::spawn_blocking($$$)
+      - pattern: spawn_blocking($$$)
+      - all:
+          - pattern: $R.spawn($$$)
+          - has:
+              field: function
+              has:
+                field: value
+                regex: ((^|[._])(runtime|rt|handle|tokio)(\(\))?|Handle::current\(\))$
+      - pattern: $R.spawn_blocking($$$)
+  explained:
+    follows:
+      kind: line_comment
+      regex: "// detached: "
+      stopBy: { not: { kind: line_comment } }
+  thrown-away:
+    any:
+      - kind: expression_statement
+        has: { matches: starts-a-task }
+      - kind: let_declaration
+        all:
+          - has: { field: pattern, regex: ^_ }
+          - has: { field: value, matches: starts-a-task }
+      - kind: assignment_expression
+        all:
+          - has: { field: left, regex: ^_$ }
+          - has: { field: right, matches: starts-a-task }
+      - kind: call_expression
+        all:
+          - has: { field: function, regex: "(^|::)drop$" }
+          - has: { field: arguments, has: { matches: starts-a-task } }
+rule:
+  matches: thrown-away
+  not:
+    any:
+      - matches: in-test
+      - matches: explained
+      - inside: { kind: expression_statement, matches: explained }

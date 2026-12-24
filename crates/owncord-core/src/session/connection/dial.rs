@@ -54,17 +54,22 @@ impl Task {
             // Cancel safety: dropping the dial future closes the half-open
             // connection; nothing is lost.
             let connector = Arc::clone(&self.connector);
+            self.cert_forgotten = false;
             let Some((dialled, redial)) = self.serve_dial(connector.connect()).await else {
                 return self.drain(None).await;
             };
             let socket = match dialled {
+                // Checked against what was trusted before: nothing goes out.
+                Ok(_) if self.cert_forgotten => {
+                    wait = Wait::Now;
+                    continue;
+                }
                 Ok(s) => {
                     self.unreached = None;
                     s
                 }
                 Err(TransportError::PinRejected(pending)) => {
-                    self.set_state(ConnectionState::Paused(pending));
-                    if !self.wait_for_cert().await {
+                    if !self.settle_cert(pending).await {
                         return self.drain(None).await;
                     }
                     wait = Wait::Now;
@@ -102,9 +107,9 @@ impl Task {
                             Wait::Now
                         }
                         AttemptEnd::Busy(d) => Wait::Busy(d),
-                        AttemptEnd::Unreadable => {
-                            // Never a healthy connection: the wait grows.
+                        AttemptEnd::Unreadable { healthy } => {
                             self.unreadable = true;
+                            self.held(healthy);
                             Wait::Unreadable(self.backoff.fail(&mut self.rng))
                         }
                         AttemptEnd::GapResume => Wait::Now,
@@ -134,10 +139,16 @@ impl Task {
             };
             return Wait::Restart(at);
         }
+        self.held(healthy);
+        Wait::For(self.backoff.fail(&mut self.rng))
+    }
+
+    /// The connection was signed in for `healthy`: after a good while the
+    /// waits start small again.
+    fn held(&mut self, healthy: Option<Duration>) {
         if healthy.is_some_and(|h| h >= self.cfg.healthy_reset) {
             self.backoff.reset();
         }
-        Wait::For(self.backoff.fail(&mut self.rng))
     }
 
     /// Waits before a dial. Returns `false` when the session stops.
@@ -176,7 +187,7 @@ impl Task {
             }
         };
         loop {
-            self.follow_age_gates(None);
+            self.follow_access(None);
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -229,7 +240,7 @@ impl Task {
         tokio::pin!(dial);
         let mut redial = false;
         loop {
-            self.follow_age_gates(None);
+            self.follow_access(None);
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
@@ -244,7 +255,9 @@ impl Task {
                     self.calls_tick(None);
                 }
                 cmd = self.commands.recv() => match cmd {
-                    Some(SessionCommand::NetworkUp) => redial = true,
+                    Some(SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert) => {
+                        redial = true;
+                    }
                     Some(SessionCommand::Away(away)) => {
                         // Back at the PC, as in `wait_before_dial`.
                         redial |= self.user_away && !away;
@@ -252,38 +265,6 @@ impl Task {
                     }
                     Some(c) => self.handle_command(c, None),
                     None => return None,
-                },
-                changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
-                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),
-                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
-                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
-                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
-                Some(r) = self.act_rx.recv() => self.on_act_result(r),
-                permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
-            }
-        }
-    }
-
-    pub(in crate::session) async fn wait_for_cert(&mut self) -> bool {
-        loop {
-            self.follow_age_gates(None);
-            // A clone, so the `reserve` arm does not borrow `self`.
-            let voice_room = self.voice_tx.clone();
-            let backlog = self.voice_backlog();
-            let calls_at = self.calls_due();
-            // Cancel safety: every arm is cancel-safe (token, sleep,
-            // mpsc/watch receive, `Sender::reserve`, which only loses its
-            // place in the queue); sends happen in the arm bodies only.
-            tokio::select! {
-                biased;
-                () = self.stop.cancelled() => return false,
-                () = sleep_until(calls_at.unwrap_or_else(Instant::now)), if calls_at.is_some() => {
-                    self.calls_tick(None);
-                }
-                cmd = self.commands.recv() => match cmd {
-                    Some(SessionCommand::ResumeAfterCert) => return true,
-                    Some(c) => self.handle_command(c, None),
-                    None => return false,
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),

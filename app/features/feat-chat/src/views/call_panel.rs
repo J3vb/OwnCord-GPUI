@@ -266,7 +266,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         let name = if mine {
             server
                 .entry(session)
-                .and_then(|e| e.user_name.clone())
+                .and_then(|e| m.own_name(e, cx))
                 .unwrap_or_default()
         } else {
             name_of(m, session, dm, id, cx)
@@ -472,11 +472,11 @@ fn call_button(
     let c = t.colors;
     let (bg, hover, text) = match look {
         Look::Bare => (gpui::transparent_black(), c.bg_hover, c.interactive_normal),
-        Look::Running => (c.bg_active, c.bg_active, c.green),
+        Look::Running => (c.bg_active, c.bg_active, c.text_positive),
         Look::Plain | Look::Off => (c.bg_input, c.bg_hover, c.text_normal),
         Look::Lit => (c.accent, c.accent_hover, c.on_accent),
         Look::On => (c.bg_input, c.bg_hover, c.text_danger),
-        Look::Accept => (c.call_fill(), c.call_fill_hover(), c.on_fill),
+        Look::Accept => (c.success_fill, c.success_fill_hover(), c.on_fill),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill),
     };
     owncord_ui::pressable(div().id(id), cx)

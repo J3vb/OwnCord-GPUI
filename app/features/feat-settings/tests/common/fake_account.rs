@@ -1,14 +1,17 @@
 //! The account calls without a server.
 
 use std::future::poll_fn;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
 use owncord_client::account::{
     AccountApi, AccountError, AccountResult, ApiToken, BoxFuture, Changed, RecoveryKitStatus,
     SignedInDevice, TotpSetup,
 };
+use owncord_client::device_codes::add_phone::AddPhoneApi;
 use owncord_client::types::{ExposeSecret as _, SecretString};
+
+use super::fake_phones::FakePhones;
 
 #[derive(Default)]
 struct State {
@@ -19,6 +22,7 @@ struct State {
     tokens: Vec<ApiToken>,
     fail: Option<AccountError>,
     others_stay: bool,
+    phones: Option<Arc<FakePhones>>,
     held: bool,
     listings: usize,
     wakers: Vec<Waker>,
@@ -47,6 +51,11 @@ impl FakeAccount {
             is_current,
             unseen: false,
         });
+    }
+
+    /// The server can sign a phone in, as `phones` says.
+    pub fn phones(&self, phones: &Arc<FakePhones>) {
+        self.0.lock().unwrap().phones = Some(Arc::clone(phones));
     }
 
     pub fn token(&self, id: i64, label: &str) {
@@ -136,6 +145,10 @@ impl FakeAccount {
 }
 
 impl AccountApi for FakeAccount {
+    fn phones(&self) -> Option<Arc<dyn AddPhoneApi>> {
+        let phones = self.0.lock().unwrap().phones.clone()?;
+        Some(phones as Arc<dyn AddPhoneApi>)
+    }
     fn totp_enabled(&self) -> BoxFuture<'_, AccountResult<bool>> {
         self.read(|s| s.two_factor)
     }

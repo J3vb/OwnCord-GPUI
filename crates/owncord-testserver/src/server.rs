@@ -102,13 +102,16 @@ struct State {
     script: Script,
     log: Vec<(Option<String>, Value)>,
     held_tokens: Vec<(u64, String)>,
+    /// `ready` frames held back, and whether they are wrong on purpose.
+    held_ready: Vec<(u64, String, bool)>,
     held_joins: Vec<(u64, Value, Option<String>)>,
-    held_ready: Vec<u64>,
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
     /// The status stored per user, when not Online.
     statuses: HashMap<i64, String>,
+    /// The status lines, of the users who have one.
+    status_lines: HashMap<i64, String>,
     /// When each user's `chat_send`s of the last second came (10 a second).
     sends_at: HashMap<i64, VecDeque<tokio::time::Instant>>,
     /// Each user's last new message per slow-mode channel.
@@ -252,11 +255,12 @@ impl FakeServer {
                     script: Script::default(),
                     log: Vec::new(),
                     held_tokens: Vec::new(),
-                    held_joins: Vec::new(),
                     held_ready: Vec::new(),
+                    held_joins: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
                     statuses: HashMap::new(),
+                    status_lines: HashMap::new(),
                     sends_at: HashMap::new(),
                     slow_at: HashMap::new(),
                     replies: Shapes::default(),

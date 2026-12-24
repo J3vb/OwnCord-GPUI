@@ -34,7 +34,7 @@ pub use envelope::{ClientFrame, Envelope, MAX_SIGN_IN_BYTES, MAX_WS_MESSAGE_BYTE
 pub use error::{DecodeError, DecodeErrorKind, decode_json};
 pub use generated::{
     ChatMessageKind, ClientMsgType, CommandDeadline, OWNCORD_COMMIT, PROTOCOL_EPOCH, RestErrorCode,
-    ServerMsgType, ServerRestartReason, WsErrorCode,
+    ServerMsgType, ServerRestartReason, WsErrorCode, permissions,
 };
 pub use ids::{
     CategoryId, ChannelId, ClientMessageId, DmRequestId, InvalidClientMessageId, InvalidId,

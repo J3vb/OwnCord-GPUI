@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use feat_profiles::{ProfileActions, Profiles};
 use gpui::{
-    AnyView, App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers,
-    ParentElement as _, Pixels, Render, Styled as _, Task, TestAppContext, VisualTestContext,
-    Window, div, point, px, size,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, ParentElement as _,
+    Pixels, Render, Styled as _, Task, TestAppContext, VisualTestContext, Window, div, point, px,
+    size,
 };
 use owncord_client::PrivacyError;
 use owncord_client::types::{
@@ -139,18 +139,15 @@ impl ProfileActions for Actions {
 /// A window with nothing but the profiles over it, and a panel at its left.
 struct Page {
     profiles: Entity<Profiles>,
-    panel: Option<AnyView>,
+    panel: Option<(Person, HidePanel)>,
 }
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = (self.panel.clone()).and_then(|(p, hide)| profile_panel(p, hide, window, cx));
         div()
             .size_full()
-            .children(
-                self.panel
-                    .clone()
-                    .map(|p| div().w(px(340.)).h_full().child(p)),
-            )
+            .children(panel.map(|p| div().w(px(340.)).h_full().child(p)))
             .child(self.profiles.clone())
     }
 }
@@ -216,16 +213,16 @@ impl Bench {
         let hidden = Rc::new(Cell::new(0));
         let count = Rc::clone(&hidden);
         let hide: HidePanel = Rc::new(move |_, _| count.set(count.get() + 1));
-        let page = self.page.clone();
-        self.vcx.update(|window, cx| {
-            let panel = profile_panel(person(n), hide, window, cx);
-            page.update(cx, |p, cx| {
-                p.panel = panel;
-                cx.notify();
-            });
+        self.set_panel(Some((person(n), hide)));
+        hidden
+    }
+
+    fn set_panel(&mut self, panel: Option<(Person, HidePanel)>) {
+        self.page.update(&mut self.vcx, |p, cx| {
+            p.panel = panel;
+            cx.notify();
         });
         self.vcx.run_until_parked();
-        hidden
     }
 
     fn docked_note(&mut self) -> owncord_ui::ComposerEditor {
@@ -565,6 +562,14 @@ fn the_menu_fits_the_person(cx: &mut TestAppContext) {
     assert!(!other.iter().any(|l| l.contains("ID")));
     b.fake.developer.set(true);
     assert!(b.menu(2).iter().any(|l| l.contains("ID")));
+    b.vcx.update(|window, cx| {
+        let menu = person_menu(person(2), cx);
+        let copy = menu.iter().find(|i| i.label() == "Copy user ID").unwrap();
+        copy.activate(window, cx);
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref(), Some("2"));
+        assert_eq!(owncord_ui::toast::shown(cx)[0].message, "User ID copied");
+    });
     assert_eq!(b.menu(99), Vec::<String>::new());
 }
 
@@ -696,6 +701,9 @@ fn the_panel_and_the_card_share_the_note(cx: &mut TestAppContext) {
         Some(&Asked::Note(person(2), "!likes tea".into()))
     );
 }
+
+#[path = "profiles/note_again.rs"]
+mod note_again;
 
 #[path = "profiles/other_window.rs"]
 mod other_window;

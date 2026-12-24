@@ -13,16 +13,17 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelKind, ChannelOp, NewChannel, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph};
-use owncord_ui::dialog::{buttons, close_later, error_line};
+use owncord_ui::dialog::{buttons, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText, VirtualRows};
-use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, ViewModels};
+use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, Right, ViewModels};
 
 use super::channel_fields::{MAX_NAME_CHARS, label};
 use super::channel_menu::MenuSource;
+use super::refused::{channel_change, close_without, keep_changed};
 use crate::ChatActions;
 
 mod preview;
@@ -63,7 +64,7 @@ const TYPES: [(ChannelKind, ChannelGlyph, Key, Key, &str); 4] = [
 ];
 
 impl MenuSource {
-    /// "Create Channel": opens the dialog for the group `key` (none:
+    /// "Create channel": opens the dialog for the group `key` (none:
     /// without a category).
     pub(super) fn create_channel_item(&self, key: Option<&GroupKey>) -> MenuItem {
         let (source, key) = (self.clone(), key.cloned());
@@ -125,11 +126,19 @@ impl CreateChannel {
                 FieldEvent::Submit => this.submit(cx),
                 FieldEvent::Changed => this.typed(cx),
             };
-            let subs = vec![
+            let mut subs = vec![
                 name.subscribe(window, cx, on),
                 topic.subscribe(window, cx, on),
                 cx.observe(&tree, |_, _, cx| cx.notify()),
             ];
+            let (models, right) = (&source.models, Right::MANAGE_CHANNELS);
+            subs.extend(close_without(
+                models,
+                source.session,
+                right,
+                Self::close,
+                cx,
+            ));
             Self {
                 models: source.models.clone(),
                 chat: Rc::clone(&source.chat),
@@ -160,6 +169,8 @@ impl CreateChannel {
     fn typed(&mut self, cx: &mut Context<Self>) {
         let name = self.name.value(cx);
         self.error.take_if(|e| e.1 != name);
+        let typed = !name.is_empty() || !self.topic.value(cx).is_empty();
+        keep_changed(&self.host, typed, cx);
         cx.notify();
     }
 
@@ -213,24 +224,26 @@ impl CreateChannel {
         cx.notify();
         let answer = self.chat.manage_channels(self.session, op, cx);
         cx.spawn(async move |me, cx| {
-            let result = answer.await;
-            me.update(cx, |d, cx| {
+            let why = |e| Text::new(channel_change(e, Key::ChannelCreateFailed));
+            let why = answer.await.err().map(why);
+            let told = me.update(cx, |d, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some((Text::new(refusal(e)), typed)),
+                match why.clone() {
+                    None => d.close(cx),
+                    Some(why) => d.error = Some((why, typed)),
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
     }
 
     /// The cards that say what each type is for.
-    fn types(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn types(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
+        let ring = owncord_ui::focus_ring(cx);
         let forums = self.models.read(cx).policies(self.session).forums;
         let shown = (TYPES.iter().zip(&self.cards))
             .filter(|((kind, ..), _)| forums || *kind != ChannelKind::Forum);
@@ -238,6 +251,7 @@ impl CreateChannel {
             let (kind, on) = (*kind, *kind == self.kind);
             let id = format!("channel-type-{id}");
             let selector = id.clone();
+            let ring = ring.clone();
             div()
                 .id(SharedString::from(id))
                 .debug_selector(move || selector)
@@ -252,11 +266,8 @@ impl CreateChannel {
                 .gap(t.space.s3)
                 .rounded(t.radius.md)
                 .border_1()
-                .border_color(match (on, focus.is_focused(window)) {
-                    (true, _) => c.accent,
-                    (false, true) => c.focus_ring,
-                    (false, false) => c.border_control,
-                })
+                .border_color(if on { c.accent } else { c.border_control })
+                .focus_visible(move |s| s.shadow(ring.clone()))
                 .cursor_pointer()
                 .when(on, |d| d.bg(c.accent.opacity(0.12)))
                 .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
@@ -267,8 +278,8 @@ impl CreateChannel {
                         .flex()
                         .justify_center()
                         .text_size(t.text.lg)
-                        .text_color(if on { c.accent } else { c.text_muted })
-                        .child(glyph.mark()),
+                        .text_color(if on { c.accent_text } else { c.text_muted })
+                        .child(glyph.mark(16.)),
                 )
                 .child(
                     div()
@@ -372,15 +383,6 @@ fn name_example(kind: ChannelKind) -> Text {
     })
 }
 
-/// What to say when the server refused the new channel.
-fn refusal(error: ChannelError) -> Key {
-    match error {
-        ChannelError::NameTaken => Key::ChannelNameTaken,
-        ChannelError::RateLimited => Key::ErrorRateLimited,
-        _ => Key::ChannelCreateFailed,
-    }
-}
-
 fn group_header(group: &ChannelGroup) -> Option<CategoryHeader> {
     match (&group.key, &group.name) {
         (GroupKey::VoiceFallback, _) => Some(CategoryHeader::text(Text::new(Key::VoiceCategory))),
@@ -416,7 +418,13 @@ fn draft_row(draft: &ChannelDraft, cx: &App) -> AnyElement {
         .text_size(t.text.lg)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.header_primary)
-        .child(div().w(px(20.)).flex().justify_center().child(mark.mark()))
+        .child(
+            div()
+                .w(px(20.))
+                .flex()
+                .justify_center()
+                .child(mark.mark(16.)),
+        )
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(
             div()
@@ -425,7 +433,7 @@ fn draft_row(draft: &ChannelDraft, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(c.accent)
                 .text_size(t.text.xs)
-                .text_color(c.accent)
+                .text_color(c.accent_text)
                 .child(Text::new(Key::ChannelPreviewNew).resolve()),
         )
         .into_any_element()
@@ -447,12 +455,12 @@ pub(super) fn category_button(
     let none = Text::new(Key::ChannelNoCategory);
     let mut items = vec![MenuItem::new(none.clone(), on(None)).picked(now.is_none())];
     let mut label = UserText::new(none.resolve());
-    for c in tree.map_or(&[][..], ChannelTree::categories) {
-        let name = UserText::new(c.name.to_string());
-        if now == Some(c.id) {
+    for (category, name) in tree.map_or_else(Vec::new, ChannelTree::known_categories) {
+        let name = UserText::new(name.to_string());
+        if now == Some(category) {
             label = name.clone();
         }
-        items.push(MenuItem::user(name, on(Some(c.id))).picked(now == Some(c.id)));
+        items.push(MenuItem::user(name, on(Some(category))).picked(now == Some(category)));
     }
     div()
         .debug_selector(move || id.into())
@@ -469,7 +477,7 @@ impl Render for CreateChannel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let types = self.types(window, cx);
+        let types = self.types(cx);
         let tree = self.models.read(cx).tree_of(self.session, cx);
         let (groups, (own, at)) =
             tree.map_or_else(Default::default, |t| t.with_draft(&self.draft(cx)));
@@ -589,7 +597,8 @@ impl Render for CreateChannel {
                             .flex()
                             .child(form)
                             .child(self.preview(groups, (own, at), cx)),
-                    ),
+                    )
+                    .with_bar(Bar::Page),
             )
             .child(
                 div()

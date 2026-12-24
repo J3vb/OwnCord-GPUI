@@ -14,15 +14,18 @@ use gpui::{
 use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId, UserId};
 use owncord_services::{Person, Spot, member_picture, opens_profile};
 use owncord_ui::components::{ChannelRowView, ParticipantMark, VoiceParticipantRow};
-use owncord_ui::kit::{IconName, context_menu};
+use owncord_ui::kit::IconName;
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::{Key, RowFocus, Text, Theme, UserText, VirtualRows};
 use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, Right, VoiceParticipant};
 
 use super::panels::{category_key, category_row, empty_category, glyph, silence_mark};
 use super::shell::ServerShell;
 use super::{channel_moves, followed_threads, voice_person, voice_rooms};
+use row_menu::with_menu;
 
 mod places;
+mod row_menu;
 
 /// The list's rows in the shell.
 pub(crate) struct ChannelList {
@@ -195,9 +198,10 @@ impl ChannelList {
             let bare = bare == Some(true) && channel(ix + 1);
             spaced(row, after, bare)
         });
-        let list = list.size_full().pb(Theme::of(cx).space.s2);
+        // Beside the bar.
+        let list = list.pb(Theme::of(cx).space.s2).pr(px(3.));
         vec![
-            list.into_any_element(),
+            barred_list(list, &self.rows.list(), Bar::List).into_any_element(),
             self.keys.entry().into_any_element(),
         ]
     }
@@ -402,16 +406,7 @@ fn channel_row(
         .id(("channel-menu", id.get().unsigned_abs()))
         .debug_selector(move || format!("channel-{id}"))
         .child(row);
-    // Without pins and that right, a voice row that shows no mention
-    // offers nothing.
-    let offers = is_text || plan.may_pin || channel.mentions > 0 || plan.manages;
-    match plan.session.filter(|_| offers) {
-        Some(s) => {
-            let menu = shell.menu_source(s);
-            context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
-        }
-        None => el.into_any_element(),
-    }
+    with_menu(shell, plan, id, is_text, el, cx)
 }
 
 /// Somebody in voice channel `id`.

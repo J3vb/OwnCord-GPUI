@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
+    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, Entity, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, canvas, div,
@@ -19,25 +19,30 @@ use gpui::{
 
 use gpui_kit::component::menu::ShowContextMenu;
 use owncord_client::types::{Byline, UserStatus};
-use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
 
 use crate::avatar::{Avatar, AvatarPicture, play_on_hover};
-use crate::kit::{IconName, icon};
+use crate::channel_icon::ChannelIcon;
+pub use crate::clean::{body_text, label_text, line_text};
+use crate::kit::{IconName, icon, mention_pill};
 use crate::message_row::ROW_GROUP;
-use crate::row_focus::RowHandle;
+use crate::row_focus::{RowHandle, pressable_if, stops};
+use crate::server_marks::Ground;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme, ThemeTokens};
+
+mod channel_glyph;
+pub use channel_glyph::ChannelGlyph;
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
 pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
-    match status {
+    c.sign(match status {
         UserStatus::Online => c.green,
         UserStatus::Idle => c.yellow,
         UserStatus::Dnd => c.red,
-        UserStatus::Invisible | UserStatus::Offline => c.interactive_muted,
-    }
+        UserStatus::Invisible | UserStatus::Offline => c.border_control,
+    })
 }
 
 /// The name of a status.
@@ -216,48 +221,13 @@ impl RenderOnce for CategoryHeader {
 /// A click handler with no event data.
 pub type ClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
 
-/// What a channel row shows as its glyph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChannelGlyph {
-    /// `#`.
-    Text,
-    /// A megaphone: an announcement channel.
-    Announcement,
-    /// A speech bubble: a forum.
-    Forum,
-    /// A lock: a text channel not everyone sees.
-    Private,
-    /// A speaker.
-    Voice,
-    /// A moon: the server moves idle people here.
-    Afk,
-    /// Two speech bubbles: a followed thread, drawn smaller and indented
-    /// under its channel.
-    Thread,
-}
-
-impl ChannelGlyph {
-    /// The icon, in the colour of the text around it.
-    pub fn mark(self) -> AnyElement {
-        let (name, size) = match self {
-            Self::Text => return div().child("#").into_any_element(),
-            Self::Announcement => (IconName::Megaphone, 16.),
-            Self::Forum => (IconName::MessageSquare, 16.),
-            Self::Private => (IconName::Lock, 16.),
-            Self::Voice => (IconName::Volume2, 16.),
-            Self::Afk => (IconName::Moon, 16.),
-            Self::Thread => (IconName::MessagesSquare, 14.),
-        };
-        icon(name).size(px(size)).into_any_element()
-    }
-}
-
 /// One channel in the tree.
 #[derive(IntoElement)]
 pub struct ChannelRowView {
     id: ElementId,
     name: SharedString,
-    glyph: ChannelGlyph,
+    icon: ChannelIcon,
+    ground: Option<Hsla>,
     active: bool,
     unread: bool,
     mentions: u32,
@@ -272,11 +242,12 @@ pub struct ChannelRowView {
 
 impl ChannelRowView {
     /// A row for channel `name`.
-    pub fn new(id: impl Into<ElementId>, name: UserText, glyph: ChannelGlyph) -> Self {
+    pub fn new(id: impl Into<ElementId>, name: UserText, icon: impl Into<ChannelIcon>) -> Self {
         Self {
             id: id.into(),
             name: name.0,
-            glyph,
+            icon: icon.into(),
+            ground: None,
             active: false,
             unread: false,
             mentions: 0,
@@ -288,6 +259,13 @@ impl ChannelRowView {
             on_click: None,
             focus: None,
         }
+    }
+
+    /// The colour under the row, when it is not in the sidebar.
+    #[must_use]
+    pub fn ground(mut self, color: Hsla) -> Self {
+        self.ground = Some(color);
+        self
     }
 
     /// Dims the row of a muted channel; a mention still brightens it.
@@ -353,11 +331,16 @@ impl RenderOnce for ChannelRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
         let c = t.colors;
-        let glyph = self.glyph.mark();
-        let thread = self.glyph == ChannelGlyph::Thread;
+        let thread = self.icon.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
         let lit = self.active || self.in_call;
         let bright = self.unread && !lit;
+        let ground = if lit {
+            Ground::new(c.bg_active)
+        } else {
+            Ground::new(self.ground.unwrap_or(c.bg_secondary)).hover("channel-row", c.bg_hover)
+        };
+        let mark = self.icon.draw(if thread { 14. } else { 16. }, &ground, cx);
         let quiet = if self.muted {
             c.text_faint
         } else {
@@ -365,6 +348,7 @@ impl RenderOnce for ChannelRowView {
         };
         div()
             .id(self.id)
+            .group("channel-row")
             .relative()
             .mx(t.space.s2)
             .my(px(1.))
@@ -380,7 +364,10 @@ impl RenderOnce for ChannelRowView {
             .cursor_pointer()
             .map(|d| {
                 if lit {
-                    d.bg(c.bg_active).text_color(c.header_primary)
+                    // GPUI notes that the pointer left only for a row with a
+                    // hover style: without one this row would still look
+                    // hovered once another is lit.
+                    d.bg(c.bg_active).text_color(c.header_primary).hover(|s| s)
                 } else if bright {
                     d.text_color(c.header_primary)
                         .font_weight(FontWeight::SEMIBOLD)
@@ -414,7 +401,7 @@ impl RenderOnce for ChannelRowView {
                     .flex()
                     .justify_center()
                     .text_color(c.channel_icon)
-                    .child(glyph),
+                    .child(mark),
             )
             .when(self.in_call, |d| {
                 d.font_weight(FontWeight::SEMIBOLD).child(
@@ -438,30 +425,6 @@ impl RenderOnce for ChannelRowView {
             .when_some(self.focus, |d, focus| focus.on(d, cx))
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
-}
-
-/// A red mention count pill; past 99 it reads "99+".
-pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
-    let t = Theme::of(cx);
-    let label: SharedString = if count > 99 {
-        Text::new(Key::CountOver99).resolve()
-    } else {
-        count.to_string().into()
-    };
-    div()
-        .flex_none()
-        .min_w(px(16.))
-        .h(px(16.))
-        .px(px(4.))
-        .rounded(t.radius.pill)
-        .bg(t.colors.red)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(t.text.xs)
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.colors.on_fill)
-        .child(label)
 }
 
 /// A small icon at the right of a voice participant's row (UI-56).
@@ -626,7 +589,7 @@ impl RenderOnce for VoiceParticipantRow {
                     .debug_selector(|| "participant-mark".into())
                     .flex_none()
                     .text_color(if m.danger {
-                        t.colors.red
+                        t.colors.text_danger
                     } else {
                         t.colors.text_muted
                     })
@@ -699,7 +662,7 @@ pub fn progress_ring(
     let c = t.colors;
     let (line, text) = match tone {
         RingTone::Accent => (c.accent, c.text_normal),
-        RingTone::Danger => (c.red, c.red),
+        RingTone::Danger => (c.red, c.text_danger),
     };
     let fill = fill.clamp(0., 1.);
     let full = fill >= 1.;
@@ -1011,7 +974,7 @@ pub fn opens_person(el: Stateful<gpui::Div>, on_press: OnPerson) -> Stateful<gpu
         })
 }
 
-/// A section label (`ONLINE — 3` style headers).
+/// A section label, drawn in capitals (`ONLINE — 3`).
 pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
     div()
@@ -1021,7 +984,7 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .text_size(t.text.xs)
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_faint)
-        .child(text)
+        .child(text.to_uppercase())
 }
 
 /// One reaction under a message.
@@ -1035,12 +998,6 @@ pub struct Chip {
     pub count: u32,
     /// The viewer is one of them.
     pub mine: bool,
-}
-
-/// A short string from the server, made safe to draw: one line, capped,
-/// without direction overrides.
-pub fn label_text(s: &str) -> SharedString {
-    sanitize_plain(s, PlainTextLimits::NAME).into_owned().into()
 }
 
 /// An emoji in a box of `side`: its picture (an empty box while it loads),
@@ -1101,6 +1058,8 @@ pub struct ReactionChips {
     add_off: Option<SharedString>,
     dimmed: bool,
     tooltip: Option<ChipTooltip>,
+    /// Whether Tab stops at the chips.
+    stops: bool,
 }
 
 impl ReactionChips {
@@ -1114,6 +1073,7 @@ impl ReactionChips {
             add_off: None,
             dimmed: false,
             tooltip: None,
+            stops: stops(),
         }
     }
 
@@ -1145,7 +1105,7 @@ impl ReactionChips {
         self
     }
 
-    /// Adds the + chip after the others ("Add Reaction"), which calls `f`.
+    /// Adds the + chip after the others ("Add reaction"), which calls `f`.
     #[must_use]
     pub fn on_add(mut self, f: OnPress) -> Self {
         self.on_add = Some(f);
@@ -1159,7 +1119,7 @@ impl RenderOnce for ReactionChips {
         let c = t.colors;
         let mut tint = c.accent;
         tint.a = 0.15;
-        let dimmed = self.dimmed;
+        let (dimmed, stops) = (self.dimmed, self.stops);
         let add_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "add".into());
         let add_chip = move || {
             div()
@@ -1183,7 +1143,7 @@ impl RenderOnce for ReactionChips {
                     .tooltip(crate::kit::tooltip(why)),
             ),
             (None, Some(f)) => Some(
-                add_chip()
+                pressable_if(self.stops, add_chip(), cx)
                     .cursor_pointer()
                     .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
                     .tooltip(crate::kit::tooltip(
@@ -1243,7 +1203,7 @@ impl RenderOnce for ReactionChips {
                 match &self.on_click {
                     Some(f) => {
                         let f = std::rc::Rc::clone(f);
-                        chip_el
+                        pressable_if(stops, chip_el, cx)
                             .cursor_pointer()
                             .hover(move |s| s.border_color(c.border_strong))
                             .on_click(move |_, window, cx| f(ix, window, cx))
@@ -1431,6 +1391,7 @@ impl HoverButton {
 pub struct HoverBar {
     buttons: Vec<HoverButton>,
     more: Option<(ElementId, MenuSource)>,
+    mark: Option<Entity<crate::MenuMark>>,
     menu_open: Rc<Cell<bool>>,
 }
 
@@ -1443,6 +1404,7 @@ impl HoverBar {
         Self {
             buttons,
             more: None,
+            mark: None,
             menu_open: Rc::default(),
         }
     }
@@ -1453,13 +1415,27 @@ impl HoverBar {
         self.more = Some((id.into(), items));
         self
     }
+
+    /// Has More's menu in `mark` while it is open.
+    #[must_use]
+    pub fn mark(mut self, mark: Entity<crate::MenuMark>) -> Self {
+        self.mark = Some(mark);
+        self
+    }
 }
 
 impl RenderOnce for HoverBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The keyboard has the menu of the message, which holds all of these.
+        crate::with_stops(false, || self.bar(cx))
+    }
+}
+
+impl HoverBar {
+    fn bar(self, cx: &mut App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         let c = t.colors;
-        let menu_open = self.menu_open;
+        let (menu_open, mark) = (self.menu_open, self.mark);
         div()
             .debug_selector(|| "hover-bar".into())
             // A press on the bar is not a click on the row.
@@ -1536,6 +1512,7 @@ impl RenderOnce for HoverBar {
                         .small()
                         .with_menu_from_tracked(
                             move |cx| items(cx),
+                            mark,
                             move |open| menu_open.set(open),
                         ),
                     ),

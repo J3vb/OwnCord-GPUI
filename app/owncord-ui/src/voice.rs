@@ -150,7 +150,7 @@ pub fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
     match tone {
         PhaseTone::Neutral => c.text_muted,
         PhaseTone::Pending => c.text_warning,
-        PhaseTone::Good => c.green,
+        PhaseTone::Good => c.text_positive,
         PhaseTone::Bad => c.text_danger,
     }
 }

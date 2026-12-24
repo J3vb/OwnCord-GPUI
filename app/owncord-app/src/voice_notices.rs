@@ -53,12 +53,17 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
     }
     if let Some((kind, text)) = message(notice, models, cx) {
         let mut toast = Toast::new(kind, text);
+        // It stays until it is closed, also when a notification opens another
+        // server: the user may be away, or the PC only just awake. Trouble
+        // with a device is about this PC, not about a server.
         if matches!(
-            notice,
-            VoiceNotice::EndedWhileAway { .. } | VoiceNotice::PeerKeyChanged { .. }
+            (notice, kind),
+            (VoiceNotice::Device(_), ToastKind::Error)
+                | (
+                    VoiceNotice::EndedWhileAway { .. } | VoiceNotice::PeerKeyChanged { .. },
+                    _
+                )
         ) {
-            // It stays until it is closed: the user may be away, or the PC
-            // only just awake.
             toast = toast.sticky();
         }
         if goes_on(notice) {

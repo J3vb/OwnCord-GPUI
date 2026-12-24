@@ -145,6 +145,20 @@ fn the_tab_shows_its_count_and_the_rows(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-tab-requests-count") && !r.drawn("dm-requests"));
 }
 
+/// While streaming, an invite in a held message does not name its server.
+#[gpui::test]
+fn an_invite_hides_its_server_while_streaming(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let invite = "owncord://invite/abc?host=chat.example.org";
+    let held = fixtures::request(1, HELD + 1, 21, "sender1", Some(invite));
+    r.set_requests(vec![held]);
+    r.open_requests();
+    let line = |r: &mut Rig| r.rows().remove(0).preview;
+    assert_eq!(line(&mut r), "Join chat.example.org");
+    r.vcx.update(|_, cx| owncord_ui::streamer::set(true, cx));
+    assert_eq!(line(&mut r), "Join with an invite link");
+}
+
 /// Accept and Ignore go at once; Delete and Block ask first, and Cancel
 /// sends nothing. Each calls its own decision for its own request (the
 /// second row's, so a wrong row would show).
@@ -331,6 +345,20 @@ fn a_late_accept_answer_after_a_server_switch_opens_nothing(cx: &mut TestAppCont
     assert_eq!(r.decisions().len(), 1);
 }
 
+/// The viewer opens another conversation while the server answers: that one
+/// stays, and the accepted one gets its tab.
+#[gpui::test]
+fn a_late_accept_answer_leaves_another_conversation_open(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.set_requests(vec![req(1)]);
+    r.open_requests();
+    r.click("request-accept-0");
+    r.open_tab(0);
+    r.answer_accept(Ok(ch(HELD + 1)));
+    assert_eq!(r.open_dm(), Some(ch(DM)));
+    assert_eq!(r.tabs(), [ch(HELD + 1), ch(DM)]);
+}
+
 /// Edge case (b): a request another device decided leaves by a frame while
 /// its Block confirm is open, or its decision is out: the confirm and the
 /// row go, nothing more is sent, and nothing sticks to a later request
@@ -398,9 +426,7 @@ fn the_tab_says_where_its_list_stands(cx: &mut TestAppContext) {
     r.set_inbox(InboxState::Failed);
     assert_eq!(
         r.lines().0.as_deref(),
-        Some(
-            "Message requests couldn't be loaded. Try again, or they load again when you reconnect."
-        )
+        Some("Couldn't load message requests. They load again when you reconnect.")
     );
     assert!(!r.drawn("requests-empty"));
     r.click("requests-retry");

@@ -11,7 +11,7 @@ use owncord_client::types::{
 };
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{Key, Text, Theme, pressable};
 use owncord_viewmodel::ViewModels;
 
 use super::shell::ServerShell;
@@ -35,6 +35,7 @@ fn why(reason: FailReason) -> Key {
                 (WsErrorCode::TimedOut, Key::SendFailTimedOut),
                 (WsErrorCode::NewMemberWait, Key::SendFailNewMember),
                 (WsErrorCode::MentionLimit, Key::SendFailMentions),
+                (WsErrorCode::StickerNotFound, Key::SendFailSticker),
             ],
             Key::SendFailRejected,
         ),
@@ -45,7 +46,10 @@ fn why(reason: FailReason) -> Key {
 fn can_retry(reason: FailReason) -> bool {
     !matches!(
         reason,
-        FailReason::Expired | FailReason::Refused(Some(WsErrorCode::AlreadyDeleted))
+        FailReason::Expired
+            | FailReason::Refused(Some(
+                WsErrorCode::AlreadyDeleted | WsErrorCode::StickerNotFound
+            ))
     )
 }
 
@@ -80,8 +84,7 @@ pub(crate) fn failed_line(
         .unwrap_or_else(|| (Text::new(why(reason)), can_retry(reason)));
     let link = |name: &'static str, key: Key, act: Act| {
         let (shell, desk) = (shell.clone(), desk.as_ref().map(|d| Arc::clone(&d.actions)));
-        div()
-            .id((name, ix))
+        pressable(div().id((name, ix)), cx)
             .debug_selector(move || format!("{name}-{ix}"))
             .flex_none()
             .cursor_pointer()
@@ -147,7 +150,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_refusal_says_why_and_one_that_cannot_work_has_no_retry() {
+    fn every_refusal_says_why_and_what_cannot_work_has_no_retry() {
         let refused = |c| FailReason::Refused(Some(c));
         assert_eq!(why(refused(WsErrorCode::SlowMode)), Key::SendFailSlowMode);
         assert_eq!(why(refused(WsErrorCode::Internal)), Key::SendFailRejected);
@@ -157,5 +160,8 @@ mod tests {
         assert!(!can_retry(FailReason::Expired));
         // It was stored and then deleted: the server keeps saying so.
         assert!(!can_retry(refused(WsErrorCode::AlreadyDeleted)));
+        let sticker = refused(WsErrorCode::StickerNotFound);
+        assert_eq!(why(sticker), Key::SendFailSticker);
+        assert!(!can_retry(sticker));
     }
 }

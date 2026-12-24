@@ -405,7 +405,7 @@ mod tests {
         };
         let (running, unplugged) = (Arc::clone(&host.running), Arc::clone(&host.unplugged));
         let stop = || {
-            std::thread::park_timeout(SETTLED);
+            owncord_testutil::nap(SETTLED);
             running.lock().unwrap().take().unwrap().report(Fault::Fatal);
         };
         let breaks = |n| {

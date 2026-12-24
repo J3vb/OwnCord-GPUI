@@ -96,11 +96,13 @@ fn a_rate_limited_frame_waits_again_behind_a_newer_change() {
     p.set(change(Some(Dnd), Some("focus")));
     send(&mut p, 1, t0);
     assert!(
-        !p.refused(id(2), Some(WsErrorCode::RateLimited), t0),
+        p.refused(id(2), Some(WsErrorCode::RateLimited), t0)
+            .is_none(),
         "not ours"
     );
     let later = t0 + Duration::from_secs(1);
-    assert!(p.refused(id(1), Some(WsErrorCode::RateLimited), later));
+    let queued = p.refused(id(1), Some(WsErrorCode::RateLimited), later);
+    assert_eq!(queued, Some(false), "not lost");
     assert_eq!(p.due_at(later), Some(later + PRESENCE_GAP));
     // A newer status waiting wins; the refused frame lends its custom
     // status.
@@ -112,7 +114,10 @@ fn a_rate_limited_frame_waits_again_behind_a_newer_change() {
     // Any other refusal is final: the server's status shows again.
     p.set(change(Some(Invisible), None));
     send(&mut p, 4, later + PRESENCE_GAP * 2);
-    assert!(p.refused(id(4), Some(WsErrorCode::BadRequest), later));
+    assert!(
+        p.refused(id(4), Some(WsErrorCode::BadRequest), later)
+            .is_some()
+    );
     assert_eq!(p.due_at(later), None);
     assert_eq!(p.own(), Some(Online));
 }

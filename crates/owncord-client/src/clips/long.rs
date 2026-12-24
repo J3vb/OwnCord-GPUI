@@ -15,11 +15,16 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use super::decode::{ClipError, Pcm, Reader, SharedBytes};
 use super::play::{Jump, OUT_RATE, Playhead, mix};
 
-/// The most channels a long clip may have.
+/// The most channels a clip may have.
 const MAX_CHANNELS: usize = 8;
 
-/// The highest rate a long clip may have; it says how much is decoded ahead.
+/// The highest rate a clip may have; it says how much is decoded ahead, and
+/// how much at a time to play it faster.
 const MAX_RATE: u32 = 384_000;
+
+/// The longest a clip may play, in seconds: a week. Its packets say how long
+/// they last, whatever they hold.
+const MAX_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// How far ahead the thread decodes, in seconds.
 const AHEAD_SECS: usize = 2;
@@ -87,9 +92,12 @@ impl LongClip {
         self.frames
     }
 
-    /// Whether this client plays that many channels at that rate.
+    /// Whether this client plays that many channels at that rate for so long,
+    /// decoded beforehand or not.
     pub(super) fn playable(&self) -> bool {
-        usize::from(self.channels) <= MAX_CHANNELS && self.rate <= MAX_RATE
+        usize::from(self.channels) <= MAX_CHANNELS
+            && self.rate <= MAX_RATE
+            && self.frames <= u64::from(self.rate) * MAX_SECS
     }
 }
 
@@ -384,15 +392,15 @@ impl Player {
                 Next::Frame(frame) => frame,
                 Next::End if self.have > 0 && !self.last => {
                     self.last = true;
-                    self.pair[self.have - 1]
+                    self.pair[1]
                 }
                 stop => return Err(stop),
             };
+            // The newest frame is always the second one.
+            self.pair = [self.pair[1], next];
             if self.have < 2 {
-                self.pair[self.have] = next;
                 self.have += 1;
             } else {
-                self.pair = [self.pair[1], next];
                 self.part -= 1.;
                 self.at += 1;
             }

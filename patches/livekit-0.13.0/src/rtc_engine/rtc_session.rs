@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: no data packets are taken, no offer of a half-made sender. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -49,9 +50,9 @@ use crate::{
     options::TrackPublishOptions,
     prelude::TrackKind,
     room::{
-        e2ee::manager::E2eeManager,
+        e2ee::manager::{E2eeManager, ReceiverCryptor},
         participant::{configure_sender, prepare_publish},
-        DisconnectReason,
+        publication, DisconnectReason,
     },
     rtc_engine::{
         lk_runtime::LkRuntime,
@@ -200,6 +201,8 @@ pub enum SessionEvent {
         track: MediaStreamTrack,
         stream: MediaStream,
         transceiver: RtpTransceiver,
+        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+        cryptor: Option<ReceiverCryptor>,
     },
     SpeakersChanged {
         speakers: Vec<proto::SpeakerInfo>,
@@ -687,9 +690,9 @@ impl RtcSession {
         };
 
         // Forward events received inside the signaling thread to our rtc channel
-        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone());
+        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone(), e2ee_manager.clone());
         if let Some(ref mut sub_pc) = subscriber_pc {
-            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone());
+            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone(), e2ee_manager.clone());
         }
         rtc_events::forward_dc_events(&mut lossy_dc, DataPacketKind::Lossy, rtc_emitter.clone());
         rtc_events::forward_dc_events(&mut reliable_dc, DataPacketKind::Reliable, rtc_emitter);
@@ -1270,7 +1273,12 @@ impl SessionInner {
                     key.0,
                     key.1
                 );
-                let _ = self.emitter.send(SessionEvent::MediaTrack { stream, track, transceiver });
+                let _ = self.emitter.send(SessionEvent::MediaTrack {
+                    stream,
+                    track,
+                    transceiver,
+                    cryptor: None,
+                });
             }
         }
     }
@@ -1581,8 +1589,7 @@ impl SessionInner {
                 self.max_message_size.store(max_message_size, Ordering::Release);
                 log::debug!("negotiated data channel max message size: {} bytes", max_message_size);
 
-                let answer =
-                    SessionDescription::parse(&answer.sdp, answer.r#type.parse().unwrap()).unwrap(); // Unwrap is ok, the server shouldn't give us an invalid sdp
+                let answer = parse_description(&answer)?;
                 self.publisher_pc.set_remote_description(answer).await?;
                 let _ = self.emitter.send(SessionEvent::RefreshPublishingLayers);
 
@@ -1607,8 +1614,7 @@ impl SessionInner {
 
                 // Dual PC mode: handle offer on subscriber PC
                 log::debug!("received subscriber offer: {:?}", offer);
-                let offer_sdp =
-                    SessionDescription::parse(&offer.sdp, offer.r#type.parse().unwrap()).unwrap();
+                let offer_sdp = parse_description(&offer)?;
 
                 let answer = self
                     .subscriber_pc
@@ -1629,10 +1635,10 @@ impl SessionInner {
             proto::signal_response::Message::Trickle(trickle) => {
                 let target = trickle.target();
                 let ice_candidate = {
-                    let json =
-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init).unwrap();
+                    let json = serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
+                        .map_err(|err| not_readable("ice candidate", err))?;
                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
-                        .unwrap()
+                        .map_err(|err| not_readable("ice candidate", err))?
                 };
 
                 log::debug!("remote ice_candidate {:?} {:?}", ice_candidate, target);
@@ -1693,12 +1699,16 @@ impl SessionInner {
             proto::signal_response::Message::TrackPublished(publish_res) => {
                 let mut pending_tracks = self.pending_tracks.lock();
                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
-                    let _ = tx.send(Ok(publish_res.track.unwrap()));
+                    let track = publish_res.track.filter(|t| publication::sid_of(t).is_some());
+                    let track =
+                        track.ok_or_else(|| not_readable("published track", publish_res.cid));
+                    let _ = tx.send(track);
                 }
             }
             proto::signal_response::Message::RoomUpdate(room_update) => {
-                let _ =
-                    self.emitter.send(SessionEvent::RoomUpdate { room: room_update.room.unwrap() });
+                if let Some(room) = room_update.room {
+                    let _ = self.emitter.send(SessionEvent::RoomUpdate { room });
+                }
             }
             proto::signal_response::Message::RoomMoved(room_moved) => {
                 let _ = self.emitter.send(SessionEvent::RoomMoved { moved: room_moved });
@@ -1884,17 +1894,20 @@ impl SessionInner {
                     }))
                     .await;
             }
-            RtcEvent::Track { mut streams, track, transceiver, target: _ } => {
+            RtcEvent::Track { mut streams, track, transceiver, cryptor, target: _ } => {
                 if !streams.is_empty() {
                     let stream = streams.remove(0);
                     let mid = transceiver.mid().unwrap_or_default();
                     let already_dispatched = !mid.is_empty()
                         && !self.dispatched_streams.lock().insert((mid, stream.id()));
-                    if !already_dispatched {
+                    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+                    // One that comes again has a new cryptor, which the room has to know.
+                    if !already_dispatched || (cryptor.is_some() && !self.single_pc_mode) {
                         let _ = self.emitter.send(SessionEvent::MediaTrack {
                             stream,
                             track,
                             transceiver,
+                            cryptor,
                         });
                     }
                 }
@@ -2250,6 +2263,10 @@ impl SessionInner {
             send_encodings: encodings,
         };
 
+        // An offer for another track, made between here and the codec
+        // preferences, would offer this one with every codec, and the server
+        // would take the first.
+        let _offers = publisher_pc.hold_offers().await;
         let transceiver =
             publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
 
@@ -2257,8 +2274,11 @@ impl SessionInner {
             transceiver.sender().set_video_encoder_backend(options.video_encoder);
 
             // LocalParticipant already settled on a codec this sender can
-            // produce. Offer only that codec, and never fall back to an empty
-            // preference list: libwebrtc would then offer every codec the
+            // produce. It comes first, which is the one that is sent. The
+            // others this sender can produce follow: the server keeps to the
+            // codecs of the first video it was offered, for every later one
+            // on the connection. Never fall back to an empty preference
+            // list: libwebrtc would then offer every codec the
             // encoder factory lists, including pass-through-only codecs a raw
             // sender cannot encode.
             let lk_runtime = LkRuntime::instance();
@@ -2299,8 +2319,8 @@ impl SessionInner {
                 log::warn!(
                     "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
                 );
-                matched = producible_codecs;
             }
+            matched.append(&mut producible_codecs);
 
             // libwebrtc's codec preference matching drops any codec missing
             // from the list and never re-adds flexfec. Retain rtx and, for
@@ -3024,6 +3044,17 @@ impl SessionInner {
     }
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+fn not_readable(what: &str, why: impl Debug) -> EngineError {
+    EngineError::Internal(format!("{what} of the server not readable: {why:?}").into())
+}
+
+fn parse_description(from: &proto::SessionDescription) -> EngineResult<SessionDescription> {
+    let kind = from.r#type.parse().map_err(|err| not_readable("session description", err))?;
+    SessionDescription::parse(&from.sdp, kind)
+        .map_err(|err| not_readable("session description", err))
+}
+
 /// Parses the `a=max-message-size` attribute (RFC 8841) from an SDP, returning
 /// the value in bytes. Returns `None` when the attribute is absent or invalid.
 fn parse_sdp_max_message_size(sdp: &str) -> Option<u64> {
@@ -3074,6 +3105,9 @@ async fn cancel_on_close<T>(
 
 /// Emit incoming data track packets as session events.
 pub fn handle_remote_dt_packets(dc: &DataChannel, emitter: WeakUnboundedSender<SessionEvent>) {
+    if !rtc_events::TAKES_DATA {
+        return;
+    }
     let on_message: libwebrtc::data_channel::OnMessage = Box::new(move |buffer: DataBuffer| {
         if !buffer.binary {
             log::error!("Received non-binary message");
@@ -3121,17 +3155,25 @@ fn recovery_decision(
     settled
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-507).
+/// The relays among the server's ICE servers. The others (`stun:`) are left out: they only tell a
+/// client its own address, which the media server reads from the client's packets anyway.
+fn relays(servers: Vec<proto::IceServer>) -> Vec<IceServer> {
+    let relay = |url: &String| url.starts_with("turn:") || url.starts_with("turns:");
+    let kept = servers.into_iter().map(|server| IceServer {
+        urls: server.urls.into_iter().filter(relay).collect(),
+        username: server.username,
+        password: server.credential,
+    });
+    kept.filter(|server| !server.urls.is_empty()).collect()
+}
+
 macro_rules! make_rtc_config {
     ($fncname:ident, $proto:ty) => {
         fn $fncname(value: $proto, mut config: RtcConfiguration) -> RtcConfiguration {
             if config.ice_servers.is_empty() {
-                for ice_server in value.ice_servers.clone() {
-                    config.ice_servers.push(IceServer {
-                        urls: ice_server.urls,
-                        username: ice_server.username,
-                        password: ice_server.credential,
-                    })
-                }
+                // OWNCORD-PATCH: upstream takes every address (patches/README.md, D-507).
+                config.ice_servers = relays(value.ice_servers.clone());
             }
 
             if let Some(client_configuration) = value.client_configuration {
@@ -3186,9 +3228,45 @@ mod tests {
     };
 
     use super::{
-        cancel_on_close, is_retained_auxiliary_codec, parse_sdp_max_message_size,
-        recovery_decision, uses_negotiated_data_channels, DEFAULT_MAX_MESSAGE_SIZE,
+        cancel_on_close, is_retained_auxiliary_codec, make_rtc_config_join,
+        make_rtc_config_reconnect, parse_sdp_max_message_size, proto, recovery_decision,
+        uses_negotiated_data_channels, RtcConfiguration, DEFAULT_MAX_MESSAGE_SIZE,
     };
+
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-507).
+    /// Of what the server names, only a relay reaches WebRTC, with its password.
+    #[test]
+    fn only_relays_are_taken_from_the_server() {
+        let server = |urls: &[&str]| proto::IceServer {
+            urls: urls.iter().map(|url| url.to_string()).collect(),
+            username: "u".into(),
+            credential: "c".into(),
+        };
+        let ice_servers = vec![
+            server(&["stun:one.example:19302", "stuns:two.example"]),
+            server(&["stun:three.example", "turn:chat.example:3478?transport=udp"]),
+            server(&["turns:chat.example:443?transport=tcp"]),
+            server(&[]),
+        ];
+        let join = proto::JoinResponse { ice_servers: ice_servers.clone(), ..Default::default() };
+        let again = proto::ReconnectResponse { ice_servers, ..Default::default() };
+        for config in [
+            make_rtc_config_join(join, RtcConfiguration::default()),
+            make_rtc_config_reconnect(again, RtcConfiguration::default()),
+        ] {
+            let kept = config.ice_servers.iter();
+            let kept: Vec<_> = kept
+                .map(|s| (s.urls.as_slice(), s.username.as_str(), s.password.as_str()))
+                .collect();
+            assert_eq!(
+                kept,
+                [
+                    (&["turn:chat.example:3478?transport=udp".to_string()][..], "u", "c"),
+                    (&["turns:chat.example:443?transport=tcp".to_string()][..], "u", "c"),
+                ]
+            );
+        }
+    }
 
     #[test]
     fn simulcast_senders_do_not_offer_flexfec() {

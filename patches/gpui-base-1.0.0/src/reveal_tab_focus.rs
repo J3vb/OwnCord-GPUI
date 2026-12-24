@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `revealed`, for elements that are no control of the kit.
 //! Reveal keyboard focus using the same dispatch path as the key bindings.
 //! GPUI exposes a focus handle but not its layout bounds. The innermost
 //! control supplies those bounds, then scroll owners adjust them inside out.
@@ -7,7 +8,8 @@ use std::{any::TypeId, cell::Cell, rc::Rc};
 
 use crate::{ScrollbarAxis, ScrollbarHandle};
 use gpui::{
-    Action, App, Bounds, DispatchPhase, InteractiveElement, Pixels, Subscription, Window, px,
+    Action, App, Bounds, DispatchPhase, InteractiveElement, ParentElement, Pixels, Styled as _,
+    Subscription, Window, px,
 };
 
 /// Compare focus across one navigation key dispatch, including bindings,
@@ -83,6 +85,31 @@ pub(crate) fn control(bounds: Bounds<Pixels>, window: &mut Window) {
             request.0.set(Some(Target { bounds, clip }));
         }
     });
+}
+
+/// OwnCord patch: makes `el`, a focusable element that is no control of this
+/// crate, one that its scroll owners bring into view too.
+#[doc(hidden)]
+pub fn revealed<E: InteractiveElement + ParentElement>(el: E) -> E {
+    let drawn = Rc::new(Cell::new(None));
+    let at = drawn.clone();
+    el.on_action(move |request: &RevealFocus, _, cx| {
+        if request.0.get().is_none() {
+            request.0.set(drawn.get());
+        }
+        cx.propagate();
+    })
+    .child(
+        gpui::canvas(
+            move |bounds, window, _| {
+                let clip = window.content_mask().bounds;
+                at.set(Some(Target { bounds, clip }));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    )
 }
 
 /// A native ScrollHandle can report overflow even along a locked axis.

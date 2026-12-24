@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use common::standing::{FakeStanding, One};
+use common::standing::{FakeStanding, One, SLOW};
 use feat_moderation::{ReportDialog, StandingActions};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::moderation::ModerationError;
@@ -94,6 +94,18 @@ fn a_report_needs_a_reason_and_names_what_was_picked(cx: &mut TestAppContext) {
     assert!(!s.shows("report"), "it closes once it is sent");
 }
 
+/// The name of a file reads as on its card, on one line.
+#[gpui::test]
+fn a_files_name_takes_one_line(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.message(&[
+        ("f-1", "photo.png"),
+        ("f-2", "SPOILER_ph\n\no\nto\u{202e}.png"),
+    ]);
+    let mut size = |name| s.vcx.debug_bounds(name).expect("it is drawn").size;
+    assert_eq!(size("report-subject-1"), size("report-subject-2"));
+}
+
 /// Edge case: the server takes no second report, or the connection drops.
 #[gpui::test]
 fn a_refused_report_keeps_what_was_filled_in(cx: &mut TestAppContext) {
@@ -127,4 +139,22 @@ fn without_a_session_the_report_stays(cx: &mut TestAppContext) {
     s.click("report-reason-0");
     s.click("report-confirm");
     assert!(s.shows("report") && s.shows("report-error"));
+}
+
+/// The window is closed while the report is on its way: a toast says how it
+/// ended.
+#[gpui::test]
+fn a_report_that_ends_after_its_window_closed_is_told(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.api.slow(cx);
+    s.api.refuse(Some(ModerationError::Unconfirmed));
+    s.message(&[]);
+    s.click("report-reason-0");
+    s.click("report-confirm");
+    s.vcx.simulate_keystrokes("escape");
+    assert!(!s.shows("report"));
+    cx.executor().advance_clock(SLOW);
+    cx.run_until_parked();
+    let toasts = cx.update(|cx| owncord_ui::toast::shown(cx));
+    assert_eq!(toasts.len(), 1);
 }

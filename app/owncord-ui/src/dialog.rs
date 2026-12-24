@@ -3,6 +3,8 @@
 //! and buttons they share. The host traps Tab, takes Escape and a click on
 //! the scrim, and gives the focus back.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, AnyWindowHandle, App, Entity, EntityId, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -13,8 +15,14 @@ use gpui_kit::base::FocusTrapElement as _;
 
 use crate::kit::{Button, ButtonKind};
 use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
+use crate::scroll_bar::{Bar, WithBar as _};
 use crate::text::{Key, Text};
 use crate::theme::ThemeTokens;
+use crate::toast::{Toast, ToastKind};
+
+/// The button that goes ahead does nothing this soon after a dialog opened: a
+/// key or a click meant for what was there before may land on it.
+pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// Shows `view` on `host` as a dialog that Escape and a click on the scrim
 /// close.
@@ -45,6 +53,14 @@ pub fn close_later(
     });
 }
 
+/// Says a refusal as a toast when the dialog that asked was closed before the
+/// answer came (`told`, the update of its entity, failed): nothing else does.
+pub fn tell_if_closed<T>(told: &gpui::Result<T>, refusal: Option<Text>, cx: &mut App) {
+    if let (Err(_), Some(why)) = (told, refusal) {
+        Toast::new(ToastKind::Error, why).show(cx);
+    }
+}
+
 /// `body` over the whole window, for what is drawn outside an
 /// [`OverlayHost`]: what is behind takes no click, and Tab stays inside
 /// once `focus` has the focus. The shortcuts of what is behind rest, as
@@ -70,7 +86,8 @@ pub fn modal(
                 .max_w_full()
                 .max_h_full()
                 .overflow_y_scroll()
-                .child(body),
+                .child(body)
+                .with_bar(Bar::Page),
         )
         .focus_trap(id, focus)
         .into_any_element()

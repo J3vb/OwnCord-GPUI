@@ -48,6 +48,10 @@ impl DomainState {
         // start under it and leave out everything between.
         if win.older != HistoryEdge::End && win.rows.keys().next().is_some_and(|first| id < *first)
         {
+            // The running read may have been answered before this message.
+            if win.fetching {
+                win.hint(id);
+            }
             return Placed::Unread;
         }
         let at_end = win.rows.keys().next_back().is_none_or(|last| *last < id);
@@ -103,6 +107,7 @@ impl DomainState {
         };
         out.extend(self.chat_message_rows(m, rev));
         let me = self.me.as_ref().map(|me| me.id);
+        self.note_behind(m.channel_id);
         out.extend(self.read.message(m, me, mention));
         out.extend(self.read_sync());
         if self.dms.message(m) {
@@ -116,13 +121,14 @@ impl DomainState {
     fn chat_message_rows(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
         let w = WindowKey(m.channel_id);
         let mine = self.me.as_ref().is_some_and(|me| me.id == m.user.id);
+        let clock_offset_ms = self.clock_offset_ms;
         let Some(win) = self.windows.get_mut(&w) else {
             if mine {
                 let _ = self.outbox.acknowledge(m.client_message_id, None, m.id);
             }
             return Vec::new();
         };
-        let mut row = MessageRow::from_wire(m);
+        let mut row = MessageRow::on_our_clock(m, clock_offset_ms);
         win.keep_newer_poll(m.id, &mut row);
         let row = Arc::new(row);
         let known = win.rows.get(&m.id).cloned();
@@ -285,9 +291,13 @@ impl DomainState {
             win.deleted_during_fetch.push_back(d.message_id);
         }
         let pins_stale = win.maybe_pinned(d.message_id);
+        let told = win.recent_deletes.contains(&d.message_id);
         win.remember_delete(d.message_id);
+        win.thinned = true;
         win.held_live.remove(&d.message_id);
-        if win.rows.remove(&d.message_id).is_some() {
+        // Also for a row that is not loaded: a thread, a reply being written
+        // or the Media window may show the message.
+        if win.rows.remove(&d.message_id).is_some() || !told {
             out.push(DeltaKind::MessageRemoved {
                 window: w,
                 key: MessageKey::Server(d.message_id),

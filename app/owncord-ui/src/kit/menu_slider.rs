@@ -12,7 +12,8 @@ use gpui::{
 };
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
-use super::{EntryKind, ICON_ROOM, IconName, MenuItem, SliderField, icon};
+use super::menu_entries::ICON_ROOM;
+use super::{EntryKind, IconName, MenuItem, SliderField, icon};
 use crate::{Key, Text, Theme};
 
 /// How far one press of an arrow moves the slider, in percent.

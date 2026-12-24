@@ -15,6 +15,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, Toast, ToastKind};
 
 use super::shell::ServerShell;
@@ -54,7 +55,7 @@ impl ServerShell {
     }
 
     /// The dialog `view` shows something of `channel` (or a thread): it
-    /// closes when the channel does.
+    /// closes when the channel does, and when another server is shown.
     pub(super) fn dialog_shows(&mut self, session: SessionId, channel: ChannelId, view: EntityId) {
         self.age_gate.dialog = Some(((session, channel), view));
     }
@@ -79,7 +80,7 @@ impl ServerShell {
             self.replace_search_panel(window, cx);
         }
         if let Some((place, view)) = self.age_gate.dialog
-            && self.is_age_gated(place, cx)
+            && (self.session(cx) != Some(place.0) || self.is_age_gated(place, cx))
         {
             self.age_gate.dialog = None;
             (self.overlay.clone()).update(cx, |o, cx| o.close(view, window, cx));
@@ -112,6 +113,7 @@ impl ServerShell {
                 // question.
                 if (!closes || self.composer.is_focused(window, cx))
                     && self.models.read(cx).chat_shown(cx)
+                    && !self.under_settings(cx)
                 {
                     window.focus(&self.age_gate.focus, cx);
                 }
@@ -230,7 +232,7 @@ pub(super) fn question(shell: &ServerShell, cx: &Context<ServerShell>) -> Option
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(c.yellow)
+                .text_color(c.text_warning)
                 .child(icon(IconName::ShieldAlert).size(px(28.))),
         )
         .child(
@@ -264,6 +266,7 @@ pub(super) fn question(shell: &ServerShell, cx: &Context<ServerShell>) -> Option
             .flex_col()
             .items_center()
             .child(card)
+            .with_bar(Bar::Page)
             .into_any_element(),
     )
 }
@@ -295,7 +298,7 @@ pub(super) fn bar(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<AnyE
                 icon(IconName::ShieldAlert)
                     .size(px(14.))
                     .flex_none()
-                    .text_color(c.yellow),
+                    .text_color(c.text_warning),
             )
             .child(
                 div()
@@ -304,8 +307,7 @@ pub(super) fn bar(shell: &ServerShell, cx: &Context<ServerShell>) -> Option<AnyE
                     .child(Text::new(Key::AgeAgreed).resolve()),
             )
             .child(
-                div()
-                    .id("age-withdraw")
+                owncord_ui::pressable(div().id("age-withdraw"), cx)
                     .debug_selector(|| "age-withdraw".into())
                     .flex_none()
                     .text_color(c.text_link)

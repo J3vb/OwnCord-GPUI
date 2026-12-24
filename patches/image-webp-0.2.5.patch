@@ -1,0 +1,48 @@
+diff -ruN a/image-webp-0.2.5/src/decoder.rs b/image-webp-0.2.5/src/decoder.rs
+--- a/image-webp-0.2.5/src/decoder.rs
++++ b/image-webp-0.2.5/src/decoder.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: the second part of an animation frame is read where it starts (patches/README.md).
+ use byteorder_lite::{LittleEndian, ReadBytesExt};
+ use quick_error::quick_error;
+ 
+@@ -525,8 +526,8 @@
+                 // hashmap so that we can read them later.
+                 if let Some(range) = self.chunks.get(&WebPRiffChunk::ANMF).cloned() {
+                     let mut position = range.start + 16;
+-                    self.r.seek(io::SeekFrom::Start(position))?;
+                     for _ in 0..2 {
++                        self.r.seek(io::SeekFrom::Start(position))?;
+                         let (subchunk, subchunk_size, subchunk_size_rounded) =
+                             read_chunk_header(&mut self.r)?;
+                         let subrange = position + 8..position + 8 + subchunk_size;
+diff -ruN a/image-webp-0.2.5/src/lossless/decoder/mod.rs b/image-webp-0.2.5/src/lossless/decoder/mod.rs
+--- a/image-webp-0.2.5/src/lossless/decoder/mod.rs
++++ b/image-webp-0.2.5/src/lossless/decoder/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: an image has no more Huffman groups than blocks (patches/README.md).
+ //! Decoding of lossless WebP images
+ //!
+ //! [Lossless spec](https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification)
+@@ -24,6 +25,10 @@
+ 
+ const HUFFMAN_CODES_PER_META_CODE: usize = 5;
+ 
++/// Most Huffman groups of one image, each up to about 22 KB. An encoder has no
++/// use for more groups than blocks, and libwebp makes at most 2,600 blocks.
++const MAX_HUFF_GROUPS: usize = 4096;
++
+ type HuffmanCodeGroup = [HuffmanTree; HUFFMAN_CODES_PER_META_CODE];
+ 
+ const ALPHABET_SIZE: [u16; HUFFMAN_CODES_PER_META_CODE] = [256 + 24, 256, 256, 256, 40];
+@@ -302,6 +307,10 @@
+                     meta_huff_code
+                 })
+                 .collect::<Vec<u16>>();
++
++            if num_huff_groups as usize > entropy_image.len().min(MAX_HUFF_GROUPS) {
++                return Err(DecodingError::BitStreamError);
++            }
+         }
+ 
+         let mut hufftree_groups = Vec::new();

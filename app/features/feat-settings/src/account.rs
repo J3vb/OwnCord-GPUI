@@ -9,6 +9,8 @@
 //! asked (the window closes, the server changes, the session ends), the
 //! secret goes to [`KeptSecret`](crate::KeptSecret).
 
+mod add_phone;
+mod hold;
 mod view;
 
 use std::cell::Cell;
@@ -32,6 +34,8 @@ use owncord_ui::qr::QrCode;
 use owncord_ui::{FieldEvent, Key, Text, TextField, UserText};
 use owncord_viewmodel::ViewModels;
 
+use self::add_phone::{AddPhoneApi, AddPhoneForm};
+pub use self::hold::Hold;
 use crate::kept_secret::{SecretKind, expect, keep, on_page};
 use crate::pages::Setting;
 use crate::privacy::Load;
@@ -58,6 +62,7 @@ pub const SEARCH_LABELS: &[Setting] = &[
     Setting::new("", Key::AccountSignedInTitle),
     Setting::new("", Key::AccountSignedInAll),
     Setting::new("", Key::AccountTokensTitle),
+    Setting::new("", Key::AddPhone),
     Setting::new("", Key::StatusShowMeAs),
     Setting::new("", Key::AccountDeleteTitle),
 ];
@@ -75,11 +80,13 @@ pub enum Row {
     Password,
     /// Signed-in devices and API tokens.
     Devices,
+    /// Signing a phone in.
+    Phone,
     /// Deleting the account.
     Delete,
 }
 
-const ROWS: usize = 6;
+const ROWS: usize = 7;
 
 /// A two-factor setup waiting for its first code.
 struct Setup {
@@ -114,6 +121,7 @@ enum Form {
     Devices {
         end_all: bool,
     },
+    AddPhone(Entity<AddPhoneForm>),
     Delete,
 }
 
@@ -130,21 +138,10 @@ impl Form {
             Self::KitStart | Self::KitSecret(_) => Row::Kit,
             Self::Password => Row::Password,
             Self::Devices { .. } => Row::Devices,
+            Self::AddPhone(_) => Row::Phone,
             Self::Delete => Row::Delete,
         }
     }
-}
-
-/// What stands in the way of leaving the page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hold {
-    /// Nothing.
-    Free,
-    /// A request is out whose secret is lost by leaving: stay until it
-    /// is answered.
-    Waiting,
-    /// A secret is on screen that cannot be shown again: ask first.
-    Secret,
 }
 
 /// What the page asks for when it opens.
@@ -171,6 +168,8 @@ pub struct AccountPage {
     /// Counts visits: an answer to an earlier one is dropped.
     visit: u64,
     api: Option<Arc<dyn AccountApi>>,
+    /// Set when the server can sign a phone in.
+    phones: Option<Arc<dyn AddPhoneApi>>,
     two_factor: Load<bool>,
     kit: Load<RecoveryKitStatus>,
     devices: Load<Vec<SignedInDevice>>,
@@ -250,6 +249,7 @@ impl AccountPage {
             session: None,
             visit: 0,
             api: None,
+            phones: None,
             two_factor: Load::Idle,
             kit: Load::Idle,
             devices: Load::Idle,
@@ -307,21 +307,8 @@ impl AccountPage {
         for part in [Part::TwoFactor, Part::Kit, Part::Devices, Part::Tokens] {
             self.load(part, window, cx);
         }
+        self.find_phones(window, cx);
         cx.notify();
-    }
-
-    /// Whether the page can be left.
-    #[must_use]
-    pub fn hold(&self) -> Hold {
-        match &self.form {
-            _ if self.awaits_secret => Hold::Waiting,
-            // The backup codes are on screen while the server turns
-            // two-factor on.
-            Some(Form::TotpSetup(_)) if self.busy => Hold::Waiting,
-            Some(Form::TotpSetup(setup)) if setup.unconfirmed => Hold::Secret,
-            Some(Form::Codes(_) | Form::KitSecret(_)) => Hold::Secret,
-            _ => Hold::Free,
-        }
     }
 
     /// Whose account this is: "owl · My server".
@@ -330,13 +317,12 @@ impl AccountPage {
         let entry =
             (servers.entries().iter()).find(|e| e.session.is_some() && e.session == self.session);
         entry
-            .map(|e| match &e.user_name {
-                Some(user) => format!(
-                    "{} · {}",
-                    UserText::new(&**user).0,
-                    UserText::new(&*e.name).0
-                ),
-                None => UserText::new(&*e.name).0.to_string(),
+            .map(|e| {
+                let server = owncord_ui::streamer::server_text(&e.key, &e.name, cx);
+                match self.models.read(cx).own_name(e, cx) {
+                    Some(user) => format!("{} · {server}", UserText::new(&*user).0),
+                    None => server.to_string(),
+                }
             })
             .unwrap_or_default()
             .into()
@@ -371,14 +357,6 @@ impl AccountPage {
             .unwrap_or_default()
     }
 
-    /// The user leaves a secret behind.
-    pub fn drop_secret(&mut self, cx: &mut Context<Self>) {
-        if self.hold() == Hold::Secret {
-            self.form = None;
-            cx.notify();
-        }
-    }
-
     /// Opens the devices list, asked afresh (the sign-in notice's button).
     pub fn review_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.form, Some(Form::Devices { .. })) {
@@ -405,11 +383,6 @@ impl AccountPage {
             _ => return None,
         };
         Some(usize::from(two_factor) + usize::from(kit))
-    }
-
-    /// A request is out or a secret shows: only that form takes input.
-    pub(crate) fn locked(&self) -> bool {
-        self.busy || self.hold() != Hold::Free
     }
 
     fn open_row(&self) -> Option<Row> {
@@ -552,6 +525,7 @@ impl AccountPage {
                 self.name.focus(window, cx);
             }
             Form::TotpSetup(_) => self.code.focus(window, cx),
+            Form::AddPhone(form) => form.read(cx).password_field().focus(window, cx),
             Form::TotpStart
             | Form::TotpOff
             | Form::NewCodes
@@ -580,20 +554,21 @@ impl AccountPage {
     }
 
     fn row_handle(&self, row: Row) -> &FocusHandle {
-        let [name, two_factor, kit, password, devices, delete] = &self.row_focus;
+        let [name, two_factor, kit, password, devices, phone, delete] = &self.row_focus;
         match row {
             Row::Name => name,
             Row::TwoFactor => two_factor,
             Row::Kit => kit,
             Row::Password => password,
             Row::Devices => devices,
+            Row::Phone => phone,
             Row::Delete => delete,
         }
     }
 
     /// The button of `row`: opens its form, or closes it.
     pub fn press(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.row_waits(row) {
             return;
         }
         if self.open_row() == Some(row) {
@@ -613,6 +588,7 @@ impl AccountPage {
             },
             Row::Password => Form::Password,
             Row::Devices => Form::Devices { end_all: false },
+            Row::Phone => return self.open_add_phone(window, cx),
             Row::Delete => Form::Delete,
         };
         self.open(form, window, cx);
@@ -682,6 +658,7 @@ impl AccountPage {
                 Form::TotpManage
                 | Form::Codes(_)
                 | Form::KitSecret(_)
+                | Form::AddPhone(_)
                 | Form::Devices { end_all: false },
             )
             | None => {}

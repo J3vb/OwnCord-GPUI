@@ -55,8 +55,9 @@ struct Sent {
     voice: RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     log_outs: RefCell<Vec<SessionId>>,
-    /// Message actions, in order.
+    /// Message actions, in order, and how long each takes.
     actions: RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
+    action_wait: Cell<Duration>,
     /// "Message" asks: (session, user).
     message_asks: RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
     /// Stickers sent, in order.
@@ -66,6 +67,9 @@ struct Sent {
     /// The pins the server has, and how many times they were read.
     pins: RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
     pin_reads: Cell<usize>,
+    /// Reads of the pins that are to fail, and how long each read takes.
+    pin_failures: Cell<usize>,
+    pin_wait: Cell<Duration>,
     /// The media window's reads.
     media: media::Asked,
     /// Thread list pages asked, in order, and the answers to come: how long
@@ -412,10 +416,21 @@ impl ChatActions for Chat {
         &self,
         _: SessionId,
         _: ChannelId,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         self.0.pin_reads.set(self.0.pin_reads.get() + 1);
-        gpui::Task::ready(Some(self.0.pins.borrow().clone()))
+        let failures = self.0.pin_failures.get();
+        self.0.pin_failures.set(failures.saturating_sub(1));
+        let pins = (failures == 0).then(|| self.0.pins.borrow().clone());
+        let wait = self.0.pin_wait.get();
+        if wait.is_zero() {
+            return gpui::Task::ready(pins);
+        }
+        let timer = cx.background_executor().timer(wait);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            pins
+        })
     }
     fn read_requests(&self, _: SessionId, _: &mut App) {}
     fn message_action(
@@ -424,15 +439,20 @@ impl ChatActions for Chat {
         channel: ChannelId,
         message: MessageId,
         action: MessageAction,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.actions.borrow_mut().push((channel, message, action));
-        gpui::Task::ready(Some(
-            self.0
-                .thread_outcome
-                .get()
-                .unwrap_or(owncord_client::types::ActionOutcome::Done),
-        ))
+        let outcome =
+            (self.0.thread_outcome.get()).unwrap_or(owncord_client::types::ActionOutcome::Done);
+        let wait = self.0.action_wait.get();
+        if wait.is_zero() {
+            return gpui::Task::ready(Some(outcome));
+        }
+        let timer = cx.background_executor().timer(wait);
+        cx.spawn(async move |_| {
+            timer.await;
+            Some(outcome)
+        })
     }
     fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.paging.borrow_mut().push(("older", w.0));
@@ -456,10 +476,7 @@ impl ChatActions for Chat {
         self.0.retries.borrow_mut().push(session);
     }
     fn join_voice(&self, session: SessionId, channel: ChannelId, _: &mut App) {
-        self.0
-            .voice
-            .borrow_mut()
-            .push(VoiceAsk::Join(session, channel));
+        self.voice(VoiceAsk::Join(session, channel));
     }
     fn join_voice_with_password(
         &self,
@@ -474,8 +491,7 @@ impl ChatActions for Chat {
         true
     }
     fn cancel_voice_join(&self, session: SessionId, channel: ChannelId, _: &mut App) {
-        let ask = VoiceAsk::CancelJoin(session, channel);
-        self.0.voice.borrow_mut().push(ask);
+        self.voice(VoiceAsk::CancelJoin(session, channel));
     }
     fn keep_identity_key(&self, _: &mut App) {
         self.0.keys_kept.set(self.0.keys_kept.get() + 1);
@@ -511,10 +527,10 @@ impl ChatActions for Chat {
         self.0.peer_sounds.borrow_mut().insert(user, sound);
     }
     fn leave_voice(&self, session: SessionId, _: &mut App) {
-        self.0.voice.borrow_mut().push(VoiceAsk::Leave(session));
+        self.voice(VoiceAsk::Leave(session));
     }
     fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
-        self.0.voice.borrow_mut().push(VoiceAsk::Control(control));
+        self.voice(VoiceAsk::Control(control));
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.log_outs.borrow_mut().push(session);
@@ -1291,6 +1307,8 @@ mod call;
 
 #[path = "shell/ended.rs"]
 mod ended;
+#[path = "shell/ended_call.rs"]
+mod ended_call;
 
 #[path = "shell/update_needed.rs"]
 mod update_needed;
@@ -1298,8 +1316,12 @@ mod update_needed;
 #[path = "shell/outcomes.rs"]
 mod outcomes;
 
+#[path = "shell/pin_cards.rs"]
+mod pin_cards;
 #[path = "shell/pins.rs"]
 mod pins;
+#[path = "shell/thread_starter.rs"]
+mod thread_starter;
 
 #[path = "shell/rows.rs"]
 mod rows;
@@ -1317,6 +1339,8 @@ mod select;
 mod moderation;
 #[path = "shell/row_keys.rs"]
 mod row_keys;
+#[path = "shell/server_away.rs"]
+mod server_away;
 #[path = "shell/server_buttons.rs"]
 mod server_buttons;
 
@@ -1329,14 +1353,12 @@ mod server_folders;
 #[path = "shell/uploads.rs"]
 mod uploads;
 
-fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
-    vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
-}
-
 #[path = "shell/age_gate.rs"]
 mod age_gate;
 #[path = "shell/avatars.rs"]
 mod avatars;
+#[path = "shell/beside_content.rs"]
+mod beside_content;
 #[path = "shell/blocked.rs"]
 mod blocked;
 #[path = "shell/categories.rs"]
@@ -1353,6 +1375,8 @@ mod composer;
 mod content;
 #[path = "shell/create_channel.rs"]
 mod create_channel;
+#[path = "shell/dialog_care.rs"]
+mod dialog_care;
 #[path = "shell/draws.rs"]
 mod draws;
 #[path = "shell/edit_channel.rs"]
@@ -1367,6 +1391,8 @@ mod emoji;
 mod external;
 #[path = "shell/files.rs"]
 mod files;
+#[path = "shell/floating.rs"]
+mod floating;
 #[path = "shell/forward.rs"]
 mod forward;
 #[path = "shell/gifs.rs"]
@@ -1381,6 +1407,8 @@ mod invites;
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/leaks.rs"]
+mod leaks;
 #[path = "shell/leaving.rs"]
 mod leaving;
 #[path = "shell/long_lists.rs"]
@@ -1395,16 +1423,26 @@ mod mentions;
 mod menus;
 #[path = "shell/message_actions.rs"]
 mod message_actions;
+#[path = "shell/message_menu.rs"]
+mod message_menu;
+#[path = "shell/message_parts.rs"]
+mod message_parts;
 #[path = "shell/message_pick.rs"]
 mod message_pick;
 #[path = "shell/navigation.rs"]
 mod navigation;
+#[path = "shell/new_names.rs"]
+mod new_names;
+#[path = "shell/opened_focus.rs"]
+mod opened_focus;
 #[path = "shell/own_status.rs"]
 mod own_status;
 #[path = "shell/panels.rs"]
 mod panels;
 #[path = "shell/people.rs"]
 mod people;
+#[path = "shell/picker_keys.rs"]
+mod picker_keys;
 #[path = "shell/pictures.rs"]
 mod pictures;
 #[path = "shell/polls.rs"]
@@ -1413,22 +1451,36 @@ mod polls;
 mod post_tags;
 #[path = "shell/posting.rs"]
 mod posting;
+#[path = "shell/private_channels.rs"]
+mod private_channels;
 #[path = "shell/recording.rs"]
 mod recording;
+#[path = "shell/refused.rs"]
+mod refused;
 #[path = "shell/reopen.rs"]
 mod reopen;
 #[path = "shell/search.rs"]
 mod search;
+#[path = "shell/search_results.rs"]
+mod search_results;
+#[path = "shell/search_start.rs"]
+mod search_start;
 #[path = "shell/shortcuts.rs"]
 mod shortcuts;
 #[path = "shell/slash.rs"]
 mod slash;
+#[path = "shell/small_windows.rs"]
+mod small_windows;
 #[path = "shell/stickers.rs"]
 mod stickers;
 #[path = "shell/thread_list.rs"]
 mod thread_list;
+#[path = "shell/thread_reading.rs"]
+mod thread_reading;
 #[path = "shell/threads.rs"]
 mod threads;
+#[path = "shell/under_settings.rs"]
+mod under_settings;
 #[path = "shell/user_bar.rs"]
 mod user_bar;
 #[path = "shell/viewer.rs"]

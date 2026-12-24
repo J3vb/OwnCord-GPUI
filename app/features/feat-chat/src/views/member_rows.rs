@@ -12,6 +12,8 @@ use owncord_client::types::{ChannelId, SessionId};
 use owncord_services::{Person, Spot, avatar_picture, opens_profile, people_chat, person_menu};
 use owncord_ui::components::{MemberRowView, OnJoin, section_label};
 use owncord_ui::kit::{TextField, context_menu};
+use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::streamer;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key as Words, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
@@ -150,7 +152,7 @@ impl MemberRows {
     }
 
     /// The list, `None` while there is nobody to show.
-    pub(crate) fn element(&self, models: &Entity<ViewModels>, cx: &App) -> Option<gpui::List> {
+    pub(crate) fn element(&self, models: &Entity<ViewModels>, cx: &App) -> Option<gpui::Div> {
         let m = models.read(cx);
         let members = m.shown_members();
         let rooms = m.shown_tree().read(cx).voice_places();
@@ -159,7 +161,7 @@ impl MemberRows {
             return None;
         }
         let (members, models) = (members.clone(), models.clone());
-        Some(self.rows.element(move |ix, _, cx| {
+        let rows = self.rows.element(move |ix, _, cx| {
             let row = places.get(ix).and_then(|&(g, e)| {
                 let group = groups.get(g)?;
                 let Some(e) = e else {
@@ -181,7 +183,9 @@ impl MemberRows {
                 .w_full()
                 .children(row)
                 .into_any_element()
-        }))
+        });
+        let rows = rows.pb(Theme::of(cx).space.s2);
+        Some(barred_list(rows, &self.rows.list(), Bar::List))
     }
 }
 
@@ -212,7 +216,7 @@ fn member_row(
     )
     .status(member.status())
     .color(Theme::name_color(color.and_then(parse_hex), cx))
-    .line(member_line(member))
+    .line(member_line(member).map(|l| streamer::line(&l, cx).0))
     .phone(member.presence.mobile)
     .room(room, join.flatten())
     .on_press(person.map(opens_profile))

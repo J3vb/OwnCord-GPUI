@@ -184,7 +184,7 @@ fn a_reply_acked_before_its_broadcast_keeps_its_parent() {
     assert_eq!(reply.id, parent);
     assert!(matches!(
         &reply.snippet,
-        Some(crate::rows::ReplySnippet::Live { text, .. }) if &**text == "the parent"
+        Some(crate::rows::ReplySnippet::Live { text, .. }) if text.text() == "the parent"
     ));
 }
 

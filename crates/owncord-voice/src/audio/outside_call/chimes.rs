@@ -353,12 +353,8 @@ mod tests {
     }
 
     /// Waits (real time, the sound thread runs on its own) for `cond`.
-    fn wait_until(rig: &SharedRig, what: &str, cond: impl Fn(&Rig) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !cond(&rig.lock().unwrap()) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::park_timeout(Duration::from_millis(5));
-        }
+    fn until_blocking(rig: &SharedRig, what: &str, cond: impl Fn(&Rig) -> bool) {
+        owncord_testutil::until_blocking(what, || cond(&rig.lock().unwrap()));
     }
 
     fn of(samples: Vec<f32>) -> SoundSamples {
@@ -374,14 +370,14 @@ mod tests {
         let (rig, out) = start(&["speakers", "headset"]);
         assert_eq!(rig.lock().unwrap().hosts, 0, "nothing starts by itself");
         out.play(of(vec![0.5, 0.25]), device("headset"));
-        wait_until(&rig, "a stream", |r| !r.streams.is_empty());
+        until_blocking(&rig, "a stream", |r| !r.streams.is_empty());
         let mut buf = [9.; 9];
         rig.lock().unwrap().streams[0].1(&mut buf, 3);
         assert_eq!(buf, [0.5, 0.5, 0., 0.25, 0.25, 0., 0., 0., 0.]);
-        wait_until(&rig, "the end", |r| r.streams.is_empty());
+        until_blocking(&rig, "the end", |r| r.streams.is_empty());
         out.play(of(vec![0.5]), None);
         out.play(of(vec![0.5]), device("unplugged"));
-        wait_until(&rig, "both", |r| r.opened.len() == 3);
+        until_blocking(&rig, "both", |r| r.opened.len() == 3);
         let rig = rig.lock().unwrap();
         assert_eq!(rig.opened, ["headset", "speakers", "speakers"]);
         assert_eq!(rig.hosts, 1);
@@ -392,12 +388,12 @@ mod tests {
     fn the_oldest_gives_way_and_a_stopped_sound_ends_at_once() {
         let (rig, out) = start(&["speakers"]);
         let ids: Vec<u64> = (0..=MAX_SOUNDS).map(|_| out.play(second(), None)).collect();
-        wait_until(&rig, "all opened", |r| r.opened.len() == MAX_SOUNDS + 1);
-        wait_until(&rig, "the first cut", |r| r.streams.len() == MAX_SOUNDS);
+        until_blocking(&rig, "all opened", |r| r.opened.len() == MAX_SOUNDS + 1);
+        until_blocking(&rig, "the first cut", |r| r.streams.len() == MAX_SOUNDS);
         assert_eq!(rig.lock().unwrap().streams[0].0, 2);
         out.stop(ids[1]);
         out.stop(ids[0]);
-        wait_until(&rig, "the second cut", |r| r.streams.len() < MAX_SOUNDS);
+        until_blocking(&rig, "the second cut", |r| r.streams.len() < MAX_SOUNDS);
         assert_eq!(rig.lock().unwrap().streams[0].0, 3);
     }
 
@@ -407,13 +403,13 @@ mod tests {
         let (rig, out) = start(&["speakers"]);
         rig.lock().unwrap().broken = 1;
         out.play(second(), None);
-        wait_until(&rig, "a stream", |r| r.streams.len() == 1);
+        until_blocking(&rig, "a stream", |r| r.streams.len() == 1);
         assert_eq!(rig.lock().unwrap().hosts, 1);
         // Nothing opens: the sound is dropped, the next one plays.
         rig.lock().unwrap().broken = 2;
         out.play(second(), None);
         out.play(second(), None);
-        wait_until(&rig, "the next one", |r| r.streams.len() == 2);
+        until_blocking(&rig, "the next one", |r| r.streams.len() == 2);
     }
 
     /// A chime every few minutes, all day: one connection to the sound
@@ -423,10 +419,10 @@ mod tests {
         let (rig, out) = start(&["speakers"]);
         for n in 1..=10 {
             let id = out.play(second(), None);
-            wait_until(&rig, "the sound", |r| r.opened.len() == n);
+            until_blocking(&rig, "the sound", |r| r.opened.len() == n);
             out.stop(id);
-            wait_until(&rig, "nothing playing", |r| r.streams.is_empty());
-            std::thread::park_timeout(Duration::from_millis(5));
+            until_blocking(&rig, "nothing playing", |r| r.streams.is_empty());
+            owncord_testutil::nap(Duration::from_millis(5));
         }
         let rig = rig.lock().unwrap();
         assert_eq!((rig.hosts, rig.hosts_gone), (1, 0));
@@ -448,7 +444,7 @@ mod tests {
         };
         play("headset", long_ago);
         play("speakers", Instant::now());
-        wait_until(&rig, "the new one", |r| !r.opened.is_empty());
+        until_blocking(&rig, "the new one", |r| !r.opened.is_empty());
         assert_eq!(rig.lock().unwrap().opened, ["speakers"]);
     }
 }

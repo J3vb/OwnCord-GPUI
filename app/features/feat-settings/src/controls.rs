@@ -149,6 +149,7 @@ impl SettingsWindow {
         });
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(Theme::of(cx).space.s3)
             .child(self.slider(registry::ZOOM, Key::SettingPercent, under_thumb, cx))
@@ -223,14 +224,7 @@ impl SettingsWindow {
             let Some(value) = values.get(i) else {
                 return;
             };
-            me.update(cx, |this, cx| {
-                if key == registry::SHARE_MODE {
-                    this.pick_share_mode(value, cx);
-                } else {
-                    this.set_text(key, value, cx);
-                }
-            })
-            .ok();
+            me.update(cx, |this, cx| this.set_text(key, value, cx)).ok();
         });
         pages::segments(short_name(key), options, focus, at, true, set, window, cx)
     }

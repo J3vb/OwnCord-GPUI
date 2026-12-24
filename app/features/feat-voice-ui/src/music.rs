@@ -235,7 +235,7 @@ impl CallView {
         let who = grid.listeners(user);
         let who = names(&who, Key::MusicListeners, Key::MusicListenersMore);
         let (glyph, line, ink) = if on {
-            (IconName::AudioLines, Key::MusicListening, c.accent)
+            (IconName::AudioLines, Key::MusicListening, c.accent_text)
         } else {
             (IconName::Music, Key::MusicSharing, c.text_muted)
         };
@@ -364,7 +364,7 @@ impl Render for ListeningBar {
             .child(
                 div()
                     .flex_none()
-                    .text_color(c.accent)
+                    .text_color(c.accent_text)
                     .child(icon(IconName::AudioLines).size(px(18.))),
             )
             .child(

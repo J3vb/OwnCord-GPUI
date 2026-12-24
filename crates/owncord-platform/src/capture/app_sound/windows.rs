@@ -21,7 +21,9 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
     WaitForSingleObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, IsWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GetClassNameW, GetShellWindow, IsWindow,
+};
 use windows::core::{BOOL, Error, PWSTR};
 
 use crate::com::{Com, Owned, pointer, process_of, size, written};
@@ -111,10 +113,18 @@ fn path_of(process: u32) -> Option<String> {
     path(&open(process, PROCESS_QUERY_LIMITED_INFORMATION)?)
 }
 
+/// The process of the desktop and the taskbar.
+fn shell() -> Option<u32> {
+    // SAFETY: a plain question; without a shell the window is null, which
+    // belongs to process 0.
+    let process = process_of(unsafe { GetShellWindow() });
+    (process != 0).then_some(process)
+}
+
 fn family(parents: &Parents) -> Family {
     // Each is asked once, and only those that count.
     let known: RefCell<HashMap<u32, Option<u64>>> = RefCell::default();
-    Family::of(std::process::id(), parents, |process| {
+    Family::of(std::process::id(), shell(), parents, |process| {
         let mut known = known.borrow_mut();
         *known.entry(process).or_insert_with(|| created(process))
     })
@@ -189,6 +199,11 @@ fn find(target: &Target) -> Result<Of, SoundProblem> {
     };
     let parents = parents()?;
     family(&parents).check(process, &parents)?;
+    // A folder window may have a process of its own, which is not the shell's
+    // but started what was opened from it.
+    if path_of(process).and_then(|p| file_name(&p)).as_deref() == Some("explorer.exe") {
+        return Err(SoundProblem::Failed);
+    }
     // Held open, its number is not given to another one. An app that runs
     // with higher rights may not be asked: then its end is not noticed.
     let held = open(

@@ -11,7 +11,7 @@ pub mod store;
 pub use crop::{ChosenPicture, CutPicture, Part, PictureProblem, PictureRules};
 pub use decode::{
     DecodeFailure, DecodedImage, Fit, ImageFormat, animate, bmp_to_png, decode, encode_png,
-    fit_size, sniff,
+    fit_size, is_bmp, sniff,
 };
 pub use owncord_transport::Failure as ExternalFailure;
 pub use owncord_transport::{MediaReply, TransportError};

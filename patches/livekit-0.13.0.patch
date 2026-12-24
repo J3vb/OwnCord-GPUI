@@ -1,3 +1,683 @@
+diff -ruN a/livekit-0.13.0/src/room/e2ee/manager.rs b/livekit-0.13.0/src/room/e2ee/manager.rs
+--- a/livekit-0.13.0/src/room/e2ee/manager.rs
++++ b/livekit-0.13.0/src/room/e2ee/manager.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: the cryptors of local and received tracks. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -17,7 +18,8 @@
+ use libwebrtc::{
+     native::{
+         frame_cryptor::{
+-            DataPacketCryptor, EncryptedPacket, EncryptionAlgorithm, EncryptionState, FrameCryptor,
++            self as fc, DataPacketCryptor, EncryptedPacket, EncryptionAlgorithm, EncryptionState,
++            FrameCryptor,
+         },
+         packet_trailer,
+     },
+@@ -51,17 +53,44 @@
+     has_packet_trailer_features(features)
+ }
+ 
++// OWNCORD-PATCH: not in upstream, which uses the identity (patches/README.md, D-501).
++/// The name of every cryptor. libwebrtc keeps a set of keys per name for as long as the room
++/// lives, derives each new key for all of them, and no frame passes meanwhile. This name is that
++/// of the call's own key (`KeyProvider::with_shared_key`), so there is one set.
++const CRYPTOR: &str = "shared";
++
+ struct ManagerInner {
+     options: Option<E2eeOptions>, // If Some, it means the e2ee was initialized
+     enabled: bool,                // Used to enable/disable e2ee
+     dc_encryption_enabled: bool,
+     frame_cryptors: HashMap<(ParticipantIdentity, TrackSid), FrameCryptor>,
+     data_packet_cryptor: Option<DataPacketCryptor>,
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as all about `senders` below.
++    /// What encrypts each local track now, by the track's own id: the server chooses neither
++    /// that id nor whether there is a cryptor. The number is new for every publish.
++    senders: HashMap<String, (u64, FrameCryptor)>,
++    /// The key index local tracks are sent with.
++    send_key_index: i32,
++    publishes: u64,
++}
++
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// What decrypts a received track. It is on the receiver from before the first packet, and
++/// goes with the track from there.
++#[derive(Clone)]
++pub struct ReceiverCryptor(FrameCryptor);
++
++impl Debug for ReceiverCryptor {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("ReceiverCryptor").finish_non_exhaustive()
++    }
+ }
+ 
+ #[derive(Clone)]
+ pub struct E2eeManager {
+     inner: Arc<Mutex<ManagerInner>>,
++    /// What received tracks are decrypted with; none without E2EE options.
++    receive_key: Option<fc::KeyProvider>,
+     state_changed: Arc<Mutex<Option<StateChangedHandler>>>,
+ }
+ 
+@@ -76,12 +105,16 @@
+         });
+ 
+         Self {
++            receive_key: options.as_ref().map(|options| options.key_provider.handle.clone()),
+             inner: Arc::new(Mutex::new(ManagerInner {
+                 enabled: options.is_some(), // Enabled by default if options is provided
+                 dc_encryption_enabled: options.is_some() && with_dc_encryption,
+                 options,
+                 frame_cryptors: HashMap::new(),
+                 data_packet_cryptor,
++                senders: HashMap::new(),
++                send_key_index: 0,
++                publishes: 0,
+             })),
+             state_changed: Default::default(),
+         }
+@@ -93,6 +126,7 @@
+             cryptor.set_enabled(false);
+         }
+         inner.frame_cryptors.clear();
++        inner.senders.clear();
+     }
+ 
+     /// Register to e2ee state changes
+@@ -108,16 +142,47 @@
+         self.inner.lock().options.is_some()
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    /// Called on the signalling thread as soon as a track arrives. The answer that lets its
++    /// packets in comes after that, so none is taken without the cryptor.
++    ///
++    /// It takes no lock: another thread may hold one of ours while it waits for this thread.
++    pub(crate) fn on_receiver(&self, receiver: RtpReceiver) -> Option<ReceiverCryptor> {
++        let cryptor = FrameCryptor::new_for_rtp_receiver(
++            LkRuntime::instance().pc_factory(),
++            CRYPTOR.to_owned(),
++            EncryptionAlgorithm::AesGcm,
++            self.receive_key.clone()?,
++            receiver,
++        );
++        cryptor.set_enabled(true);
++        Some(ReceiverCryptor(cryptor))
++    }
++
+     pub(crate) fn on_track_subscribed(
+         &self,
+         track: RemoteTrack,
+         publication: RemoteTrackPublication,
+-        participant: RemoteParticipant,
++        identity: ParticipantIdentity,
+     ) {
+-        let identity = participant.identity();
+-        let receiver = track.transceiver().unwrap().receiver();
+-        let mut packet_trailer_handler = None;
++        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++        // The receiver has one place for what goes over its frames, and with E2EE options that
++        // is the cryptor's: no trailers are read then.
++        if self.initialized() {
++            let encrypted = publication.encryption_type() != EncryptionType::None;
++            let Some(ReceiverCryptor(cryptor)) = track.cryptor().filter(|_| encrypted) else {
++                // Not listed, so that nobody takes it for encrypted. The cryptor stays on the
++                // receiver, and nothing plain passes it.
++                return self.remove_frame_cryptor(identity, publication.sid());
++            };
++            self.setup_cryptor(&cryptor, identity.clone());
++            let mut inner = self.inner.lock();
++            cryptor.set_enabled(inner.enabled);
++            inner.frame_cryptors.insert((identity, publication.sid()), cryptor);
++            return;
++        }
+ 
++        let receiver = track.transceiver().unwrap().receiver();
+         let needs_packet_trailer_handler = needs_video_receiver_packet_trailer_handler(
+             &publication.proto_info().packet_trailer_features,
+         );
+@@ -128,8 +193,7 @@
+                     LkRuntime::instance().pc_factory(),
+                     &receiver,
+                 );
+-                video_track.set_packet_trailer_handler(handler.clone());
+-                packet_trailer_handler = Some(handler);
++                video_track.set_packet_trailer_handler(handler);
+                 log::info!(
+                     "attached packet_trailer handler for subscribed track {} from {}",
+                     publication.sid(),
+@@ -143,28 +207,14 @@
+                 );
+             }
+         }
+-
+-        if !self.initialized() || publication.encryption_type() == EncryptionType::None {
+-            return;
+-        }
+-
+-        let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
+-        if let Some(handler) = packet_trailer_handler.as_ref() {
+-            frame_cryptor.set_packet_trailer_handler(handler);
+-        }
+-        self.setup_cryptor(&frame_cryptor);
+-
+-        let mut inner = self.inner.lock();
+-        inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
+     }
+ 
+     pub(crate) fn on_local_track_published(
+         &self,
+         track: LocalTrack,
+         publication: LocalTrackPublication,
+-        participant: LocalParticipant,
++        identity: ParticipantIdentity,
+     ) {
+-        let identity = participant.identity();
+         let sender = track.transceiver().unwrap().sender();
+ 
+         let packet_trailer_handler = if let LocalTrack::Video(video_track) = &track {
+@@ -187,25 +237,30 @@
+             None
+         };
+ 
+-        if !self.initialized() || publication.encryption_type() == EncryptionType::None {
++        // Encrypted whatever the server says about the publication.
++        if !self.initialized() {
+             return;
+         }
+ 
+-        let frame_cryptor = self.setup_rtp_sender(&identity, sender);
++        let frame_cryptor = self.setup_rtp_sender(sender);
+         if let Some(handler) = packet_trailer_handler.as_ref() {
+             frame_cryptor.set_packet_trailer_handler(handler);
+         }
+-        self.setup_cryptor(&frame_cryptor);
++        self.setup_cryptor(&frame_cryptor, identity.clone());
+ 
+         let mut inner = self.inner.lock();
++        frame_cryptor.set_key_index(inner.send_key_index);
++        inner.publishes += 1;
++        let sender = (inner.publishes, frame_cryptor.clone());
++        inner.senders.insert(track.rtc_track().id(), sender);
+         inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
+     }
+ 
+-    fn setup_cryptor(&self, frame_cryptor: &FrameCryptor) {
++    fn setup_cryptor(&self, frame_cryptor: &FrameCryptor, identity: ParticipantIdentity) {
+         let state_changed = self.state_changed.clone();
+-        frame_cryptor.on_state_change(Some(Box::new(move |participant_identity, state| {
++        frame_cryptor.on_state_change(Some(Box::new(move |_, state| {
+             if let Some(state_changed) = state_changed.lock().as_ref() {
+-                state_changed(participant_identity.into(), state);
++                state_changed(identity.clone(), state);
+             }
+         })));
+     }
+@@ -216,9 +271,27 @@
+         publication: LocalTrackPublication,
+         participant: LocalParticipant,
+     ) {
++        if let Some(track) = publication.track() {
++            self.inner.lock().senders.remove(&track.rtc_track().id());
++        }
+         self.remove_frame_cryptor(participant.identity(), publication.sid());
+     }
+ 
++    /// Sends every local track with the key at `index` from now on, also those published later.
++    pub fn set_send_key_index(&self, index: i32) {
++        let mut inner = self.inner.lock();
++        inner.send_key_index = index;
++        for (_, cryptor) in inner.senders.values() {
++            cryptor.set_key_index(index);
++        }
++    }
++
++    /// Which publish the local track with this id (`rtc_track().id()`) is sent encrypted by now;
++    /// `None` while it has no cryptor.
++    pub fn sent_encrypted(&self, track: &str) -> Option<u64> {
++        self.inner.lock().senders.get(track).map(|(publish, _)| *publish)
++    }
++
+     /// Called by the room
+     pub(crate) fn on_track_unsubscribed(
+         &self,
+@@ -263,17 +336,13 @@
+         inner.options.as_ref().map(|opts| opts.encryption_type).unwrap_or(EncryptionType::None)
+     }
+ 
+-    fn setup_rtp_sender(
+-        &self,
+-        participant_identity: &ParticipantIdentity,
+-        sender: RtpSender,
+-    ) -> FrameCryptor {
++    fn setup_rtp_sender(&self, sender: RtpSender) -> FrameCryptor {
+         let inner = self.inner.lock();
+         let options = inner.options.as_ref().unwrap();
+ 
+         let frame_cryptor = FrameCryptor::new_for_rtp_sender(
+             LkRuntime::instance().pc_factory(),
+-            participant_identity.to_string(),
++            CRYPTOR.to_owned(),
+             EncryptionAlgorithm::AesGcm,
+             options.key_provider.handle.clone(),
+             sender,
+@@ -282,26 +351,11 @@
+         frame_cryptor
+     }
+ 
+-    fn setup_rtp_receiver(
++    pub(crate) fn remove_frame_cryptor(
+         &self,
+-        participant_identity: &ParticipantIdentity,
+-        receiver: RtpReceiver,
+-    ) -> FrameCryptor {
+-        let inner = self.inner.lock();
+-        let options = inner.options.as_ref().unwrap();
+-
+-        let frame_cryptor = FrameCryptor::new_for_rtp_receiver(
+-            LkRuntime::instance().pc_factory(),
+-            participant_identity.to_string(),
+-            EncryptionAlgorithm::AesGcm,
+-            options.key_provider.handle.clone(),
+-            receiver,
+-        );
+-        frame_cryptor.set_enabled(inner.enabled);
+-        frame_cryptor
+-    }
+-
+-    fn remove_frame_cryptor(&self, participant_identity: ParticipantIdentity, track_sid: TrackSid) {
++        participant_identity: ParticipantIdentity,
++        track_sid: TrackSid,
++    ) {
+         log::debug!("removing frame cryptor for {}", participant_identity);
+ 
+         let mut inner = self.inner.lock();
+@@ -356,7 +410,121 @@
+ 
+ #[cfg(test)]
+ mod tests {
++    use libwebrtc::{audio_source::native::NativeAudioSource, prelude::*};
++    use livekit_protocol as proto;
++
+     use super::*;
++    use crate::{
++        e2ee::key_provider::KeyProviderOptions,
++        track::{LocalAudioTrack, RemoteVideoTrack},
++    };
++
++    fn manager() -> E2eeManager {
++        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
++        let options = E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider };
++        E2eeManager::new(Some(options), false)
++    }
++
++    fn names(manager: &E2eeManager) -> Vec<String> {
++        manager.inner.lock().senders.values().map(|(_, c)| c.participant_id()).collect()
++    }
++
++    fn sid(sid: &str) -> TrackSid {
++        sid.to_owned().try_into().unwrap()
++    }
++
++    /// The server answers without encryption, and with one id for two tracks.
++    #[test]
++    fn a_local_track_is_sent_encrypted_whatever_the_server_answers() {
++        let manager = manager();
++        // Outlives the tracks made below.
++        let runtime = LkRuntime::instance();
++        let pc = runtime.pc_factory().create_peer_connection(RtcConfiguration::default()).unwrap();
++        let publish = |track: &LocalAudioTrack| {
++            let init = RtpTransceiverInit {
++                direction: RtpTransceiverDirection::SendOnly,
++                stream_ids: Vec::new(),
++                send_encodings: Vec::new(),
++            };
++            let transceiver = pc.add_transceiver(track.rtc_track().into(), init).unwrap();
++            track.set_transceiver(Some(transceiver));
++            let info = proto::TrackInfo {
++                sid: "TR_same".into(),
++                encryption: proto::encryption::Type::None as i32,
++                ..Default::default()
++            };
++            let track = LocalTrack::Audio(track.clone());
++            let publication = LocalTrackPublication::new(info, track.clone());
++            manager.on_local_track_published(track, publication, "user-1".to_owned().into());
++        };
++        let track = || {
++            let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 0);
++            LocalAudioTrack::create_audio_track("", RtcAudioSource::Native(source))
++        };
++        let indices = || -> Vec<i32> {
++            manager.inner.lock().senders.values().map(|(_, c)| c.key_index()).collect()
++        };
++        let (first, second) = (track(), track());
++        manager.set_send_key_index(1);
++        publish(&first);
++        publish(&second);
++        let sent = |track: &LocalAudioTrack| manager.sent_encrypted(&track.rtc_track().id());
++        assert_eq!([sent(&first), sent(&second)], [Some(1), Some(2)]);
++        assert_eq!(indices(), [1, 1]);
++        assert_eq!(names(&manager), [CRYPTOR, CRYPTOR]);
++        manager.set_send_key_index(0);
++        assert_eq!(indices(), [0, 0]);
++        // Published again after a reconnect: another cryptor, another number.
++        publish(&first);
++        assert_eq!([sent(&first), sent(&second)], [Some(3), Some(2)]);
++    }
++
++    /// Encrypted when it was published and plain when the track is here, with trailers.
++    #[test]
++    fn a_received_track_has_its_cryptor_or_is_not_listed() {
++        use proto::encryption::Type;
++
++        let manager = manager();
++        let runtime = LkRuntime::instance();
++        let pc = runtime.pc_factory().create_peer_connection(RtcConfiguration::default()).unwrap();
++        let info = |encryption: Type| proto::TrackInfo {
++            sid: "TR_1".into(),
++            r#type: proto::TrackType::Video as i32,
++            encryption: encryption as i32,
++            packet_trailer_features: vec![PacketTrailerFeature::PtfFrameId as i32],
++            ..Default::default()
++        };
++        let identity = ParticipantIdentity::from("user-1".to_owned());
++        for (published, now, listed) in [
++            (Type::Gcm, Type::Gcm, true),
++            (Type::None, Type::None, false),
++            (Type::Gcm, Type::None, true),
++            (Type::None, Type::Gcm, false),
++        ] {
++            let init = RtpTransceiverInit {
++                direction: RtpTransceiverDirection::RecvOnly,
++                stream_ids: Vec::new(),
++                send_encodings: Vec::new(),
++            };
++            let transceiver = pc.add_transceiver_for_media(MediaType::Video, init).unwrap();
++            let receiver = transceiver.receiver();
++            let Some(MediaStreamTrack::Video(rtc)) = receiver.track() else { panic!("no video") };
++            let video = RemoteVideoTrack::new(sid("TR_1"), String::new(), rtc);
++            video.set_transceiver(Some(transceiver));
++            let cryptor = manager.on_receiver(receiver).unwrap();
++            assert_eq!(cryptor.0.participant_id(), CRYPTOR);
++            video.set_cryptor(Some(cryptor));
++            let publication = RemoteTrackPublication::new(info(published), None, true);
++            publication.update_info(info(now));
++            let track = RemoteTrack::Video(video.clone());
++            manager.on_track_subscribed(track, publication.clone(), identity.clone());
++            let encrypted = publication.encryption_type() != EncryptionType::None;
++            assert_eq!(encrypted, listed, "{published:?} {now:?}");
++            let has = manager.frame_cryptors().contains_key(&(identity.clone(), sid("TR_1")));
++            assert_eq!(has, listed, "{published:?} {now:?}");
++            assert!(video.packet_trailer_handler().is_none());
++        }
++    }
+ 
+     #[test]
+     fn receiver_packet_trailer_handler_is_skipped_without_features() {
+diff -ruN a/livekit-0.13.0/src/room/lifecycle_tests.rs b/livekit-0.13.0/src/room/lifecycle_tests.rs
+--- a/livekit-0.13.0/src/room/lifecycle_tests.rs
++++ b/livekit-0.13.0/src/room/lifecycle_tests.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a test of server input. See patches/README.md.
+ // Copyright 2026 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -182,3 +183,34 @@
+     }
+     room.close().await.unwrap();
+ }
++
++/// What the server sends and the SDK cannot hold is left out; the rest of the message counts.
++#[tokio::test]
++async fn server_input_that_does_not_fit_is_left_out() {
++    let (room, _events) = test_room().await;
++    let inner = &room.inner;
++    let mut odd = remote_info();
++    odd.sid = "remote".into();
++    let mut mixed = remote_info();
++    let video = mixed.tracks[0].clone();
++    let data = proto::TrackType::Data as i32;
++    mixed.tracks.push(proto::TrackInfo { sid: "TR_data".into(), r#type: data, ..video.clone() });
++    mixed.tracks.push(proto::TrackInfo { sid: "video".into(), ..video });
++    inner.handle_participant_update(vec![odd, mixed]);
++    let remote = room.remote_participants().into_values().collect::<Vec<_>>();
++    assert_eq!(remote.len(), 1);
++    let tracks = remote[0].track_publications().into_keys().collect::<Vec<_>>();
++    assert_eq!(tracks, ["TR_video".to_owned().try_into().unwrap()]);
++
++    let speaker = |sid: &str, level| proto::SpeakerInfo { sid: sid.into(), level, active: true };
++    let local = room.local_participant().sid();
++    inner.handle_speakers_changed(vec![
++        speaker("speaker", 1.0),
++        speaker("PA_remote", f32::NAN),
++        speaker(local.as_str(), 0.5),
++    ]);
++    assert!(remote[0].is_speaking() && room.local_participant().is_speaking());
++    inner.handle_connection_quality_update(vec![proto::ConnectionQualityInfo::default()]);
++    inner.handle_track_subscribed("track".into());
++    room.close().await.unwrap();
++}
+diff -ruN a/livekit-0.13.0/src/room/mod.rs b/livekit-0.13.0/src/room/mod.rs
+--- a/livekit-0.13.0/src/room/mod.rs
++++ b/livekit-0.13.0/src/room/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -12,7 +13,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-use crate::e2ee::EncryptionType;
++use crate::e2ee::{manager::ReceiverCryptor, EncryptionType};
+ pub use crate::utils::take_cell::TakeCell;
+ use bmrng::unbounded::UnboundedRequestReceiver;
+ use futures_util::StreamExt;
+@@ -709,7 +710,13 @@
+             key_provider.set_sif_trailer(join_response.sif_trailer);
+         }
+ 
+-        let pi = join_response.participant.unwrap();
++        let local_sid = join_response.participant.as_ref().and_then(|pi| participant_sid(&pi.sid));
++        let (Some(pi), Some(local_sid), Some(room_info)) =
++            (join_response.participant, local_sid, join_response.room)
++        else {
++            rtc_engine.close(DisconnectReason::ClientInitiated).await;
++            return Err(RoomError::Internal("the server's join response is not complete".into()));
++        };
+         let pi_kind = pi.kind().into();
+         let pi_kind_details = crate::utils::convert_kind_details(&pi.kind_details);
+         let pi_state = pi.state().into();
+@@ -717,7 +724,7 @@
+             rtc_engine.clone(),
+             pi_kind,
+             pi_kind_details,
+-            pi.sid.try_into().unwrap(),
++            local_sid,
+             pi.identity.into(),
+             pi.name,
+             pi_state,
+@@ -742,7 +749,7 @@
+                     publication: publication.clone(),
+                     track: track.clone(),
+                 };
+-                e2ee_manager.on_local_track_published(track, publication, participant);
++                e2ee_manager.on_local_track_published(track, publication, participant.identity());
+                 dispatcher.dispatch(&event);
+             }
+         });
+@@ -834,7 +841,6 @@
+             ds::incoming::Manager::new(options.data_stream.max_payload_byte_length);
+         let (outgoing_stream_manager, packet_rx) = ds::outgoing::Manager::new();
+ 
+-        let room_info = join_response.room.unwrap();
+         let inner = Arc::new(RoomSession {
+             sid_promise: Promise::new(),
+             info: RwLock::new(RoomInfo {
+@@ -901,6 +907,7 @@
+         });
+ 
+         for pi in join_response.other_participants {
++            let Some(sid) = participant_sid(&pi.sid) else { continue };
+             let participant = {
+                 let pi = pi.clone();
+                 let pi_kind = pi.kind().into();
+@@ -909,7 +916,7 @@
+                 inner.create_participant(
+                     pi_kind,
+                     pi_kind_details,
+-                    pi.sid.try_into().unwrap(),
++                    sid,
+                     pi.identity.into(),
+                     pi.name,
+                     pi_state,
+@@ -1238,8 +1245,8 @@
+             EngineEvent::ParticipantReconcile { seen_identities } => {
+                 self.reconcile_absent_participants(seen_identities.into_iter())
+             }
+-            EngineEvent::MediaTrack { track, stream, transceiver } => {
+-                self.handle_media_track(track, stream, transceiver)
++            EngineEvent::MediaTrack { track, stream, transceiver, cryptor } => {
++                self.handle_media_track(track, stream, transceiver, cryptor)
+             }
+             EngineEvent::RoomUpdate { room } => self.handle_room_update(room),
+             EngineEvent::RoomMoved { moved } => self.handle_room_moved(moved),
+@@ -1473,7 +1480,7 @@
+         // only update non-disconnected participants to refresh info
+         let mut participants: Vec<Participant> = Vec::new();
+         for pi in updates {
+-            let participant_sid = pi.sid.clone().try_into().unwrap();
++            let Some(participant_sid) = participant_sid(&pi.sid) else { continue };
+             let participant_identity: ParticipantIdentity = pi.identity.clone().into();
+ 
+             if participant_sid == self.local_participant.sid()
+@@ -1522,7 +1529,7 @@
+                     self.create_participant(
+                         pi_kind,
+                         pi_kind_details,
+-                        pi.sid.try_into().unwrap(),
++                        participant_sid,
+                         pi.identity.into(),
+                         pi.name,
+                         pi_state,
+@@ -1561,6 +1568,7 @@
+         track: MediaStreamTrack,
+         stream: MediaStream,
+         transceiver: RtpTransceiver,
++        cryptor: Option<ReceiverCryptor>,
+     ) {
+         let stream_id = stream.id();
+         let lk_stream_id = unpack_stream_id(&stream_id);
+@@ -1606,7 +1614,7 @@
+             );
+         }
+ 
+-        let participant_sid: ParticipantSid = participant_sid.to_owned().try_into().unwrap();
++        let Some(participant_sid) = self::participant_sid(participant_sid) else { return };
+         let track_id: TrackSid = match track_id.to_owned().try_into() {
+             Ok(track_id) => track_id,
+             Err(err) => {
+@@ -1628,8 +1636,13 @@
+             .cloned();
+ 
+         if let Some(remote_participant) = remote_participant {
++            // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++            // With one peer connection for both ways a track can come without its cryptor.
++            let cryptor = cryptor.or_else(|| self.e2ee_manager.on_receiver(transceiver.receiver()));
+             tokio::spawn(async move {
+-                remote_participant.add_subscribed_media_track(track_id, track, transceiver).await;
++                remote_participant
++                    .add_subscribed_media_track(track_id, track, transceiver, cryptor)
++                    .await;
+             });
+         } else {
+             // The server should send participant updates before sending a new offer, this should
+@@ -1644,7 +1657,7 @@
+         let mut speakers = Vec::new();
+ 
+         for speaker in speakers_info {
+-            let sid: ParticipantSid = speaker.sid.try_into().unwrap();
++            let Some(sid) = participant_sid(&speaker.sid) else { continue };
+             let participant = {
+                 if sid == self.local_participant.sid() {
+                     Participant::Local(self.local_participant.clone())
+@@ -1663,7 +1676,7 @@
+             }
+         }
+ 
+-        speakers.sort_by(|a, b| a.audio_level().partial_cmp(&b.audio_level()).unwrap());
++        speakers.sort_by(|a, b| a.audio_level().total_cmp(&b.audio_level()));
+         *self.active_speakers.write() = speakers.clone();
+ 
+         self.dispatcher.dispatch(&RoomEvent::ActiveSpeakersChanged { speakers });
+@@ -1674,7 +1687,7 @@
+     fn handle_connection_quality_update(&self, updates: Vec<proto::ConnectionQualityInfo>) {
+         for update in updates {
+             let quality: ConnectionQuality = update.quality().into();
+-            let sid: ParticipantSid = update.participant_sid.try_into().unwrap();
++            let Some(sid) = participant_sid(&update.participant_sid) else { continue };
+             let participant = {
+                 if sid == self.local_participant.sid() {
+                     Participant::Local(self.local_participant.clone())
+@@ -1726,10 +1739,10 @@
+     /// Pass this event forward
+     fn handle_track_subscribed(&self, track_sid: String) {
+         let publications = self.local_participant.track_publications().clone();
+-        let publication = publications.get(&track_sid.to_owned().try_into().unwrap());
+-        if let Some(publication) = publication {
+-            self.dispatcher
+-                .dispatch(&RoomEvent::LocalTrackSubscribed { track: publication.track().unwrap() });
++        let track_sid = TrackSid::try_from(track_sid).ok();
++        let publication = track_sid.and_then(|sid| publications.get(&sid));
++        if let Some(track) = publication.and_then(|publication| publication.track()) {
++            self.dispatcher.dispatch(&RoomEvent::LocalTrackSubscribed { track });
+         }
+     }
+ 
+@@ -2055,10 +2068,14 @@
+         join_response: proto::JoinResponse,
+         tx: oneshot::Sender<()>,
+     ) {
+-        self.local_participant.update_info(join_response.participant.unwrap()); // The sid may have changed
++        if let Some(participant) = join_response.participant {
++            self.local_participant.update_info(participant); // The sid may have changed
++        }
+ 
+         self.handle_participant_update(join_response.other_participants);
+-        self.handle_room_update(join_response.room.unwrap());
++        if let Some(room) = join_response.room {
++            self.handle_room_update(room);
++        }
+ 
+         let _ = tx.send(());
+     }
+@@ -2447,7 +2464,7 @@
+                     track: track.clone(),
+                     publication: publication.clone(),
+                 };
+-                e2ee_manager.on_track_subscribed(track, publication, participant);
++                e2ee_manager.on_track_subscribed(track, publication, participant.identity());
+                 dispatcher.dispatch(&event);
+             }
+         });
+@@ -2794,6 +2811,14 @@
+     }
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// The participant id in a message of the server; none, with a line in the log, for what is no
++/// such id.
++fn participant_sid(sid: &str) -> Option<ParticipantSid> {
++    let parsed = ParticipantSid::try_from(sid.to_owned());
++    parsed.inspect_err(|sid| log::error!("not a participant id: {sid:?}")).ok()
++}
++
+ fn unpack_stream_id(stream_id: &str) -> Option<(&str, &str)> {
+     let split: Vec<&str> = stream_id.split('|').collect();
+     if split.len() == 2 {
 diff -ruN a/livekit-0.13.0/src/room/options.rs b/livekit-0.13.0/src/room/options.rs
 --- a/livekit-0.13.0/src/room/options.rs
 +++ b/livekit-0.13.0/src/room/options.rs
@@ -72,6 +752,123 @@ diff -ruN a/livekit-0.13.0/src/room/participant/local_participant.rs b/livekit-0
      /// Finishes publishing `track` once its sender is attached and the server has confirmed it
      /// with `track_info`: registers the publication and notifies listeners.
      pub(crate) fn complete_publish(
+diff -ruN a/livekit-0.13.0/src/room/participant/mod.rs b/livekit-0.13.0/src/room/participant/mod.rs
+--- a/livekit-0.13.0/src/room/participant/mod.rs
++++ b/livekit-0.13.0/src/room/participant/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -238,7 +239,9 @@
+     info.disconnect_reason = new_info.disconnect_reason().into();
+     info.kind = new_info.kind().into();
+     info.kind_details = crate::utils::convert_kind_details(&new_info.kind_details);
+-    info.sid = new_info.sid.try_into().unwrap();
++    if let Some(sid) = crate::room::participant_sid(&new_info.sid) {
++        info.sid = sid;
++    }
+     info.identity = new_info.identity.into();
+     info.joined_at = new_info.joined_at_ms;
+ 
+diff -ruN a/livekit-0.13.0/src/room/participant/remote_participant.rs b/livekit-0.13.0/src/room/participant/remote_participant.rs
+--- a/livekit-0.13.0/src/room/participant/remote_participant.rs
++++ b/livekit-0.13.0/src/room/participant/remote_participant.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -28,7 +29,7 @@
+     ClientCapability, ConnectionQuality, ParticipantInner, ParticipantKind, ParticipantKindDetail,
+     ParticipantState, TrackKind,
+ };
+-use crate::{prelude::*, rtc_engine::RtcEngine, track::TrackError};
++use crate::{e2ee::manager::ReceiverCryptor, prelude::*, rtc_engine::RtcEngine, track::TrackError};
+ 
+ const ADD_TRACK_TIMEOUT: Duration = Duration::from_secs(5);
+ 
+@@ -159,6 +160,7 @@
+         sid: TrackSid,
+         media_track: MediaStreamTrack,
+         transceiver: RtpTransceiver,
++        cryptor: Option<ReceiverCryptor>,
+     ) {
+         let wait_publication = {
+             let participant = self.clone();
+@@ -193,7 +195,8 @@
+                         );
+                         RemoteTrack::Audio(audio_track)
+                     } else {
+-                        unreachable!();
++                        log::error!("track {sid:?} was published as audio and is not");
++                        return;
+                     }
+                 }
+                 TrackKind::Video => {
+@@ -205,12 +208,14 @@
+                         );
+                         RemoteTrack::Video(video_track)
+                     } else {
+-                        unreachable!()
++                        log::error!("track {sid:?} was published as video and is not");
++                        return;
+                     }
+                 }
+             };
+ 
+             track.set_transceiver(Some(transceiver));
++            track.set_cryptor(cryptor);
+ 
+             //track.set_muted(remote_publication.is_muted());
+             track.update_info(proto::TrackInfo {
+@@ -280,7 +285,7 @@
+ 
+         let mut valid_tracks = HashSet::<TrackSid>::new();
+         for track in info.tracks {
+-            let track_sid = track.sid.clone().try_into().unwrap();
++            let Some(track_sid) = crate::room::publication::sid_of(&track) else { continue };
+             if let Some(publication) = self.get_track_publication(&track_sid) {
+                 publication.update_info(track.clone());
+             } else {
+diff -ruN a/livekit-0.13.0/src/room/publication/mod.rs b/livekit-0.13.0/src/room/publication/mod.rs
+--- a/livekit-0.13.0/src/room/publication/mod.rs
++++ b/livekit-0.13.0/src/room/publication/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -124,6 +125,19 @@
+     info.simulcast || info.layers.len() > 1 || info.codecs.iter().any(|c| c.layers.len() > 1)
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// The id of a track in a message of the server; none, with a line in the log, for what is no
++/// audio or video track.
++pub(crate) fn sid_of(info: &proto::TrackInfo) -> Option<TrackSid> {
++    let sid = TrackSid::try_from(info.sid.clone()).ok();
++    let sid = sid.filter(|_| TrackKind::try_from(info.r#type()).is_ok());
++    if sid.is_none() {
++        log::error!("not a media track: {:?}, {:?}", info.sid, info.r#type());
++    }
++    sid
++}
++
++/// `info` is one that [`sid_of`] takes.
+ pub(super) fn new_inner(
+     info: proto::TrackInfo,
+     track: Option<Track>,
+@@ -163,7 +177,8 @@
+     let mut info = inner.info.write();
+     info.kind = TrackKind::try_from(new_info.r#type()).unwrap();
+     info.source = TrackSource::from(new_info.source());
+-    info.encryption_type = new_info.encryption().into();
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    // The encryption type stays what it was when the track was published.
+     info.proto_info = new_info.clone();
+     info.name = new_info.name.clone();
+     info.sid = new_info.sid.clone().try_into().unwrap();
 diff -ruN a/livekit-0.13.0/src/room/track/local_video_track.rs b/livekit-0.13.0/src/room/track/local_video_track.rs
 --- a/livekit-0.13.0/src/room/track/local_video_track.rs
 +++ b/livekit-0.13.0/src/room/track/local_video_track.rs
@@ -135,15 +932,231 @@ diff -ruN a/livekit-0.13.0/src/room/track/local_video_track.rs b/livekit-0.13.0/
          let sender = transceiver.sender();
          let mut params = sender.parameters();
  
+diff -ruN a/livekit-0.13.0/src/room/track/mod.rs b/livekit-0.13.0/src/room/track/mod.rs
+--- a/livekit-0.13.0/src/room/track/mod.rs
++++ b/livekit-0.13.0/src/room/track/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -20,7 +21,7 @@
+ use parking_lot::{Mutex, RwLock};
+ use thiserror::Error;
+ 
+-use crate::prelude::*;
++use crate::{e2ee::manager::ReceiverCryptor, prelude::*};
+ 
+ mod audio_track;
+ mod local_audio_track;
+@@ -175,6 +176,9 @@
+     pub stream_state: StreamState,
+     pub muted: bool,
+     pub transceiver: Option<RtpTransceiver>,
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    /// What decrypts a received track.
++    pub cryptor: Option<ReceiverCryptor>,
+     pub audio_features: Vec<proto::AudioTrackFeature>,
+ }
+ 
+@@ -199,6 +203,7 @@
+             stream_state: StreamState::Active,
+             muted: false,
+             transceiver: None,
++            cryptor: None,
+             audio_features: Vec::new(),
+         }),
+         rtc_track,
+diff -ruN a/livekit-0.13.0/src/room/track/remote_audio_track.rs b/livekit-0.13.0/src/room/track/remote_audio_track.rs
+--- a/livekit-0.13.0/src/room/track/remote_audio_track.rs
++++ b/livekit-0.13.0/src/room/track/remote_audio_track.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -18,7 +19,7 @@
+ use livekit_protocol::{self as proto, AudioTrackFeature};
+ 
+ use super::{remote_track, TrackInner};
+-use crate::prelude::*;
++use crate::{e2ee::manager::ReceiverCryptor, prelude::*};
+ 
+ #[derive(Clone)]
+ pub struct RemoteAudioTrack {
+@@ -116,6 +117,15 @@
+         self.inner.info.write().transceiver = transceiver;
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    pub(crate) fn cryptor(&self) -> Option<ReceiverCryptor> {
++        self.inner.info.read().cryptor.clone()
++    }
++
++    pub(crate) fn set_cryptor(&self, cryptor: Option<ReceiverCryptor>) {
++        self.inner.info.write().cryptor = cryptor;
++    }
++
+     pub(crate) fn update_info(&self, info: proto::TrackInfo) {
+         remote_track::update_info(&self.inner, &Track::RemoteAudio(self.clone()), info);
+     }
+diff -ruN a/livekit-0.13.0/src/room/track/remote_track.rs b/livekit-0.13.0/src/room/track/remote_track.rs
+--- a/livekit-0.13.0/src/room/track/remote_track.rs
++++ b/livekit-0.13.0/src/room/track/remote_track.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -19,7 +20,7 @@
+ use livekit_protocol as proto;
+ 
+ use super::{track_dispatch, TrackInner};
+-use crate::prelude::*;
++use crate::{e2ee::manager::ReceiverCryptor, prelude::*};
+ 
+ #[derive(Clone, Debug)]
+ pub enum RemoteTrack {
+@@ -30,6 +31,13 @@
+ impl RemoteTrack {
+     track_dispatch!([Audio, Video]);
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    enum_dispatch!(
++        [Audio, Video];
++        pub(crate) fn cryptor(self: &Self) -> Option<ReceiverCryptor>;
++        pub(crate) fn set_cryptor(self: &Self, cryptor: Option<ReceiverCryptor>) -> ();
++    );
++
+     #[inline]
+     pub fn rtc_track(&self) -> MediaStreamTrack {
+         match self {
+diff -ruN a/livekit-0.13.0/src/room/track/remote_video_track.rs b/livekit-0.13.0/src/room/track/remote_video_track.rs
+--- a/livekit-0.13.0/src/room/track/remote_video_track.rs
++++ b/livekit-0.13.0/src/room/track/remote_video_track.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -30,7 +31,7 @@
+ use tokio_stream::{wrappers::BroadcastStream, Stream};
+ 
+ use super::{remote_track, TrackInner};
+-use crate::{prelude::*, rtc_engine::lk_runtime::LkRuntime};
++use crate::{e2ee::manager::ReceiverCryptor, prelude::*, rtc_engine::lk_runtime::LkRuntime};
+ 
+ pub use libwebrtc::native::packet_trailer::{SubscribeTimingEvent, SubscribeTimingStage};
+ 
+@@ -223,6 +224,15 @@
+         self.inner.info.write().transceiver = transceiver;
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    pub(crate) fn cryptor(&self) -> Option<ReceiverCryptor> {
++        self.inner.info.read().cryptor.clone()
++    }
++
++    pub(crate) fn set_cryptor(&self, cryptor: Option<ReceiverCryptor>) {
++        self.inner.info.write().cryptor = cryptor;
++    }
++
+     pub(crate) fn update_info(&self, info: proto::TrackInfo) {
+         remote_track::update_info(&self.inner, &Track::RemoteVideo(self.clone()), info);
+     }
+diff -ruN a/livekit-0.13.0/src/rtc_engine/mod.rs b/livekit-0.13.0/src/rtc_engine/mod.rs
+--- a/livekit-0.13.0/src/rtc_engine/mod.rs
++++ b/livekit-0.13.0/src/rtc_engine/mod.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -32,6 +33,7 @@
+ 
+ pub use self::rtc_session::{SessionStats, INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD};
+ use crate::prelude::ParticipantIdentity;
++use crate::{e2ee::manager::ReceiverCryptor, ChatMessage, E2eeManager, TranscriptionSegment};
+ use crate::{
+     id::ParticipantSid,
+     options::TrackPublishOptions,
+@@ -43,7 +45,6 @@
+     },
+     DataPacketKind,
+ };
+-use crate::{ChatMessage, E2eeManager, TranscriptionSegment};
+ 
+ mod dc_sender;
+ pub mod lk_runtime;
+@@ -142,6 +143,8 @@
+         track: MediaStreamTrack,
+         stream: MediaStream,
+         transceiver: RtpTransceiver,
++        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++        cryptor: Option<ReceiverCryptor>,
+     },
+     Data {
+         participant_sid: Option<ParticipantSid>,
+@@ -788,8 +791,13 @@
+             SessionEvent::RpcAck { request_id } => {
+                 let _ = self.engine_tx.send(EngineEvent::RpcAck { request_id });
+             }
+-            SessionEvent::MediaTrack { track, stream, transceiver } => {
+-                let _ = self.engine_tx.send(EngineEvent::MediaTrack { track, stream, transceiver });
++            SessionEvent::MediaTrack { track, stream, transceiver, cryptor } => {
++                let _ = self.engine_tx.send(EngineEvent::MediaTrack {
++                    track,
++                    stream,
++                    transceiver,
++                    cryptor,
++                });
+             }
+             SessionEvent::ParticipantUpdate { updates } => {
+                 let _ = self.engine_tx.send(EngineEvent::ParticipantUpdate { updates });
 diff -ruN a/livekit-0.13.0/src/rtc_engine/peer_transport.rs b/livekit-0.13.0/src/rtc_engine/peer_transport.rs
 --- a/livekit-0.13.0/src/rtc_engine/peer_transport.rs
 +++ b/livekit-0.13.0/src/rtc_engine/peer_transport.rs
 @@ -1,3 +1,4 @@
-+// Modified for OwnCord-GPUI: stereo sound. See patches/README.md.
++// Modified for OwnCord-GPUI: stereo sound, no offer of a half-made sender. See patches/README.md.
  // Copyright 2025 LiveKit, Inc.
  //
  // Licensed under the Apache License, Version 2.0 (the "License");
-@@ -223,6 +224,14 @@
+@@ -26,7 +27,7 @@
+ use parking_lot::Mutex;
+ use tokio::sync::Mutex as AsyncMutex;
+ 
+-use super::EngineResult;
++use super::{EngineError, EngineResult};
+ 
+ pub type OnOfferCreated = Box<dyn FnMut(SessionDescription) + Send + Sync>;
+ 
+@@ -217,12 +218,40 @@
+         offer: SessionDescription,
+         options: AnswerOptions,
+     ) -> EngineResult<SessionDescription> {
++        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as `answer` below.
++        // With another ssrc a running section gets a new stream. It is switched off first, on
++        // this side only, and the offer brings it back as a new track: the stream then has its
++        // cryptor from `on_track` before the answer lets packets into it.
++        if let Some(current) = self.peer_connection.current_remote_description() {
++            let held = Self::hold_replaced_streams(&current.to_string(), &offer.to_string());
++            if let Some(held) = held {
++                let held = SessionDescription::parse(&held, SdpType::Offer)
++                    .map_err(|err| EngineError::Internal(err.to_string().into()))?;
++                self.answer(held, options.clone()).await?;
++            }
++        }
++        self.answer(offer, options).await
++    }
++
++    async fn answer(
++        &self,
++        offer: SessionDescription,
++        options: AnswerOptions,
++    ) -> EngineResult<SessionDescription> {
+         let offer_sdp = offer.to_string();
+         self.set_remote_description(offer).await?;
+         let answer = self.peer_connection().create_answer(options).await?;
          let answer = Self::munge_opus_nack_for_answer(&answer.to_string(), &offer_sdp)
              .and_then(|munged| Self::parse_munged(&munged, answer.sdp_type()))
              .unwrap_or(answer);
@@ -158,3 +1171,887 @@ diff -ruN a/livekit-0.13.0/src/rtc_engine/peer_transport.rs b/livekit-0.13.0/src
          self.peer_connection().set_local_description(answer.clone()).await?;
  
          Ok(answer)
+@@ -453,6 +482,36 @@
+         })
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    /// `current` with each section inactive that is received now and gets other ssrcs from
++    /// `offer`. Returns `None` if there is none.
++    fn hold_replaced_streams(current: &str, offer: &str) -> Option<String> {
++        let (lines, offer): (Vec<&str>, Vec<&str>) =
++            (current.split_inclusive('\n').collect(), offer.split_inclusive('\n').collect());
++        let offer: Vec<SdpSection> = SdpSection::split(&offer).collect();
++        let mut held = String::with_capacity(current.len());
++        let mut changed = false;
++
++        for (place, section) in SdpSection::split(&lines).enumerate() {
++            let replaced = section.sends()
++                && offer.iter().enumerate().any(|(offer_place, offered)| {
++                    // Without a mid, written as an empty one, it is the one that was at its place.
++                    let same = match offered.mid() {
++                        None | Some("") => offer_place == place,
++                        mid => section.mid() == mid,
++                    };
++                    same && offered.sends() && offered.ssrcs() != section.ssrcs()
++                });
++            changed |= replaced;
++            for &line in section.lines {
++                let direction = replaced && SENDS.contains(&line.trim_end());
++                held.push_str(if direction { "a=inactive\r\n" } else { line });
++            }
++        }
++
++        changed.then_some(held)
++    }
++
+     /// Check if a codec string represents a video codec that should get start bitrate hint.
+     fn is_video_codec(codec: &str) -> bool {
+         codec.starts_with("VP8/90000")
+@@ -638,6 +697,11 @@
+         MungedOffer { offer, has_start_bitrate }
+     }
+ 
++    /// No offer is made until what this gives is dropped.
++    pub(crate) async fn hold_offers(&self) -> impl Sized + '_ {
++        self.inner.lock().await
++    }
++
+     pub async fn create_and_send_offer(&self, options: OfferOptions) -> EngineResult<()> {
+         let mut inner = self.inner.lock().await;
+         if options.ice_restart {
+@@ -686,6 +750,10 @@
+     }
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// The directions in which the side a description is from sends.
++const SENDS: [&str; 2] = ["a=sendonly", "a=sendrecv"];
++
+ /// A section of an SDP, the session part or one m-section, as lines with their line endings.
+ /// `'s` borrows the lines and `'a` the SDP text.
+ #[derive(Clone, Copy)]
+@@ -714,6 +782,22 @@
+         self.attributes().find_map(|attribute| attribute.strip_prefix("mid:"))
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as `ssrcs` below.
++    /// Whether the side this section is from sends in it.
++    fn sends(self) -> bool {
++        self.lines.iter().any(|line| SENDS.contains(&line.trim_end()))
++    }
++
++    /// The ssrcs of the `a=ssrc` lines, in their order.
++    fn ssrcs(self) -> Vec<&'a str> {
++        let mut ssrcs: Vec<&str> = self
++            .attributes()
++            .filter_map(|attribute| attribute.strip_prefix("ssrc:")?.split_whitespace().next())
++            .collect();
++        ssrcs.dedup();
++        ssrcs
++    }
++
+     /// The Opus payload types, from the `a=rtpmap` lines.
+     fn opus_pts(self) -> impl Iterator<Item = &'a str> + use<'s, 'a> {
+         self.lines.iter().copied().filter_map(opus_pt)
+@@ -1399,6 +1483,43 @@
+         assert_eq!(PeerTransport::munge_opus_nack_for_answer(&answer, &offer), None);
+     }
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++    /// Only a section that is received now and goes on with other ssrcs is switched off first:
++    /// not one that is new, ends, starts, moves or stays as it is.
++    #[test]
++    fn only_a_running_section_with_other_ssrcs_is_held() {
++        let ssrcs = |ssrcs: &[u32]| -> String {
++            let lines = |ssrc| format!("a=ssrc:{ssrc} cname:c\r\na=ssrc:{ssrc} msid:s t\r\n");
++            ssrcs.iter().map(lines).collect()
++        };
++        let section = |mid, direction, list: &[u32]| audio_section(mid, direction, &ssrcs(list));
++        let current = [
++            section("0", "sendonly", &[1, 2]),
++            section("1", "sendonly", &[3]),
++            section("2", "inactive", &[4]),
++        ];
++        let held =
++            |offer: &[String]| PeerTransport::hold_replaced_streams(&sdp(&current), &sdp(offer));
++        let [first, second, third] = &current;
++
++        for offer in [
++            vec![first.clone(), second.clone(), third.clone(), section("3", "sendonly", &[5])],
++            vec![second.clone(), first.clone(), third.clone()],
++            vec![section("0", "inactive", &[]), second.clone(), section("2", "sendonly", &[6])],
++            vec![section("4", "sendonly", &[7]), second.clone(), third.clone()],
++        ] {
++            assert_eq!(held(&offer), None, "{offer:?}");
++        }
++        let expected = sdp(&[section("0", "inactive", &[1, 2]), second.clone(), third.clone()]);
++        for list in [&[8, 9][..], &[1, 9], &[2, 1], &[]] {
++            let offer = [section("0", "sendrecv", list), second.clone(), third.clone()];
++            assert_eq!(held(&offer).as_ref(), Some(&expected), "{list:?}");
++            // As libwebrtc reads it, a section without a mid is the one that was at its place.
++            let unnamed = offer.map(|section| section.replace("a=mid:0\r\n", "a=mid:\r\n"));
++            assert_eq!(held(&unnamed).as_ref(), Some(&expected), "{list:?}");
++        }
++    }
++
+     // The tests below run the munges on SDP that libwebrtc writes and parses. They are adapted
+     // from livekit/rust-sdks#1695.
+ 
+diff -ruN a/livekit-0.13.0/src/rtc_engine/rtc_events.rs b/livekit-0.13.0/src/rtc_engine/rtc_events.rs
+--- a/livekit-0.13.0/src/rtc_engine/rtc_events.rs
++++ b/livekit-0.13.0/src/rtc_engine/rtc_events.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: no data packets are taken. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -18,6 +19,7 @@
+ 
+ use super::peer_transport::PeerTransport;
+ use crate::{
++    e2ee::manager::{E2eeManager, ReceiverCryptor},
+     rtc_engine::{
+         peer_transport::OnOfferCreated,
+         rtc_session::{LOSSY_DC_LABEL, RELIABLE_DC_LABEL},
+@@ -25,6 +27,12 @@
+     DataPacketKind,
+ };
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++/// Whether messages on the data channels are read. OwnCord sends none, and without a handler
++/// the data channel drops them as they arrive: nothing is copied, collected or inflated.
++/// Covers every kind of packet (user data, streams, RPC, chat, transcription, data tracks).
++pub(crate) const TAKES_DATA: bool = false;
++
+ pub type RtcEmitter = mpsc::UnboundedSender<RtcEvent>;
+ pub type RtcEvents = mpsc::UnboundedReceiver<RtcEvent>;
+ 
+@@ -51,6 +59,8 @@
+         streams: Vec<MediaStream>,
+         track: MediaStreamTrack,
+         transceiver: RtpTransceiver,
++        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as all about it below.
++        cryptor: Option<ReceiverCryptor>,
+         target: proto::SignalTarget,
+     },
+     Data {
+@@ -97,6 +107,7 @@
+ ) -> rtc::peer_connection::OnDataChannel {
+     Box::new(move |data_channel| {
+         match data_channel.label().as_str() {
++            _ if !TAKES_DATA => {}
+             RELIABLE_DC_LABEL => {
+                 data_channel.on_message(Some(on_message(emitter.clone(), DataPacketKind::Reliable)))
+             }
+@@ -109,12 +120,19 @@
+     })
+ }
+ 
+-fn on_track(target: proto::SignalTarget, emitter: RtcEmitter) -> rtc::peer_connection::OnTrack {
++fn on_track(
++    target: proto::SignalTarget,
++    emitter: RtcEmitter,
++    e2ee: Option<E2eeManager>,
++) -> rtc::peer_connection::OnTrack {
+     Box::new(move |event| {
++        // Now, not when the event is looked at: packets may come in before that.
++        let cryptor = e2ee.as_ref().and_then(|e2ee| e2ee.on_receiver(event.receiver));
+         let _ = emitter.send(RtcEvent::Track {
+             streams: event.streams,
+             track: event.track,
+             transceiver: event.transceiver,
++            cryptor,
+             target,
+         });
+     })
+@@ -129,7 +147,11 @@
+     })
+ }
+ 
+-pub fn forward_pc_events(transport: &mut PeerTransport, rtc_emitter: RtcEmitter) {
++pub fn forward_pc_events(
++    transport: &mut PeerTransport,
++    rtc_emitter: RtcEmitter,
++    e2ee: Option<E2eeManager>,
++) {
+     let signal_target = transport.signal_target();
+     transport
+         .peer_connection()
+@@ -139,7 +161,7 @@
+         .peer_connection()
+         .on_data_channel(Some(on_data_channel(signal_target, rtc_emitter.clone())));
+ 
+-    transport.peer_connection().on_track(Some(on_track(signal_target, rtc_emitter.clone())));
++    transport.peer_connection().on_track(Some(on_track(signal_target, rtc_emitter.clone(), e2ee)));
+ 
+     transport.peer_connection().on_connection_state_change(Some(on_connection_state_change(
+         signal_target,
+@@ -173,6 +195,365 @@
+ }
+ 
+ pub fn forward_dc_events(dc: &mut DataChannel, kind: DataPacketKind, rtc_emitter: RtcEmitter) {
+-    dc.on_message(Some(on_message(rtc_emitter.clone(), kind)));
++    if TAKES_DATA {
++        dc.on_message(Some(on_message(rtc_emitter.clone(), kind)));
++    }
+     dc.on_buffered_amount_change(Some(on_buffered_amount_change(rtc_emitter, kind)));
+ }
++
++#[cfg(test)]
++mod tests {
++    use std::{
++        sync::{
++            atomic::{AtomicU16, Ordering},
++            Arc,
++        },
++        time::Duration,
++    };
++
++    use futures_util::StreamExt;
++    use libwebrtc::{
++        audio_source::native::NativeAudioSource,
++        audio_stream::native::NativeAudioStream,
++        native::frame_cryptor::{EncryptionAlgorithm, FrameCryptor},
++        peer_connection_factory::native::PeerConnectionFactoryExt,
++    };
++    use livekit_protocol::{data_packet::Value, DataPacket};
++    use prost::Message;
++
++    use super::*;
++    use crate::{
++        e2ee::{
++            key_provider::{KeyProvider, KeyProviderOptions},
++            E2eeOptions, EncryptionType,
++        },
++        rtc_engine::lk_runtime::LkRuntime,
++    };
++
++    fn config() -> RtcConfiguration {
++        let mut config = RtcConfiguration::default();
++        config.continual_gathering_policy = ContinualGatheringPolicy::GatherOnce;
++        config
++    }
++
++    /// The server offers what it has now, and the client answers.
++    async fn negotiate(server: &PeerConnection, client: &PeerConnection) {
++        let offer = server.create_offer(OfferOptions::default()).await.unwrap();
++        server.set_local_description(offer.clone()).await.unwrap();
++        client.set_remote_description(offer).await.unwrap();
++        let answer = client.create_answer(AnswerOptions::default()).await.unwrap();
++        client.set_local_description(answer).await.unwrap();
++        // With the client's addresses in it, the server finds the way.
++        while client.ice_gathering_state() != IceGatheringState::Complete {
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++        let answer = client.current_local_description().unwrap();
++        server.set_remote_description(answer).await.unwrap();
++    }
++
++    const RATE: u32 = 48_000;
++    /// Louder than what is left of anything but the tone.
++    const LOUD: u16 = 5_000;
++
++    /// A server and a client that takes tracks as the room's does, over a connection that is up.
++    struct Pair {
++        server: PeerConnection,
++        client: PeerConnection,
++        transport: PeerTransport,
++        events: RtcEvents,
++        tones: Vec<tokio::task::JoinHandle<()>>,
++        // Outlives the connections.
++        runtime: Arc<LkRuntime>,
++    }
++
++    impl Drop for Pair {
++        fn drop(&mut self) {
++            self.tones.iter().for_each(|tone| tone.abort());
++            self.server.close();
++            self.client.close();
++        }
++    }
++
++    impl Pair {
++        async fn connected(e2ee: E2eeManager) -> Self {
++            let runtime = LkRuntime::instance();
++            let factory = runtime.pc_factory();
++            let server = factory.create_peer_connection(config()).unwrap();
++            let client = factory.create_peer_connection(config()).unwrap();
++            let mut transport =
++                PeerTransport::new(client.clone(), proto::SignalTarget::Subscriber, false);
++            let (events_tx, events) = mpsc::unbounded_channel();
++            forward_pc_events(&mut transport, events_tx, Some(e2ee));
++            let _channel = server.create_data_channel(LOSSY_DC_LABEL, DataChannelInit::default());
++            negotiate(&server, &client).await;
++            while client.connection_state() != PeerConnectionState::Connected {
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++            Self { server, client, transport, events, tones: Vec::new(), runtime }
++        }
++
++        /// A new section in which the server sends a tone from the next negotiation on.
++        fn add_tone(&mut self) -> RtpTransceiver {
++            let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 0);
++            let track = self.runtime.pc_factory().create_audio_track("tone", source.clone());
++            let init = RtpTransceiverInit {
++                direction: RtpTransceiverDirection::SendOnly,
++                stream_ids: vec!["PA_1|TR_1".into()],
++                send_encodings: Vec::new(),
++            };
++            let transceiver = self.server.add_transceiver(track.into(), init).unwrap();
++            self.tones.push(tokio::spawn(async move {
++                let mut every = tokio::time::interval(Duration::from_millis(10));
++                loop {
++                    every.tick().await;
++                    let mut frame = AudioFrame::new(RATE, 1, RATE / 100);
++                    for (n, sample) in frame.data.to_mut().iter_mut().enumerate() {
++                        *sample = if n / 48 % 2 == 0 { 12_000 } else { -12_000 };
++                    }
++                    source.capture_frame(&frame).await.unwrap();
++                }
++            }));
++            transceiver
++        }
++
++        /// The next track that arrives at the client.
++        async fn track(&mut self) -> (RtcAudioTrack, Option<ReceiverCryptor>) {
++            loop {
++                if let Some(RtcEvent::Track { track, cryptor, .. }) = self.events.recv().await {
++                    let MediaStreamTrack::Audio(track) = track else { panic!("no sound") };
++                    return (track, cryptor);
++                }
++            }
++        }
++    }
++
++    /// Keeps the loudest sample a track has played since it was last taken.
++    fn listen(track: RtcAudioTrack) -> Arc<AtomicU16> {
++        let loudest = Arc::new(AtomicU16::new(0));
++        let mut sound = NativeAudioStream::new(track, RATE as i32, 1);
++        let heard = loudest.clone();
++        tokio::spawn(async move {
++            while let Some(frame) = sound.next().await {
++                let peak = frame.data.iter().map(|s| s.unsigned_abs()).max();
++                heard.fetch_max(peak.unwrap_or(0), Ordering::Relaxed);
++            }
++        });
++        loudest
++    }
++
++    /// The loudest sample of a second of a track that is sent plain over a connection that is
++    /// up already, taken half a second after it arrived.
++    async fn loudest_of_plain_sound(e2ee: E2eeManager) -> u16 {
++        let mut pair = Pair::connected(e2ee).await;
++        pair.add_tone();
++        negotiate(&pair.server, &pair.client).await;
++        let (track, _) = pair.track().await;
++        tokio::time::sleep(Duration::from_millis(500)).await;
++        let loudest = listen(track);
++        tokio::time::sleep(Duration::from_secs(1)).await;
++        loudest.load(Ordering::Relaxed)
++    }
++
++    /// The offers of a server that sends two tones: in the first both have a section, in the
++    /// others one section has the tones in turn. No packet names its section, so it goes by
++    /// its ssrc.
++    struct Offers {
++        both: String,
++        one: String,
++        mid: String,
++        ssrcs: [String; 2],
++    }
++
++    impl Offers {
++        fn new(offer: &str, mids: [&str; 2]) -> Self {
++            let without = |sdp: &str, drop: &[&str]| -> String {
++                let lines = sdp.split_inclusive('\n');
++                lines.filter(|line| !drop.iter().any(|part| line.contains(part))).collect()
++            };
++            let both = without(offer, &["rtp-hdrext:sdes:mid"]);
++            let sections = both.replace("\r\nm=", "\r\n\0m=");
++            let section = |mid: &str| {
++                let is_it = |section: &&str| section.contains(&format!("\r\na=mid:{mid}\r\n"));
++                sections.split('\0').find(is_it).unwrap()
++            };
++            let ssrcs = mids.map(|mid| {
++                let ssrc = section(mid).split_once("a=ssrc:").unwrap().1;
++                ssrc.split(' ').next().unwrap().to_owned()
++            });
++            let off = without(section(mids[1]), &["a=ssrc", "a=msid"]);
++            let one = both.replace(section(mids[1]), &off.replace("a=sendonly", "a=inactive"));
++            Self { both, one, mid: format!("a=mid:{}\r\n", mids[0]), ssrcs }
++        }
++
++        /// The one section with the tone `at`, and with its mid or without.
++        fn with(&self, at: usize, named: bool) -> SessionDescription {
++            let [first, other] = [0, at].map(|at| format!("a=ssrc:{} ", self.ssrcs[at]));
++            let mut sdp = self.one.replace(&first, &other);
++            if !named {
++                sdp = sdp.replace(&self.mid, "");
++            }
++            SessionDescription::parse(&sdp, SdpType::Offer).unwrap()
++        }
++    }
++
++    /// A client that receives a tone in one of many sections, and the offers to change it.
++    async fn receives_one_of_two(
++        e2ee: E2eeManager,
++        key: Option<&KeyProvider>,
++        more_sections: usize,
++    ) -> (Pair, Offers, RtcAudioTrack, Vec<FrameCryptor>) {
++        let mut pair = Pair::connected(e2ee).await;
++        let transceivers = [pair.add_tone(), pair.add_tone()];
++        let cryptors = transceivers.iter().zip(key.into_iter().cycle()).map(|(tone, key)| {
++            let cryptor = FrameCryptor::new_for_rtp_sender(
++                pair.runtime.pc_factory(),
++                String::new(),
++                EncryptionAlgorithm::AesGcm,
++                key.handle.clone(),
++                tone.sender(),
++            );
++            cryptor.set_enabled(true);
++            cryptor
++        });
++        let cryptors = cryptors.collect();
++        for _ in 0..more_sections {
++            let init = RtpTransceiverInit {
++                direction: RtpTransceiverDirection::SendOnly,
++                stream_ids: Vec::new(),
++                send_encodings: Vec::new(),
++            };
++            pair.server.add_transceiver_for_media(MediaType::Audio, init).unwrap();
++        }
++        let offer = pair.server.create_offer(OfferOptions::default()).await.unwrap();
++        pair.server.set_local_description(offer.clone()).await.unwrap();
++        let mids = transceivers.each_ref().map(|tone| tone.mid().unwrap());
++        let offers = Offers::new(&offer.to_string(), mids.each_ref().map(String::as_str));
++        let both = SessionDescription::parse(&offers.both, SdpType::Offer).unwrap();
++        let answer = pair.transport.create_anwser(both, AnswerOptions::default()).await.unwrap();
++        pair.server.set_remote_description(answer).await.unwrap();
++        let (track, _) = pair.track().await;
++        pair.answer(offers.with(0, true)).await;
++        while pair.events.try_recv().is_ok() {}
++        (pair, offers, track, cryptors)
++    }
++
++    impl Pair {
++        /// The client takes an offer. The server need not know, as it sends on.
++        async fn answer(&self, offer: SessionDescription) {
++            self.transport.create_anwser(offer, AnswerOptions::default()).await.unwrap();
++        }
++    }
++
++    fn shared_key() -> (KeyProvider, E2eeOptions) {
++        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
++        let options = E2eeOptions {
++            encryption_type: EncryptionType::Gcm,
++            key_provider: key_provider.clone(),
++        };
++        (key_provider, options)
++    }
++
++    /// Nothing plain is heard when an offer gives a running section another ssrc, however long
++    /// the client takes for the offer, nor when that track is switched off meanwhile.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn no_plain_sound_is_heard_when_a_section_gets_another_ssrc() {
++        let e2ee = E2eeManager::new(Some(shared_key().1), false);
++        let (pair, offers, track, _) = receives_one_of_two(e2ee, None, 60).await;
++        let loudest = listen(track.clone());
++        let mut heard = Vec::new();
++        for n in 1..=40 {
++            track.set_enabled(n % 10 != 0);
++            loudest.store(0, Ordering::Relaxed);
++            pair.answer(offers.with(n % 2, n % 3 != 0)).await;
++            tokio::time::sleep(Duration::from_millis(100)).await;
++            heard.push(loudest.load(Ordering::Relaxed));
++        }
++        println!("loudest after each offer: {heard:?}");
++        assert!(heard.iter().all(|loudest| *loudest < 100), "heard {heard:?}");
++    }
++
++    /// The section plays on with the other ssrc, and the room gets its new cryptor.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn encrypted_sound_goes_on_when_a_section_gets_another_ssrc() {
++        let (key, options) = shared_key();
++        let e2ee = E2eeManager::new(Some(options), false);
++        let (mut pair, offers, track, _cryptors) = receives_one_of_two(e2ee, Some(&key), 0).await;
++        let loudest = listen(track);
++        for n in 0..4 {
++            // The first one changes nothing, so there is no track again.
++            pair.answer(offers.with(n % 2, true)).await;
++            let again = tokio::time::timeout(Duration::from_millis(200), pair.track()).await;
++            assert_eq!(again.is_ok_and(|(_, cryptor)| cryptor.is_some()), n > 0, "offer {n}");
++            loudest.store(0, Ordering::Relaxed);
++            tokio::time::sleep(Duration::from_millis(500)).await;
++            let heard = loudest.load(Ordering::Relaxed);
++            assert!(heard > LOUD, "offer {n}: heard {heard}");
++        }
++    }
++
++    /// A track is closed from its first packet, however late the room sees it.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn no_plain_sound_is_heard_with_e2ee_options() {
++        let options = shared_key().1;
++        let without = loudest_of_plain_sound(E2eeManager::new(None, false)).await;
++        assert!(without > LOUD, "the tone does not come through: {without}");
++        for _ in 0..3 {
++            let with = loudest_of_plain_sound(E2eeManager::new(Some(options.clone()), false)).await;
++            println!("loudest {with} of {without}");
++            assert!(with < 100, "heard {with}");
++        }
++    }
++
++    /// A server that sends data packets over a real connection is not heard: only the news of
++    /// the data channel itself comes out.
++    #[tokio::test]
++    async fn no_data_packet_is_taken() {
++        let factory = PeerConnectionFactory::default();
++        let pc = || factory.create_peer_connection(config()).unwrap();
++        let (server, client) = (pc(), pc());
++        let (events_tx, mut events) = mpsc::unbounded_channel();
++        client.on_data_channel(Some(on_data_channel(
++            proto::SignalTarget::Subscriber,
++            events_tx.clone(),
++        )));
++        let mut channels = [RELIABLE_DC_LABEL, LOSSY_DC_LABEL]
++            .map(|label| server.create_data_channel(label, DataChannelInit::default()).unwrap());
++        let (open_tx, mut open) = mpsc::unbounded_channel();
++        for dc in &mut channels {
++            let open_tx = open_tx.clone();
++            dc.on_state_change(Some(Box::new(move |state| {
++                let _ = open_tx.send(state);
++            })));
++        }
++
++        negotiate(&server, &client).await;
++
++        let wait = Duration::from_secs(10);
++        let mut received = Vec::new();
++        for _ in &channels {
++            while tokio::time::timeout(wait, open.recv()).await.unwrap()
++                != Some(DataChannelState::Open)
++            {}
++            let event = tokio::time::timeout(wait, events.recv()).await.unwrap();
++            let Some(RtcEvent::DataChannel { mut data_channel, .. }) = event else {
++                panic!("{event:?}");
++            };
++            // The client's own channels carry packets too, with one connection for all.
++            forward_dc_events(&mut data_channel, DataPacketKind::Lossy, events_tx.clone());
++            received.push(data_channel);
++        }
++        let header = Value::StreamHeader(proto::data_stream::Header::default());
++        let packet = DataPacket { value: Some(header), ..Default::default() }.encode_to_vec();
++        for dc in &channels {
++            dc.send(&packet, true).unwrap();
++        }
++        let heard = tokio::time::timeout(Duration::from_secs(1), async {
++            loop {
++                if let Some(RtcEvent::Data { .. }) = events.recv().await {
++                    break;
++                }
++            }
++        });
++        assert!(heard.await.is_err(), "a data packet was taken");
++    }
++}
+diff -ruN a/livekit-0.13.0/src/rtc_engine/rtc_session.rs b/livekit-0.13.0/src/rtc_engine/rtc_session.rs
+--- a/livekit-0.13.0/src/rtc_engine/rtc_session.rs
++++ b/livekit-0.13.0/src/rtc_engine/rtc_session.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: no data packets are taken, no offer of a half-made sender. See patches/README.md.
+ // Copyright 2025 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -49,9 +50,9 @@
+     options::TrackPublishOptions,
+     prelude::TrackKind,
+     room::{
+-        e2ee::manager::E2eeManager,
++        e2ee::manager::{E2eeManager, ReceiverCryptor},
+         participant::{configure_sender, prepare_publish},
+-        DisconnectReason,
++        publication, DisconnectReason,
+     },
+     rtc_engine::{
+         lk_runtime::LkRuntime,
+@@ -200,6 +201,8 @@
+         track: MediaStreamTrack,
+         stream: MediaStream,
+         transceiver: RtpTransceiver,
++        // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++        cryptor: Option<ReceiverCryptor>,
+     },
+     SpeakersChanged {
+         speakers: Vec<proto::SpeakerInfo>,
+@@ -687,9 +690,9 @@
+         };
+ 
+         // Forward events received inside the signaling thread to our rtc channel
+-        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone());
++        rtc_events::forward_pc_events(&mut publisher_pc, rtc_emitter.clone(), e2ee_manager.clone());
+         if let Some(ref mut sub_pc) = subscriber_pc {
+-            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone());
++            rtc_events::forward_pc_events(sub_pc, rtc_emitter.clone(), e2ee_manager.clone());
+         }
+         rtc_events::forward_dc_events(&mut lossy_dc, DataPacketKind::Lossy, rtc_emitter.clone());
+         rtc_events::forward_dc_events(&mut reliable_dc, DataPacketKind::Reliable, rtc_emitter);
+@@ -1270,7 +1273,12 @@
+                     key.0,
+                     key.1
+                 );
+-                let _ = self.emitter.send(SessionEvent::MediaTrack { stream, track, transceiver });
++                let _ = self.emitter.send(SessionEvent::MediaTrack {
++                    stream,
++                    track,
++                    transceiver,
++                    cryptor: None,
++                });
+             }
+         }
+     }
+@@ -1581,8 +1589,7 @@
+                 self.max_message_size.store(max_message_size, Ordering::Release);
+                 log::debug!("negotiated data channel max message size: {} bytes", max_message_size);
+ 
+-                let answer =
+-                    SessionDescription::parse(&answer.sdp, answer.r#type.parse().unwrap()).unwrap(); // Unwrap is ok, the server shouldn't give us an invalid sdp
++                let answer = parse_description(&answer)?;
+                 self.publisher_pc.set_remote_description(answer).await?;
+                 let _ = self.emitter.send(SessionEvent::RefreshPublishingLayers);
+ 
+@@ -1607,8 +1614,7 @@
+ 
+                 // Dual PC mode: handle offer on subscriber PC
+                 log::debug!("received subscriber offer: {:?}", offer);
+-                let offer_sdp =
+-                    SessionDescription::parse(&offer.sdp, offer.r#type.parse().unwrap()).unwrap();
++                let offer_sdp = parse_description(&offer)?;
+ 
+                 let answer = self
+                     .subscriber_pc
+@@ -1629,10 +1635,10 @@
+             proto::signal_response::Message::Trickle(trickle) => {
+                 let target = trickle.target();
+                 let ice_candidate = {
+-                    let json =
+-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init).unwrap();
++                    let json = serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
++                        .map_err(|err| not_readable("ice candidate", err))?;
+                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
+-                        .unwrap()
++                        .map_err(|err| not_readable("ice candidate", err))?
+                 };
+ 
+                 log::debug!("remote ice_candidate {:?} {:?}", ice_candidate, target);
+@@ -1693,12 +1699,16 @@
+             proto::signal_response::Message::TrackPublished(publish_res) => {
+                 let mut pending_tracks = self.pending_tracks.lock();
+                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
+-                    let _ = tx.send(Ok(publish_res.track.unwrap()));
++                    let track = publish_res.track.filter(|t| publication::sid_of(t).is_some());
++                    let track =
++                        track.ok_or_else(|| not_readable("published track", publish_res.cid));
++                    let _ = tx.send(track);
+                 }
+             }
+             proto::signal_response::Message::RoomUpdate(room_update) => {
+-                let _ =
+-                    self.emitter.send(SessionEvent::RoomUpdate { room: room_update.room.unwrap() });
++                if let Some(room) = room_update.room {
++                    let _ = self.emitter.send(SessionEvent::RoomUpdate { room });
++                }
+             }
+             proto::signal_response::Message::RoomMoved(room_moved) => {
+                 let _ = self.emitter.send(SessionEvent::RoomMoved { moved: room_moved });
+@@ -1884,17 +1894,20 @@
+                     }))
+                     .await;
+             }
+-            RtcEvent::Track { mut streams, track, transceiver, target: _ } => {
++            RtcEvent::Track { mut streams, track, transceiver, cryptor, target: _ } => {
+                 if !streams.is_empty() {
+                     let stream = streams.remove(0);
+                     let mid = transceiver.mid().unwrap_or_default();
+                     let already_dispatched = !mid.is_empty()
+                         && !self.dispatched_streams.lock().insert((mid, stream.id()));
+-                    if !already_dispatched {
++                    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++                    // One that comes again has a new cryptor, which the room has to know.
++                    if !already_dispatched || (cryptor.is_some() && !self.single_pc_mode) {
+                         let _ = self.emitter.send(SessionEvent::MediaTrack {
+                             stream,
+                             track,
+                             transceiver,
++                            cryptor,
+                         });
+                     }
+                 }
+@@ -2250,6 +2263,10 @@
+             send_encodings: encodings,
+         };
+ 
++        // An offer for another track, made between here and the codec
++        // preferences, would offer this one with every codec, and the server
++        // would take the first.
++        let _offers = publisher_pc.hold_offers().await;
+         let transceiver =
+             publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
+ 
+@@ -2257,8 +2274,11 @@
+             transceiver.sender().set_video_encoder_backend(options.video_encoder);
+ 
+             // LocalParticipant already settled on a codec this sender can
+-            // produce. Offer only that codec, and never fall back to an empty
+-            // preference list: libwebrtc would then offer every codec the
++            // produce. It comes first, which is the one that is sent. The
++            // others this sender can produce follow: the server keeps to the
++            // codecs of the first video it was offered, for every later one
++            // on the connection. Never fall back to an empty preference
++            // list: libwebrtc would then offer every codec the
+             // encoder factory lists, including pass-through-only codecs a raw
+             // sender cannot encode.
+             let lk_runtime = LkRuntime::instance();
+@@ -2299,8 +2319,8 @@
+                 log::warn!(
+                     "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
+                 );
+-                matched = producible_codecs;
+             }
++            matched.append(&mut producible_codecs);
+ 
+             // libwebrtc's codec preference matching drops any codec missing
+             // from the list and never re-adds flexfec. Retain rtx and, for
+@@ -3024,6 +3044,17 @@
+     }
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
++fn not_readable(what: &str, why: impl Debug) -> EngineError {
++    EngineError::Internal(format!("{what} of the server not readable: {why:?}").into())
++}
++
++fn parse_description(from: &proto::SessionDescription) -> EngineResult<SessionDescription> {
++    let kind = from.r#type.parse().map_err(|err| not_readable("session description", err))?;
++    SessionDescription::parse(&from.sdp, kind)
++        .map_err(|err| not_readable("session description", err))
++}
++
+ /// Parses the `a=max-message-size` attribute (RFC 8841) from an SDP, returning
+ /// the value in bytes. Returns `None` when the attribute is absent or invalid.
+ fn parse_sdp_max_message_size(sdp: &str) -> Option<u64> {
+@@ -3074,6 +3105,9 @@
+ 
+ /// Emit incoming data track packets as session events.
+ pub fn handle_remote_dt_packets(dc: &DataChannel, emitter: WeakUnboundedSender<SessionEvent>) {
++    if !rtc_events::TAKES_DATA {
++        return;
++    }
+     let on_message: libwebrtc::data_channel::OnMessage = Box::new(move |buffer: DataBuffer| {
+         if !buffer.binary {
+             log::error!("Received non-binary message");
+@@ -3121,17 +3155,25 @@
+     settled
+ }
+ 
++// OWNCORD-PATCH: not in upstream (patches/README.md, D-507).
++/// The relays among the server's ICE servers. The others (`stun:`) are left out: they only tell a
++/// client its own address, which the media server reads from the client's packets anyway.
++fn relays(servers: Vec<proto::IceServer>) -> Vec<IceServer> {
++    let relay = |url: &String| url.starts_with("turn:") || url.starts_with("turns:");
++    let kept = servers.into_iter().map(|server| IceServer {
++        urls: server.urls.into_iter().filter(relay).collect(),
++        username: server.username,
++        password: server.credential,
++    });
++    kept.filter(|server| !server.urls.is_empty()).collect()
++}
++
+ macro_rules! make_rtc_config {
+     ($fncname:ident, $proto:ty) => {
+         fn $fncname(value: $proto, mut config: RtcConfiguration) -> RtcConfiguration {
+             if config.ice_servers.is_empty() {
+-                for ice_server in value.ice_servers.clone() {
+-                    config.ice_servers.push(IceServer {
+-                        urls: ice_server.urls,
+-                        username: ice_server.username,
+-                        password: ice_server.credential,
+-                    })
+-                }
++                // OWNCORD-PATCH: upstream takes every address (patches/README.md, D-507).
++                config.ice_servers = relays(value.ice_servers.clone());
+             }
+ 
+             if let Some(client_configuration) = value.client_configuration {
+@@ -3186,10 +3228,46 @@
+     };
+ 
+     use super::{
+-        cancel_on_close, is_retained_auxiliary_codec, parse_sdp_max_message_size,
+-        recovery_decision, uses_negotiated_data_channels, DEFAULT_MAX_MESSAGE_SIZE,
++        cancel_on_close, is_retained_auxiliary_codec, make_rtc_config_join,
++        make_rtc_config_reconnect, parse_sdp_max_message_size, proto, recovery_decision,
++        uses_negotiated_data_channels, RtcConfiguration, DEFAULT_MAX_MESSAGE_SIZE,
+     };
+ 
++    // OWNCORD-PATCH: not in upstream (patches/README.md, D-507).
++    /// Of what the server names, only a relay reaches WebRTC, with its password.
++    #[test]
++    fn only_relays_are_taken_from_the_server() {
++        let server = |urls: &[&str]| proto::IceServer {
++            urls: urls.iter().map(|url| url.to_string()).collect(),
++            username: "u".into(),
++            credential: "c".into(),
++        };
++        let ice_servers = vec![
++            server(&["stun:one.example:19302", "stuns:two.example"]),
++            server(&["stun:three.example", "turn:chat.example:3478?transport=udp"]),
++            server(&["turns:chat.example:443?transport=tcp"]),
++            server(&[]),
++        ];
++        let join = proto::JoinResponse { ice_servers: ice_servers.clone(), ..Default::default() };
++        let again = proto::ReconnectResponse { ice_servers, ..Default::default() };
++        for config in [
++            make_rtc_config_join(join, RtcConfiguration::default()),
++            make_rtc_config_reconnect(again, RtcConfiguration::default()),
++        ] {
++            let kept = config.ice_servers.iter();
++            let kept: Vec<_> = kept
++                .map(|s| (s.urls.as_slice(), s.username.as_str(), s.password.as_str()))
++                .collect();
++            assert_eq!(
++                kept,
++                [
++                    (&["turn:chat.example:3478?transport=udp".to_string()][..], "u", "c"),
++                    (&["turns:chat.example:443?transport=tcp".to_string()][..], "u", "c"),
++                ]
++            );
++        }
++    }
++
+     #[test]
+     fn simulcast_senders_do_not_offer_flexfec() {
+         assert!(is_retained_auxiliary_codec("video/flexfec-03", false));
+diff -ruN a/livekit-0.13.0/tests/packet_trailer_test.rs b/livekit-0.13.0/tests/packet_trailer_test.rs
+--- a/livekit-0.13.0/tests/packet_trailer_test.rs
++++ b/livekit-0.13.0/tests/packet_trailer_test.rs
+@@ -1,3 +1,4 @@
++// Modified for OwnCord-GPUI: no trailers with E2EE options. See patches/README.md.
+ // Copyright 2026 LiveKit, Inc.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -108,6 +109,7 @@
+ }
+ 
+ #[test_log::test(tokio::test)]
++#[ignore = "with E2EE options no trailers are read (patches/README.md, D-501)"]
+ async fn test_timestamp_and_frame_id_vp8_e2ee() -> Result<()> {
+     run_packet_trailer_test(PacketTrailerTestParams {
+         attach_timestamp: true,
+@@ -149,6 +151,7 @@
+ }
+ 
+ #[test_log::test(tokio::test)]
++#[ignore = "with E2EE options no trailers are read (patches/README.md, D-501)"]
+ async fn test_user_data_vp8_e2ee() -> Result<()> {
+     let payload = b"encrypted-user-data".to_vec();
+     run_packet_trailer_test(PacketTrailerTestParams {

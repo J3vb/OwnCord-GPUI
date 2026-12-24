@@ -20,6 +20,7 @@ use owncord_ui::{
 
 use crate::StandingActions;
 use crate::actions::ask;
+use crate::center::words::file_name;
 
 /// One of the things a report can be about, and its name in the choice.
 pub type Subject = (Reported, SharedString);
@@ -65,7 +66,7 @@ impl ReportDialog {
         let whole = Text::new(Key::ReportThisMessage).resolve();
         let mut subjects = vec![(Reported::Message(message), whole)];
         subjects.extend(files.into_iter().map(|(id, name)| {
-            let name = Text::new(Key::ReportFile).arg("name", UserText::new(name).0);
+            let name = Text::new(Key::ReportFile).arg("name", file_name(&name));
             (Reported::File(id), name.resolve())
         }));
         let title = Text::new(Key::ReportMessageTitle);
@@ -171,19 +172,22 @@ impl ReportDialog {
             cx,
         );
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let why = answer.await.err().map(refused);
+            let told = this.update(cx, |this, cx| {
                 this.busy = false;
-                match answer {
-                    Ok(()) => {
-                        Toast::new(ToastKind::Success, Text::new(Key::ReportSent)).show(cx);
-                        this.close(cx);
-                    }
-                    Err(e) => this.error = Some(Text::new(refused(e))),
+                match why {
+                    None => this.close(cx),
+                    Some(key) => this.error = Some(Text::new(key)),
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            // Closed before the answer came: how it ended is told anyway.
+            let said = match why {
+                None => Toast::new(ToastKind::Success, Text::new(Key::ReportSent)),
+                Some(key) if told.is_err() => Toast::new(ToastKind::Error, Text::new(key)),
+                Some(_) => return,
+            };
+            cx.update(|cx| said.show(cx));
         })
         .detach();
     }

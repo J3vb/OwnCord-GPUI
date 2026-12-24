@@ -4,7 +4,7 @@ use gpui::{App, ElementId, Hsla, Styled as _, px};
 use gpui_kit::component::button::{Button as KitButton, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
-use super::{Button, IconName};
+use super::{Button, ButtonKind, IconName};
 use crate::text::Text;
 
 /// The ground of a round button, and that under the pointer.
@@ -41,6 +41,6 @@ impl Button {
             .tooltip(label.resolve())
             .size(px(size))
             .rounded(px(size / 2.));
-        Self { inner }.on_dark(cx)
+        Self::styled(inner, ButtonKind::Ghost).on_dark(cx)
     }
 }

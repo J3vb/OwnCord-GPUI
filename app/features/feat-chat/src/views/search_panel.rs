@@ -5,7 +5,6 @@
 //! `ChatActions::search` and its reply comes back through the shell.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, HighlightStyle, Hsla,
@@ -20,31 +19,36 @@ use owncord_client::types::{
 use owncord_services::{Spot, file_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
-use owncord_ui::kit::{Button, ButtonKind, IconName, icon};
+use owncord_ui::kit::{Button, ButtonKind, IconName, icon, spinner_of};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, UserText, streamer};
 use owncord_viewmodel::{
-    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter,
+    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_time,
+    is_searchable, remove_filter,
 };
 
-use super::memo::Memo;
-use super::rich::NameIndex;
+use super::plain::say_time;
+use super::rich::{NameIndex, RelativeClock};
+use super::search_hits::{HitWords, group_header};
 use super::shell::ServerShell;
 use owncord_ui::time_text;
 
 /// The results panel's width.
 pub const PANEL_WIDTH: f32 = 380.;
 
-/// A search hit in a thread.
+/// A message in a thread to open, once the thread is known: a search hit or
+/// a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadHit {
-    session: SessionId,
-    parent: ChannelId,
-    thread: ChannelId,
-    message: MessageId,
+    pub(crate) session: SessionId,
+    /// The channel in the main pane when it was asked for: a reader who went
+    /// elsewhere meanwhile is left there.
+    pub(crate) from: Option<ChannelId>,
+    pub(crate) thread: ChannelId,
+    pub(crate) message: MessageId,
 }
 
 /// What the top field does with what is typed.
@@ -70,8 +74,8 @@ pub(crate) struct SearchPanel {
     pub(super) steps: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// The preview of each hit of a search, and of one that is blocked.
-    previews: Memo<(u64, MessageId, bool), Rc<owncord_viewmodel::Preview>>,
+    words: HitWords,
+    clock: RelativeClock,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -116,6 +120,32 @@ impl ServerShell {
         })
     }
 
+    /// The server searched.
+    pub(super) fn search_session(&self) -> Option<SessionId> {
+        self.search_panel.as_ref().map(|p| p.session)
+    }
+
+    /// The header over each group of hits and the words of its hits (tests).
+    pub fn search_groups(&self, cx: &App) -> Vec<(SharedString, Vec<String>)> {
+        let Some(p) = &self.search_panel else {
+            return Vec::new();
+        };
+        let time = say_time(self.models.read(cx), None, cx);
+        let words = |i: usize| {
+            let hit = p.results.hits().get(i)?;
+            let names = self.names.borrow();
+            let asked = (hit.content.as_ref(), p.results.terms());
+            let shown = p.words.preview(asked, streamer::on(cx), &names, &time);
+            Some(shown.text.clone())
+        };
+        (p.results.groups().into_iter())
+            .map(|g| {
+                let header = group_header(self, &g, cx).resolve();
+                (header, g.hits.filter_map(words).collect())
+            })
+            .collect()
+    }
+
     /// The top field's text (tests).
     pub fn search_text(&self, cx: &App) -> SharedString {
         self.search.value(cx)
@@ -144,6 +174,7 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.search_mode = mode;
+        self.search_short = false;
         let key = match mode {
             SearchMode::Jump => Key::SearchJumpPlaceholder,
             SearchMode::Messages => Key::SearchMessagesPlaceholder,
@@ -172,24 +203,19 @@ impl ServerShell {
     /// Enter in message-search mode: opens the selected hit when the field
     /// still holds the words shown, otherwise runs the search.
     pub(crate) fn submit_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.search.value(cx).trim().to_owned();
-        if !is_searchable(&text) {
-            return;
-        }
         if let Some(p) = &self.search_panel
-            && p.results.query() == Some(text.as_str())
+            && p.results.query() == Some(self.search.value(cx).trim())
             && !p.results.hits().is_empty()
         {
             let at = p.pick;
             self.open_hit(at, window, cx);
             return;
         }
-        self.search_suggest = None;
-        self.start_search(text, cx);
+        self.search_messages(window, cx);
     }
 
     /// Runs `query` as a new search, opening the panel.
-    fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
+    pub(super) fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
         let Some(session) = self.session(cx) else {
             return;
         };
@@ -214,7 +240,8 @@ impl ServerShell {
             steps: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            previews: Memo::default(),
+            words: HitWords::default(),
+            clock: RelativeClock::default(),
             task: None,
         });
         let mut request = owncord_client::types::SearchRequest::new(query);
@@ -254,8 +281,12 @@ impl ServerShell {
         let Some(p) = self.search_panel.as_mut() else {
             return;
         };
+        let picked = p.results.hits().get(p.pick).map(|h| h.message_id);
         if p.results.finish(ticket, reply) {
-            p.pick = p.pick.min(p.results.hits().len().saturating_sub(1));
+            // Older hits join the groups above, so the pick may have moved.
+            let hits = p.results.hits();
+            let at = picked.and_then(|id| hits.iter().position(|h| h.message_id == id));
+            p.pick = at.unwrap_or(0);
             cx.notify();
         }
     }
@@ -339,7 +370,7 @@ impl ServerShell {
     pub(crate) fn close_search_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_panel.take().is_some() {
             self.set_search_mode(SearchMode::Jump, window, cx);
-            self.composer.focus(window, cx);
+            self.focus_composer(window, cx);
             cx.notify();
         }
     }
@@ -354,7 +385,7 @@ impl ServerShell {
         self.search.set_value(String::new(), window, cx);
         self.set_search_mode(SearchMode::Jump, window, cx);
         if focused {
-            self.composer.focus(window, cx);
+            self.focus_composer(window, cx);
         }
         cx.notify();
     }
@@ -422,7 +453,7 @@ impl ServerShell {
             self.open_thread_hit(
                 ThreadHit {
                     session,
-                    parent: channel,
+                    from: Some(channel),
                     thread: hit.channel_id,
                     message: hit.message_id,
                 },
@@ -434,7 +465,7 @@ impl ServerShell {
 
     /// Opens the thread of `hit` at its message; a thread that is not known
     /// (an old, archived one) is read first.
-    fn open_thread_hit(&mut self, hit: ThreadHit, cx: &mut Context<Self>) {
+    pub(crate) fn open_thread_hit(&mut self, hit: ThreadHit, cx: &mut Context<Self>) {
         self.pending_hit = Some(hit);
         self.open_pending_hit(cx);
         if self.pending_hit.is_none() {
@@ -465,7 +496,7 @@ impl ServerShell {
         };
         let m = self.models.read(cx);
         let nav = m.navigator.read(cx);
-        if (nav.session(), nav.main_channel()) != (Some(hit.session), Some(hit.parent)) {
+        if (nav.session(), nav.main_channel()) != (Some(hit.session), hit.from) {
             self.pending_hit = None;
             return;
         }
@@ -485,8 +516,12 @@ impl ServerShell {
             "down" => self.step_pick(1, cx),
             "up" => self.step_pick(-1, cx),
             "enter" => {
-                let at = self.search_panel.as_ref().map_or(0, |p| p.pick);
-                self.open_hit(at, window, cx);
+                // On one of the panel's buttons Enter is for the button.
+                let Some(p) = (self.search_panel.as_ref()).filter(|p| p.focus.is_focused(window))
+                else {
+                    return;
+                };
+                self.open_hit(p.pick, window, cx);
             }
             "escape" => self.close_search_panel(window, cx),
             _ => return,
@@ -637,6 +672,16 @@ pub(crate) fn jump_notice(landing: JumpLanding, cx: &mut App) {
         JumpLanding::Failed => (ToastKind::Error, Key::JumpFailed),
     };
     Toast::new(kind, Text::new(why)).show(cx);
+}
+
+/// What a hit says. The server sends no files with one, so `attachment`
+/// stands for a message that has only those.
+fn words_of<'a>(hit: &'a SearchHit, attachment: &'a str) -> &'a str {
+    match &hit.sticker {
+        _ if !hit.content.is_empty() => &hit.content,
+        Some(sticker) => &sticker.name,
+        None => attachment,
+    }
 }
 
 /// The label of a hit whose author is no member, by the same choice as
@@ -790,11 +835,8 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
                 .flex()
                 .justify_center()
                 .pb(t.space.s1)
-                .child(
-                    icon(IconName::Loader)
-                        .size(px(24.))
-                        .text_color(c.text_muted),
-                )
+                .text_color(c.text_muted)
+                .child(spinner_of(px(24.)))
                 .into_any_element();
             std::iter::once(spinner)
                 .chain((0..3).map(|i| {
@@ -831,7 +873,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
         .debug_selector(|| "search-panel".into())
         .track_focus(&focus)
         .on_key_down(cx.listener(ServerShell::panel_key))
-        .w(px(PANEL_WIDTH))
+        .w_full()
         .flex_none()
         .flex()
         .flex_col()
@@ -909,12 +951,12 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .track_scroll(&panel.scroll)
                 .p(t.space.s3)
                 .flex()
                 .flex_col()
                 .gap(t.space.s2)
-                .children(body),
+                .children(body)
+                .with_bar_of(&panel.scroll, Bar::List),
         )
         .into_any_element()
 }
@@ -930,7 +972,7 @@ fn failed_state(
         SearchFailure::RateLimited => state_block(
             "search-rate-limited",
             IconName::Timer,
-            c.yellow,
+            c.text_warning,
             Text::new(Key::SearchRateLimited),
             None,
             None,
@@ -939,7 +981,7 @@ fn failed_state(
         SearchFailure::BadQuery => state_block(
             "search-bad-filter",
             IconName::TriangleAlert,
-            c.yellow,
+            c.text_warning,
             Text::new(Key::SearchBadFilter),
             None,
             None,
@@ -950,7 +992,7 @@ fn failed_state(
             state_block(
                 "search-failed",
                 IconName::CircleAlert,
-                c.red,
+                c.text_danger,
                 Text::new(Key::SearchFailed),
                 None,
                 Some(retry_button("search-retry", retry)),
@@ -973,6 +1015,12 @@ fn retry_button(
         .into_any_element()
 }
 
+/// "In thread" with the name of the thread a hit is in.
+fn in_thread(name: &str, cx: &App) -> SharedString {
+    let name = streamer::line(name, cx).0;
+    Text::new(Key::SearchInThread).arg("name", name).resolve()
+}
+
 /// The grouped hits and what sits under them.
 fn hit_list(
     shell: &ServerShell,
@@ -987,13 +1035,15 @@ fn hit_list(
     let blocks = shell.models.read(cx).blocks.read(cx).clone();
     let hits = panel.results.hits();
     let terms = panel.results.terms();
+    let names = shell.names.borrow();
+    let attachment = Text::new(Key::ReplyAttachment).resolve();
     let mut out: Vec<AnyElement> = Vec::new();
 
     if panel.results.too_broad() {
         out.push(state_block(
             "search-too-broad",
             IconName::Funnel,
-            c.yellow,
+            c.text_warning,
             Text::new(Key::SearchTooBroad).arg("count", SEARCH_PAGE.to_string()),
             None,
             None,
@@ -1011,12 +1061,7 @@ fn hit_list(
                 .text_size(t.text.xs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_faint)
-                .child(
-                    Text::new(Key::SearchGroupHeader)
-                        .arg("name", group.name.clone())
-                        .arg("count", group.hits.len().to_string())
-                        .resolve(),
-                )
+                .child(group_header(shell, &group, cx).resolve())
                 .into_any_element(),
         );
         for i in group.hits.clone() {
@@ -1024,7 +1069,8 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
-            let picture = hit_picture(hit, panel.session, &shell.names.borrow());
+            let color = Theme::name_color(color, cx);
+            let picture = hit_picture(hit, panel.session, &names);
             let when = hit_time(hit, &tz).map(|l| {
                 time_text(
                     shell
@@ -1039,19 +1085,15 @@ fn hit_list(
             let blocked = hidden.then(|| Text::new(Key::BlockedMessage).resolve());
             let content = if let Some(words) = &blocked {
                 words.as_ref()
-            } else if hit.content.is_empty() {
-                hit.sticker.as_ref().map_or("", |s| s.name.as_str())
             } else {
-                hit.content.as_str()
+                words_of(hit, &attachment)
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let key = (panel.results.generation(), hit.message_id, hidden);
-            let make = || {
-                let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-                Rc::new(hit_preview(content, terms, &spoiler))
-            };
-            let preview = panel.previews.get(&key, |_| true, make);
+            let on = Some((&panel.clock, shell.search_pane.entity_id()));
+            let time = say_time(shell.models.read(cx), on, cx);
+            let streaming = owncord_ui::streamer::on(cx);
+            let preview = (panel.words).preview((content, terms), streaming, &names, &time);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()
@@ -1119,7 +1161,7 @@ fn hit_list(
                                         div()
                                             .flex_none()
                                             .text_size(t.text.xs)
-                                            .text_color(c.text_faint)
+                                            .text_color(c.text_muted)
                                             .child(w)
                                     })),
                             )
@@ -1137,11 +1179,10 @@ fn hit_list(
                                                 .text_color(c.text_muted),
                                         )
                                         .child(
-                                            div().min_w_0().truncate().child(
-                                                Text::new(Key::SearchInThread)
-                                                    .arg("name", hit.channel_name.clone())
-                                                    .resolve(),
-                                            ),
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(in_thread(&hit.channel_name, cx)),
                                         ),
                                 )
                             })
@@ -1216,6 +1257,13 @@ mod tests {
             name: format!("c{channel}"),
             hits,
         }
+    }
+
+    #[test]
+    fn a_hit_with_only_a_file_says_so() {
+        let hit = |text| owncord_viewmodel::fixtures::search_hit(1, 1, "general", 1, text);
+        assert_eq!(words_of(&hit(""), "Attachment"), "Attachment");
+        assert_eq!(words_of(&hit("hi"), "Attachment"), "hi");
     }
 
     /// Each group is a header and its rows; a notice above shifts all.

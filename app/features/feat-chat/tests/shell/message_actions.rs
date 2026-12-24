@@ -64,9 +64,9 @@ fn only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it(cx: &mut TestAppConte
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-more");
     hover(&mut vcx, "composer");
-    // The pointer is off the row, and the menu still works: its second
-    // entry is Reply.
-    vcx.simulate_keystrokes("down down enter");
+    // The pointer is off the row, and the menu still works: Reply comes
+    // after the reactions and Add Reaction.
+    vcx.simulate_keystrokes("down down down enter");
     vcx.run_until_parked();
     let replying = vcx.read_entity(&shell, |s, cx| s.replying(cx).map(|r| r.message));
     assert_eq!(replying, Some(row_id(9)));
@@ -321,7 +321,7 @@ fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
     let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     assert_eq!(
         said[0].message,
-        "This message has reached the reaction limit (20)"
+        "This message has reached the reaction limit (20)."
     );
 
     with(&mut vcx, 19);
@@ -358,4 +358,25 @@ fn escape_drops_a_reply_and_delete_asks_first(cx: &mut TestAppContext) {
         *sent.actions.borrow(),
         [(ch(fixtures::GENERAL), row_id(11), MessageAction::Delete)]
     );
+}
+
+/// The question about a message goes with its server: it closes when
+/// another one is shown, and deletes nothing there.
+#[gpui::test]
+fn a_server_switch_closes_the_delete_question(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-delete-11");
+    assert!(vcx.debug_bounds("delete-message-confirm").is_some());
+    let other = owncord_client::types::SessionId::new(4).unwrap();
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_server(other);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("delete-message-confirm").is_none());
+    assert!(sent.actions.borrow().is_empty());
 }

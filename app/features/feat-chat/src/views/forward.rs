@@ -23,8 +23,9 @@ use owncord_client::types::{
 use owncord_ui::dialog::{close_later, error_line, frame, named_buttons, present};
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{ComposerEditor, FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_ui::{ComposerEditor, FieldEvent, Key, OverlayHost, Text, TextField, Theme, streamer};
 use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::forward::{
     ForwardRun, ForwardSource, ForwardStatus, ForwardTarget, MAX_FORWARD_TARGETS, TargetKind,
@@ -32,7 +33,7 @@ use owncord_viewmodel::forward::{
 };
 
 use super::autocomplete::kind_label;
-use super::messages::plain_text;
+use super::plain::{plain_text, say_time};
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -51,7 +52,8 @@ pub(crate) struct ForwardDialog {
     session: SessionId,
     message: MessageId,
     source: ForwardSource,
-    preview: SharedString,
+    /// The message as one line, and as it reads while streaming.
+    preview: [SharedString; 2],
     search: TextField,
     note: ComposerEditor,
     /// The row the keys are on.
@@ -80,7 +82,7 @@ fn reason(outcome: Option<ActionOutcome>) -> Key {
             Key::ForwardOther,
         ),
         Some(ActionOutcome::Unconfirmed) => Key::ForwardUnconfirmed,
-        Some(ActionOutcome::NotSent | ActionOutcome::Done) | None => Key::ForwardOffline,
+        Some(ActionOutcome::NotSent | ActionOutcome::Done) | None => Key::ErrorNotConnected,
     }
 }
 
@@ -89,12 +91,11 @@ fn status_text(status: ForwardStatus) -> Text {
         ForwardStatus::Waiting => Text::new(Key::ForwardWaiting),
         ForwardStatus::Sending => Text::new(Key::ForwardSending),
         ForwardStatus::Sent => Text::new(Key::ForwardSent),
-        ForwardStatus::Failed { outcome, copied } => Text::new(if copied {
-            Key::ForwardNoteFailed
-        } else {
-            Key::ForwardFailed
-        })
-        .arg("reason", Text::new(reason(outcome)).resolve()),
+        ForwardStatus::Failed {
+            outcome,
+            copied: true,
+        } => Text::new(Key::ForwardNoteFailed).arg("reason", Text::new(reason(outcome)).resolve()),
+        ForwardStatus::Failed { outcome, .. } => Text::new(reason(outcome)),
     }
 }
 
@@ -106,8 +107,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session = self.open.as_ref().map(|o| o.session);
-        if let (Some(session), Some(message)) = (session, row.server_id()) {
+        if let (Some(session), Some(message)) = (self.session(cx), row.server_id()) {
             ForwardDialog::open(self, session, message, row, window, cx);
         }
     }
@@ -133,10 +133,12 @@ impl ForwardDialog {
             files: !row.attachments.is_empty(),
         };
         let watched = (m.shown_tree().clone(), m.direct.clone(), m.blocks.clone());
-        let preview: String = plain_text(&row.content, &shell.names.borrow())
-            .chars()
-            .take(PREVIEW_CHARS)
-            .collect();
+        let preview = [false, true].map(|streaming| {
+            let (names, time) = (shell.names.borrow(), say_time(m, None, cx));
+            let line = plain_text(&row.content, &names, streaming, &time);
+            let line: String = line.chars().take(PREVIEW_CHARS).collect();
+            line.into()
+        });
         let search = TextField::new(Text::new(Key::ForwardSearch), false, window, cx);
         let note = ComposerEditor::area(Text::new(Key::ForwardNote), 2, 4, window, cx);
         let host = shell.overlay.clone();
@@ -148,7 +150,12 @@ impl ForwardDialog {
                     this.go(0, cx);
                 }
             });
-            let writing = note.subscribe(window, cx, |_: &mut Self, _, _, cx| cx.notify());
+            let writing = note.subscribe(window, cx, |this: &mut Self, _, _, cx| {
+                if !this.note.value(cx).trim().is_empty() {
+                    drop(this.host.update(cx, |o, _| o.keep_on_scrim()));
+                }
+                cx.notify();
+            });
             let _events = vec![
                 typing,
                 writing,
@@ -164,7 +171,7 @@ impl ForwardDialog {
                 session,
                 message,
                 source,
-                preview: preview.into(),
+                preview,
                 search,
                 note,
                 at: 0,
@@ -424,11 +431,8 @@ impl ForwardDialog {
                         })
                         .collect()
                 });
-                d.child(
-                    uniform_list("forward-rows", count, rows)
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                )
+                let rows = uniform_list("forward-rows", count, rows).track_scroll(&self.scroll);
+                d.child(barred_list(rows, &self.scroll, Bar::List))
             }))
             .child(
                 div()
@@ -511,7 +515,7 @@ fn place_row(target: &ForwardTarget, first: Option<gpui::Div>, cx: &App) -> gpui
                 .min_w_0()
                 .truncate()
                 .text_color(t.colors.header_primary)
-                .child(SharedString::from(target.name.clone())),
+                .child(streamer::line(&target.name, cx).0),
         )
 }
 
@@ -520,6 +524,12 @@ impl Render for ForwardDialog {
         let t = *Theme::of(cx);
         let (cancel, send) = (cx.entity().downgrade(), cx.entity().downgrade());
         let busy = self.is_running();
+        let [shown, streamed] = &self.preview;
+        let preview = if streamer::on(cx) {
+            streamed.clone()
+        } else {
+            shown.clone()
+        };
         let (body, labels, enabled) = match &self.run {
             Some(run) => (
                 self.results(run, cx),
@@ -533,7 +543,7 @@ impl Render for ForwardDialog {
         };
         frame(&t, Text::new(Key::ForwardTitle))
             .debug_selector(|| "forward".into())
-            .when(!self.preview.is_empty(), |d| {
+            .when(!preview.is_empty(), |d| {
                 d.child(
                     div()
                         .mb(t.space.s3)
@@ -543,7 +553,7 @@ impl Render for ForwardDialog {
                         .text_size(t.text.sm)
                         .text_color(t.colors.text_muted)
                         .truncate()
-                        .child(self.preview.clone()),
+                        .child(preview),
                 )
             })
             .child(body)

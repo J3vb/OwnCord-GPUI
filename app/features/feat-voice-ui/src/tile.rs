@@ -11,6 +11,7 @@ use owncord_services::{Person, Spot, avatar_picture, opens_profile};
 use owncord_ui::Avatar;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, context_menu, icon};
+use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, Key, MenuSide, RowFocus, Text, Theme, UserText, opens_person};
 use owncord_viewmodel::{CallPerson, PackRect, TileKey};
 
@@ -527,7 +528,6 @@ impl CallView {
             .debug_selector(|| "call-cards".into())
             .size_full()
             .overflow_y_scroll()
-            .track_scroll(self.people.scroll())
             .flex()
             .flex_col()
             // Centred while they fit, scrolled from the start when not.
@@ -546,6 +546,7 @@ impl CallView {
                     ),
             )
             .child(div().flex_1())
+            .with_bar_of(self.people.scroll(), Bar::List)
             .into_any_element()
     }
 
@@ -570,7 +571,6 @@ impl CallView {
             .top(px(area.y))
             .w(px(area.width))
             .h(px(area.height))
-            .track_scroll(self.people.scroll())
             .p(t.space.s2)
             .flex()
             .gap(t.space.s2)

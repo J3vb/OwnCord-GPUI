@@ -288,11 +288,16 @@ impl PinStore {
     /// earlier keep no session tickets (TLS-11), so the next handshake asks
     /// again.
     pub fn forget(&self, key: &ServerKey) {
+        self.forget_entry(key.as_str());
+    }
+
+    /// [`Self::forget`] for the key of an entry of [`Self::snapshot`].
+    pub fn forget_entry(&self, key: &str) {
         let mut vouches = self.vouches.lock().unwrap_or_else(PoisonError::into_inner);
-        vouches.remove(key.as_str());
+        vouches.remove(key);
         let _ = self.update(|pins| {
-            let a = pins.certs.remove(key.as_str()).is_some();
-            let b = pins.web_pki.remove(key.as_str()).is_some();
+            let a = pins.certs.remove(key).is_some();
+            let b = pins.web_pki.remove(key).is_some();
             if a || b { Ok(()) } else { Err(PinError::Stale) }
         });
     }

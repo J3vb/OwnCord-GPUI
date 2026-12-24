@@ -22,7 +22,7 @@ use super::group_dm::{MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, Op, collapse_spac
 use super::people_pick::{PeoplePick, PickEvent, candidates};
 use super::shell::ServerShell;
 use crate::ChatActions;
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present, tell_if_closed};
 
 /// Most people one can pick: a group holds ten, the viewer included.
 const MAX_PICKS: usize = MAX_GROUP_MEMBERS - 1;
@@ -44,7 +44,7 @@ pub struct NewMessageView {
     pub busy: bool,
 }
 
-/// "New Direct Message": search, pick up to nine people, Create.
+/// "New DM": search, pick up to nine people, Create.
 pub(crate) struct NewMessageDialog {
     chat: Rc<dyn ChatActions>,
     models: Entity<ViewModels>,
@@ -226,6 +226,7 @@ impl NewMessageDialog {
         self.error = None;
         cx.notify();
         let session = self.session;
+        let asked_at = self.models.read(cx).navigator.read(cx).on_screen();
         let me = cx.entity().downgrade();
         let (dock, window) = (self.dock.clone(), self.window);
         self.chat.create_group_dm(
@@ -235,14 +236,14 @@ impl NewMessageDialog {
             Box::new(move |result, cx| match result {
                 Ok(channel) => {
                     // The group is shown whether or not the picker is still
-                    // up, and only while the viewer is on its server. In a
-                    // later step: the answer may come from inside a window
-                    // update (G-413).
+                    // up, and only while the viewer is on its server and
+                    // opened nothing else. In a later step: the answer may
+                    // come from inside a window update (G-413).
                     cx.defer(move |cx| {
                         drop(window.update(cx, |_, window, cx| {
                             let narrow = DirectDock::narrow(window);
                             drop(dock.update(cx, |d, cx| {
-                                d.show_created(session, channel, narrow, cx);
+                                d.show_asked(session, channel, asked_at, narrow, cx);
                             }));
                         }));
                     });
@@ -251,7 +252,11 @@ impl NewMessageDialog {
                         close_later(&d.host, cx.entity_id(), d.window, cx);
                     }));
                 }
-                Err(e) => drop(me.update(cx, |d, cx| d.refused(e, cx))),
+                Err(e) => {
+                    let told = me.update(cx, |d, cx| d.refused(e, cx));
+                    let why = Text::new(group_error(e, Op::Create));
+                    tell_if_closed(&told, Some(why), cx);
+                }
             }),
             cx,
         );

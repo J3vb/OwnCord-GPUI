@@ -147,12 +147,37 @@ async fn the_fake_sends_what_the_real_server_sends() {
     late.send("ping", json!({}));
     a2.send("voice_leave", json!({}));
 
+    // A DM call, moves between voice channels, statuses, and what the server
+    // says of itself.
+    b.send("presence_update", json!({"status": "dnd"}));
+    let status = json!({"status": "dnd", "custom_status": "in a meeting"});
+    a.send("presence_update", status);
+    let call = server.add_dm(BOB, 0);
+    a.send("voice_join", json!({"channel_id": call}));
+    a.send("call_ring", json!({"channel_id": call}));
+    b.send("call_decline", json!({"channel_id": call}));
+    server.script(|s| s.join_to_create = vec![(11, 12)]);
+    let to = json!({"user_id": ALICE, "to_channel_id": 10});
+    b.send("voice_mod_move", to);
+    a.send("voice_join", json!({"channel_id": 11}));
+    a.send("voice_join", json!({"channel_id": 10}));
+    let out = json!({"user_id": ALICE, "channel_id": 10});
+    b.send("voice_mod_kick", out);
+    let stranger = device(&server, "nobody's");
+    let old = server.virtual_device("a");
+    old.send("auth", json!({"token": "a", "epoch": 1}));
+    server.restart_notice(5, 0);
+
     let mut sent = server.reply_shapes();
-    for mut d in [a, b, a2, late] {
+    // Null has the right shape too.
+    let mut line_told = false;
+    for mut d in [a, b, a2, late, stranger, old] {
         for f in d.received() {
             sent.observe(f["type"].as_str().unwrap(), &f["payload"]);
+            line_told |= f["payload"]["custom_status"] == "in a meeting";
         }
     }
+    assert!(line_told, "a status line reaches the others");
     let differences = sent.differences(&Shapes::recorded());
     assert_eq!(differences, Vec::<String>::new());
 
@@ -167,6 +192,13 @@ async fn the_fake_sends_what_the_real_server_sends() {
         "dm_request",
         "thread_follow_update",
         "voice_state",
+        "auth_error",
+        "presence",
+        "call_incoming",
+        "call_declined",
+        "voice_moved",
+        "voice_disconnected",
+        "server_restart",
         "GET messages",
         "GET dms",
         "GET threads",

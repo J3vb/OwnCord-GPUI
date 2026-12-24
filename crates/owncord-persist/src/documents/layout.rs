@@ -48,6 +48,10 @@ pub struct ServerLayout {
     /// The account (user id) the tabs are of; `None` without tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_user: Option<i64>,
+    /// The DM popup's width and height in logical pixels, once the user
+    /// chose them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_popup: Option<(u32, u32)>,
     /// The stickers sent last, newest first, by sticker id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stickers: Vec<i64>,
@@ -191,6 +195,7 @@ impl LayoutFile {
     #[must_use]
     pub fn within_bounds(&self) -> bool {
         let fits = |s: &String| !s.is_empty() && s.len() <= MAX_LAYOUT_FIELD_BYTES;
+        let side = 1..=MAX_WINDOW_SIDE;
         self.window.is_none_or(|w| w.within_bounds())
             && self.recent_emoji.len() <= MAX_LAYOUT_EMOJI
             && self.recent_emoji.iter().all(fits)
@@ -204,6 +209,7 @@ impl LayoutFile {
             && self.servers.iter().all(|(key, s)| {
                 fits(key)
                     && s.dm_tabs.len() <= MAX_LAYOUT_TABS
+                    && (s.dm_popup).is_none_or(|(w, h)| side.contains(&w) && side.contains(&h))
                     && s.stickers.len() <= MAX_LAYOUT_STICKERS
                     && s.folded.len() <= MAX_LAYOUT_GROUPS
                     && s.folded.iter().all(fits)
@@ -248,6 +254,7 @@ mod tests {
                 folded,
                 dm_tabs: vec![40, 41],
                 dm_user: Some(7),
+                dm_popup: Some((480, 530)),
                 stickers: vec![3, 1],
                 sticker_user: Some(7),
                 welcome_closed: Some("Game night on Friday".into()),
@@ -300,6 +307,6 @@ mod tests {
         assert!(read.recent_emoji.is_empty() && read.tabs.is_empty());
         let home = &read.servers["chat.example"];
         assert!(home.folded.contains("cat:7") && home.dm_tabs.is_empty());
-        assert_eq!(home.welcome_closed, None);
+        assert_eq!((&home.welcome_closed, home.dm_popup), (&None, None));
     }
 }

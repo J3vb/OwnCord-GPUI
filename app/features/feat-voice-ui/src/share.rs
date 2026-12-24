@@ -102,12 +102,8 @@ impl ShareChoice {
     /// sent in the lowest.
     #[must_use]
     pub fn with_mode(self, mode: ShareMode) -> Self {
-        let quality = match (mode, self.quality) {
-            (ShareMode::Detail, _) | (_, ShareQuality::Low) => ShareQuality::High,
-            (ShareMode::Motion, quality) => quality,
-        };
         Self {
-            quality,
+            quality: mode.quality(self.quality),
             ..self.running_in(mode)
         }
     }
@@ -115,11 +111,11 @@ impl ShareChoice {
     /// Another mode for the share that runs: the viewers keep its size.
     #[must_use]
     fn running_in(self, mode: ShareMode) -> Self {
-        let fps = match mode {
-            ShareMode::Detail => 30,
-            ShareMode::Motion => 60,
-        };
-        Self { mode, fps, ..self }
+        Self {
+            mode,
+            fps: mode.fps(),
+            ..self
+        }
     }
 
     /// The rate `fps` stands for: crisp text in the lowest quality has a rate

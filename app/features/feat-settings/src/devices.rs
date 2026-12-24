@@ -79,10 +79,15 @@ impl SettingsWindow {
         if let Some(d) = self.device(kind, &id) {
             return SharedString::from(d.name.to_string());
         }
-        let name = if saved.is_empty() { id } else { saved };
+        // The id says nothing to the user, so it never shows.
+        let name = if saved.is_empty() {
+            Text::new(Key::SettingsDevicePicked).resolve()
+        } else {
+            SharedString::from(saved)
+        };
         // Until the list is read, the pick shows as it is saved.
         if self.devices.list.is_none() {
-            return SharedString::from(name);
+            return name;
         }
         Text::new(Key::SettingsDeviceMissing)
             .arg("name", name)
@@ -126,6 +131,7 @@ impl SettingsWindow {
                     ButtonKind::Secondary,
                     UserText::new(self.device_label(kind)),
                 )
+                .caret()
                 .with_menu(self.device_items(kind, cx)),
             )
     }

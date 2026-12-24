@@ -27,6 +27,9 @@
 //! time is up, also after a restart, unless another status came meanwhile,
 //! from here or from another device. The end of a custom status is the
 //! server's; this device only remembers it to show it.
+//!
+//! A status chosen on this computer is for every server, so it can also come
+//! from a choice made while this one was away (`chosen_status.rs`).
 
 pub use crate::rows::StatusTimer;
 use owncord_proto::payloads::{PresenceUpdate, UserStatus};
@@ -34,6 +37,10 @@ use owncord_proto::{RequestId, WsErrorCode};
 use std::time::Duration;
 use tokio::time::Instant;
 
+use super::chosen_status::ChosenStatus;
+
+mod choice;
+mod due;
 mod timer;
 
 /// The server's window plus a second of slack (it measures from receipt).
@@ -62,6 +69,9 @@ pub struct PresenceChange {
     pub custom_status: Option<String>,
     /// When the server clears that custom status; `None` for never.
     pub clear_at_ms: Option<i64>,
+    /// When the status was chosen, which tells the choices made on this
+    /// computer apart; `None` for one that is for this server alone.
+    pub chosen_ms: Option<i64>,
 }
 
 /// A custom status and when the server clears it, Unix ms.
@@ -119,6 +129,12 @@ pub struct PresenceOut {
     timer_before: Option<StatusTimer>,
     /// The end of the custom status, as far as this device knows.
     clears: Clears,
+    chosen: ChosenStatus,
+}
+
+/// Whether `w` brings a status the user chose.
+fn brings_choice(w: &Waiting) -> bool {
+    !w.auto && w.change.status.is_some()
 }
 
 fn merge(older: Waiting, newer: Waiting) -> Waiting {
@@ -135,8 +151,9 @@ fn merge(older: Waiting, newer: Waiting) -> Waiting {
                 older.change.clear_at_ms
             },
             custom_status: newer.change.custom_status.or(older.change.custom_status),
-            // Kept in `timer`, not in what is sent.
+            // Kept in `timer` and `chosen`, not in what is sent.
             until_ms: None,
+            chosen_ms: None,
             status: newer.change.status.or(older.change.status),
         },
     }
@@ -179,8 +196,15 @@ impl PresenceOut {
     }
 
     /// Queues `next`, merged into anything waiting: the newer status and the
-    /// newer custom status win, each on its own.
-    pub fn set(&mut self, next: PresenceChange) {
+    /// newer custom status win, each on its own. A choice the server took
+    /// before is left out: what it says now is newer.
+    pub fn set(&mut self, mut next: PresenceChange) {
+        if next.status.is_some() && !self.chosen.set(next.chosen_ms) {
+            next.status = None;
+            if next.custom_status.is_none() {
+                return;
+            }
+        }
         if let Some(s) = next.status {
             self.auto_idle = false;
             self.idle_chosen = s == UserStatus::Idle;
@@ -375,46 +399,6 @@ impl PresenceOut {
         }
     }
 
-    fn send_at(&self, now: Instant) -> Option<Instant> {
-        self.pending.as_ref()?;
-        self.own()?;
-        let window = self.last_sent.map_or(now, |t| t + PRESENCE_GAP);
-        Some(self.retry_at.map_or(window, |r| window.max(r)))
-    }
-
-    /// When [`Self::take_due`] has something to do, `None` when nothing
-    /// waits. A time in the past means now.
-    pub fn due_at(&self, now: Instant) -> Option<Instant> {
-        let settle = self
-            .sent
-            .as_ref()
-            .filter(|s| !s.answered && s.other.is_some())
-            .map(|s| s.at + PRESENCE_GAP);
-        self.send_at(now).into_iter().chain(settle).min()
-    }
-
-    /// Takes the waiting change when it is due, as the frame to write.
-    pub fn take_due(&mut self, now: Instant, now_ms: i64) -> Option<(Waiting, PresenceUpdate)> {
-        self.expire(now);
-        if self.send_at(now)? > now {
-            return None;
-        }
-        let own = self.own()?;
-        let waiting = self.pending.take()?;
-        let change = &waiting.change;
-        let text = change.custom_status.as_deref().unwrap_or_default();
-        let clear_in = change.clear_at_ms.filter(|_| !text.is_empty()).map(|at| {
-            let seconds = at.saturating_sub(now_ms).saturating_add(999) / 1000;
-            seconds.clamp(*CLEAR_IN.start(), *CLEAR_IN.end())
-        });
-        let frame = PresenceUpdate {
-            status: change.status.unwrap_or(own),
-            custom_status: change.custom_status.clone(),
-            custom_status_expires_in: clear_in,
-        };
-        Some((waiting, frame))
-    }
-
     /// The frame for `waiting`, with `status`, went to the writer as `id`
     /// at `now`.
     pub fn sent(&mut self, id: RequestId, waiting: Waiting, status: UserStatus, now: Instant) {
@@ -444,28 +428,40 @@ impl PresenceOut {
 
     /// An error answered `id`. A rate-limited frame of ours waits for the
     /// next window; any other refusal is final, and the status the server
-    /// holds is shown again. Returns whether `id` was ours.
-    pub fn refused(&mut self, id: RequestId, code: Option<WsErrorCode>, now: Instant) -> bool {
-        let Some(sent) = self.sent.take_if(|s| s.id == id) else {
-            return false;
-        };
+    /// holds is shown again. `None` when `id` was not ours, else whether a
+    /// custom status the viewer typed is lost with it.
+    pub fn refused(
+        &mut self,
+        id: RequestId,
+        code: Option<WsErrorCode>,
+        now: Instant,
+    ) -> Option<bool> {
+        let sent = self.sent.take_if(|s| s.id == id)?;
         self.clears = sent.cleared;
         let status = sent.waiting.change.status;
         let newest = status.is_some() && self.pending_status().is_none();
+        let text = sent.waiting.change.custom_status.is_some();
         if code == Some(WsErrorCode::RateLimited) {
             self.last_sent = Some(now);
             if newest {
                 self.mine = status;
             }
-            if status.is_some() || sent.waiting.change.custom_status.is_some() {
+            if status.is_some() || text {
                 self.requeue(sent.waiting);
             }
-        } else if newest {
+            return Some(false);
+        }
+        if newest {
+            if !sent.waiting.auto {
+                self.chosen.tell();
+                let until_ms = self.timer.map(|t| t.until_ms);
+                (self.chosen).refused(status == Some(UserStatus::Dnd), until_ms);
+            }
             self.mine = None;
             self.idle_chosen &= self.server == Some(UserStatus::Idle);
             self.timer = (self.timer_before.take()).filter(|t| self.server == Some(t.status));
         }
-        true
+        Some(text)
     }
 
     /// The connection ended: a frame the server has not answered may never

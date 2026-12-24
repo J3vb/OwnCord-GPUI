@@ -33,6 +33,9 @@ pub struct Script {
     pub voice_replayed_last: bool,
     /// Refuse every `chat_send` with this error code (nothing is stored).
     pub refuse_sends: Option<&'static str>,
+    /// Refuse every `presence_update` that sets a custom status with this
+    /// error code.
+    pub refuse_status: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
@@ -43,6 +46,8 @@ pub struct Script {
     pub auth_ok_patch: Option<Value>,
     /// Replace these keys of the next `ready`s, one entry each.
     pub ready_patches: VecDeque<Value>,
+    /// Hold each `ready` until `FakeServer::release_ready`.
+    pub hold_ready: bool,
     /// The patches above are wrong on purpose: patched frames go out without
     /// the check against the real server's shapes.
     pub patches_are_wrong: bool,
@@ -65,12 +70,12 @@ pub struct Script {
     pub cut_at_join: bool,
     /// Swallow `voice_join` entirely (no seat, no answer).
     pub swallow_joins: bool,
-    /// `ready` waits for `FakeServer::release_ready`.
-    pub hold_ready: bool,
     /// End a call without the `voice_leave` broadcast, as if it is late.
     pub silent_leaves: bool,
     /// Refuse a `call_ring` in these DMs with this error code.
     pub refuse_rings: Vec<(i64, &'static str)>,
+    /// Refuse every `presence_update` with this error code.
+    pub refuse_presence: Option<&'static str>,
     /// Refuse every voice moderation command with this error code.
     pub refuse_moderation: Option<&'static str>,
     /// The person to move is reconnecting: they are taken out of voice and

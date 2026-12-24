@@ -14,7 +14,7 @@ use gpui::{
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Button, Key, Text, Theme};
+use owncord_ui::{Button, Key, Text, Theme, pressable};
 
 use super::expressions::{Field, PickerTab};
 use super::upload_tray::UploadTray;
@@ -175,11 +175,16 @@ impl UploadTray {
             .items_center()
             .justify_center()
             .rounded(Theme::of(cx).radius.sm)
-            .text_color(if ready { c.accent } else { c.interactive_muted })
+            .text_color(if ready {
+                c.accent_text
+            } else {
+                c.interactive_muted
+            })
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .tooltip(tooltip(Text::new(Key::ComposerSend).resolve()))
             .when(ready, |d| {
-                d.cursor_pointer()
+                pressable(d, cx)
+                    .cursor_pointer()
                     .hover(move |s| s.bg(c.bg_hover))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.composer.focus(window, cx);
@@ -281,7 +286,8 @@ fn gif_button(
         .rounded(t.radius.sm)
         .tooltip(tooltip(Text::new(tip).resolve()))
         .when(offered, |d| {
-            d.cursor_pointer()
+            pressable(d, cx)
+                .cursor_pointer()
                 .hover(move |s| s.bg(c.bg_hover))
                 .on_click(move |_, window, cx| open(window, cx))
         })

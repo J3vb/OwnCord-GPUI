@@ -3,8 +3,9 @@
 use gpui::InteractiveElement as _;
 use gpui::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, div, px};
 use owncord_client::moderation::{ActionRow, ReportDetail, ReportEvent, ReportStep};
+use owncord_ui::components::body_text;
 use owncord_ui::moderation_words::{kind_key, outcome_key, reason_key};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::parse_server_time;
 
 use crate::center::ModerationCenter;
@@ -52,9 +53,8 @@ impl ModerationCenter {
         let what = Text::new(Key::ModHistoryAction)
             .arg("name", names.short(a.actor_id, cx))
             .arg("action", Text::new(kind_key(a.kind)).resolve());
-        let reason = (!a.reason.is_empty()).then(|| {
-            Text::new(Key::ModHistoryReason).arg("reason", UserText::new(a.reason.clone()).0)
-        });
+        let reason = (!a.reason.is_empty())
+            .then(|| Text::new(Key::ModHistoryReason).arg("reason", body_text(&a.reason)));
         let end = match (&a.lifted_at, &a.expires_at) {
             (Some(at), _) => Some((Key::ModHistoryLifted, at)),
             (None, Some(at)) => Some((Key::ModHistoryUntil, at)),

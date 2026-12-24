@@ -1,5 +1,7 @@
 //! Key slots: when a staged key is sent with (`e2eeWorker.test.ts`).
 
+use zeroize::Zeroizing;
+
 use super::*;
 
 fn fk(b: u8) -> FrameKey {
