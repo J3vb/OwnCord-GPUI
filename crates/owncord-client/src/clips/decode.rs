@@ -74,7 +74,7 @@ impl Clip {
 
     /// How long the clip plays.
     pub fn duration(&self) -> Duration {
-        Duration::from_secs_f64(self.frames() as f64 / f64::from(self.rate))
+        super::length(self.frames(), self.rate)
     }
 }
 
