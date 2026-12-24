@@ -1051,7 +1051,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: without the long-path opt-in, Windows limits a whole path to 260 characters (`MAX_PATH`), and the runner's temp folder is already deep; Linux limits only each name to 255 bytes.
 - Fix: the test sizes its name to the folder on Windows. A real save goes where the save dialog allowed it, which applies the same limit.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-persist/src/part_file.rs`.
+- Refs: `crates/owncord-persist/src/files/part_file.rs`.
 
 ### G-445 symphonia does not decode Opus, the voice message codec
 - Symptom: symphonia 0.6.1 reads Ogg and WebM files whose track is Opus (it names the codec and reports the encoder delay) but has no Opus decoder, so voice messages, which are Ogg or WebM Opus, would not play.
@@ -1144,7 +1144,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `WriterHandle::write` only queues; a disk error shows up only from `flush` or `stop`. A write-behind task that has not queued yet when the app stops the writer gets `Closed`, and its change is lost.
 - Fix: the flusher waits on `flush` after each write and counts its error; `PeerPinStore::flush` queues the newest pins and waits, and the app calls it before stopping the writer. Any other write-behind store must do the same.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-persist/src/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
+- Refs: `crates/owncord-persist/src/files/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
 
 ### G-205 Asking core for a resync whenever the engine refuses one trades resyncs in a loop
 - Symptom: in the design of the recovery of call signals the voice engine refuses as busy, asking core for a resync on every refusal makes a refused resync ask for the next one: under paused tokio time a test never goes idle, and in the app the session task and the voice router stay busy for as long as the engine stays full.

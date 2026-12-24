@@ -1719,7 +1719,7 @@ alone except pins and call volumes.
 - Documents are written through the persist writer: `tempfile` in the same
   directory, `fsync`, rename, directory `fsync` on Linux; one writer process
   (single-instance lock). Four writers make their own atomic write, each safe
-  and ordered by itself: the picture cache (`owncord-persist/src/blobs.rs`,
+  and ordered by itself: the picture cache (`owncord-persist/src/files/blobs.rs`,
   its own lock), the unsent messages and the warm-start snapshot
   (`owncord-client/src/unsent.rs` and `warm.rs`, their own save order) and the
   graphics card mark (`owncord-client/src/graphics.rs`, written before the
