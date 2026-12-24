@@ -322,7 +322,11 @@ pub(super) fn row_marks(
                 .into_any_element(),
         );
     }
-    view
+    // Last: why it cannot be joined is the row's own hover text.
+    match super::voice_gate::join_lock(shell.models.read(cx), session, row.id, cx) {
+        Some(why) => view.muted(true).hint(why.resolve()),
+        None => view,
+    }
 }
 
 /// "Create" on a channel that makes a room for whoever joins, or "Temp" on

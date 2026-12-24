@@ -16,6 +16,7 @@ use owncord_viewmodel::VoiceParticipant;
 use super::call_card::may_join;
 use super::shell::{Fold, ServerShell};
 use super::voice::CallButtons;
+use super::voice_gate::join_lock;
 use edge::Edge;
 
 mod edge;
@@ -238,7 +239,8 @@ impl ServerShell {
             cx.notify();
             return;
         }
-        let joins = may_join(m, session, channel, cx);
+        let joins =
+            may_join(m, session, channel, cx) && join_lock(m, session, channel, cx).is_none();
         self.click_voice_channel(channel, cx);
         if joins {
             let voice = models.read(cx).voice.clone();

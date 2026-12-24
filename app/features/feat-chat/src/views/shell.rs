@@ -1280,13 +1280,10 @@ impl ServerShell {
         let voice = m.voice.read(cx);
         if self.call.is_some() && voice.held() && voice.place() == Some((session, channel)) {
             self.models.update(cx, |m, cx| m.open_call(cx));
-        } else if may_join(m, session, channel, cx) {
-            match super::posting::join_refusal(m, session, cx) {
-                Some(why) => {
-                    Toast::new(ToastKind::Info, why).show(cx);
-                }
-                None => self.chat.join_voice(session, channel, cx),
-            }
+        } else if !self.refuse_join(session, channel, cx)
+            && may_join(self.models.read(cx), session, channel, cx)
+        {
+            self.chat.join_voice(session, channel, cx);
         }
         cx.notify();
     }
