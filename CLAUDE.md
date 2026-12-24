@@ -1,10 +1,9 @@
 # OwnCord-GPUI
 
-A native OwnCord desktop client in Rust + GPUI for Windows and Linux. It began
-as a spike (`docs/spike-plan.md`); the full build is under way. Every change
-follows the design in `docs/architecture.md` (decisions in section 15 and, one
-file each, in `docs/decisions/`). That
-file is large: list its headings and read the sections your change touches.
+A native OwnCord desktop client in Rust + GPUI for Windows and Linux. Every
+change follows the design in `docs/architecture.md` (decisions in section 15
+and, one file each, in `docs/decisions/`). That file is large: list its
+headings and read the sections your change touches.
 The supported client is the Tauri app in J3vb/OwnCord; this repo never changes
 it.
 

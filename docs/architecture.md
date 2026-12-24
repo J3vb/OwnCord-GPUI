@@ -273,9 +273,7 @@ Enforcement:
    `multiple_unsafe_ops_per_block`, and a `// SAFETY:` comment per block. All
    other crates inherit `unsafe_code = "forbid"`.
 4. `deny.toml` bans globally: `openssl`, `openssl-sys`, `native-tls`, `git2`,
-   `gtk` and `gtk-sys`; the rustls `ring` feature (feature ban; whether `ring`
-   as a crate can be banned is decided by the link probe, because LiveKit's
-   own dependencies may pull it); LiveKit's `rustls-tls-*` and `native-tls*`
+   `gtk` and `gtk-sys`; `ring`, as the rustls feature and as a crate; LiveKit's `rustls-tls-*` and `native-tls*`
    features; wildcard versions; unknown registries; git sources other than the
    pinned OwnCord repository.
 5. `clippy.toml` `disallowed-methods`: `tokio::sync::mpsc::unbounded_channel`,
@@ -1719,7 +1717,7 @@ alone except pins and call volumes.
 - Documents are written through the persist writer: `tempfile` in the same
   directory, `fsync`, rename, directory `fsync` on Linux; one writer process
   (single-instance lock). Four writers make their own atomic write, each safe
-  and ordered by itself: the picture cache (`owncord-persist/src/blobs.rs`,
+  and ordered by itself: the picture cache (`owncord-persist/src/files/blobs.rs`,
   its own lock), the unsent messages and the warm-start snapshot
   (`owncord-client/src/unsent.rs` and `warm.rs`, their own save order) and the
   graphics card mark (`owncord-client/src/graphics.rs`, written before the
