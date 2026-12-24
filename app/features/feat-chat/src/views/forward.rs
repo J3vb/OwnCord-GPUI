@@ -106,8 +106,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session = self.open.as_ref().map(|o| o.session);
-        if let (Some(session), Some(message)) = (session, row.server_id()) {
+        if let (Some(session), Some(message)) = (self.session(cx), row.server_id()) {
             ForwardDialog::open(self, session, message, row, window, cx);
         }
     }

@@ -344,11 +344,9 @@ impl ServerShell {
             return;
         }
         let drafts = self.models.read(cx).drafts.read(cx);
-        let kept = self
-            .open
-            .as_ref()
+        let kept = (self.session(cx))
             .zip(row.server_id())
-            .and_then(|(o, id)| drafts.edit(o.session, id, &row.content))
+            .and_then(|(session, id)| drafts.edit(session, id, &row.content))
             .map(str::to_owned);
         let content = kept.unwrap_or_else(|| row.content.to_string());
         self.open_edit(row, &content, window, cx);
@@ -717,9 +715,9 @@ impl ServerShell {
 
     /// Opens the window that reports `row` to the moderators.
     fn ask_report(&self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self.open.as_ref() {
+        if let Some(session) = self.session(cx) {
             self.chat
-                .report_message(&self.overlay, open.session, row, window, cx);
+                .report_message(&self.overlay, session, row, window, cx);
         }
     }
 
@@ -866,12 +864,10 @@ impl ServerShell {
         // A server row's text is the server's fallback sentence, never
         // shown: its dialog has no preview line.
         let preview = (!row.is_server_row()).then(|| {
+            let text = super::messages::plain_text(&row.content, &self.names.borrow());
             Text::new(Key::DeletePreview)
                 .arg("author", row.author_name.to_string())
-                .arg(
-                    "text",
-                    super::messages::plain_text(&row.content, &self.names.borrow()),
-                )
+                .arg("text", super::delete_preview::says(row, text))
         });
         let body = std::iter::once(Text::new(Key::DeleteBody))
             .chain(preview)

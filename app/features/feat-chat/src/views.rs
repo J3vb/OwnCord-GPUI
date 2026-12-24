@@ -21,6 +21,7 @@ mod create_channel;
 mod create_poll;
 pub(crate) mod create_thread;
 mod delete_channel;
+mod delete_preview;
 pub mod direct;
 pub mod dm_bar;
 pub mod dm_data;
