@@ -11,7 +11,6 @@ use gpui::{
 };
 use owncord_services::{Person, profile_panel};
 
-use super::cached::CachedColumn;
 use super::shell::{Fold, ServerShell};
 use crate::actions::ToggleMembers;
 
@@ -46,10 +45,7 @@ impl ServerShell {
                 style.min_size.height = Some(Pixels::ZERO.into());
                 panel.cached(style).into_any_element()
             }
-            None => {
-                let width = owncord_ui::Theme::of(cx).layout.member_list_width;
-                CachedColumn::column(&self.member_pane, width).into_any_element()
-            }
+            None => self.member_column(cx),
         }
     }
 

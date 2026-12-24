@@ -1399,6 +1399,8 @@ mod layout;
 mod leaving;
 #[path = "shell/media.rs"]
 mod media;
+#[path = "shell/member_column.rs"]
+mod member_column;
 #[path = "shell/member_keys.rs"]
 mod member_keys;
 #[path = "shell/members.rs"]

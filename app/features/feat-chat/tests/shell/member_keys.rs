@@ -16,18 +16,18 @@ fn the_member_list_is_one_stop_for_tab(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
     let opened = watched(&mut vcx);
     tab_to(&shell, &mut vcx, "members");
-    // By name: fox, heron, lynx, otter and owl.
+    // The header, then by name: fox, heron, lynx, otter and owl.
     press(&mut vcx, "down down enter");
     let (person, beside) = last(&opened).unwrap();
-    assert_eq!(person, someone(4));
-    assert_eq!(beside.center().y, bounds(&mut vcx, "member-4").center().y);
+    assert_eq!(person, someone(3));
+    assert_eq!(beside.center().y, bounds(&mut vcx, "member-3").center().y);
 
     press(&mut vcx, "up shift-f10");
     assert!(last(&opened).is_none());
     press(&mut vcx, "escape");
     assert!(on_members(&shell, &mut vcx), "back on the row");
     press(&mut vcx, "shift-f10 down enter");
-    assert_eq!(last(&opened).unwrap().0, someone(3));
+    assert_eq!(last(&opened).unwrap().0, someone(2));
 
     tab_to(&shell, &mut vcx, "members");
     press(&mut vcx, "tab");
@@ -54,7 +54,7 @@ fn the_keys_reach_everybody_of_a_long_list(cx: &mut TestAppContext) {
         person.user.get()
     };
     tab_to(&shell, &mut vcx, "members");
-    let first = pressed(&mut vcx, "home enter");
+    let first = pressed(&mut vcx, "home down enter");
     let second = pressed(&mut vcx, "down enter");
     let final_one = pressed(&mut vcx, "end enter");
     assert_eq!(pressed(&mut vcx, "down enter"), final_one, "the end");
@@ -64,7 +64,7 @@ fn the_keys_reach_everybody_of_a_long_list(cx: &mut TestAppContext) {
     assert!(![before, final_one].contains(&page_up));
 
     // Scrolled far away with the mouse, the keyboard stays with the list.
-    pressed(&mut vcx, "home enter");
+    pressed(&mut vcx, "home down enter");
     let at = bounds(&mut vcx, "member-list").center();
     vcx.simulate_event(ScrollEvent {
         position: at,

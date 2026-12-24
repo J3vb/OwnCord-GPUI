@@ -13,6 +13,8 @@ keys! {
     MembersOnlineGroup = "Online \u{2014} {count}";
     /// "Offline — {count}".
     MembersOfflineGroup = "Offline \u{2014} {count}";
+    /// The handle on the list's left edge (UI-177).
+    MembersResize = "Resize member list";
     /// The member list while the server that has it cannot be reached.
     MembersNotLoaded = "The member list shows once you are connected.";
     /// A member's game line: "Playing {game}".

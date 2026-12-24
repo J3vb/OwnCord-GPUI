@@ -611,8 +611,7 @@ pub fn member_list(
         });
     div()
         .debug_selector(|| "member-list".into())
-        .w(t.layout.member_list_width)
-        .flex_none()
+        .size_full()
         .flex()
         .flex_col()
         .rounded(t.radius.lg)

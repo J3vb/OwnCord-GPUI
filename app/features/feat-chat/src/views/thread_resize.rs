@@ -22,8 +22,8 @@ const MAX: f32 = 960.;
 const DEFAULT: f32 = 380.;
 /// What a docked panel leaves of the window: the sidebar and the chat.
 const RESERVE: f32 = 640.;
-/// And the member list with its gap, while that has a column too.
-const MEMBERS: f32 = 248.;
+/// The gap beside the member list, while that has a column too.
+const MEMBERS_GAP: f32 = 8.;
 /// What a panel over the chat leaves of the window.
 const OVER_RESERVE: f32 = 48.;
 
@@ -61,7 +61,7 @@ impl ThreadPanel {
         let reserve = if fold == Fold::Narrow {
             OVER_RESERVE
         } else if ServerShell::members_docked(fold, members) {
-            RESERVE + MEMBERS
+            RESERVE + MEMBERS_GAP + super::member_column::kept_width(&self.models, cx)
         } else {
             RESERVE
         };
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn the_window_bounds_the_width() {
         assert_eq!(room(1280., RESERVE), 640.);
-        assert_eq!(room(1280., RESERVE + MEMBERS), 392.);
+        assert_eq!(room(1280., RESERVE + MEMBERS_GAP + 240.), 392.);
         assert_eq!(room(3000., RESERVE), MAX);
         assert_eq!(room(900., RESERVE), MIN);
         assert_eq!(room(890., OVER_RESERVE), 842.);

@@ -1574,7 +1574,7 @@ impl Render for ServerShell {
                     .child(
                         super::messages::main_pane(self, window, cx).when(reading, |d| {
                             let beside = if members_in_layout {
-                                t.layout.member_list_width
+                                self.member_width(cx)
                             } else {
                                 px(0.)
                             };

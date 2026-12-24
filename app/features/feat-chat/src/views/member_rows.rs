@@ -10,7 +10,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_services::{Person, Spot, avatar_picture, opens_profile, people_chat, person_menu};
-use owncord_ui::components::{MemberRowView, OnJoin, section_label};
+use owncord_ui::components::{MemberRowView, OnJoin};
 use owncord_ui::kit::{TextField, context_menu};
 use owncord_ui::scroll_bar::{Bar, barred_list};
 use owncord_ui::theme::parse_hex;
@@ -18,7 +18,9 @@ use owncord_ui::{Key as Words, ListFocus, RowFocus, Stops, Text, Theme, UserText
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::{MemberList, ViewModels};
 
-use super::panels::{group_label, member_line};
+use super::column_edge::ColumnEdge;
+use super::member_column::{folded, group_header};
+use super::panels::member_line;
 use owncord_ui::VirtualRows;
 
 /// A row's identity: a header, or a member under it. Somebody who moves to
@@ -33,19 +35,30 @@ struct Key {
 /// A group's header, or the group's member at an index.
 type Place = (usize, Option<usize>);
 
-/// The groups the rows were made from, where each row's words are, and the
-/// rows the keyboard goes to.
+/// What the keyboard goes to: the header of a group that folds, or somebody.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Stop {
+    Group(GroupKind),
+    Member(UserId),
+}
+
+/// The groups the rows were made from and which are folded (`None` in a
+/// search, where none is), where each row's words are, and the rows the
+/// keyboard goes to.
 #[derive(Clone)]
 struct Made {
     of: Arc<[MemberGroup]>,
+    folded: Option<Rc<[bool]>>,
     places: Rc<[Place]>,
-    stops: Stops<UserId>,
+    stops: Stops<Stop>,
 }
 
 pub(crate) struct MemberRows {
     rows: VirtualRows<Key>,
     made: RefCell<Option<Made>>,
-    keys: ListFocus<UserId>,
+    keys: ListFocus<Stop>,
+    /// The edge that resizes the column.
+    pub(super) edge: ColumnEdge,
     /// The people of a group conversation, which stand in the same column.
     pub(crate) group: RowFocus,
     /// The search in the title bar: its field, whether it is open, and the
@@ -69,6 +82,7 @@ impl MemberRows {
             rows: VirtualRows::new(),
             made: RefCell::new(None),
             keys: ListFocus::new(cx),
+            edge: ColumnEdge::new(cx),
             group: RowFocus::default(),
             search: TextField::new(Text::new(Words::MembersSearch), false, window, cx),
             open: false,
@@ -141,14 +155,16 @@ impl MemberRows {
         groups
     }
 
-    fn sync(&self, members: &MemberList, cx: &App) -> Made {
+    fn sync(&self, members: &MemberList, m: &ViewModels, cx: &App) -> Made {
         let groups = self.groups(members, cx);
+        let session = members.session();
+        let folded = (!self.searching(cx)).then(|| folded(&groups, session, m, cx));
         if let Some(made) = &*self.made.borrow()
             && Arc::ptr_eq(&made.of, &groups)
+            && made.folded.as_deref() == folded.as_deref()
         {
             return made.clone();
         }
-        let session = members.session();
         let (mut keys, mut places, mut stops) = (Vec::new(), Vec::new(), Vec::new());
         for (g, group) in groups.iter().enumerate() {
             let key = |member| Key {
@@ -156,11 +172,17 @@ impl MemberRows {
                 group: group.kind.clone(),
                 member,
             };
+            if folded.is_some() {
+                stops.push((Stop::Group(group.kind.clone()), keys.len()));
+            }
             keys.push(key(None));
             places.push((g, None));
+            if folded.as_ref().is_some_and(|f| f.get(g) == Some(&true)) {
+                continue;
+            }
             for (e, entry) in group.entries.iter().enumerate() {
                 if let Some(member) = members.members().get(entry.index) {
-                    stops.push((member.user, keys.len()));
+                    stops.push((Stop::Member(member.user), keys.len()));
                     keys.push(key(Some(member.user.get())));
                     places.push((g, Some(e)));
                 }
@@ -169,6 +191,7 @@ impl MemberRows {
         self.rows.sync(keys);
         let made = Made {
             of: groups,
+            folded: folded.map(Into::into),
             places: places.into(),
             stops: stops.into(),
         };
@@ -186,8 +209,8 @@ impl MemberRows {
         let m = models.read(cx);
         let members = m.shown_members().clone();
         let rooms = m.shown_tree().read(cx).voice_places();
-        let made = self.sync(members.read(cx), cx);
-        let (groups, places) = (made.of, made.places);
+        let made = self.sync(members.read(cx), m, cx);
+        let (groups, folded, places) = (made.of, made.folded, made.places);
         if places.is_empty() {
             return None;
         }
@@ -197,7 +220,9 @@ impl MemberRows {
             let row = places.get(ix).and_then(|&(g, e)| {
                 let group = groups.get(g)?;
                 let Some(e) = e else {
-                    return Some(section_label(group_label(group), cx).into_any_element());
+                    let fold = folded.as_ref().and_then(|f| f.get(g).copied());
+                    let session = members.read(cx).session();
+                    return Some(group_header(group, fold, session, &models, &keys, cx));
                 };
                 let entry = group.entries.get(e)?;
                 let member = members.read(cx).members().get(entry.index)?;
@@ -229,7 +254,7 @@ fn member_row(
     color: Option<&str>,
     room: Option<ChannelId>,
     m: &ViewModels,
-    keys: &ListFocus<UserId>,
+    keys: &ListFocus<Stop>,
     cx: &App,
 ) -> AnyElement {
     let person = session.map(|session| Person {
@@ -256,8 +281,8 @@ fn member_row(
     .room(room, join.flatten())
     .on_press(person.map(opens_profile))
     .keyboard({
-        let (keys, user) = (keys.clone(), member.user);
-        move |row, cx| keys.row(&user, row, cx)
+        let (keys, stop) = (keys.clone(), Stop::Member(member.user));
+        move |row, cx| keys.row(&stop, row, cx)
     })
     .picture(
         session
