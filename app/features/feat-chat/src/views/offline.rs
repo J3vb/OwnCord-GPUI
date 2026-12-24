@@ -270,10 +270,13 @@ mod tests {
         assert_eq!(seconds_left(now + Duration::from_secs(4), now), 4);
         assert_eq!(seconds_left(now, now + Duration::from_secs(1)), 0);
         let b = banner_text(lost(3_200, true), None, now);
-        assert_eq!(b.text.as_ref(), "Connection lost. Retrying in 4 s");
+        assert_eq!(b.text.as_ref(), "Connection lost. Retrying in 4 s.");
         assert!(b.retry_now);
         let b = banner_text(lost(3_200, false), None, now);
-        assert_eq!(b.text.as_ref(), "The server is restarting. Retrying in 4 s");
+        assert_eq!(
+            b.text.as_ref(),
+            "The server is restarting. Retrying in 4 s."
+        );
         assert!(!b.retry_now, "a restart wait cannot be cut short");
         let b = banner_text(lost(0, true), None, now);
         assert_eq!(b.text.as_ref(), "Connection lost. Reconnecting…");
@@ -301,7 +304,7 @@ mod tests {
         ] {
             let missed = Some((why, "Friends"));
             let b = banner_text(waiting, missed, now);
-            assert_eq!(b.text.as_ref(), format!("{words} Trying again in 8 s"));
+            assert_eq!(b.text.as_ref(), format!("{words} Trying again in 8 s."));
             assert!(b.retry_now);
             let b = banner_text(Lost::Dialling, missed, now);
             assert_eq!(b.text.as_ref(), format!("{words} Trying again…"));

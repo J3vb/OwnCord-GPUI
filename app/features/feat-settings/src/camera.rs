@@ -118,6 +118,7 @@ impl SettingsWindow {
             ButtonKind::Secondary,
             UserText::new(self.card_label()),
         )
+        .caret()
         .with_menu(std::iter::once(auto).chain(cards).collect());
         Some(row(
             CARD.label,

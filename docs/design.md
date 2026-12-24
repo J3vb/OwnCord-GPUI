@@ -210,12 +210,12 @@ the DM in the main chat.
 
 Groups (D-133, also a port of the current client): a group's events are one-line
 rows (icon, sentence, time); with a group in the main pane the right panel lists
-its people (you first, a crown on the owner, Add People, the owner's "…" menu
-per member); a right click on a tab or a Chats row offers Rename Group and Leave
-Group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
+its people (you first, a crown on the owner, Add people, the owner's "…" menu
+per member); a right click on a tab or a Chats row offers Rename group and Leave
+group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
 Direct panel's header opens the new message picker (D-134): search, the
 server's members but you, one pick opens the DM, two to nine create a group (UI-55)
-(the name field and "Create Group DM (n)" appear with the second pick); a
+(the name field and "Create group DM (n)" appear with the second pick); a
 refusal shows in the dialog.
 
 ## UI-13 Member list
@@ -233,7 +233,7 @@ members in a voice channel.
 ![UI-14](design/14A-userbar-as-today.png)
 
 Avatar with presence, name and status, then mic, deafen and settings. A click
-on the avatar or name opens the status menu: Online, Idle, Do Not Disturb,
+on the avatar or name opens the status menu: Online, Idle, Do not disturb,
 Invisible (with their one-line notes), Set a custom status, Edit profile, Copy
 user ID, Sign out.
 
@@ -390,9 +390,9 @@ time, so the current client is also the reference for any state not drawn.
 
 - Hover bar at the row's top right: three quick reactions, React, Edit (own) or
   Reply (others'), Pin, Delete, More; each shows only when allowed.
-- Right-click or More opens the menu: Add Reaction, Reply, Edit, Forward,
-  Create Thread; Copy Text, Mark Unread, Pin Message; Delete Message, Report
-  Message (red); Copy Message ID.
+- Right-click or More opens the menu: Add reaction, Reply, Edit, Forward,
+  Create thread; Copy text, Mark as unread, Pin message; Delete message, Report
+  message (red); Copy message ID.
 
 ## UI-26 Replies
 
@@ -449,7 +449,7 @@ time, so the current client is also the reference for any state not drawn.
   picture shows the older place): name, Follow, close; the starter message, the
   reply count, the replies and its own message box.
 - The starter message shows a chip: thread name, reply count and last
-  activity. Create Thread asks for a name (100 characters) in a small dialog.
+  activity. Create thread asks for a name (100 characters) in a small dialog.
 
 ## UI-32 Search results
 

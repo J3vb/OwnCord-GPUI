@@ -11,7 +11,7 @@
 //! - History paging requests as [`MessageListEvent`]s when the reader nears
 //!   either end of what the window holds; the feature turns them into
 //!   client commands (this crate never calls the client).
-//! - A wheel while older history loads and a "Couldn't load messages" note
+//! - A wheel while older history loads and a "Couldn't load messages." note
 //!   with Retry where a read failed, both over the rows, so none moves.
 //! - Its empty states (UI-07): placeholder rows while the first rows load,
 //!   and the owner's start view once the window holds the whole, empty,
@@ -924,14 +924,14 @@ impl MessageList {
         }
         if newer == HistoryEdge::Failed && self.viewport().near_end {
             let note = failed_banner("messages-newer-failed", MessageListEvent::NeedNewer, cx);
-            // Above the owner's "Jump to Present".
+            // Above the owner's "Jump to present".
             out.push(note.bottom(px(52.)).into_any_element());
         }
         out
     }
 }
 
-/// "Couldn't load messages" and its Retry, which asks the owner for `again`.
+/// "Couldn't load messages." and its Retry, which asks the owner for `again`.
 fn failed_note(again: &MessageListEvent, cx: &mut Context<MessageList>) -> [AnyElement; 2] {
     let t = Theme::of(cx);
     let c = t.colors;

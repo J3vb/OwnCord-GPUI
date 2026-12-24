@@ -7,8 +7,9 @@
 //! (composer), `messageStatus.ts` (dates) and `shell.ts` (shell labels); the
 //! tray words from `Client/src-tauri/src/text.rs`.
 //! The step-1 catalog is this table, one file per area under `text/` with each
-//! key next to its English text (D-442); Fluent catalogs with generated keys
-//! (D-21) replace it without changing the `Text` interface.
+//! key next to its English text (D-442) and one set of rules for the words
+//! (D-548); Fluent catalogs with generated keys (D-21) replace it without
+//! changing the `Text` interface.
 
 use gpui::SharedString;
 
@@ -36,6 +37,10 @@ macro_rules! keys {
                 english: $english,
             };)*
         }
+
+        /// The keys of this file, for the checks of the wording.
+        #[cfg(test)]
+        pub(super) const ALL: &[crate::text::Key] = &[$(crate::text::Key::$name,)*];
     };
 }
 
@@ -74,6 +79,8 @@ mod voice;
 mod voice_keys_trust;
 mod voice_messages;
 mod watching;
+#[cfg(test)]
+mod wording;
 
 /// UI text: a key and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]

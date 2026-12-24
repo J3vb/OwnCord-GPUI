@@ -60,21 +60,21 @@ fn what_is_missing_is_said(cx: &mut TestAppContext) {
     f.set_forum(board);
     f.click("forum-new-post");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Give your post a title");
+    assert_eq!(f.error(), "Give your post a title.");
     f.vcx.simulate_input("Chairs");
     f.settle();
     assert_eq!(f.error(), "", "writing it takes the line away");
     f.vcx.simulate_keystrokes("enter");
-    assert_eq!(f.error(), "Pick at least one tag");
+    assert_eq!(f.error(), "Pick at least one tag.");
     f.click("new-post-tag-2");
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Write a message or attach a file");
+    assert_eq!(f.error(), "Write a message or attach a file.");
     f.files(PostFiles::Uploading);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Wait for the uploads to finish");
+    assert_eq!(f.error(), "Wait for the uploads to finish.");
     f.files(PostFiles::Failed);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "Remove the file that failed, or try it again");
+    assert_eq!(f.error(), "Remove the file that failed, or try it again.");
     assert!(f.sent().is_empty());
 
     f.files(PostFiles::Ready(vec!["up-1".into()]));
@@ -114,9 +114,9 @@ fn a_refusal_shows_and_the_post_is_kept(cx: &mut TestAppContext) {
     f.click("new-post-message");
     f.vcx.simulate_input("Some");
     for (code, says) in [
-        (WsErrorCode::Forbidden, "You can't post in this forum"),
+        (WsErrorCode::Forbidden, "You can't post in this forum."),
         (WsErrorCode::RateLimited, "You're posting too fast"),
-        (WsErrorCode::Internal, "Couldn't create the post"),
+        (WsErrorCode::Internal, "Couldn't create the post."),
     ] {
         f.click("new-post-submit");
         f.answer(PostOutcome::Refused {

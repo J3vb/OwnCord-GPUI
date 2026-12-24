@@ -103,11 +103,11 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeySet = "Set";
     /// Keybinds: voice keys.
-    VoiceKeyPress = "Press a key...";
+    VoiceKeyPress = "Press a key…";
     /// Keybinds: voice keys.
-    VoiceKeyPressFunction = "Press F1 to F24...";
+    VoiceKeyPressFunction = "Press F1 to F24…";
     /// Keybinds: voice keys.
-    VoiceKeyAsking = "Waiting for your desktop...";
+    VoiceKeyAsking = "Waiting for your desktop…";
     /// Keybinds: voice keys.
     VoiceKeyTaken = "That combination is already used by another shortcut.";
     /// Keybinds: voice keys.
@@ -124,7 +124,7 @@ keys! {
     /// Keybinds: voice keys.
     VoiceKeyDisconnect = "Disconnect from voice";
     /// Keybinds: voice keys.
-    VoiceKeyDisconnectDesc = "Ctrl + Shift with this key, while OwnCord is in front.";
+    VoiceKeyDisconnectDesc = "Ctrl+Shift with this key, while OwnCord is in front.";
     /// Keybinds: voice keys.
     KeybindsCommunication = "Communication";
 }

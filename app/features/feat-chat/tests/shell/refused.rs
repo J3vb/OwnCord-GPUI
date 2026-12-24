@@ -8,7 +8,7 @@ use owncord_client::types::{ChannelRow, DeltaKind};
 use super::stickers::{open_stickers, set};
 use super::*;
 
-const NOT_ALLOWED: &str = "You don't have permission to send messages here";
+const NOT_ALLOWED: &str = "You don't have permission to send messages here.";
 
 fn placeholder(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
     vcx.read_entity(shell, |s, cx| s.composer().placeholder(cx).to_string())

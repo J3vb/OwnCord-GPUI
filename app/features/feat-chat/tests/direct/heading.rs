@@ -42,7 +42,7 @@ fn a_dm_shows_the_presence_and_the_game(cx: &mut TestAppContext) {
     apply(&mut r, 50, vec![presence(playing)]);
     assert_eq!(
         heading(&r),
-        lines("Annie Vale", "Do Not Disturb · Playing Factorio")
+        lines("Annie Vale", "Do not disturb · Playing Factorio")
     );
     apply(
         &mut r,

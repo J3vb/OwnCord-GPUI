@@ -79,25 +79,25 @@ keys! {
     /// Switch on the card, where only the sound of everything can go along.
     ShareAllSound = "Share this computer's sound";
     /// Above the ways to share.
-    ShareModeHeading = "MODE";
+    ShareModeHeading = "Mode";
     /// Above the qualities.
-    ShareQualityHeading = "QUALITY";
+    ShareQualityHeading = "Quality";
     /// Picks another source.
     ShareChange = "Change";
     /// Ends it.
     ShareStop = "Stop sharing";
     /// Why no screen is shared.
-    ShareUnsupported = "Your system can't share a screen from OwnCord";
+    ShareUnsupported = "Your system can't share a screen from OwnCord.";
     /// Why no screen is shared.
-    ShareGone = "What you shared was closed";
+    ShareGone = "What you shared was closed.";
     /// Why no screen is shared.
     ShareFailed = "Failed to start screen sharing";
     /// Why no screen is shared.
-    ShareNotAllowed = "You don't have permission to share your screen here";
+    ShareNotAllowed = "You don't have permission to share your screen here.";
     /// Why no screen is shared.
     ShareNotSent = "Your screen could not be sent to the call";
     /// The server did not take the share.
-    ShareRefused = "The server did not start your screen share";
+    ShareRefused = "The server did not start your screen share.";
     /// The picture goes on without its sound.
     ShareSoundFailed = "Couldn't share this sound. The picture is still shared.";
     /// Settings section.

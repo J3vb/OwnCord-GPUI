@@ -335,7 +335,7 @@ fn the_dm_on_screen_answers_in_its_panel(cx: &mut TestAppContext) {
     r.nav(|n| {
         n.toggle_moderation();
     });
-    assert!(r.shown("call-card"), "so does the Moderation Center");
+    assert!(r.shown("call-card"), "so does the Moderation centre");
 }
 
 #[gpui::test]

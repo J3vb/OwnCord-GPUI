@@ -163,7 +163,7 @@ tray", default on):
 - `Activate`, `Open`, a link and a notification click open a new main window
   over the same view models when none exists, else bring it forward.
 - If the tray goes offline while no window is open, the app opens a window.
-- A start at login with "Start minimized" on opens no window and signs in
+- A start at login with "Start minimised" on opens no window and signs in
   without one (D-361); a tray that is not there after 10 s opens it.
 - `Quit::request` first tells the instance listener to answer `2`, drops the
   tray, and makes dispatch ignore every later event; then the shutdown of

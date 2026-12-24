@@ -188,11 +188,11 @@ impl Render for RoomInfoView {
         let c = t.colors;
         let short = window.viewport_size().height <= SHORT;
         let (secure_color, secure) = security(info, cx);
-        let name = SharedString::from(info.name.to_uppercase());
         let title = match short {
-            true => name,
-            false => Text::new(Key::RoomInfoTitle).arg("name", name).resolve(),
+            true => info.name.clone().into(),
+            false => (Text::new(Key::RoomInfoTitle).arg("name", info.name.clone())).resolve(),
         };
+        let title = SharedString::from(title.to_uppercase());
         let count = info.people.to_string();
         let users = match info.limit {
             0 => count.into(),

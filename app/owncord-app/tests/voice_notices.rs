@@ -103,10 +103,13 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
         code,
     };
     for (code, text) in [
-        (Some(WsErrorCode::ChannelFull), "That voice channel is full"),
+        (
+            Some(WsErrorCode::ChannelFull),
+            "That voice channel is full.",
+        ),
         (
             Some(WsErrorCode::Forbidden),
-            "You don't have permission to join that voice channel",
+            "You don't have permission to join that voice channel.",
         ),
         (
             Some(WsErrorCode::Internal),
@@ -152,27 +155,27 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
         ),
         (
             ended(true),
-            Some((Info, "Your call goes on on another device")),
+            Some((Info, "Your call moved to another device.")),
         ),
         (
             failed(VoiceError::Connect, false),
-            Some((Error, "Failed to join voice \u{2014} connection error")),
+            Some((Error, "Couldn't join voice: connection error.")),
         ),
         (
             failed(VoiceError::Connect, true),
-            Some((Error, "Voice connection lost \u{2014} failed to reconnect")),
+            Some((Error, "Voice connection lost: could not reconnect.")),
         ),
         (failed(VoiceError::Superseded, true), None),
         (
             device(DeviceKind::AudioInput, DeviceStatus::Switched),
             Some((
                 Info,
-                "Audio device disconnected \u{2014} switched to default",
+                "Your microphone was disconnected. The default one is used now.",
             )),
         ),
         (
             device(DeviceKind::AudioInput, DeviceStatus::Missing),
-            Some((Error, "No audio input device available")),
+            Some((Error, "No microphone was found.")),
         ),
         (device(DeviceKind::AudioOutput, DeviceStatus::Working), None),
     ] {
@@ -211,17 +214,17 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
     for (notice, text) in [
         (
             VoiceNotice::Camera(CameraProblem::Stopped),
-            "The camera was unplugged or stopped",
+            "The camera was unplugged or stopped.",
         ),
         (
             VoiceNotice::Camera(CameraProblem::NotAllowed),
-            "You may not show your camera in this channel",
+            "You may not show your camera in this channel.",
         ),
         (
             refused(Some(WsErrorCode::VideoLimit)),
-            "This channel has reached its video limit",
+            "This channel has reached its video limit.",
         ),
-        (refused(None), "The server did not turn your camera on"),
+        (refused(None), "The server did not turn your camera on."),
     ] {
         let got = said(&notice, &models, cx);
         assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
@@ -239,7 +242,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     for (notice, text) in [
         (
             VoiceNotice::ScreenShare(ScreenShareProblem::Gone),
-            "What you shared was closed",
+            "What you shared was closed.",
         ),
         (
             VoiceNotice::ScreenShare(ScreenShareProblem::Failed),
@@ -247,16 +250,16 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             refused(Some(WsErrorCode::Forbidden)),
-            "You don't have permission to share your screen here",
+            "You don't have permission to share your screen here.",
         ),
-        (refused(None), "The server did not start your screen share"),
+        (refused(None), "The server did not start your screen share."),
         (
             VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::AppGone),
             "That app is no longer playing sound. Pick it again.",
         ),
         (
             VoiceNotice::SoundShare(SharedSound::Music, SoundShareProblem::Failed),
-            "Couldn't share this app's sound",
+            "Couldn't share this app's sound.",
         ),
     ] {
         let got = said(&notice, &models, cx);

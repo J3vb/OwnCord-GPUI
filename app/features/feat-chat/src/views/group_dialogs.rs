@@ -1,5 +1,5 @@
-//! The two group DM dialogs that take input (D-133): "Rename Group" (one
-//! text line) and "Add People" (a search box and a pick list). Both show a
+//! The two group DM dialogs that take input (D-133): "Rename group" (one
+//! text line) and "Add people" (a search box and a pick list). Both show a
 //! refusal in place and keep what was typed or picked; both are overlays of
 //! the shell, so Escape and a click on the scrim close them.
 
@@ -23,7 +23,7 @@ use crate::{ChatActions, DmAction};
 
 // ---- rename ------------------------------------------------------------
 
-/// "Rename Group": one line of at most 100 characters; empty clears the
+/// "Rename group": one line of at most 100 characters; empty clears the
 /// name, and the group is then listed by its members again.
 pub(crate) struct RenameDialog {
     shell: WeakEntity<ServerShell>,
@@ -197,7 +197,7 @@ impl Render for RenameDialog {
 
 // ---- add people --------------------------------------------------------
 
-/// "Add People": search, pick several, Add. At most as many as still fit
+/// "Add people": search, pick several, Add. At most as many as still fit
 /// in the group.
 pub(crate) struct AddPeopleDialog {
     chat: Rc<dyn ChatActions>,

@@ -110,6 +110,7 @@ impl SettingsWindow {
                     ButtonKind::Secondary,
                     UserText::new(self.device_label(kind, cx)),
                 )
+                .caret()
                 .with_menu_at(
                     MenuSide::Below,
                     move |_| items.clone(),

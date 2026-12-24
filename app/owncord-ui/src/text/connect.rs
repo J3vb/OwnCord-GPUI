@@ -5,8 +5,8 @@ keys! {
     SignInTitle = "Sign in";
     /// "Connect to your server".
     SignInSubtitle = "Connect to your server";
-    /// "Server Address".
-    HostLabel = "Server Address";
+    /// "Server address".
+    HostLabel = "Server address";
     /// "e.g. chat.example.com:8443".
     HostPlaceholder = "e.g. chat.example.com:8443";
     /// "Username".
@@ -17,8 +17,8 @@ keys! {
     SigningIn = "Signing in…";
     /// "Signing out…": `connect` waits for a sign-out of the same profile.
     SigningOut = "Signing out…";
-    /// "Two-Factor Authentication".
-    TotpTitle = "Two-Factor Authentication";
+    /// "Two-factor authentication".
+    TotpTitle = "Two-factor authentication";
     /// The TOTP explanation; `{server}` asks for the code.
     TotpDescription =
         "Enter the 6-digit code for {server} from your authenticator app, or an emergency recovery code.";
@@ -36,28 +36,28 @@ keys! {
     TotpFailed = "Verification failed.";
     /// "Cancel".
     Cancel = "Cancel";
-    /// "New Server Certificate".
-    CertFirstUseTitle = "New Server Certificate";
+    /// "New server certificate".
+    CertFirstUseTitle = "New server certificate";
     /// "Confirm the certificate fingerprint".
     CertFirstUseHeading = "Confirm the certificate fingerprint";
     /// First-use explanation.
     CertFirstUseDescription =
-        "This is the first connection to this server, so its certificate is not yet trusted. Verify the fingerprint below out-of-band (e.g. with the server operator) before trusting it — on an untrusted network an attacker could present a fake certificate.";
+        "This is your first connection to this server, so its certificate is not trusted yet. Check the fingerprint below with the server owner first, by phone or in person. On a network you don't trust, someone could show you a fake certificate.";
     /// "Fingerprint".
     CertFingerprint = "Fingerprint";
-    /// "Trust This Certificate".
-    CertFirstUseAccept = "Trust This Certificate";
-    /// "Certificate Changed".
-    CertMismatchHeading = "Certificate Changed";
+    /// "Trust this certificate".
+    CertFirstUseAccept = "Trust this certificate";
+    /// "Certificate changed".
+    CertMismatchHeading = "Certificate changed";
     /// Changed-certificate explanation.
     CertMismatchDescription =
-        "This server is presenting a different certificate from the one you trusted before. Verify the fingerprint with the server owner through another channel before accepting, and accept only if it matches Current below, character for character. If it does not match, or you cannot check, choose Disconnect.";
+        "This server shows a different certificate from the one you trusted before. Check the new fingerprint with the server owner first, by phone or in person. Accept it only if it matches Current below, character for character. If it does not match, or you can't check it, choose Disconnect.";
     /// "Previous".
     CertPrevious = "Previous";
     /// "Current".
     CertCurrent = "Current";
-    /// "Accept New Certificate".
-    CertMismatchAccept = "Accept New Certificate";
+    /// "Accept new certificate".
+    CertMismatchAccept = "Accept new certificate";
     /// "Disconnect".
     CertReject = "Disconnect";
     /// "Host".
@@ -168,8 +168,8 @@ keys! {
     RegisterSubmit = "Register";
     /// "Registering…".
     Registering = "Registering…";
-    /// "Invite Code".
-    InviteCodeLabel = "Invite Code";
+    /// "Invite code".
+    InviteCodeLabel = "Invite code";
     /// "Invite code is required for registration.".
     InviteRequired = "Invite code is required for registration.";
     /// The rules of a new username (`{min}`, `{max}`).
@@ -205,15 +205,15 @@ keys! {
         "Registration received. An admin has to approve your account before you can sign in.";
     /// How long the server keeps messages: for good.
     RetentionKept =
-        "By default this server keeps messages until they are deleted; attachments are removed with their messages.";
+        "By default this server keeps messages until they are deleted. Attachments are removed with their messages.";
     /// The heading over it on the Account page.
     RetentionHeading = "Message retention";
     /// How long the server keeps messages: one day.
     RetentionDay =
-        "By default this server deletes messages after 1 day; attachments are removed with their messages.";
+        "By default this server deletes messages after 1 day. Attachments are removed with their messages.";
     /// How long the server keeps messages (`{days}`).
     RetentionDays =
-        "By default this server deletes messages after {days} days; attachments are removed with their messages.";
+        "By default this server deletes messages after {days} days. Attachments are removed with their messages.";
     /// The link to account recovery.
     RecoverLink = "Lost your password or 2FA device? Recover your account";
     /// "Account recovery".

@@ -3,42 +3,42 @@
 keys! {
     /// "Message waits until you are back online" (the composer offline).
     ComposerOffline = "Message waits until you are back online";
-    /// "You can't send messages until {time}" (a timeout; the composer).
-    PostTimedOut = "You can't send messages until {time}";
-    /// "New members can post in {time}" (a countdown; the composer).
-    PostNewMember = "New members can post in {time}";
-    /// "Text chat is turned off in this voice channel".
-    PostVoiceChatOff = "Text chat is turned off in this voice channel";
-    /// "Only moderators can post in announcement channels".
-    PostAnnouncementOnly = "Only moderators can post in announcement channels";
-    /// "You don't have permission to send messages here".
-    PostNotAllowed = "You don't have permission to send messages here";
+    /// "You can't send messages until {time}." (a timeout; the composer).
+    PostTimedOut = "You can't send messages until {time}.";
+    /// "New members can post in {time}." (a countdown; the composer).
+    PostNewMember = "New members can post in {time}.";
+    /// "Text chat is turned off in this voice channel.".
+    PostVoiceChatOff = "Text chat is turned off in this voice channel.";
+    /// "Only moderators can post in announcement channels.".
+    PostAnnouncementOnly = "Only moderators can post in announcement channels.";
+    /// "You don't have permission to send messages here.".
+    PostNotAllowed = "You don't have permission to send messages here.";
     /// A 1:1 DM with someone the viewer blocked.
     PostBlockedByMe = "You've blocked this user. Unblock to write.";
     /// A 1:1 DM the server refuses, without saying why.
     PostDmRefused = "You can't message this user right now.";
     /// Not sent: slow mode.
-    SendFailSlowMode = "Slow mode: wait before sending again";
+    SendFailSlowMode = "Slow mode: wait before sending again.";
     /// Not sent: too many at once.
-    SendFailRateLimited = "You're sending too fast: try again in a moment";
+    SendFailRateLimited = "You're sending too fast. Try again in a moment.";
     /// Not sent: no right to post here.
-    SendFailForbidden = "You don't have permission to post here";
+    SendFailForbidden = "You don't have permission to post here.";
     /// Not sent: a moderator's timeout runs.
-    SendFailTimedOut = "You're timed out and can't post right now";
+    SendFailTimedOut = "You're timed out and can't post right now.";
     /// Not sent: the server's wait for new members runs.
-    SendFailNewMember = "New members wait a few minutes before they can post";
+    SendFailNewMember = "New members wait a few minutes before they can post.";
     /// Not sent: too many mentions.
-    SendFailMentions = "Too many mentions: wait a moment";
+    SendFailMentions = "Too many mentions. Wait a moment.";
     /// Not sent: the sticker was removed from the server.
-    SendFailSticker = "That sticker no longer exists";
+    SendFailSticker = "That sticker no longer exists.";
     /// Not sent: refused for another reason.
-    SendFailRejected = "The server rejected this message";
+    SendFailRejected = "The server rejected this message.";
     /// Not sent, as far as known: the server never answered.
     SendFailUnconfirmed = "Connection problem: delivery not confirmed";
     /// Not sent before the app closed.
-    SendFailRecovered = "Kept from last time: retry when you're ready";
+    SendFailRecovered = "Kept from last time. Retry when you're ready.";
     /// Not sent, and too old to send again.
-    SendFailExpired = "Too old to send again: copy the text to a new message";
+    SendFailExpired = "Too old to send again. Copy the text to a new message.";
     /// "Upload failed".
     UploadFailed = "Upload failed";
     /// "Upload cancelled".
@@ -90,8 +90,7 @@ keys! {
     /// The server has no stickers.
     StickerNone = "This server has no stickers yet";
     /// Where to add stickers, for who can.
-    StickerNoneHint =
-        "Add some in the server admin panel under Stickers (you have the Manage Server permission).";
+    StickerNoneHint = "Add some in the admin panel, under Stickers.";
     /// The reaction picker's search placeholder.
     EmojiSearch = "Search emoji";
     /// The reaction picker when nothing matches.
@@ -129,7 +128,7 @@ keys! {
     /// The viewer among the names: "{name} (you)".
     ReactedYou = "{name} (you)";
     /// The who-reacted tooltip while the names load.
-    ReactedLoading = "Loading...";
+    ReactedLoading = "Loading…";
     /// Autocomplete heading: "Members matching @{query}".
     AcMembersMatching = "Members matching @{query}";
     /// Autocomplete heading for a bare `@`: "Members".
@@ -165,7 +164,7 @@ keys! {
     /// What /me does.
     SlashMe = "Shows your message in italics";
     /// A command that needs text was sent without any.
-    SlashNeedsText = "/{name} needs some text";
+    SlashNeedsText = "/{name} needs some text.";
     /// The edit hint: "enter to" before the save link.
     EditEnterTo = "enter to";
     /// The emoji picker's skin tone button.
@@ -206,12 +205,12 @@ keys! {
     PlusUpload = "Upload a file";
     /// The "+" menu: the stickers.
     PlusSticker = "Send a sticker";
-    /// "File uploads not available".
-    AttachUnavailable = "File uploads not available";
-    /// "Uploads are disabled on this server".
-    AttachServerDisabled = "Uploads are disabled on this server";
-    /// "You can't attach files in this channel".
-    AttachNotAllowed = "You can't attach files in this channel";
+    /// "File uploads are not available.".
+    AttachUnavailable = "File uploads are not available.";
+    /// "Uploads are turned off on this server.".
+    AttachServerDisabled = "Uploads are turned off on this server.";
+    /// "You can't attach files in this channel.".
+    AttachNotAllowed = "You can't attach files in this channel.";
     /// "Remove attachment {filename}".
     AttachRemove = "Remove attachment {filename}";
     /// "Mark as spoiler".
@@ -228,22 +227,21 @@ keys! {
     DropLimits = "Up to {max} files, {limit} MB each on this server";
     /// "File too large: {filename} exceeds {limit} MB limit".
     UploadTooLarge = "File too large: {filename} exceeds {limit} MB limit";
-    /// "{filename} can't be uploaded: this server doesn't allow .{ext} files".
-    UploadTypeBlocked = "{filename} can't be uploaded: this server doesn't allow .{ext} files";
-    /// "{filename} can't be uploaded: this server only accepts certain file types".
+    /// "{filename} can't be uploaded: this server doesn't allow .{ext} files.".
+    UploadTypeBlocked = "{filename} can't be uploaded: this server doesn't allow .{ext} files.";
+    /// "{filename} can't be uploaded: this server only accepts certain file types.".
     UploadTypeNotAccepted =
-        "{filename} can't be uploaded: this server only accepts certain file types";
-    /// "You can attach at most {max} files to a message".
-    UploadTooMany = "You can attach at most {max} files to a message";
+        "{filename} can't be uploaded: this server only accepts certain file types.";
+    /// "You can attach at most {max} files to a message.".
+    UploadTooMany = "You can attach at most {max} files to a message.";
     /// "Upload failed: {detail}".
     UploadFailedDetail = "Upload failed: {detail}";
-    /// "Some files weren't sent — send again to attach them, or remove them".
-    UploadNotAttached =
-        "Some files weren't sent \u{2014} send again to attach them, or remove them";
-    /// "Your storage is full — delete files or ask a server admin.".
-    UploadQuotaFull = "Your storage is full \u{2014} delete files or ask a server admin.";
-    /// "The server is low on disk space — try again later.".
-    UploadLowDisk = "The server is low on disk space \u{2014} try again later.";
+    /// "Some files weren't sent. Send again to attach them, or remove them.".
+    UploadNotAttached = "Some files weren't sent. Send again to attach them, or remove them.";
+    /// "Your storage is full. Delete files or ask a server admin.".
+    UploadQuotaFull = "Your storage is full. Delete files or ask a server admin.";
+    /// "The server is low on disk space. Try again later.".
+    UploadLowDisk = "The server is low on disk space. Try again later.";
     /// "The server could not store that. Try again.".
     UploadNotStored = "The server could not store that. Try again.";
     /// "The upload took too long for this connection. Try a smaller file or a faster network.".
@@ -251,8 +249,8 @@ keys! {
         "The upload took too long for this connection. Try a smaller file or a faster network.";
     /// "The server is temporarily unavailable. Try again.".
     UploadServerUnavailable = "The server is temporarily unavailable. Try again.";
-    /// "Your session has expired — sign in again.".
-    UploadSessionExpired = "Your session has expired \u{2014} sign in again.";
+    /// "Your session has expired. Sign in again.".
+    UploadSessionExpired = "Your session has expired. Sign in again.";
     /// "Connection problem".
     UploadNoConnection = "Connection problem";
     /// "The file could not be read.".

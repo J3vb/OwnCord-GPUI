@@ -431,14 +431,14 @@ fn category_row(
     channel_moves::header(shell, session, group, el, below, me, cx)
 }
 
-/// A group's header text: "OWNER — 1", "ONLINE — 3", "OFFLINE — 2".
+/// A group's header text: "Owner — 1", "Online — 3", "Offline — 2".
 pub(crate) fn group_label(group: &MemberGroup) -> SharedString {
     let count = group.entries.len().to_string();
     let text = match (&group.kind, &group.name) {
         (GroupKind::Online, _) => Text::new(Key::MembersOnlineGroup),
         (GroupKind::Offline, _) => Text::new(Key::MembersOfflineGroup),
         (_, name) => Text::new(Key::MembersRoleGroup)
-            .arg("role", name.as_deref().unwrap_or_default().to_uppercase()),
+            .arg("role", name.as_deref().unwrap_or_default().to_owned()),
     };
     text.arg("count", count).resolve()
 }
@@ -654,14 +654,14 @@ mod tests {
     #[test]
     fn group_headers_carry_their_counts() {
         let owner = group(GroupKind::Role(RoleId::new(1).unwrap()), Some("Owner"), 1);
-        assert_eq!(group_label(&owner).as_ref(), "OWNER \u{2014} 1");
+        assert_eq!(group_label(&owner).as_ref(), "Owner — 1");
         assert_eq!(
             group_label(&group(GroupKind::Online, None, 3)).as_ref(),
-            "ONLINE \u{2014} 3"
+            "Online — 3"
         );
         assert_eq!(
             group_label(&group(GroupKind::Offline, None, 2)).as_ref(),
-            "OFFLINE \u{2014} 2"
+            "Offline — 2"
         );
     }
 

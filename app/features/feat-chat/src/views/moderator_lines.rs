@@ -254,7 +254,7 @@ impl Render for ModeratorLines {
                     .text_size(t.text.xs)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(c.text_faint)
-                    .child(Text::new(Key::ModeratorHeading).resolve()),
+                    .child(Text::new(Key::ModeratorHeading).resolve().to_uppercase()),
             )
             .when_some(away, |d, why| {
                 d.child(

@@ -61,7 +61,7 @@ fn inviting_is_offered_by_right(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let offered = |vcx: &mut VisualTestContext, id| {
         let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-        labels(&items).contains(&"Invite People".into())
+        labels(&items).contains(&"Invite people".into())
     };
     assert!(!shown(&mut vcx, "server-buttons"));
     assert!(!offered(&mut vcx, 1) && !offered(&mut vcx, 10));

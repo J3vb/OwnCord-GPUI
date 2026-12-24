@@ -26,8 +26,8 @@ keys! {
     ProfileBannerNone = "No colour";
     /// "Save profile".
     ProfileSave = "Save profile";
-    /// "Saving...".
-    ProfileSaving = "Saving...";
+    /// "Saving…".
+    ProfileSaving = "Saving…";
     /// "Profile saved.".
     ProfileSaved = "Profile saved.";
     /// "Failed to save profile.".
@@ -137,8 +137,8 @@ keys! {
     AccountSecuritySteps = "{count} recommended steps";
     /// "All set".
     AccountSecurityAllSet = "All set";
-    /// "Checking...".
-    AccountSecurityLoading = "Checking...";
+    /// "Checking…".
+    AccountSecurityLoading = "Checking…";
     /// "Unknown".
     AccountSecurityUnknown = "Unknown";
     /// "Could not load this. Try again.".
@@ -205,8 +205,8 @@ keys! {
     AccountTwoFactorTitle = "Two-factor authentication";
     /// "Enabled".
     AccountTwoFactorOn = "Enabled";
-    /// "Disabled, anyone with your password can sign in".
-    AccountTwoFactorOff = "Disabled, anyone with your password can sign in";
+    /// "Disabled: anyone with your password can sign in".
+    AccountTwoFactorOff = "Disabled: anyone with your password can sign in";
     /// "Enable 2FA".
     AccountTwoFactorEnable = "Enable 2FA";
     /// "Manage".
@@ -264,10 +264,10 @@ keys! {
     AccountKitTitle = "Recovery kit";
     /// "Set up".
     AccountKitReady = "Set up";
-    /// "Used, you could be locked out if you lose your password".
-    AccountKitUsed = "Used, you could be locked out if you lose your password";
+    /// "Used: you could be locked out if you lose your password".
+    AccountKitUsed = "Used: you could be locked out if you lose your password";
     /// Settings > Account text.
-    AccountKitMissing = "Not set up, you could be locked out if you lose your password";
+    AccountKitMissing = "Not set up: you could be locked out if you lose your password";
     /// Settings > Account text.
     AccountKitAbout =
         "A recovery kit signs you back in if you lose your password and your two-factor device. Keep it offline: anyone with it and your username can take over this account. Creating a new kit replaces the old one, and a kit works once.";
@@ -284,8 +284,8 @@ keys! {
     AccountPasswordTitle = "Password";
     /// "Set".
     AccountPasswordSet = "Set";
-    /// "Change...".
-    AccountPasswordChange = "Change...";
+    /// "Change…".
+    AccountPasswordChange = "Change…";
     /// "Old password".
     AccountPasswordOld = "Old password";
     /// "New password".
@@ -371,7 +371,7 @@ keys! {
     AccountDeleteTitle = "Delete account";
     /// Settings > Account text.
     AccountDeleteWarning =
-        "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out; if one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
+        "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out. If one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm.";
     /// "Confirm delete".
     AccountDeleteConfirm = "Confirm delete";
     /// Settings > Account text.
@@ -388,7 +388,7 @@ keys! {
     /// Privacy & safety text.
     PrivacyDmHeading = "Direct messages";
     /// Privacy & safety text.
-    PrivacyDmLoading = "Loading your direct message settings...";
+    PrivacyDmLoading = "Loading your direct message settings…";
     /// Privacy & safety text.
     PrivacyDmLoadFailed = "Couldn't load your direct message settings.";
     /// Privacy & safety text.
@@ -415,7 +415,7 @@ keys! {
     PrivacyBlockedDesc =
         "People you've blocked can't message you and their messages are hidden. Unblock someone to hear from them again.";
     /// Privacy & safety text.
-    PrivacyBlockedLoading = "Loading blocked users...";
+    PrivacyBlockedLoading = "Loading blocked users…";
     /// Privacy & safety text.
     PrivacyBlockedLoadFailed = "Couldn't load your blocked users.";
     /// Privacy & safety text.

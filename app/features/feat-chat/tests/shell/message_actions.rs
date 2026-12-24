@@ -321,7 +321,7 @@ fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
     let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
     assert_eq!(
         said[0].message,
-        "This message has reached the reaction limit (20)"
+        "This message has reached the reaction limit (20)."
     );
 
     with(&mut vcx, 19);

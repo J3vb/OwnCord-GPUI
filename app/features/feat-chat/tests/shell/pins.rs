@@ -44,19 +44,19 @@ fn a_pinned_channel_moves_to_the_pinned_group(cx: &mut TestAppContext) {
         labels(&items),
         [
             "#music",
-            "Mark as Read",
-            "Pin to Top",
-            "Mute Channel",
-            "Notification Settings",
-            "Copy Link"
+            "Mark as read",
+            "Pin to top",
+            "Mute channel",
+            "Notification settings",
+            "Copy link"
         ]
     );
     assert_eq!(
         labels(&menu(&mut vcx, 10)),
-        ["Lounge", "Open Chat", "Pin to Top"]
+        ["Lounge", "Open chat", "Pin to top"]
     );
     sent.sidebar_pin_outcome.set(Some(ActionOutcome::Done));
-    choose(&mut vcx, &items, &["Pin to Top"]);
+    choose(&mut vcx, &items, &["Pin to top"]);
     assert_eq!(sent.sidebar_pins.borrow().as_slice(), [(ch(3), true)]);
     assert!(
         vcx.debug_bounds("category-pinned").is_none(),
@@ -98,7 +98,7 @@ fn the_pinned_group_works_as_a_category(cx: &mut TestAppContext) {
 
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 3, 2, 0, cx));
     let menu = shell.read_with(&vcx, |s, cx| s.category_menu(&GroupKey::Pinned, cx));
-    choose(&mut vcx, &menu, &["Mark Category as Read"]);
+    choose(&mut vcx, &menu, &["Mark category as read"]);
     assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(3)]]);
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 3, 0, 0, cx));
     click(&mut vcx, "category-pinned");
@@ -126,11 +126,11 @@ fn a_channel_pin_that_failed_says_so(cx: &mut TestAppContext) {
     };
     let refused = |code| Some(ActionOutcome::Refused(Some(code)));
     assert_eq!(
-        try_menu(3, "Pin to Top", refused(WsErrorCode::BadRequest)).as_deref(),
+        try_menu(3, "Pin to top", refused(WsErrorCode::BadRequest)).as_deref(),
         Some("You can't pin more channels. Unpin one first.")
     );
     assert_eq!(
-        try_menu(3, "Pin to Top", None).as_deref(),
+        try_menu(3, "Pin to top", None).as_deref(),
         Some("Could not pin that channel")
     );
     assert_eq!(

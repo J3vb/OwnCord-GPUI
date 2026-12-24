@@ -2,27 +2,27 @@
 
 keys! {
     /// Why there is no camera.
-    CameraNoCamera = "No camera is connected";
+    CameraNoCamera = "No camera is connected.";
     /// Why there is no camera.
     CameraDenied = "Your system keeps OwnCord from the camera. Allow it in the privacy settings.";
     /// Why there is no camera.
-    CameraBusy = "Another app is using the camera";
+    CameraBusy = "Another app is using the camera.";
     /// Why there is no camera.
-    CameraUnsupported = "Parts your system needs for the camera are not installed";
+    CameraUnsupported = "Parts your system needs for the camera are not installed.";
     /// Why there is no camera.
-    CameraStopped = "The camera was unplugged or stopped";
+    CameraStopped = "The camera was unplugged or stopped.";
     /// Why there is no camera.
     CameraFailed = "The camera could not be opened";
     /// Why there is no camera.
-    CameraNotAllowed = "You may not show your camera in this channel";
+    CameraNotAllowed = "You may not show your camera in this channel.";
     /// Why there is no camera.
     CameraNotSent = "The camera could not be sent to the call";
     /// The preview until its first picture.
     CameraOpening = "Opening the camera\u{2026}";
     /// The channel shows as many videos as it takes.
-    CameraLimit = "This channel has reached its video limit";
+    CameraLimit = "This channel has reached its video limit.";
     /// The server did not take the camera.
-    CameraRefused = "The server did not turn your camera on";
+    CameraRefused = "The server did not turn your camera on.";
     /// Camera section of Voice & video.
     CameraHeading = "Camera";
     /// The camera to use.
@@ -36,7 +36,7 @@ keys! {
     /// Row.
     CameraMirror = "Mirror my camera preview";
     /// Its note.
-    CameraMirrorDesc = "Only your own view; others see you as you are";
+    CameraMirrorDesc = "Only your own view. Others see you as you are.";
     /// Row.
     CameraQuality = "Camera quality";
     /// A camera quality.
@@ -62,15 +62,15 @@ keys! {
     /// Row.
     VideoFormat = "Video format";
     /// Its note.
-    VideoFormatDesc = "How your video is packed for the call. Automatic suits most computers";
+    VideoFormatDesc = "How your video is packed for the call. Automatic suits most computers.";
     /// Row.
     GraphicsCard = "Graphics card for video";
     /// Its note.
     GraphicsCardDesc = "Restart OwnCord to apply";
     /// Its note: the picked card is not in this PC.
-    GraphicsCardMissing = "The card you picked is not in this PC, so Auto is used";
+    GraphicsCardMissing = "The card you picked is not in this PC, so Auto is used.";
     /// Its note: the app did not start on the picked card.
-    GraphicsCardFailed = "OwnCord did not start on the card you picked, so it is back on Auto";
+    GraphicsCardFailed = "OwnCord did not start on the card you picked, so it is back on Auto.";
     /// The system chooses.
     GraphicsCardAuto = "Auto";
     /// A choice made by the app.

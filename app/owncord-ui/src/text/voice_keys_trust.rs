@@ -21,9 +21,9 @@ keys! {
     ShieldChanged =
         "Key changed, not yet confirmed · Safety number: {number} · Compare it with them to confirm it is them";
     /// A key that waits for the user's trust.
-    ShieldBlocked = "Blocked: this key is new and not trusted yet. Click to review";
+    ShieldBlocked = "Blocked: this key is new and not trusted yet. Click to review.";
     /// No key, or one that does not check out.
-    ShieldUnverified = "Blocked: this participant's key is missing or its signature is invalid";
+    ShieldUnverified = "Blocked: this person's key is missing or damaged.";
     /// The saved keys are not readable.
     ShieldUnknown =
         "Could not check this participant's identity: the saved keys can't be read or added to, so they are blocked until that works again";

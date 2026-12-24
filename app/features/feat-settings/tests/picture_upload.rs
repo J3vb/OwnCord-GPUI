@@ -239,7 +239,7 @@ fn a_window_closed_while_it_sends_still_tells(cx: &mut TestAppContext) {
     r.answer();
     assert_eq!(
         r.toasts(),
-        ["Your storage is full \u{2014} delete files or ask a server admin."]
+        ["Your storage is full. Delete files or ask a server admin."]
     );
 }
 

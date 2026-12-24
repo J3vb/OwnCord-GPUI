@@ -14,9 +14,9 @@ keys! {
     /// The playing row without a game.
     PersonNoGame = "Nothing right now";
     /// Closes the profile beside a direct message.
-    PersonPanelClose = "Close Profile";
+    PersonPanelClose = "Close profile";
     /// The top bar's button for it.
-    PersonPanelToggle = "Show User Profile";
+    PersonPanelToggle = "Show user profile";
     /// "ABOUT ME".
     PersonAbout = "ABOUT ME";
     /// The heading of the viewer's own note about someone.
@@ -61,8 +61,8 @@ keys! {
     PersonChangeRoles = "Change roles";
     /// The button on a profile with what is done less often.
     PersonMore = "More";
-    /// "Copy User ID".
-    PersonCopyId = "Copy User ID";
+    /// "Copy user ID".
+    PersonCopyId = "Copy user ID";
     /// Why Message and Call are grey without a connection.
     PersonOffline = "You are not connected to the server right now.";
     /// Why Message and Call are grey for a blocked person.

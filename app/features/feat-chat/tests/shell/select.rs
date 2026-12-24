@@ -91,7 +91,7 @@ fn the_menu_copies_the_selected_part(cx: &mut TestAppContext) {
         let menu = (r.vcx).read_entity(&shell, |s, cx| s.message_menu(&weak, row, cx));
         let downs = menu
             .iter()
-            .take_while(|i| i.label() != "Copy Text")
+            .take_while(|i| i.label() != "Copy text")
             .filter(|i| !i.is_separator())
             .count();
         right_click(

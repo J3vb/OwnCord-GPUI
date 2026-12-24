@@ -56,7 +56,7 @@ fn a_channel_is_purged_from_its_menu_by_right(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let menu =
         |vcx: &mut VisualTestContext, n| shell.read_with(vcx, |s, cx| s.channel_menu(ch(n), cx));
-    let offered = |vcx: &mut VisualTestContext, n| has(&menu(vcx, n), "Purge Messages…");
+    let offered = |vcx: &mut VisualTestContext, n| has(&menu(vcx, n), "Purge messages…");
     assert!(!offered(&mut vcx, 2));
     let channels = fixtures::channels();
     let may = channels.iter().map(|c| {
@@ -74,7 +74,7 @@ fn a_channel_is_purged_from_its_menu_by_right(cx: &mut TestAppContext) {
     });
     assert!(!offered(&mut vcx, 1));
     let items = menu(&mut vcx, 2);
-    choose(&mut vcx, &items, &["Purge Messages…"]);
+    choose(&mut vcx, &items, &["Purge messages…"]);
     assert_eq!(sent.server_calls.borrow().len(), 1);
     assert!(sent.server_calls.borrow()[0].starts_with("purge 2 "));
 }

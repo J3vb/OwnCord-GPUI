@@ -399,6 +399,6 @@ fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
     assert_eq!(said.len(), 1);
     assert_eq!(
         said[0].message,
-        "You no longer have access to this channel, or it was deleted"
+        "You no longer have access to this channel, or it was deleted."
     );
 }

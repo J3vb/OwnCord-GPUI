@@ -6,7 +6,7 @@ keys! {
     /// "Deafen".
     Deafen = "Deafen";
     /// The push-to-talk key, as the desktop lists it.
-    PushToTalk = "Push to Talk";
+    PushToTalk = "Push to talk";
     /// "Unmute" (the mic button while muted).
     Unmute = "Unmute";
     /// "Undeafen" (the deafen button while deafened).
@@ -14,7 +14,7 @@ keys! {
     /// The mic button under a moderator's mute.
     MutedByModerator = "You were muted by a moderator";
     /// The mic button in the AFK channel.
-    MicAfkLocked = "You can't speak in the AFK channel";
+    MicAfkLocked = "You can't speak in the AFK channel.";
     /// The mic button while push-to-talk keeps the microphone closed.
     MicWaitsForKey = "Push to talk: hold your key to talk";
     /// The toast in a call whose push-to-talk has no key that can be seen.
@@ -45,9 +45,9 @@ keys! {
     /// The user sets the level.
     MicManual = "Manual";
     /// A refused join: the channel has no room.
-    VoiceChannelFull = "That voice channel is full";
+    VoiceChannelFull = "That voice channel is full.";
     /// A refused join: the user may not join.
-    VoiceJoinForbidden = "You don't have permission to join that voice channel";
+    VoiceJoinForbidden = "You don't have permission to join that voice channel.";
     /// A refused join, for any other reason.
     VoiceJoinRefused = "Could not join voice. Try again.";
     /// A join refused because the keyring did not give the identity key.
@@ -59,7 +59,7 @@ keys! {
     /// The server ended the call.
     VoiceKicked = "You were disconnected from voice";
     /// The call goes on on another device of the account.
-    VoiceElsewhere = "Your call goes on on another device";
+    VoiceElsewhere = "Your call moved to another device.";
     /// Moved to `{channel}` for being idle.
     VoiceMovedAfk = "Moved to {channel} because you were idle";
     /// `{name}` moved the user to `{channel}`.
@@ -69,13 +69,13 @@ keys! {
     /// The AFK channel when its name is unknown.
     VoiceAfkUnnamed = "the AFK channel";
     /// The microphone in use went away.
-    VoiceInputSwitched = "Audio device disconnected \u{2014} switched to default";
+    VoiceInputSwitched = "Your microphone was disconnected. The default one is used now.";
     /// The speakers in use went away.
-    VoiceOutputSwitched = "Audio output device disconnected \u{2014} switched to default";
+    VoiceOutputSwitched = "Your speakers were disconnected. The default ones are used now.";
     /// No microphone is connected.
-    VoiceNoInput = "No audio input device available";
+    VoiceNoInput = "No microphone was found.";
     /// No speakers are connected.
-    VoiceNoOutput = "No audio output device available";
+    VoiceNoOutput = "No speakers or headphones were found.";
     /// The microphone does not open.
     VoiceInputFailed = "The microphone could not be opened";
     /// The speakers do not open.
@@ -125,9 +125,9 @@ keys! {
     /// Its main button.
     VoicePasswordJoin = "Join";
     /// The password was wrong.
-    VoicePasswordWrong = "Wrong password";
+    VoicePasswordWrong = "Wrong password.";
     /// The server takes no more tries for a while.
-    VoicePasswordTooMany = "Too many tries, wait a minute";
+    VoicePasswordTooMany = "Too many tries. Wait a minute.";
     /// A voice channel whose name is not known.
     VoiceChannelUnnamed = "another voice channel";
     /// A join got no answer.
@@ -169,7 +169,7 @@ keys! {
     /// Before the totals.
     LinkSession = "This session";
     /// The Room Info block's title (UI-66): `{name}`, in capitals.
-    RoomInfoTitle = "INFO \u{b7} {name}";
+    RoomInfoTitle = "Info \u{b7} {name}";
     /// The row of how many people are in it.
     RoomInfoUsers = "Users";
     /// People in a channel with a limit: `{count}`, `{max}`.
@@ -217,14 +217,14 @@ keys! {
     /// "Reconnecting…".
     VoiceReconnecting = "Reconnecting\u{2026}";
     /// The room could not be joined.
-    VoiceJoinFailed = "Failed to join voice \u{2014} connection error";
+    VoiceJoinFailed = "Couldn't join voice: connection error.";
     /// The room was lost and could not be joined again.
-    VoiceLost = "Voice connection lost \u{2014} failed to reconnect";
+    VoiceLost = "Voice connection lost: could not reconnect.";
     /// End-to-end encryption could not be set up.
     VoiceNotSecured =
-        "Couldn't secure the voice call \u{2014} no encryption key arrived. Try joining again.";
+        "Couldn't secure the voice call: no encryption key arrived. Try joining again.";
     /// The media server ended the call.
-    VoiceDisconnected = "Voice connection lost \u{2014} disconnected";
+    VoiceDisconnected = "Voice connection lost. You are no longer in the call.";
     /// "Secured" (the chip).
     VoiceSecured = "Secured";
     /// "End-to-end encrypted" (the chip's tooltip).
@@ -240,7 +240,7 @@ keys! {
     /// A voice room is close to the server's limit: `{name}`, `{users}`,
     /// `{limit}`.
     VoiceRoomNearLimit =
-        "{name} has {users} people in voice. Its limit is {limit}; you can change it in the admin panel.";
+        "{name} has {users} people in voice. Its limit is {limit}. You can change it in the admin panel.";
     /// A voice room is large and the server has no limit: `{name}`,
     /// `{users}`, `{measured}`.
     VoiceRoomNoLimit =
@@ -248,7 +248,7 @@ keys! {
     /// A voice room whose name is unknown.
     VoiceRoomUnnamed = "A voice room";
     /// A moderator's action or a status line the server refused.
-    VoiceActionForbidden = "You don't have permission to do that";
+    VoiceActionForbidden = "You don't have permission to do that.";
     /// A moderator's action or a status line that did not go through.
     VoiceActionFailed = "That did not work. Try again.";
 }

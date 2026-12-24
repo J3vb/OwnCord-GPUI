@@ -85,7 +85,7 @@ fn level_label(level: Level) -> Key {
     }
 }
 
-/// "For 15 Minutes", "For 1 Hour", "For 3 Hours".
+/// "For 15 minutes", "For 1 hour", "For 3 hours".
 fn length_label(minutes: u64) -> Text {
     match (minutes / 60, minutes) {
         (0, m) => Text::new(Key::MenuMuteMinutes).arg("count", m.to_string()),

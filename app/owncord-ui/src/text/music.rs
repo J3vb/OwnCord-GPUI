@@ -16,23 +16,23 @@ keys! {
     /// It does not.
     MusicQuiet = "Not playing";
     /// Until the list is there.
-    MusicLooking = "Looking for apps with sound";
+    MusicLooking = "Looking for apps with sound…";
     /// An empty list.
     MusicNone = "No apps with sound found. Start your music player, then refresh.";
     /// No list.
-    MusicNoList = "Couldn't list the apps with sound";
+    MusicNoList = "Couldn't list the apps with sound.";
     /// Asks for the list again.
     MusicRefresh = "Refresh";
     /// Starts it.
     MusicGo = "Share";
     /// Why no music is shared.
-    MusicFailed = "Couldn't share this app's sound";
+    MusicFailed = "Couldn't share this app's sound.";
     /// Why no music is shared.
     MusicGone = "That app is no longer playing sound. Pick it again.";
     /// Why no music is shared.
-    MusicUnsupported = "Sharing music isn't available on this system";
+    MusicUnsupported = "Sharing music isn't available on this system.";
     /// Why no music is shared.
-    MusicNotAllowed = "You don't have permission to share music here";
+    MusicNotAllowed = "You don't have permission to share music here.";
     /// On a sharer's tile and row.
     MusicSharing = "{name} is sharing music";
     /// The note on their row in the channel list.

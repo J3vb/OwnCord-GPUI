@@ -305,8 +305,8 @@ impl ServerShell {
 
     // ---- the owner's actions ---------------------------------------------
 
-    /// The menu of `user` in the member panel: Make Group Owner and Remove
-    /// From Group, only for the owner and only on another member.
+    /// The menu of `user` in the member panel: Make group owner and Remove
+    /// from group, only for the owner and only on another member.
     pub fn group_member_menu(
         &self,
         shell: &WeakEntity<Self>,

@@ -318,7 +318,7 @@ fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext)
     });
     assert_eq!(typing, 2);
     let line = vcx.update(|_, cx| shell.read(cx).typing_text(cx));
-    assert_eq!(line.as_deref(), Some("owl and Someone are typing..."));
+    assert_eq!(line.as_deref(), Some("owl and Someone are typing…"));
     let _ = bounds(&mut vcx, "typing-line");
     let _ = bounds(&mut vcx, "member-list");
     // A channel that goes away takes its counters with it.

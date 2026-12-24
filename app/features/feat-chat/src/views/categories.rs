@@ -149,7 +149,7 @@ impl MenuSource {
     }
 }
 
-/// "Create Category" and "Rename Category": one line. A refusal shows in
+/// "Create category" and "Rename category": one line. A refusal shows in
 /// place and keeps what was typed.
 struct CategoryDialog {
     chat: Rc<dyn ChatActions>,

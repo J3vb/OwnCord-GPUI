@@ -1,4 +1,4 @@
-//! The people picker of the "New Direct Message" and "Add People" dialogs
+//! The people picker of the "New direct message" and "Add people" dialogs
 //! (design UI-55): a search field, the picked people under it as chips, and
 //! the list. Down goes from the field into the list, Up on the first row
 //! goes back; Enter or Space picks the row.

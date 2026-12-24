@@ -5,7 +5,7 @@ keys! {
     /// The button under the server's name, and the window's title.
     InviteTitle = "Invite people";
     /// The same in the menus of the server and of a channel.
-    InviteMenu = "Invite People";
+    InviteMenu = "Invite people";
     /// Above the link: `{server}`.
     InviteLead = "Anyone with this link can join {server}.";
     /// While the links are read.

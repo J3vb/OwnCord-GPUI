@@ -514,7 +514,7 @@ fn a_refused_ring_and_a_nearly_full_room_are_said(cx: &mut TestAppContext) {
     for (warning, text) in [
         (
             room(fixtures::LOUNGE, 50),
-            "Lounge has 45 people in voice. Its limit is 50; you can change it in the admin panel.",
+            "Lounge has 45 people in voice. Its limit is 50. You can change it in the admin panel.",
         ),
         (
             room(999, 0),

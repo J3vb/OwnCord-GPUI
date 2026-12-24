@@ -92,7 +92,7 @@ keys! {
     ImagesLinkPreview = "Link preview";
     /// Text & images settings.
     ImagesLinkPreviewDesc =
-        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site";
+        "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site.";
     /// Text & images settings.
     ImagesEmbeds = "Show embeds";
     /// Text & images settings.
@@ -105,29 +105,29 @@ keys! {
     ImagesAnimate = "Animate GIFs";
     /// Text & images settings.
     ImagesAnimateDesc =
-        "Plays GIFs and stickers while they are on screen. When off, they play while you point at them";
+        "Plays GIFs and stickers while they are on screen. When off, they play while you point at them.";
     /// Text & images settings.
     ImagesAnimateEmoji = "Animate emoji";
     /// Text & images settings.
     ImagesAnimateEmojiDesc =
-        "Plays a server's animated emoji. When off, they show their first frame";
+        "Plays a server's animated emoji. When off, they show their first frame.";
     /// Text & images settings.
     ImagesSendGifs = "Send GIFs right away";
     /// Text & images settings.
     ImagesSendGifsDesc =
-        "Sends a GIF as soon as you pick it. When off, it waits in the message box so you can add text";
+        "Sends a GIF as soon as you pick it. When off, it waits in the message box so you can add text.";
     /// Text & images settings: the heading over the button switches.
     ImagesChatBar = "Chat bar buttons";
     /// Text & images settings.
     ImagesEmojiButton = "Show emoji button";
     /// Text & images settings.
-    ImagesStickerButton = "Show Sticker in the + menu";
+    ImagesStickerButton = "Show stickers in the + menu";
     /// Text & images settings.
     ImagesGifButton = "Show GIF button";
     /// Text & images settings.
     ImagesGifButtonDesc = "Ctrl+G still opens the picker";
     /// Text & images settings.
-    ImagesPollButton = "Show Poll in the + menu";
+    ImagesPollButton = "Show polls in the + menu";
     /// Text & images settings.
     ImagesVoiceButton = "Show voice message button";
     /// Text & images settings.
@@ -426,7 +426,7 @@ keys! {
     DeveloperMode = "Developer mode";
     /// What Developer mode adds.
     DeveloperModeDesc =
-        "Add Copy Message ID, Copy User ID and Copy Channel ID to right-click menus";
+        "Adds Copy message ID, Copy user ID and Copy channel ID to right-click menus";
     /// Row label.
     LaunchAtLogin = "Launch on login";
     /// What Launch on login does.
@@ -434,7 +434,7 @@ keys! {
     /// In its place when the change did not work.
     LaunchAtLoginFailed = "Could not change launch on login. Your system refused the change.";
     /// Row label.
-    StartMinimized = "Start minimized";
+    StartMinimized = "Start minimised";
     /// What Start minimized does.
     StartMinimizedDesc = "When OwnCord starts at login, keep the window hidden in the tray";
     /// Row label.
@@ -461,7 +461,7 @@ keys! {
     /// The button of Clear all cache & restart.
     CacheClearRestart = "Clear & restart";
     /// That button after the first click.
-    CacheClearConfirm = "Are you sure? Click again";
+    CacheClearConfirm = "Click again to confirm";
     /// The clear button.
     CacheClear = "Clear";
     /// The clear button while it runs.

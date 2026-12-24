@@ -292,7 +292,7 @@ fn deleting_the_edited_message_closes_the_edit(cx: &mut TestAppContext) {
     assert!(
         toast_texts(&mut vcx)
             .iter()
-            .any(|t| t == "The message you were editing was deleted")
+            .any(|t| t == "The message you were editing was deleted.")
     );
     vcx.simulate_input("x");
     assert_eq!(box_text(&shell, &mut vcx), "x");

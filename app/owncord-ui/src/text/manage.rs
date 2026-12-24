@@ -3,25 +3,25 @@
 
 keys! {
     /// The menu entry, the dialog's title and its button (UI-111).
-    CategoryCreate = "Create Category";
+    CategoryCreate = "Create category";
     /// The same for another name.
-    CategoryRename = "Rename Category";
+    CategoryRename = "Rename category";
     /// The same for removing one.
-    CategoryDelete = "Delete Category";
+    CategoryDelete = "Delete category";
     /// The menu's order entries.
-    CategoryMoveUp = "Move Category Up";
+    CategoryMoveUp = "Move category up";
     /// Down.
-    CategoryMoveDown = "Move Category Down";
+    CategoryMoveDown = "Move category down";
     /// The field's label.
     CategoryName = "Category name";
     /// The empty field.
     CategoryNamePlaceholder = "New category";
     /// Nothing was typed.
-    CategoryNameRequired = "Enter a category name";
+    CategoryNameRequired = "Enter a category name.";
     /// More than `{max}` characters.
-    CategoryNameTooLong = "Use at most {max} characters";
+    CategoryNameTooLong = "Use at most {max} characters.";
     /// The server has one of that name.
-    CategoryNameTaken = "A category with that name already exists";
+    CategoryNameTaken = "A category with that name already exists.";
     /// The server did not make it.
     CategoryCreateFailed = "Failed to create category";
     /// The server did not rename it.
@@ -38,13 +38,13 @@ keys! {
     /// Under a category without a channel.
     CategoryEmpty = "No channels here yet";
     /// A channel's menu: one place up in its group.
-    ChannelMoveUp = "Move Up";
+    ChannelMoveUp = "Move up";
     /// One place down.
-    ChannelMoveDown = "Move Down";
+    ChannelMoveDown = "Move down";
     /// The server did not take a channel's new place.
     ChannelMoveFailed = "Failed to move channel";
     /// The menu entry and the "+" that open the dialog.
-    ChannelCreateMenu = "Create Channel";
+    ChannelCreateMenu = "Create channel";
     /// The dialog's title and its button (UI-109).
     ChannelCreate = "Create channel";
     /// Beside the title: `{group}`.
@@ -72,9 +72,9 @@ keys! {
     /// The empty name of a voice channel.
     ChannelNameVoice = "lounge";
     /// Nothing was typed.
-    ChannelNameRequired = "Channel name is required";
+    ChannelNameRequired = "Channel name is required.";
     /// The server refused the name.
-    ChannelNameTaken = "A channel with that name already exists";
+    ChannelNameTaken = "A channel with that name already exists.";
     /// A field that may stay empty.
     ChannelTopicOptional = "Topic (optional)";
     /// The empty topic.
@@ -94,9 +94,9 @@ keys! {
     /// The server did not make it.
     ChannelCreateFailed = "Failed to create channel";
     /// A change to a channel or a category that is not there any more.
-    ChangeGone = "It was deleted, or you no longer have access to it";
+    ChangeGone = "It was deleted, or you no longer have access to it.";
     /// The menu entry that opens the settings of a channel (UI-110).
-    ChannelEdit = "Edit Channel";
+    ChannelEdit = "Edit channel";
     /// A part of them, on the left.
     ChannelPartGeneral = "General";
     /// The part about its messages.
@@ -136,7 +136,7 @@ keys! {
     /// Video limit.
     ChannelVideoLimitHint = "Cameras and shared screens at the same time, 0 is no limit";
     /// What was typed is no such number: `{max}`.
-    ChannelLimitRange = "A limit is a number from 0 to {max}";
+    ChannelLimitRange = "A limit is a number from 0 to {max}.";
     /// A setting of a voice channel, and what it does.
     ChannelTextChat = "Text chat beside the call";
     /// Its choice.
@@ -176,19 +176,19 @@ keys! {
     /// The mark of a voice channel with "Join to create" (UI-114).
     RoomCreateMark = "Create";
     /// That mark on hover.
-    RoomCreateHint = "Join to create — joining opens your own voice room";
+    RoomCreateHint = "Join to create. Joining opens your own voice room.";
     /// The mark of a voice room somebody made that way.
     RoomTempMark = "Temp";
     /// That mark on hover.
-    RoomTempHint = "Temporary room — deleted once it has been empty for 30 seconds";
+    RoomTempHint = "Temporary room. It is deleted once it has been empty for 30 seconds.";
     /// The menu entry that changes the user's own room.
-    RoomEdit = "Edit Room";
+    RoomEdit = "Edit room";
     /// Its dialog.
-    RoomEditTitle = "Edit Your Room";
+    RoomEditTitle = "Edit your room";
     /// The server did not take the change.
     RoomUpdateFailed = "Could not update the room";
     /// The menu entry, the question's title and its button.
-    ChannelDelete = "Delete Channel";
+    ChannelDelete = "Delete channel";
     /// The question: `{channel}`.
     ChannelDeleteWarning =
         "Delete {channel} for everyone? This can't be undone and all its messages are deleted. To keep them, archive the channel in the admin panel instead.";

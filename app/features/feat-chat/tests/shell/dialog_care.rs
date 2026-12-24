@@ -18,10 +18,10 @@ fn shown(vcx: &mut VisualTestContext, name: &'static str) -> bool {
 /// The dialogs, by the entry of a channel's or a category's menu, and what
 /// each draws.
 const DIALOGS: [(&str, &str); 4] = [
-    ("Create Channel", "channel-preview"),
-    ("Edit Channel", "edit-channel"),
-    ("Create Category", "category-name-confirm"),
-    ("Invite People", "invites"),
+    ("Create channel", "channel-preview"),
+    ("Edit channel", "edit-channel"),
+    ("Create category", "category-name-confirm"),
+    ("Invite people", "invites"),
 ];
 
 fn open_dialog(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, at: usize) {
@@ -51,7 +51,7 @@ fn a_click_beside_a_dialog_keeps_what_was_typed(cx: &mut TestAppContext) {
         open_dialog(&shell, &mut vcx, at);
         click_beside(&mut vcx);
         assert!(!shown(&mut vcx, drawn), "{entry}: nothing typed");
-        if entry == "Invite People" {
+        if entry == "Invite people" {
             continue;
         }
         open_dialog(&shell, &mut vcx, at);
@@ -73,7 +73,7 @@ fn a_dialog_goes_with_the_right_it_is_for(cx: &mut TestAppContext) {
         hold(&models, &mut vcx, rev, ALL);
         categories(&models, &mut vcx, rev + 1, LIST);
         open_dialog(&shell, &mut vcx, at);
-        let still = ALL[usize::from(entry == "Invite People")];
+        let still = ALL[usize::from(entry == "Invite people")];
         hold(&models, &mut vcx, rev + 2, &[still]);
         assert!(shown(&mut vcx, drawn), "{entry}: another right went");
         hold(&models, &mut vcx, rev + 3, &[]);

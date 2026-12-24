@@ -33,8 +33,8 @@ keys! {
     /// "Servers" (saved-server list heading, UI-01).
     ServersHeading = "Servers";
     /// The saved-server list is empty.
-    ServersEmpty = "No saved servers yet — add one below.";
-    /// The same where Add Server stands beside it.
+    ServersEmpty = "No saved servers yet. Add one below.";
+    /// The same where Add server stands beside it.
     ServersNone = "No saved servers yet";
     /// The folded list: how many servers it has besides the one it names.
     ServersMore = "{count} more servers";
@@ -44,10 +44,10 @@ keys! {
     ServersSaved = "{count} saved";
     /// Folds the opened list again.
     ServersHide = "Hide";
-    /// "Add Server".
-    ServersAdd = "Add Server";
+    /// "Add server".
+    ServersAdd = "Add server";
     /// Row menu and dialog title: change a saved server's name or address.
-    ServersEdit = "Edit Server";
+    ServersEdit = "Edit server";
     /// The Edit Server dialog's button.
     ServersEditSave = "Save";
     /// Under the address while it names another server.
@@ -78,7 +78,7 @@ keys! {
     /// The rename dialog's button.
     FolderRenameSave = "Rename";
     /// Colours a folder.
-    FolderColor = "Folder color";
+    FolderColor = "Folder colour";
     /// A folder's servers become tabs of their own.
     FolderUngroup = "Ungroup";
     /// The colours of a folder.
@@ -123,13 +123,13 @@ keys! {
     /// Server menu (UI-48): opens Settings on Notifications.
     ServerNotifications = "Notification settings";
     /// Server menu: leaves muted channels out of the sidebar.
-    ServerHideMuted = "Hide Muted Channels";
+    ServerHideMuted = "Hide muted channels";
     /// Server menu: opens the admin panel in the browser.
-    ServerSettings = "Server Settings";
+    ServerSettings = "Server settings";
     /// The button under the server's name that opens the audit log (UI-150).
-    ServerAuditLog = "Audit Log";
-    /// The button under the server's name that opens the Moderation Center.
-    ServerModeration = "Moderation Center";
+    ServerAuditLog = "Audit log";
+    /// The button under the server's name that opens the Moderation centre.
+    ServerModeration = "Moderation centre";
     /// The bar with a server's welcome message (D-489).
     WelcomeTo = "Welcome to {server}";
     /// Closes that bar.
@@ -171,7 +171,7 @@ keys! {
     /// A row that was not added.
     ImportRowSkipped = "Not added";
     /// The done state's note.
-    ImportDoneNote = "Sign in once on each; passwords were not copied.";
+    ImportDoneNote = "Sign in once on each. Passwords were not copied.";
     /// The done state's warning when pins did not come along.
     ImportDonePinsMissed =
         "Some trusted certificates or voice keys could not be copied. You will be asked to confirm those servers again.";
@@ -222,12 +222,12 @@ keys! {
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer =
         "{path} was saved by a newer version of OwnCord. Changes are not saved this run.";
-    /// "Server Name".
-    ServersAddNameLabel = "Server Name";
-    /// "My Server".
-    ServersAddNamePlaceholder = "My Server";
-    /// "Host Address".
-    ServersAddHostLabel = "Host Address";
+    /// "Server name".
+    ServersAddNameLabel = "Server name";
+    /// "My server".
+    ServersAddNamePlaceholder = "My server";
+    /// "Host address".
+    ServersAddHostLabel = "Host address";
     /// The typed address does not parse.
     ServersAddInvalidHost = "Invalid server address (expected host or host:port)";
     /// The typed name of a server does not fit in the list.
@@ -239,7 +239,7 @@ keys! {
     /// The list holds the most servers it can.
     ServersAddFull = "The saved-server list is full. Remove a server first.";
     /// The tagline under the logo.
-    BrandTagline = "Self-hosted chat \u{2014} Your server, your rules";
+    BrandTagline = "Self-hosted chat. Your server, your rules.";
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore = "+{count}";
     /// On the tab of a server in the background without a connection.

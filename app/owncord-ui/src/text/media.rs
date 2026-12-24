@@ -14,7 +14,7 @@ keys! {
     /// A picture over the size the client draws.
     ImageTooLarge = "Too large to show here";
     /// A picture whose file the client cannot draw.
-    ImageNotShown = "Couldn't show this image";
+    ImageNotShown = "Couldn't show this image.";
     /// "Retry image": loads a failed picture again.
     RetryImage = "Retry image";
     /// "Download" (a file card's button and name, UI-19).
@@ -31,18 +31,18 @@ keys! {
     DownloadTooLarge = "Download failed: the file is too large";
     /// "Download failed: the file could not be written".
     DownloadNotWritten = "Download failed: the file could not be written";
-    /// "Copy Image" (a picture's menu).
-    PictureCopy = "Copy Image";
-    /// "Copy Link".
-    PictureCopyLink = "Copy Link";
-    /// "Open Link".
-    PictureOpenLink = "Open Link";
-    /// "Save Image".
-    PictureSave = "Save Image";
+    /// "Copy image" (a picture's menu).
+    PictureCopy = "Copy image";
+    /// "Copy link".
+    PictureCopyLink = "Copy link";
+    /// "Open link".
+    PictureOpenLink = "Open link";
+    /// "Save image".
+    PictureSave = "Save image";
     /// Notice after Copy Image.
     PictureCopied = "Image copied";
     /// Notice when Copy Image did not work.
-    PictureCopyFailed = "Couldn't copy the image";
+    PictureCopyFailed = "Couldn't copy the image.";
     /// Notice after Copy Link.
     PictureLinkCopied = "Link copied";
     /// "Spoiler": the cover of a picture or video marked as one, and the
@@ -56,16 +56,16 @@ keys! {
     GifPause = "Pause GIF";
     /// "Trending": the GIFs that are popular now, or a search.
     GifTrending = "Trending";
-    /// "Favorites": the GIFs the user saved.
-    GifFavorites = "Favorites";
+    /// "Favourites": the GIFs the user saved.
+    GifFavorites = "Favourites";
     /// The Favorites tab without any.
-    GifFavoritesEmpty = "No favorites yet. Star a GIF to save it here.";
+    GifFavoritesEmpty = "No favourites yet. Star a GIF to save it here.";
     /// The star of a GIF that is not saved.
-    GifFavorite = "Add to favorites";
+    GifFavorite = "Add to favourites";
     /// The star of a saved GIF.
-    GifUnfavorite = "Remove from favorites";
+    GifUnfavorite = "Remove from favourites";
     /// Notice: the star did not reach the server.
-    GifSaveFailed = "Couldn't update favorites";
+    GifSaveFailed = "Couldn't update favourites.";
     /// Notice: the server keeps no more saved GIFs.
     GifSavedFull = "You've reached the limit of saved GIFs. Remove one to add another.";
     /// "Search Klipy" (the GIF search field).
@@ -74,14 +74,14 @@ keys! {
     GifAttribution = "Powered by Klipy";
     /// Lets the GIF picker load from the provider's site.
     GifLoad = "Load GIFs from Klipy";
-    /// "Loading..." (the GIF picker).
-    GifLoading = "Loading...";
+    /// "Loading…" (the GIF picker).
+    GifLoading = "Loading…";
     /// A GIF search without a result.
     GifNone = "No GIFs found";
     /// The GIF search did not work.
-    GifFailed = "Couldn't load GIFs";
+    GifFailed = "Couldn't load GIFs.";
     /// The server offers no GIFs.
-    GifDisabled = "GIFs are not enabled on this server";
+    GifDisabled = "GIFs are turned off on this server.";
     /// "Deleted sticker: Wave": a sticker the server no longer has.
     StickerDeleted = "Deleted sticker: {name}";
     /// "Sticker: Wave": a quote of a sticker message.
@@ -94,14 +94,14 @@ keys! {
     ClipMute = "Mute clips";
     /// "Unmute clips".
     ClipUnmute = "Unmute clips";
-    /// "Can't play this file".
-    ClipFailed = "Can't play this file";
+    /// "Can't play this file.".
+    ClipFailed = "Can't play this file.";
     /// "Open in your video player".
     VideoOpen = "Open in your video player";
     /// "Opening {percent}%".
     VideoOpening = "Opening {percent}%";
-    /// "Can't open this video".
-    VideoFailed = "Can't open this video";
+    /// "Can't open this video.".
+    VideoFailed = "Can't open this video.";
     /// "Play on YouTube".
     YouTubePlay = "Play on YouTube";
     /// "Play on YouTube opens your browser".
@@ -110,8 +110,8 @@ keys! {
     YouTubePlayHere = "Play here";
     /// "Open in your browser" (under a video that plays in its message).
     YouTubeOpenBrowser = "Open in your browser";
-    /// "YouTube Video" (a video card without a title).
-    YouTubeFallbackTitle = "YouTube Video";
+    /// "YouTube video" (a video card without a title).
+    YouTubeFallbackTitle = "YouTube video";
     /// "Preview unavailable" (a page preview from another site failed).
     PreviewFailed = "Preview unavailable";
     /// "Retry preview".

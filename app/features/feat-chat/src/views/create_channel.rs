@@ -63,7 +63,7 @@ const TYPES: [(ChannelKind, ChannelGlyph, Key, Key, &str); 4] = [
 ];
 
 impl MenuSource {
-    /// "Create Channel": opens the dialog for the group `key` (none:
+    /// "Create channel": opens the dialog for the group `key` (none:
     /// without a category).
     pub(super) fn create_channel_item(&self, key: Option<&GroupKey>) -> MenuItem {
         let (source, key) = (self.clone(), key.cloned());

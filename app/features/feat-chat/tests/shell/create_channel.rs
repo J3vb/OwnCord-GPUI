@@ -136,15 +136,15 @@ fn deleting_a_channel_asks_first(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let menu =
         |vcx: &mut VisualTestContext, id| shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-    let offered = |items: &[_]| labels(items).contains(&"Delete Channel".into());
+    let offered = |items: &[_]| labels(items).contains(&"Delete channel".into());
     assert!(!offered(&menu(&mut vcx, 2)));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     assert!(offered(&menu(&mut vcx, 10)), "a voice channel too");
     let items = menu(&mut vcx, 2);
-    choose(&mut vcx, &items, &["Delete Channel"]);
+    choose(&mut vcx, &items, &["Delete channel"]);
     click(&mut vcx, "delete-channel-cancel");
     assert!(sent.managed.borrow().is_empty());
-    choose(&mut vcx, &items, &["Delete Channel"]);
+    choose(&mut vcx, &items, &["Delete channel"]);
     click(&mut vcx, "delete-channel-confirm");
     let channel = ch(2);
     assert_eq!(sent.managed.take(), [ChannelOp::DeleteChannel { channel }]);

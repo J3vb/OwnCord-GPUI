@@ -107,9 +107,9 @@ fn a_jump_that_does_not_land_says_why(cx: &mut TestAppContext) {
         toast_texts(&mut vcx)
     };
     assert_eq!(answer(2, there, JumpLanding::Found), Vec::<String>::new());
-    let gone_text = "That message no longer exists";
+    let gone_text = "That message no longer exists.";
     assert_eq!(answer(3, gone, JumpLanding::Gone), [gone_text]);
-    let failed_text = "Couldn't jump to that message";
+    let failed_text = "Couldn't jump to that message.";
     assert_eq!(
         answer(4, gone, JumpLanding::Failed),
         [gone_text, failed_text]
@@ -127,6 +127,6 @@ fn a_hit_in_a_channel_that_is_gone_says_so(cx: &mut TestAppContext) {
     click(&mut vcx, "search-hit-0");
     assert_eq!(open_channel(&shell, &mut vcx), before);
     assert!(sent.jumps.borrow().is_empty(), "no jump asked for");
-    assert_eq!(toast_texts(&mut vcx), ["That channel isn't available"]);
+    assert_eq!(toast_texts(&mut vcx), ["That channel isn't available."]);
     bounds(&mut vcx, "search-panel");
 }

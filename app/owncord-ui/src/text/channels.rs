@@ -8,7 +8,7 @@ keys! {
     /// The top bar's pin button (UI-29).
     PinsToggle = "Pinned messages";
     /// The pins panel's title.
-    PinsTitle = "Pinned Messages";
+    PinsTitle = "Pinned messages";
     /// The pins panel's close button.
     PinsClose = "Close pinned messages";
     /// The top bar's Threads button and its pop-out's title (UI-80).
@@ -22,9 +22,9 @@ keys! {
     /// A channel without threads.
     ThreadsEmpty = "No threads yet";
     /// A page is on its way.
-    ThreadsLoading = "Loading...";
+    ThreadsLoading = "Loading…";
     /// A page did not come.
-    ThreadsFailed = "Couldn't load threads";
+    ThreadsFailed = "Couldn't load threads.";
     /// Asks for that page again.
     ThreadsRetry = "Retry";
     /// The next page of the same group.
@@ -56,7 +56,7 @@ keys! {
     /// The order, the other way.
     MediaOldest = "Oldest first";
     /// The first page is on its way.
-    MediaLoading = "Loading...";
+    MediaLoading = "Loading…";
     /// A page did not come.
     MediaFailed = "Couldn't load media.";
     /// A channel without pictures and videos.
@@ -92,7 +92,7 @@ keys! {
     /// A hide time: a week.
     ThreadHideWeek = "1 week";
     /// The thread menu's Unfollow in the sidebar.
-    ThreadUnfollow = "Unfollow Thread";
+    ThreadUnfollow = "Unfollow thread";
     /// The rest of a channel's followed threads: `{n}` more.
     ThreadMoreFollowed = "{n} more";
     /// Folds that rest again.
@@ -115,7 +115,7 @@ keys! {
     ThreadDeleteBody =
         "\u{201c}{name}\u{201d} and all of its messages will be deleted. This can't be undone.";
     /// Its button.
-    ThreadDeleteConfirm = "Delete Thread";
+    ThreadDeleteConfirm = "Delete thread";
     /// In place of the composer of a locked thread.
     ThreadComposerLocked = "Thread locked";
     /// Above the composer of an archived thread.
@@ -127,11 +127,11 @@ keys! {
     /// "Resize thread panel" (the handle on its left edge).
     ThreadResize = "Resize thread panel";
     /// Why a thread change did not go through.
-    ThreadEditForbidden = "You can't change this thread";
+    ThreadEditForbidden = "You can't change this thread.";
     /// The thread is gone.
-    ThreadEditGone = "This thread no longer exists";
+    ThreadEditGone = "This thread no longer exists.";
     /// Anything else.
-    ThreadEditFailed = "Couldn't change the thread";
+    ThreadEditFailed = "Couldn't change the thread.";
     /// A pin card's Unpin.
     PinsUnpin = "Unpin message";
     /// A pinned message's Jump button.
@@ -150,8 +150,8 @@ keys! {
     ThreadLast = "last {when}";
     /// The thread composer's placeholder.
     ThreadPlaceholder = "Message {name}";
-    /// The message menu's Create Thread (UI-31).
-    MenuCreateThread = "Create Thread";
+    /// The message menu's Create thread (UI-31).
+    MenuCreateThread = "Create thread";
     /// The Create Thread dialog's title.
     ThreadCreateTitle = "Create thread";
     /// The dialog's name field label.
@@ -161,25 +161,25 @@ keys! {
     /// The dialog's main button.
     ThreadCreateSubmit = "Create thread";
     /// The dialog with no usable name.
-    ThreadNameRequired = "Give the thread a name (up to {max} characters)";
+    ThreadNameRequired = "Give the thread a name (up to {max} characters).";
     /// Create refused: no right to start one here.
-    ThreadCreateForbidden = "You can't start a thread here";
+    ThreadCreateForbidden = "You can't start a thread here.";
     /// Create refused: the message is gone.
-    ThreadCreateGone = "That message is no longer available";
+    ThreadCreateGone = "That message is no longer available.";
     /// Create refused: too many.
-    ThreadCreateRateLimited = "You're creating threads too fast. Try again in a few minutes";
+    ThreadCreateRateLimited = "You're creating threads too fast. Try again in a few minutes.";
     /// Create refused: the name.
-    ThreadCreateBadRequest = "Check the thread name, then try again";
+    ThreadCreateBadRequest = "Check the thread name, then try again.";
     /// Create refused: the server timed out.
-    ThreadCreateTimedOut = "The server took too long. Try again in a moment";
+    ThreadCreateTimedOut = "The server took too long. Try again in a moment.";
     /// No answer came.
-    ThreadCreateUnconfirmed = "No answer from the server. Check your connection and try again";
+    ThreadCreateUnconfirmed = "No answer from the server. Check your connection and try again.";
     /// Not sent: offline.
     ThreadCreateOffline = "Not connected";
     /// Any other refusal.
-    ThreadCreateFailed = "Couldn't create the thread";
+    ThreadCreateFailed = "Couldn't create the thread.";
     /// The pins panel with no pins.
-    PinsEmpty = "This channel doesn't have any pinned messages\u{2026} yet!";
+    PinsEmpty = "No pinned messages in this channel yet";
     /// The pins panel when the read failed.
     PinsLoadFailed = "Failed to load pinned messages";
     /// A channel row's type: "Text".
@@ -194,13 +194,13 @@ keys! {
     MenuChannel = "Channel";
     /// The entry of a voice channel's menu that shows its chat without
     /// joining the call.
-    MenuOpenChat = "Open Chat";
+    MenuOpenChat = "Open chat";
     /// The channel menu's last entry in developer mode.
-    MenuCopyChannelId = "Copy Channel ID";
+    MenuCopyChannelId = "Copy channel ID";
     /// The channel menu's entry that reads the channel.
-    MenuMarkRead = "Mark as Read";
+    MenuMarkRead = "Mark as read";
     /// The channel menu's entry that pins the channel in the sidebar.
-    MenuPinToTop = "Pin to Top";
+    MenuPinToTop = "Pin to top";
     /// The channel menu's entry that takes it out of the pinned group.
     MenuUnpinFromTop = "Unpin";
     /// A channel pin the server did not take.
@@ -212,39 +212,39 @@ keys! {
     /// The sidebar's heading over the pinned channels.
     PinnedGroup = "Pinned";
     /// The channel menu's entry that opens the mute lengths.
-    MenuMute = "Mute Channel";
+    MenuMute = "Mute channel";
     /// The channel menu's entry that ends a mute.
-    MenuUnmute = "Unmute Channel";
+    MenuUnmute = "Unmute channel";
     /// Opens the window that deletes the channel's newest messages.
-    MenuPurge = "Purge Messages…";
+    MenuPurge = "Purge messages…";
     /// A mute length: `{count}` minutes.
-    MenuMuteMinutes = "For {count} Minutes";
+    MenuMuteMinutes = "For {count} minutes";
     /// A mute length: one hour.
-    MenuMuteHour = "For 1 Hour";
+    MenuMuteHour = "For 1 hour";
     /// A mute length: `{count}` hours.
-    MenuMuteHours = "For {count} Hours";
+    MenuMuteHours = "For {count} hours";
     /// A mute without an end.
     MenuMuteForever = "Until I turn it back on";
     /// The channel menu's entry that opens its notification levels.
-    MenuNotifySettings = "Notification Settings";
+    MenuNotifySettings = "Notification settings";
     /// The channel follows the server; `{level}` is what that gives.
-    MenuNotifyDefault = "Use Server Default ({level})";
+    MenuNotifyDefault = "Use server default ({level})";
     /// The category menu's entry that reads its channels.
-    MenuMarkCategoryRead = "Mark Category as Read";
+    MenuMarkCategoryRead = "Mark category as read";
     /// The category menu's entry that unfolds it.
-    MenuExpandCategory = "Expand Category";
+    MenuExpandCategory = "Expand category";
     /// The category menu's entry that folds it.
-    MenuCollapseCategory = "Collapse Category";
+    MenuCollapseCategory = "Collapse category";
     /// The category menu's entry that folds every category.
-    MenuCollapseAll = "Collapse All Categories";
+    MenuCollapseAll = "Collapse all categories";
     /// The category menu's entry that unfolds every category.
-    MenuExpandAll = "Expand All Categories";
-    /// The message menu's Pin Message.
-    MenuPin = "Pin Message";
-    /// The message menu's Unpin Message.
-    MenuUnpin = "Unpin Message";
-    /// The message menu's Delete Message.
-    MenuDelete = "Delete Message";
+    MenuExpandAll = "Expand all categories";
+    /// The message menu's Pin message.
+    MenuPin = "Pin message";
+    /// The message menu's Unpin message.
+    MenuUnpin = "Unpin message";
+    /// The message menu's Delete message.
+    MenuDelete = "Delete message";
     /// The message menu's Report, to the server's moderators.
     MenuReport = "Report";
 }

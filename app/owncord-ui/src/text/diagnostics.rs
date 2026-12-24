@@ -95,7 +95,7 @@ keys! {
         "Your microphone opened and reported audio. Nothing was recorded or sent.";
     /// The default one works.
     DiagMicrophoneDefaultHeard =
-        "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio; nothing was recorded or sent.";
+        "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio. Nothing was recorded or sent.";
     /// It sent nothing.
     DiagMicrophoneSilent =
         "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings.";

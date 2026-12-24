@@ -18,7 +18,7 @@ keys! {
     /// In the empty field for a text of the user's own.
     ForwardNote = "Add a message (optional)";
     /// The text is over the limit.
-    ForwardNoteLong = "Your message is too long";
+    ForwardNoteLong = "Your message is too long.";
     /// Sends it.
     ForwardSend = "Forward";
     /// Sends the failed ones again.
@@ -40,23 +40,23 @@ keys! {
     /// After all of them have it.
     ForwardToast = "Message forwarded to {n} places";
     /// Why: no permission.
-    ForwardForbidden = "You can't post there";
+    ForwardForbidden = "You can't post there.";
     /// Why: the message is gone.
-    ForwardGone = "The message is no longer available";
+    ForwardGone = "The message is no longer available.";
     /// Why: too many at once.
-    ForwardRateLimited = "Too many forwards, wait a moment";
+    ForwardRateLimited = "Too many forwards. Wait a moment.";
     /// Why: slow mode.
-    ForwardSlowMode = "Slow mode is on there";
+    ForwardSlowMode = "Slow mode is on there.";
     /// Why: the user is timed out.
-    ForwardTimedOut = "You're timed out";
+    ForwardTimedOut = "You're timed out.";
     /// Why: its files are gone.
-    ForwardFilesGone = "Its files are no longer available";
+    ForwardFilesGone = "Its files are no longer available.";
     /// Why: no connection.
     ForwardOffline = "Not connected";
     /// Why: no answer came; the same message is never posted twice.
     ForwardUnconfirmed = "Delivery not confirmed, retrying is safe";
     /// Why: anything else.
-    ForwardOther = "Couldn't forward";
+    ForwardOther = "Couldn't forward it.";
     /// Over a forwarded message.
     Forwarded = "Forwarded";
     /// Beside where it comes from: shows the original.

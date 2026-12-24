@@ -10,7 +10,7 @@ keys! {
     /// The speed button.
     VoiceMessageSpeed = "Playback speed";
     /// The file did not load or play.
-    VoiceMessageFailed = "Couldn't load this voice message";
+    VoiceMessageFailed = "Couldn't load this voice message.";
     /// The microphone button of the message box.
     VoiceRecord = "Record voice message";
     /// The trash button of the recording bar.
@@ -18,21 +18,21 @@ keys! {
     /// The send button of the recording bar.
     VoiceRecordSend = "Send voice message";
     /// It stopped by itself.
-    VoiceRecordFull = "Reached the 5 minute limit: send it or discard it";
+    VoiceRecordFull = "Reached the 5 minute limit: send it or discard it.";
     /// There is no microphone.
-    VoiceRecordNoMicrophone = "No microphone was found";
+    VoiceRecordNoMicrophone = "No microphone was found.";
     /// The microphone did not open.
-    VoiceRecordNotStarted = "Couldn't start recording";
+    VoiceRecordNotStarted = "Couldn't start recording.";
     /// The microphone went away.
-    VoiceRecordLost = "The microphone was disconnected, so the recording was discarded";
+    VoiceRecordLost = "The microphone was disconnected, so the recording was discarded.";
     /// The sound could not be stored.
     VoiceRecordBroken = "Recording failed";
     /// Under a second.
-    VoiceRecordTooShort = "That recording was too short to send";
+    VoiceRecordTooShort = "That recording was too short to send.";
     /// Over the server's limit.
-    VoiceRecordTooLarge = "This voice message is too long for this server's upload limit";
+    VoiceRecordTooLarge = "This voice message is too long for this server's upload limit.";
     /// The server blocks the file type.
-    VoiceRecordTypeRefused = "This server doesn't accept voice messages in this format (.{ext})";
+    VoiceRecordTypeRefused = "This server doesn't accept voice messages in this format (.{ext}).";
     /// It could not be handed over.
-    VoiceRecordNotSent = "Couldn't send the voice message. Try again";
+    VoiceRecordNotSent = "Couldn't send the voice message. Try again.";
 }

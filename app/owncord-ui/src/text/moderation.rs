@@ -1,11 +1,11 @@
-//! The Moderation Center: reports, appeals and acting on a member.
+//! The Moderation centre: reports, appeals and acting on a member.
 //!
 //! Ported from J3vb/OwnCord `Client/src/i18n/moderation.ts` and `reports.ts`
 //! (AGPL-3.0).
 
 keys! {
     /// The screen's title.
-    ModTitle = "Moderation Center";
+    ModTitle = "Moderation centre";
     /// The reports tab.
     ModReports = "Reports";
     /// The appeals tab.

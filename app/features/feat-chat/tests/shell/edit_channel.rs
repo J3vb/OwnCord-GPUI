@@ -34,7 +34,7 @@ fn told(
 
 fn edit(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, id: i64) {
     let items = shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-    choose(vcx, &items, &["Edit Channel"]);
+    choose(vcx, &items, &["Edit channel"]);
     assert!(shown(vcx, "edit-channel"));
 }
 
@@ -57,7 +57,7 @@ fn save(vcx: &mut VisualTestContext) {
 fn an_edit_sends_what_was_touched(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
-    assert!(!labels(&items).contains(&"Edit Channel".into()));
+    assert!(!labels(&items).contains(&"Edit channel".into()));
     hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
     categories(&models, &mut vcx, 71, LIST);
 

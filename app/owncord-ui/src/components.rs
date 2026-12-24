@@ -973,7 +973,7 @@ pub fn opens_person(el: Stateful<gpui::Div>, on_press: OnPerson) -> Stateful<gpu
         })
 }
 
-/// A section label (`ONLINE — 3` style headers).
+/// A section label, drawn in capitals (`ONLINE — 3`).
 pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
     div()
@@ -983,7 +983,7 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .text_size(t.text.xs)
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_faint)
-        .child(text)
+        .child(text.to_uppercase())
 }
 
 /// One reaction under a message.
@@ -1110,7 +1110,7 @@ impl ReactionChips {
         self
     }
 
-    /// Adds the + chip after the others ("Add Reaction"), which calls `f`.
+    /// Adds the + chip after the others ("Add reaction"), which calls `f`.
     #[must_use]
     pub fn on_add(mut self, f: OnPress) -> Self {
         self.on_add = Some(f);

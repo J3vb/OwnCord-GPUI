@@ -14,36 +14,36 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
         labels(&items),
         [
             "#games",
-            "Mark as Read",
-            "Mute Channel",
-            "Notification Settings",
-            "Copy Link"
+            "Mark as read",
+            "Mute channel",
+            "Notification settings",
+            "Copy link"
         ]
     );
     assert!(!items[1].is_enabled(), "nothing to read");
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 2, 3, 0, cx));
     let items = menu(&mut vcx);
-    choose(&mut vcx, &items, &["Mark as Read"]);
+    choose(&mut vcx, &items, &["Mark as read"]);
     assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(2)]]);
 
-    choose(&mut vcx, &items, &["Mute Channel", "For 1 Hour"]);
+    choose(&mut vcx, &items, &["Mute channel", "For 1 hour"]);
     let items = menu(&mut vcx);
     let unmute = &items[2];
-    assert_eq!(unmute.label(), "Unmute Channel");
+    assert_eq!(unmute.label(), "Unmute channel");
     assert!(unmute.detail_text().unwrap().starts_with("Until "));
-    choose(&mut vcx, &items, &["Unmute Channel"]);
+    choose(&mut vcx, &items, &["Unmute channel"]);
 
     let picked = |items: &[owncord_ui::kit::MenuItem]| {
         let on = items[3].items().iter().filter(|i| i.is_picked());
         on.map(|i| i.label().to_owned()).collect::<Vec<_>>()
     };
     let items = menu(&mut vcx);
-    assert_eq!(items[2].label(), "Mute Channel");
-    assert_eq!(picked(&items), ["Use Server Default (Only @mentions)"]);
-    choose(&mut vcx, &items, &["Notification Settings", "Nothing"]);
+    assert_eq!(items[2].label(), "Mute channel");
+    assert_eq!(picked(&items), ["Use server default (Only @mentions)"]);
+    choose(&mut vcx, &items, &["Notification settings", "Nothing"]);
     assert_eq!(picked(&menu(&mut vcx)), ["Nothing"]);
 
-    choose(&mut vcx, &items, &["Copy Link"]);
+    choose(&mut vcx, &items, &["Copy link"]);
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(
         copied.as_deref(),
@@ -53,9 +53,9 @@ fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
     let voice = |vcx: &mut VisualTestContext| {
         labels(&shell.read_with(vcx, |s, cx| s.channel_menu(ch(10), cx)))
     };
-    assert_eq!(voice(&mut vcx), ["Lounge", "Open Chat"]);
+    assert_eq!(voice(&mut vcx), ["Lounge", "Open chat"]);
     vcx.update(|_, cx| fixtures::set_unread(&models, session(), 10, 4, 1, cx));
-    assert_eq!(voice(&mut vcx), ["Lounge", "Open Chat", "Mark as Read"]);
+    assert_eq!(voice(&mut vcx), ["Lounge", "Open chat", "Mark as read"]);
 }
 
 /// Open Chat shows what was written in a voice channel and joins nothing. A
@@ -85,7 +85,7 @@ fn a_voice_channels_chat_opens_without_joining(cx: &mut TestAppContext) {
     };
     assert!(voice(&mut vcx).is_empty());
     DEVELOPER_MODE.set(true);
-    assert_eq!(voice(&mut vcx), ["Lounge", "Copy Channel ID"]);
+    assert_eq!(voice(&mut vcx), ["Lounge", "Copy channel ID"]);
 }
 
 /// Developer mode adds the channel's id, last in the menu of every kind of
@@ -95,12 +95,12 @@ fn developer_mode_offers_the_channel_id(cx: &mut TestAppContext) {
     let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
     let menu =
         |vcx: &mut VisualTestContext, id| shell.read_with(vcx, |s, cx| s.channel_menu(ch(id), cx));
-    assert!(!has(&menu(&mut vcx, 2), "Copy Channel ID"));
+    assert!(!has(&menu(&mut vcx, 2), "Copy channel ID"));
     DEVELOPER_MODE.set(true);
     for id in [2, 10] {
         let items = menu(&mut vcx, id);
-        assert_eq!(items.last().unwrap().label(), "Copy Channel ID");
-        choose(&mut vcx, &items, &["Copy Channel ID"]);
+        assert_eq!(items.last().unwrap().label(), "Copy channel ID");
+        choose(&mut vcx, &items, &["Copy channel ID"]);
         let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
         assert_eq!(copied, Some(id.to_string()));
     }
@@ -170,13 +170,13 @@ fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&items),
         [
-            "Mark Category as Read",
-            "Expand Category",
-            "Collapse All Categories",
-            "Expand All Categories"
+            "Mark category as read",
+            "Expand category",
+            "Collapse all categories",
+            "Expand all categories"
         ]
     );
-    choose(&mut vcx, &items, &["Mark Category as Read"]);
+    choose(&mut vcx, &items, &["Mark category as read"]);
     assert_eq!(sent.marks_read.borrow().as_slice(), [vec![ch(2), ch(3)]]);
     vcx.simulate_keystrokes("alt-down");
     assert_eq!(
@@ -185,16 +185,16 @@ fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
         "all are folded"
     );
 
-    choose(&mut vcx, &items, &["Collapse All Categories"]);
+    choose(&mut vcx, &items, &["Collapse all categories"]);
     assert_eq!(
         drawn(&mut vcx),
         [true, true, false, true, false],
         "a room with people in it stays"
     );
-    choose(&mut vcx, &items, &["Expand Category"]);
+    choose(&mut vcx, &items, &["Expand category"]);
     assert_eq!(drawn(&mut vcx), [true, true, true, true, false]);
-    assert_eq!(labels(&menu(&mut vcx))[1], "Collapse Category");
-    choose(&mut vcx, &items, &["Expand All Categories"]);
+    assert_eq!(labels(&menu(&mut vcx))[1], "Collapse category");
+    choose(&mut vcx, &items, &["Expand all categories"]);
     assert_eq!(drawn(&mut vcx), [true; 5]);
 }
 

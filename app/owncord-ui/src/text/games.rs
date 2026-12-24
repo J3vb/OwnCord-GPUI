@@ -47,7 +47,7 @@ keys! {
     /// The filter of the programs.
     GameFilter = "Filter programs";
     /// The programs are being read.
-    GameLooking = "Looking at running programs";
+    GameLooking = "Looking at running programs…";
     /// There are none.
     GameNoPrograms =
         "No programs found. Start the game first, then open this list again. Finding programs is not available on every computer.";
