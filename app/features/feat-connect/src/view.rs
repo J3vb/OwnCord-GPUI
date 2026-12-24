@@ -6,6 +6,7 @@
 //! follow `docs/design.md` UI-01, the code step UI-02 and the certificate
 //! prompt UI-03.
 
+use std::cell::Cell;
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -46,6 +47,7 @@ use certificate_question::CertificateQuestion;
 
 mod certificate_question;
 mod code_step;
+mod way_back;
 
 actions!(
     connect,
@@ -99,6 +101,8 @@ pub struct ConnectView {
     /// The wait before the next try at a busy server.
     step: Option<Task<()>>,
     question: CertificateQuestion,
+    /// The button back to a server has its place, with or without a server.
+    way_back_kept: Cell<bool>,
     /// Shows the form's error in a window too low for the form.
     reveal: Reveal,
     /// The server the launch opened while the user signed in there: shown
@@ -213,6 +217,7 @@ impl ConnectView {
             notices,
             step: None,
             question: CertificateQuestion::default(),
+            way_back_kept: Cell::default(),
             reveal: Reveal::default(),
             opening: None,
             job: 0,
@@ -227,8 +232,9 @@ impl ConnectView {
         }
     }
 
-    /// Asks every saved server how it is, now and then on the schedule,
-    /// one at a time, while the screen lives.
+    /// Asks the saved servers how they are, now and then on the schedule,
+    /// while the screen lives: all at once, so that one without an answer
+    /// holds up none of the others.
     fn check_health_now_and_then(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             let mut waited = std::time::Duration::ZERO;
@@ -244,20 +250,16 @@ impl ConnectView {
                 }) else {
                     return;
                 };
-                for (key, address) in servers {
-                    let Ok(check) = this.update(cx, |v, cx| v.backend.check_health(&address, cx))
-                    else {
-                        return;
-                    };
-                    let health = check.await;
-                    if this
-                        .update(cx, |v, cx| {
-                            v.heard(key, health, cx);
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
+                let checks = this.update(cx, |v, cx| {
+                    let ask = |(key, address): (_, String)| v.check(key, &address, cx);
+                    servers.into_iter().map(ask).collect::<Vec<_>>()
+                });
+                let Ok(checks) = checks else {
+                    return;
+                };
+                // The next round starts once this one is over.
+                for check in checks {
+                    check.await;
                 }
                 let pause = if waited < HEALTH_FAST_FOR {
                     HEALTH_FAST
@@ -359,6 +361,7 @@ impl ConnectView {
     /// The screen is kept while a server is open, and the saved servers
     /// may have changed meanwhile (an import in Settings, Log out).
     fn shown_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.way_back_kept.set(false);
         self.servers = self.backend.saved_servers();
         if self.import_card == ImportCard::Offer && self.backend.import_answered() {
             self.import_card = ImportCard::Hidden;
@@ -404,7 +407,11 @@ impl ConnectView {
     }
 
     fn check_one(&mut self, key: String, address: String, cx: &mut Context<Self>) {
-        let check = self.backend.check_health(&address, cx);
+        self.check(key, &address, cx).detach();
+    }
+
+    fn check(&self, key: String, address: &str, cx: &mut Context<Self>) -> Task<()> {
+        let check = self.backend.check_health(address, cx);
         cx.spawn(async move |this, cx| {
             let health = check.await;
             this.update(cx, |v, cx| {
@@ -412,7 +419,6 @@ impl ConnectView {
             })
             .ok();
         })
-        .detach();
     }
 
     /// Done: the result card closes.
@@ -678,12 +684,6 @@ impl ConnectView {
         }
     }
 
-    /// The server the user came from: the active one of those signed in to.
-    fn way_back(&self, cx: &App) -> Option<(SessionId, SharedString)> {
-        let entry = self.models.read(cx).servers.read(cx).active()?;
-        Some((entry.session?, entry.name.to_string().into()))
-    }
-
     /// The Remember password and Auto connect tick boxes (tests).
     pub fn login_choices(&self) -> (bool, bool) {
         (self.remember, self.auto_login)
@@ -822,6 +822,10 @@ impl ConnectView {
         self.servers = self.backend.saved_servers();
         self.pick_server(&key, window, cx);
         self.ask_certificate(window, cx);
+        if let Some(server) = self.servers.iter().find(|s| s.key == key) {
+            let address = server.address.clone();
+            self.check_one(key, address, cx);
+        }
         Ok(())
     }
 
@@ -1857,28 +1861,7 @@ impl ConnectView {
             .bg(t.colors.bg_secondary)
             .border_r_1()
             .border_color(t.colors.border)
-            .children(self.way_back(cx).map(|(session, name)| {
-                let navigator = self.models.read(cx).navigator.clone();
-                div()
-                    .debug_selector(|| "back-to-server".into())
-                    .px(t.space.s4)
-                    .pt(t.space.s4)
-                    .child(
-                        Button::new(
-                            "back-to-server",
-                            ButtonKind::Secondary,
-                            Text::new(Key::BackToServer).arg("server", name),
-                        )
-                        .full_width()
-                        .on_click(move |_, cx| {
-                            navigator.update(cx, |n, cx| {
-                                if n.open_server(session) {
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                    )
-            }))
+            .children(self.way_back_button(cx))
             .child(
                 div()
                     .px(t.space.s5)

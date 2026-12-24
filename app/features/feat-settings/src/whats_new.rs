@@ -50,6 +50,10 @@ impl WhatsNew {
         let notes = updated(version, &store)
             .then(|| releases.into_iter().find(|r| r.version == version))
             .flatten();
+        // Notes that nobody has seen are there again at the next start.
+        if notes.is_none() {
+            saw(version, &store);
+        }
         let navigator = models.read(cx).navigator.clone();
         cx.new(|cx| Self {
             store,
@@ -247,21 +251,24 @@ impl WhatsNew {
     }
 }
 
-/// Whether another version ran here before `version`, which is remembered
-/// from now on. After an update the card for feedback is due, once ever.
+/// Whether another version ran here before `version`. After an update the
+/// card for feedback is due, once ever.
 fn updated(version: &str, store: &SettingsStore) -> bool {
     let seen = store.text(registry::SEEN_VERSION);
-    if seen == version {
-        return false;
-    }
-    set(store, registry::SEEN_VERSION, version);
-    if seen.is_empty() {
+    if seen.is_empty() || seen == version {
         return false;
     }
     if store.text(registry::FEEDBACK) == "none" {
         set(store, registry::FEEDBACK, FEEDBACK_DUE);
     }
     true
+}
+
+/// The notes of `version`, or that there are none, are no news any more.
+fn saw(version: &str, store: &SettingsStore) {
+    if store.text(registry::SEEN_VERSION) != version {
+        set(store, registry::SEEN_VERSION, version);
+    }
 }
 
 fn set(store: &SettingsStore, key: &str, value: &str) {
@@ -280,6 +287,7 @@ impl Render for WhatsNew {
                 self.back = window.focused(cx);
                 window.focus(&self.focus, cx);
             }
+            saw(&release.version, &self.store);
             return self.dialog(release, window.viewport_size().height, cx);
         }
         if let Some(back) = self.back.take()

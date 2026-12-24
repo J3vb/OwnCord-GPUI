@@ -651,6 +651,49 @@ fn a_click_for_another_server_waits_for_settings_to_close(cx: &mut TestAppContex
     navigator.read_with(cx, |n, _| assert_eq!(n.session(), Some(other)));
 }
 
+/// A link is followed like a notice: the settings close first, asking as
+/// usual. Edge case: they stay open on the sign-in screen, where nothing may
+/// open behind them, and a link that leads nowhere leaves them alone.
+#[gpui::test]
+fn a_link_waits_for_the_settings_to_close(cx: &mut TestAppContext) {
+    let (models, session) = loaded(cx);
+    let navigator = cx.update(|cx| models.read(cx).navigator.clone());
+    let window = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| MainWindow::opened(Some(window.into()), cx));
+    let settings = |cx: &mut TestAppContext| {
+        navigator.update(cx, |n, _| {
+            n.open_settings(owncord_viewmodel::SettingsTab::Account);
+        });
+    };
+    let asked = |cx: &mut TestAppContext| navigator.update(cx, |n, _| n.take_close_request());
+    let follow = |cx: &mut TestAppContext, to: &str| {
+        let event = link(&format!("owncord-next://{to}"));
+        cx.update(|cx| apply(event, &models, cx));
+        cx.run_until_parked();
+    };
+    settings(cx);
+    follow(cx, "channel/999");
+    assert!(!asked(cx));
+    follow(cx, "channel/1");
+    assert!(asked(cx));
+    navigator.read_with(cx, |n, _| assert_eq!(n.session(), Some(session)));
+
+    navigator.update(cx, |n, _| {
+        n.show_connect();
+    });
+    settings(cx);
+    follow(cx, "invite/abc?host=new.example");
+    assert!(asked(cx));
+    let wanted = |cx: &mut TestAppContext| navigator.read_with(cx, |n, _| n.is_wanted_on_connect());
+    assert!(!wanted(cx), "the settings are still there");
+    navigator.update(cx, |n, cx| {
+        n.close_settings();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(wanted(cx));
+}
+
 /// A Windows toast launches its link: the token of a live notice makes it a
 /// click on that notice, any other link stays a link.
 #[gpui::test]

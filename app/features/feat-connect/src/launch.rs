@@ -14,7 +14,7 @@ use gpui::{App, AsyncApp, Entity};
 use owncord_client::SavedServer;
 use owncord_client::types::{FailureKind, Unreached};
 use owncord_ui::toast::{Toast, ToastKind};
-use owncord_ui::{Key, Text, UserText};
+use owncord_ui::{Key, Text, UserText, dismiss_toast};
 use owncord_viewmodel::{ComeBack, OnConnect, ViewModels};
 
 use crate::backend::{BackendStep, ConnectBackend, SignedInfo, StepFailure};
@@ -227,10 +227,10 @@ impl Launch {
             .find(|s| *s.key == *key)
             .map_or(&*key, SavedServer::shown_name);
         let name = UserText::new(name.to_owned()).0;
-        let to = come_back_to(key, saved);
+        let to = come_back_to(Arc::clone(&key), saved);
         let models = self.models.downgrade();
         let words = Text::new(Key::LaunchNeedsUser).arg("server", name);
-        Toast::new(ToastKind::Warning, words)
+        let toast = Toast::new(ToastKind::Warning, words)
             .action(Text::new(Key::SignInTitle), move |_, cx| {
                 let Some(models) = models.upgrade() else {
                     return;
@@ -243,7 +243,22 @@ impl Launch {
                 });
             })
             .sticky()
+            .across_servers()
             .show(cx);
+        // Whichever way the user signs in there, the message is done.
+        let mut waiting = Some(toast);
+        let servers = self.models.read(cx).servers.clone();
+        let models = self.models.downgrade();
+        cx.observe(&servers, move |_, cx| {
+            let open = |m: Entity<ViewModels>| m.read(cx).session_of(&key, cx).is_some();
+            if waiting.is_some()
+                && models.upgrade().is_some_and(open)
+                && let Some(toast) = waiting.take()
+            {
+                dismiss_toast(toast, cx);
+            }
+        })
+        .detach();
     }
 }
 

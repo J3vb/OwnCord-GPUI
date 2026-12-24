@@ -48,6 +48,8 @@ struct Fake {
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
     health: RefCell<HashMap<String, ServerHealth>>,
+    /// Addresses that never answer the question how they are.
+    silent: RefCell<Vec<String>>,
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
     /// What each sign-in of the launch answers, and after how long.
@@ -250,7 +252,10 @@ impl ConnectBackend for Shared {
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
         self.0.notices.clone()
     }
-    fn check_health(&self, address: &str, _cx: &mut App) -> Task<ServerHealth> {
+    fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth> {
+        if self.0.silent.borrow().iter().any(|a| a == address) {
+            return cx.spawn(async |_| std::future::pending().await);
+        }
         Task::ready(
             self.0
                 .health
@@ -2493,3 +2498,5 @@ mod code_step;
 mod form;
 #[path = "connect/refusals.rs"]
 mod refusals;
+#[path = "connect/server_list.rs"]
+mod server_list;

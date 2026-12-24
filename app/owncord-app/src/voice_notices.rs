@@ -62,6 +62,7 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
             Text::new(Key::VoicePeerKeyChanged).arg("name", name),
         )
         .sticky()
+        .across_servers()
         .show(cx);
         return;
     }

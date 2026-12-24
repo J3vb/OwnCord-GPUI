@@ -177,6 +177,38 @@ fn what_stands_still_waits_until_it_is_uncovered(cx: &mut TestAppContext) {
     );
 }
 
+/// The question about one server's certificate leaves the tabs in use: its
+/// owner may be a chat in another one. It goes with its server and is back
+/// with it.
+#[gpui::test]
+fn the_certificate_question_leaves_the_other_tabs_in_use(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let other = SessionId::new(100).unwrap();
+    let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
+    vcx.update(|_, cx| {
+        servers.update(cx, |s, cx| {
+            s.signed_in("other", "Other", other);
+            s.activate(session());
+            cx.notify();
+        });
+    });
+    let paused = ConnectionState::Paused(pending_cert("chat.example:443", "BB", Some("AA")));
+    set(&models, &mut vcx, &paused);
+    let asked = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, _| s.certificate_card().is_some())
+    };
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&models, |m, cx| m.navigator.read(cx).session())
+    };
+    assert!(asked(&mut vcx));
+    click(&mut vcx, "server-tab-1");
+    assert_eq!(shown(&mut vcx), Some(other));
+    assert!(!asked(&mut vcx));
+    click(&mut vcx, "server-tab-0");
+    assert_eq!(shown(&mut vcx), Some(session()));
+    assert!(asked(&mut vcx));
+}
+
 /// A changed certificate is asked about over the server. It came up by
 /// itself, so what the user was typing does not answer it. Accepting it
 /// (with the box ticked) trusts exactly the one shown; the question comes

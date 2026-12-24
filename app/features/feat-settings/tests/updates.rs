@@ -277,9 +277,21 @@ fn started(
     store: &Arc<SettingsStore>,
     version: &'static str,
 ) -> (Entity<ViewModels>, VisualTestContext) {
+    started_on(cx, store, version, true)
+}
+
+/// The same, on a server or on the sign-in screen.
+fn started_on(
+    cx: &mut TestAppContext,
+    store: &Arc<SettingsStore>,
+    version: &'static str,
+    server: bool,
+) -> (Entity<ViewModels>, VisualTestContext) {
     let models = cx.update(|cx| {
         let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-        fixtures::load(&m, session(), 12, cx);
+        if server {
+            fixtures::load(&m, session(), 12, cx);
+        }
         m
     });
     let (m, store) = (models.clone(), Arc::clone(store));
@@ -315,6 +327,22 @@ fn the_notes_show_once_after_an_update_then_the_card(cx: &mut TestAppContext) {
     let (_, mut vcx) = started(cx, &store, "1.2.0");
     assert!(!shows(&mut vcx, "whats-new"));
     assert!(!shows(&mut vcx, "feedback-card"));
+}
+
+/// Edge case: the app starts on the sign-in screen and is closed there. The
+/// notes are not lost: they wait for a start that reaches a server.
+#[gpui::test]
+fn the_notes_wait_until_somebody_sees_them(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let store = Arc::new(SettingsStore::new());
+    let old = SettingValue::Text(Arc::from("1.0.0"));
+    store.set(registry::SEEN_VERSION, old).unwrap();
+    let (_, mut vcx) = started_on(cx, &store, "1.1.0", false);
+    assert!(!shows(&mut vcx, "whats-new"));
+    let (_, mut vcx) = started(cx, &store, "1.1.0");
+    assert!(shows(&mut vcx, "whats-new"));
+    let (_, mut vcx) = started(cx, &store, "1.1.0");
+    assert!(!shows(&mut vcx, "whats-new"), "seen");
 }
 
 /// Edge case: the way to the history leaves the card for the next start.

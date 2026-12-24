@@ -67,6 +67,7 @@ pub struct Toast {
     actions: Vec<(SharedString, Run)>,
     duration: Option<Duration>,
     closable: bool,
+    across: bool,
 }
 
 impl Toast {
@@ -80,6 +81,7 @@ impl Toast {
             actions: Vec::new(),
             duration: (kind != ToastKind::Error).then_some(DEFAULT_DURATION),
             closable: false,
+            across: false,
         }
     }
 
@@ -111,6 +113,13 @@ impl Toast {
     /// A close button on a toast that also leaves by itself.
     pub fn closable(mut self) -> Self {
         self.closable = true;
+        self
+    }
+
+    /// Keeps the toast when another server is shown: it is not about the one
+    /// that was.
+    pub fn across_servers(mut self) -> Self {
+        self.across = true;
         self
     }
 
@@ -150,7 +159,7 @@ pub fn dismiss(id: ToastId, cx: &mut App) {
     }
 }
 
-/// Closes every toast.
+/// Closes the toasts, apart from those that stay [`Toast::across_servers`].
 pub fn clear(cx: &mut App) {
     if let Some(toasts) = Toasts::global(cx) {
         toasts.update(cx, |t, cx| t.clear(cx));
@@ -342,7 +351,8 @@ impl Toasts {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self.live().map(|e| e.id).collect();
+        let about_it = self.live().filter(|e| !e.toast.across);
+        let ids: Vec<_> = about_it.map(|e| e.id).collect();
         for id in ids {
             self.leave(id, cx);
         }

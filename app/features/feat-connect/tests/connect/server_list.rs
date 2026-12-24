@@ -1,0 +1,93 @@
+//! The saved servers: how they are, and what the launch does to the list.
+
+use super::*;
+
+const UP: ServerHealth = ServerHealth::Up {
+    online: Some(4),
+    latency: Duration::from_millis(20),
+};
+
+/// Edge case: a server above that never answers holds up nobody below it.
+#[gpui::test]
+fn a_silent_server_holds_up_no_other(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("old", "Old", ""), saved("home", "Home", "")]);
+    fake.silent.borrow_mut().push("old:8443".into());
+    fake.health.borrow_mut().insert("home:8443".into(), UP);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let line = |vcx: &mut VisualTestContext, key| vcx.read_entity(&view, |v, _| v.health_line(key));
+    assert!(line(&mut vcx, "home").is_some());
+    assert_eq!(line(&mut vcx, "old"), None);
+}
+
+/// A server that was just added says at once how it is.
+#[gpui::test]
+fn an_added_server_is_asked_at_once(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.health.borrow_mut().insert("lab:8443".into(), UP);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let add = |v: &mut ConnectView, w: &mut gpui::Window, cx: &mut gpui::Context<ConnectView>| {
+        v.open_add_server(w, cx);
+        v.add_server("Lab", "lab", w, cx).unwrap();
+    };
+    vcx.update(|w, cx| view.update(cx, |v, cx| add(v, w, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.read_entity(&view, |v, _| v.health_line("lab").is_some()));
+}
+
+/// While the user is busy here, a server of the launch comes up: the button
+/// back to it appears, and no row moves for it.
+#[gpui::test]
+fn the_rows_stay_where_they_are_when_a_server_comes_up(cx: &mut TestAppContext) {
+    let fake = launching(
+        &["home", "work"],
+        [
+            ("home", 2, signed_in_to("home", 1)),
+            ("work", 60, signed_in_to("work", 2)),
+        ],
+    );
+    let (_view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("chat");
+    vcx.run_until_parked();
+    let row = |vcx: &mut VisualTestContext| vcx.debug_bounds("server-work").unwrap().top();
+    let before = row(&mut vcx);
+    assert!(vcx.debug_bounds("back-to-server").is_none());
+    wait(&mut vcx, 2);
+    assert!(vcx.debug_bounds("back-to-server").is_some());
+    assert_eq!(row(&mut vcx), before);
+}
+
+/// The message about a server of the launch that needs the user stays when
+/// another server is shown, and goes once the user is signed in there.
+#[gpui::test]
+fn the_message_of_the_launch_stays_until_it_is_done(cx: &mut TestAppContext) {
+    let fake = launching(
+        &["home", "work"],
+        [
+            ("home", 0, signed_in_to("home", 1)),
+            ("work", 0, Some(Ok(BackendStep::NeedsTotp))),
+        ],
+    );
+    let (_view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let told = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| owncord_ui::toast::shown(cx).len())
+    };
+    assert_eq!(told(&mut vcx), 1);
+    // What the window does when another server is shown.
+    vcx.update(|_, cx| owncord_ui::toast::clear(cx));
+    assert_eq!(told(&mut vcx), 1);
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.signed_in("work", "Work", SessionId::new(2).unwrap());
+            cx.notify();
+        });
+    });
+    assert_eq!(told(&mut vcx), 0);
+}

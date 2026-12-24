@@ -164,9 +164,11 @@ impl ServerShell {
         }
         let settings = self.under_settings(cx);
         if asked != self.halted.asked {
-            if self.halted.card.take().is_some() {
-                self.overlay.update(cx, |o, cx| o.close_top(cx));
-                if page.is_none() && !settings && self.overlay.read(cx).depth() == 0 {
+            if let Some(card) = self.halted.card.take() {
+                let card = card.entity_id();
+                self.overlay.update(cx, |o, cx| o.close_view(card, cx));
+                let here = session.is_some() && page.is_none() && !settings;
+                if here && self.overlay.read(cx).depth() == 0 {
                     self.focus_composer(window, cx);
                 }
             }

@@ -592,29 +592,29 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
 
 /// Opens `link` now, or once its server's channels are loaded.
 fn follow_link(link: DeepLink, models: &Entity<ViewModels>, cx: &mut App) {
-    // The newest link wins over one still waiting.
+    // The newest link wins over what still waits.
     cx.set_global(PendingLink(None));
+    cx.set_global(AfterSettings { _watch: None });
     if open_link(&link, models, cx) == Attempt::NotYet {
         cx.set_global(PendingLink(Some((link, Instant::now()))));
     }
 }
 
-/// How long a notice click waits for the settings window to close.
+/// How long a notice or link waits for the settings window to close.
 const AFTER_SETTINGS: Duration = Duration::from_secs(60);
 
-/// The notice click waiting for the settings window to close.
+/// The notice or link waiting for the settings window to close.
 struct AfterSettings {
     _watch: Option<Subscription>,
 }
 
 impl gpui::Global for AfterSettings {}
 
-/// Another server's settings may hold unsaved edits of this one: they close
-/// first, asking as usual, and only then does the server change.
+/// Runs `open`, which leads to another place than the one the open settings
+/// may hold unsaved edits of: they close first, asking as usual.
 fn open_after_settings(
-    target: NoticeTarget,
-    models: Entity<ViewModels>,
     navigator: &Entity<Navigator>,
+    open: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) {
     let asked = cx.background_executor().now();
@@ -624,7 +624,7 @@ fn open_after_settings(
         }
         cx.set_global(AfterSettings { _watch: None });
         if cx.background_executor().now().duration_since(asked) < AFTER_SETTINGS {
-            open_notice(&target, &models, cx);
+            open(cx);
         }
     });
     cx.set_global(AfterSettings {
@@ -634,6 +634,16 @@ fn open_after_settings(
         n.request_close_settings();
         cx.notify();
     });
+}
+
+/// The settings go off what a notice or link opened. Without a window they
+/// have nothing to ask about. Returns whether anything changed.
+fn uncover(navigator: &mut Navigator, window_open: bool) -> bool {
+    if window_open {
+        navigator.request_close_settings()
+    } else {
+        navigator.close_settings()
+    }
 }
 
 /// A click on one of the app's own notices: shows its server, channel and
@@ -653,14 +663,14 @@ fn open_notice(target: &NoticeTarget, models: &Entity<ViewModels>, cx: &mut App)
         return;
     }
     let navigator = m.navigator.clone();
-    // Without a window the settings page holds nothing to ask about.
     let window_open = main_window(cx).is_some();
     let held = window_open && {
         let n = navigator.read(cx);
         n.settings().is_some() && n.session() != Some(session)
     };
     if held {
-        open_after_settings(target.clone(), models.clone(), &navigator, cx);
+        let (target, models) = (target.clone(), models.clone());
+        open_after_settings(&navigator, move |cx| open_notice(&target, &models, cx), cx);
         return;
     }
     navigator.update(cx, |n, cx| {
@@ -670,12 +680,7 @@ fn open_notice(target: &NoticeTarget, models: &Entity<ViewModels>, cx: &mut App)
             // A call may have had this channel's chat turned off.
             n.set_chat_hidden(false) || opened
         };
-        let uncovered = if window_open {
-            n.request_close_settings()
-        } else {
-            n.close_settings()
-        };
-        if moved || uncovered {
+        if uncover(n, window_open) || moved {
             cx.notify();
         }
     });
@@ -721,7 +726,17 @@ fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Atte
                 host: host.clone(),
                 cert: cert.clone(),
             };
-            ViewModels::open_invite(models, invite, cx);
+            let navigator = models.read(cx).navigator.clone();
+            if main_window(cx).is_some() && navigator.read(cx).settings().is_some() {
+                let models = models.clone();
+                let open = move |cx: &mut App| {
+                    ViewModels::open_invite(&models, invite.clone(), cx);
+                };
+                open_after_settings(&navigator, open, cx);
+            } else {
+                navigator.update(cx, |n, _| n.close_settings());
+                ViewModels::open_invite(models, invite, cx);
+            }
             Attempt::Done
         }
     }
@@ -774,8 +789,10 @@ fn open_channel(
         return Attempt::Refused;
     }
     let navigator = m.navigator.clone();
+    let window_open = main_window(cx).is_some();
     navigator.update(cx, |n, cx| {
-        if n.open_channel(session, channel) {
+        let opened = n.open_channel(session, channel);
+        if uncover(n, window_open) || opened {
             cx.notify();
         }
     });
