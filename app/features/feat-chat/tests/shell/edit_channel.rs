@@ -237,6 +237,11 @@ fn a_forums_own_part_is_not_lost(cx: &mut TestAppContext) {
     told(&models, &mut vcx, 71, GAMES, |c| {
         c.kind = ChannelKind::Forum
     });
+    let items = shell.read_with(&vcx, |s, cx| s.channel_menu(ch(GAMES), cx));
+    assert!(
+        !labels(&items).contains(&"Mark as read".into()),
+        "its posts are read one by one"
+    );
     edit(&shell, &mut vcx, GAMES);
     unsaved.set(Some(1));
     vcx.simulate_keystrokes("escape");

@@ -101,6 +101,20 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
     );
 }
 
+/// A group whose title names three of its five people is found by the last.
+#[gpui::test]
+fn ctrl_k_finds_a_group_by_everyone_in_it(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let group = fixtures::group(100, "", None, &[41, 42, 43, 44, 45], "hello");
+    vcx.update(|_, cx| fixtures::set_dms(&models, session(), vec![group], cx));
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("user45");
+    vcx.run_until_parked();
+    let found = vcx.read_entity(&shell, |s, cx| s.jump_results(cx).to_vec());
+    let labels: Vec<_> = found.iter().map(|r| r.label.as_ref()).collect();
+    assert_eq!(labels, ["user41, user42, user43 and 2 more"]);
+}
+
 /// Ctrl+K lists everything before the user types: what is unread first, then
 /// channels by the sidebar's order with their category and the DMs, then the
 /// other servers, each with its unread mark. A muted channel is marked for a mention only.

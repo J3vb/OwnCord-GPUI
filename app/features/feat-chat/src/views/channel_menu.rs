@@ -317,7 +317,8 @@ impl MenuSource {
             UserText::new(name.clone()),
         )];
         items.extend(chat);
-        if badge || !voice {
+        // A forum has nothing of its own to read, only its posts do.
+        if badge || !matches!(row.kind, ChannelKind::Voice | ChannelKind::Forum) {
             items.push(self.mark_read(Key::MenuMarkRead, unread));
         }
         items.extend(pin);

@@ -26,7 +26,7 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::ThemeTokens;
 use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{DmEntry, ViewModels};
 
 use super::autocomplete::kind_label;
 use super::dm_bar::count_pill;
@@ -95,6 +95,14 @@ fn rank(name: &str, query: &str) -> Option<u8> {
     })
 }
 
+/// The [`rank`] of a DM: by its title, or by any name of someone in it.
+fn dm_rank(dm: &DmEntry, query: &str) -> Option<u8> {
+    let peers = (dm.row.peers.iter()).flat_map(|p| [&p.display_name, &p.username]);
+    (std::iter::once(&dm.title).chain(peers))
+        .filter_map(|name| rank(name, query))
+        .min()
+}
+
 /// The JUMP TO results for `query`: the open server's channels and DMs, then
 /// people the user has no DM with, then the servers, each part ranked by
 /// [`rank`] and then in the order the sidebar and the Direct panel have.
@@ -137,7 +145,7 @@ pub fn jump_results(query: &str, m: &ViewModels, cx: &App) -> Vec<JumpItem> {
             }
         }
         for dm in m.direct.read(cx).entries(session) {
-            let Some(rank) = rank(&dm.title, &query) else {
+            let Some(rank) = dm_rank(dm, &query) else {
                 continue;
             };
             let (unread, mentions) = marks(dm.id(), false);

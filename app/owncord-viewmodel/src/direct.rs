@@ -44,8 +44,11 @@ impl DmEntry {
     }
 }
 
+/// How many members name a group without a name.
+const NAMED: usize = 3;
+
 /// A group's name, else each other member's nickname or handle, joined
-/// with ", " (as the current client names a DM).
+/// with ", " and cut after three (as the current client names a DM).
 pub fn title_of(row: &DmRow) -> Arc<str> {
     if !row.name.is_empty() {
         return Arc::clone(&row.name);
@@ -64,7 +67,12 @@ pub fn title_of(row: &DmRow) -> Arc<str> {
     if names.is_empty() && row.is_group {
         return Arc::from("Empty group");
     }
-    Arc::from(names.join(", "))
+    match names.split_at_checked(NAMED) {
+        Some((first, more @ [_, ..])) => {
+            Arc::from(format!("{} and {} more", first.join(", "), more.len()))
+        }
+        _ => Arc::from(names.join(", ")),
+    }
 }
 
 /// The open DMs, by session.
@@ -162,6 +170,18 @@ mod tests {
             rev: Rev::default(),
             kind: DeltaKind::DmsChanged { dms: dms.into() },
         }
+    }
+
+    #[test]
+    fn a_large_group_without_a_name_names_three() {
+        let names = ["ann", "bob", "cy", "dee", "eve"];
+        let title = |n: usize| {
+            let peers = (names[..n].iter().zip(5..)).map(|(name, id)| peer(id, name, ""));
+            title_of(&dm(1, "", peers.collect())).to_string()
+        };
+        assert_eq!(title(3), "ann, bob, cy");
+        assert_eq!(title(4), "ann, bob, cy and 1 more");
+        assert_eq!(title(5), "ann, bob, cy and 2 more");
     }
 
     #[test]
