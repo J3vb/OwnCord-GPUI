@@ -53,6 +53,12 @@ pub(super) fn tab_slots(models: &ViewModels, cx: &App) -> Vec<TabSlot> {
     arranged(models.layout.read(cx).tabs(), &open)
 }
 
+/// The mentions of several servers together. Each says its own number, up to
+/// the highest there is.
+pub(super) fn all_mentions(counts: impl Iterator<Item = u32>) -> u32 {
+    counts.fold(0, u32::saturating_add)
+}
+
 /// A folder's name as shown.
 pub(super) fn folder_name(folder: &FolderSlot) -> SharedString {
     if folder.name.is_empty() {
@@ -218,7 +224,7 @@ pub(super) fn folder_tab(
         .filter_map(|i| entries.get(*i))
         .collect();
     let active = look.active.is_some_and(|a| folder.servers.contains(&a));
-    let mentions: u32 = inside.iter().map(|e| e.mentions).sum();
+    let mentions = all_mentions(inside.iter().map(|e| e.mentions));
     let unread = mentions == 0 && inside.iter().any(|e| e.unread);
     let name = folder_name(folder);
     let full = look.mode == TabMode::Full;

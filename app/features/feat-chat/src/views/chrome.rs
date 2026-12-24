@@ -26,7 +26,8 @@ use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 use super::dm_bar::probe;
 use super::own_status::status_menu;
 use super::server_folders::{
-    FolderLook, folder_extra, folder_name, folder_tab, movable, server_rows, tab_slots,
+    FolderLook, all_mentions, folder_extra, folder_name, folder_tab, movable, server_rows,
+    tab_slots,
 };
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
@@ -138,7 +139,7 @@ fn server_tabs(
     let slots = tab_slots(shell.models.read(cx), cx);
     let mentions = |slot: &TabSlot| -> u32 {
         let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
-        inside.map(|e| e.mentions).sum()
+        all_mentions(inside.map(|e| e.mentions))
     };
     let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
     let widths: Vec<f32> = slots
@@ -295,7 +296,7 @@ fn server_tabs(
         .collect();
     let more = (!hidden.is_empty()).then(|| {
         let count = hidden.len();
-        let sum: u32 = hidden.iter().map(|(slot, _)| mentions(slot)).sum();
+        let sum = all_mentions(hidden.iter().map(|(slot, _)| mentions(slot)));
         let items = hidden
             .into_iter()
             .flat_map(|(slot, rows)| match slot {

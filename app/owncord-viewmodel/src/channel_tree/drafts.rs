@@ -45,7 +45,7 @@ impl ChannelTree {
         let own = self.groups.iter().find(|g| g.key == draft.group());
         let own = own.and_then(|g| g.channels.iter().map(|c| c.position).max());
         let all = || self.channels.iter().map(|c| c.position).max();
-        own.or_else(all).map_or(0, |p| p + 1)
+        own.or_else(all).map_or(0, |p| p.saturating_add(1))
     }
 
     /// The groups in the server's order, with one for `draft`, and where its

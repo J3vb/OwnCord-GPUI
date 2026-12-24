@@ -53,7 +53,7 @@ fn is_voice(c: &ChannelRow) -> bool {
 
 /// The positions to deal out again, lowest first. The server allows equal
 /// ones (new channels often are), which would leave the order open, so those
-/// go up by one.
+/// go up by one. Where there is no room above, they start again at 0.
 fn slots(channels: &[Arc<ChannelRow>]) -> Vec<i64> {
     let mut slots: Vec<i64> = channels.iter().map(|c| c.position).collect();
     spread(&mut slots);
@@ -62,6 +62,13 @@ fn slots(channels: &[Arc<ChannelRow>]) -> Vec<i64> {
 
 fn spread(slots: &mut [i64]) {
     slots.sort_unstable();
+    let count = slots.len() as i64;
+    if slots.last().is_some_and(|s| s.checked_add(count).is_none()) {
+        for (place, slot) in (0..).zip(slots) {
+            *slot = place;
+        }
+        return;
+    }
     let mut last = None;
     for slot in slots {
         if let Some(last) = last.filter(|l| *slot <= *l) {
@@ -259,7 +266,7 @@ impl ChannelTree {
             // after every channel.
             let highest = |c: &[Arc<ChannelRow>]| c.iter().map(|c| c.position).max();
             let last = highest(&peers).or_else(|| highest(&self.channels));
-            slots.push(last.map_or(0, |p| p + 1));
+            slots.push(last.map_or(0, |p| p.saturating_add(1)));
             spread(&mut slots);
         }
         let mut order = peers;

@@ -11,14 +11,14 @@ use std::time::Duration;
 use futures_util::stream;
 use owncord_proto::payloads::{RestError, UploadReply};
 use owncord_proto::{RestErrorCode, decode_json};
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, RETRY_AFTER};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use secrecy::SecretString;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::error::{Phase, TransportError};
+use crate::error::{Phase, TransportError, retry_after};
 use crate::transport::Transport;
 use crate::transport::rest::{MAX_ERROR_BODY_BYTES, bearer_value, read_capped};
 
@@ -437,12 +437,7 @@ impl Transport {
                 }
             })?;
             let status = response.status().as_u16();
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse().ok())
-                .map(Duration::from_secs);
+            let retry_after = retry_after(response.headers());
             let body = read_capped(&mut response, MAX_ERROR_BODY_BYTES).await;
             if !(200..300).contains(&status) {
                 let body = body.unwrap_or_default();

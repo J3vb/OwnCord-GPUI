@@ -207,7 +207,7 @@ impl BanDialog {
             // This server cannot delete along with a ban.
             None if deletes => (ToastKind::Warning, Text::new(Key::ModBannedKept)),
             Some(purge) if deletes => {
-                self.deleted = self.deleted.map(|n| n + purge.deleted);
+                self.deleted = self.deleted.map(|n| n.saturating_add(purge.deleted));
                 if !purge.complete {
                     self.error = Some(self.counted([
                         Key::ModBanPart,
