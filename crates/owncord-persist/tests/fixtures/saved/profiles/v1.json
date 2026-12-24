@@ -10,6 +10,7 @@
       "accounts": [7],
       "unremoved": [8],
       "remembered": 7,
+      "session_only": true,
       "auto_login": true,
       "external_content": "ask",
       "own_name": "Home",
