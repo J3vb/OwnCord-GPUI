@@ -659,7 +659,7 @@ Neutral, factual wording only: this repository is public.
 ### G-212 The SDK delivers room events on an unbounded channel
 - Symptom: `Room::connect` returns an `UnboundedReceiver<RoomEvent>`; the workspace allows only bounded queues (D-08).
 - Cause: livekit 0.13.0's API.
-- Fix: one forwarding task per room reads the SDK stream at once, keeps only connection events (reconnecting, reconnected, disconnected) for the engine on a bounded queue of 32, and handles publish events itself (send slot, G-057). The task belongs to the room and is aborted and awaited when the room closes.
+- Fix: one forwarding task per room reads the SDK stream at once, keeps only connection events (reconnecting, reconnected, disconnected) for the engine on a bounded queue of 32, and handles publish events itself (the check of `Gate`). The task belongs to the room and is aborted and awaited when the room closes.
 - Date: 2026-12-17; Status: workaround.
 - Refs: `crates/owncord-voice/src/room/livekit.rs` (`forward`).
 
@@ -731,7 +731,7 @@ Neutral, factual wording only: this repository is public.
 ### G-057 livekit 0.13 has no sender key-index setter
 - Symptom: code ported from the current client's native session (livekit 0.10 + patch) does not compile: `E2eeManager::set_sender_key_index` is gone.
 - Cause: livekit 0.13.0's `E2eeManager` exposes `frame_cryptors()` but no per-participant sender index call; a new sender cryptor starts on key index 0.
-- Fix: switch the send slot by calling `FrameCryptor::set_key_index(slot)` on every cryptor of the local identity (`probes/voice-interop/src/media.rs`, `Media::use_slot`), and again after each new publish. Verified live: 4 staged slot switches per call, no audio gap at the web client.
+- Fix: switch the send slot by calling `FrameCryptor::set_key_index(slot)` on every cryptor of the local identity (`probes/voice-interop/src/media.rs`, `Media::use_slot`), and again after each new publish. Verified live: 4 staged slot switches per call, no audio gap at the web client. Since D-501 our patched SDK has the setter (`E2eeManager::set_send_key_index`), which also covers later publishes.
 - Date: 2026-12-16; Status: resolved.
 - Refs: livekit 0.13.0 `src/room/e2ee/manager.rs`; libwebrtc 0.5.0 `native/frame_cryptor.rs`.
 

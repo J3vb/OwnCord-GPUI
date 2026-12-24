@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: the cryptors of local tracks. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -57,6 +58,13 @@ struct ManagerInner {
     dc_encryption_enabled: bool,
     frame_cryptors: HashMap<(ParticipantIdentity, TrackSid), FrameCryptor>,
     data_packet_cryptor: Option<DataPacketCryptor>,
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501), as all about `senders` below.
+    /// What encrypts each local track now, by the track's own id: the server chooses neither
+    /// that id nor whether there is a cryptor. The number is new for every publish.
+    senders: HashMap<String, (u64, FrameCryptor)>,
+    /// The key index local tracks are sent with.
+    send_key_index: i32,
+    publishes: u64,
 }
 
 #[derive(Clone)]
@@ -82,6 +90,9 @@ impl E2eeManager {
                 options,
                 frame_cryptors: HashMap::new(),
                 data_packet_cryptor,
+                senders: HashMap::new(),
+                send_key_index: 0,
+                publishes: 0,
             })),
             state_changed: Default::default(),
         }
@@ -93,6 +104,7 @@ impl E2eeManager {
             cryptor.set_enabled(false);
         }
         inner.frame_cryptors.clear();
+        inner.senders.clear();
     }
 
     /// Register to e2ee state changes
@@ -162,9 +174,8 @@ impl E2eeManager {
         &self,
         track: LocalTrack,
         publication: LocalTrackPublication,
-        participant: LocalParticipant,
+        identity: ParticipantIdentity,
     ) {
-        let identity = participant.identity();
         let sender = track.transceiver().unwrap().sender();
 
         let packet_trailer_handler = if let LocalTrack::Video(video_track) = &track {
@@ -187,7 +198,8 @@ impl E2eeManager {
             None
         };
 
-        if !self.initialized() || publication.encryption_type() == EncryptionType::None {
+        // Encrypted whatever the server says about the publication.
+        if !self.initialized() {
             return;
         }
 
@@ -198,6 +210,10 @@ impl E2eeManager {
         self.setup_cryptor(&frame_cryptor);
 
         let mut inner = self.inner.lock();
+        frame_cryptor.set_key_index(inner.send_key_index);
+        inner.publishes += 1;
+        let sender = (inner.publishes, frame_cryptor.clone());
+        inner.senders.insert(track.rtc_track().id(), sender);
         inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
     }
 
@@ -216,7 +232,25 @@ impl E2eeManager {
         publication: LocalTrackPublication,
         participant: LocalParticipant,
     ) {
+        if let Some(track) = publication.track() {
+            self.inner.lock().senders.remove(&track.rtc_track().id());
+        }
         self.remove_frame_cryptor(participant.identity(), publication.sid());
+    }
+
+    /// Sends every local track with the key at `index` from now on, also those published later.
+    pub fn set_send_key_index(&self, index: i32) {
+        let mut inner = self.inner.lock();
+        inner.send_key_index = index;
+        for (_, cryptor) in inner.senders.values() {
+            cryptor.set_key_index(index);
+        }
+    }
+
+    /// Which publish the local track with this id (`rtc_track().id()`) is sent encrypted by now;
+    /// `None` while it has no cryptor.
+    pub fn sent_encrypted(&self, track: &str) -> Option<u64> {
+        self.inner.lock().senders.get(track).map(|(publish, _)| *publish)
     }
 
     /// Called by the room
@@ -356,7 +390,61 @@ impl Debug for E2eeManager {
 
 #[cfg(test)]
 mod tests {
+    use libwebrtc::{audio_source::native::NativeAudioSource, prelude::*};
+    use livekit_protocol as proto;
+
     use super::*;
+    use crate::{e2ee::key_provider::KeyProviderOptions, track::LocalAudioTrack};
+
+    /// The server answers without encryption, and with one id for two tracks.
+    #[test]
+    fn a_local_track_is_sent_encrypted_whatever_the_server_answers() {
+        let key_provider = KeyProvider::with_shared_key(KeyProviderOptions::default(), vec![1; 32]);
+        let options = E2eeOptions { encryption_type: EncryptionType::Gcm, key_provider };
+        let manager = E2eeManager::new(Some(options), false);
+        // Outlives the tracks made below.
+        let runtime = LkRuntime::instance();
+        let pc = runtime
+            .pc_factory()
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let publish = |track: &LocalAudioTrack| {
+            let init = RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: Vec::new(),
+                send_encodings: Vec::new(),
+            };
+            let transceiver = pc.add_transceiver(track.rtc_track().into(), init).unwrap();
+            track.set_transceiver(Some(transceiver));
+            let info = proto::TrackInfo {
+                sid: "TR_same".into(),
+                encryption: proto::encryption::Type::None as i32,
+                ..Default::default()
+            };
+            let track = LocalTrack::Audio(track.clone());
+            let publication = LocalTrackPublication::new(info, track.clone());
+            manager.on_local_track_published(track, publication, "user-1".to_owned().into());
+        };
+        let track = || {
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 0);
+            LocalAudioTrack::create_audio_track("", RtcAudioSource::Native(source))
+        };
+        let indices = || -> Vec<i32> {
+            manager.inner.lock().senders.values().map(|(_, c)| c.key_index()).collect()
+        };
+        let (first, second) = (track(), track());
+        manager.set_send_key_index(1);
+        publish(&first);
+        publish(&second);
+        let sent = |track: &LocalAudioTrack| manager.sent_encrypted(&track.rtc_track().id());
+        assert_eq!([sent(&first), sent(&second)], [Some(1), Some(2)]);
+        assert_eq!(indices(), [1, 1]);
+        manager.set_send_key_index(0);
+        assert_eq!(indices(), [0, 0]);
+        // Published again after a reconnect: another cryptor, another number.
+        publish(&first);
+        assert_eq!([sent(&first), sent(&second)], [Some(3), Some(2)]);
+    }
 
     #[test]
     fn receiver_packet_trailer_handler_is_skipped_without_features() {

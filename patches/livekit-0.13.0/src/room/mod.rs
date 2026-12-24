@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -742,7 +743,7 @@ impl Room {
                     publication: publication.clone(),
                     track: track.clone(),
                 };
-                e2ee_manager.on_local_track_published(track, publication, participant);
+                e2ee_manager.on_local_track_published(track, publication, participant.identity());
                 dispatcher.dispatch(&event);
             }
         });

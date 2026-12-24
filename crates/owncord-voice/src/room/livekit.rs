@@ -2,20 +2,20 @@
 //! provider follow the interop probe and the current client's native session
 //! (J3vb/OwnCord `Client/src-tauri/src/native_voice/session.rs`, AGPL-3.0).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
-use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::e2ee::{E2eeOptions, EncryptionType, manager::E2eeManager};
 use livekit::options::audio::MUSIC_HIGH_QUALITY_STEREO;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{
-    LocalAudioTrack, LocalTrack, Participant, RemoteParticipant, RemoteTrack,
-    RemoteTrackPublication, Room, RoomEvent, RoomOptions, TrackKind, TrackPublication, TrackSid,
-    TrackSource,
+    LocalAudioTrack, LocalTrack, LocalTrackPublication, Participant, RemoteParticipant,
+    RemoteTrack, RemoteTrackPublication, Room, RoomEvent, RoomOptions, TrackKind, TrackPublication,
+    TrackSid, TrackSource,
 };
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
@@ -137,40 +137,13 @@ fn set_key(provider: &KeyProvider, slot: KeySlot, material: &[u8]) -> bool {
     ring_index(provider, slot).is_some_and(|i| provider.set_shared_key(material.to_vec(), i))
 }
 
-/// The call's send slot. Storing it and putting it on this participant's
-/// cryptors happen under one lock, so of the engine (a new slot), the
-/// event forwarder (a track published) and a publish (its new sender), the
-/// last to apply always applies the latest slot. The lock is never held
-/// across an `.await`: applying is synchronous.
-struct SendSlot(Mutex<KeySlot>);
-
-impl SendSlot {
-    fn new(slot: KeySlot) -> Self {
-        Self(Mutex::new(slot))
-    }
-
-    /// Stores `new` (when given) and applies the current slot with `apply`,
-    /// all under the lock.
-    fn apply(&self, new: Option<KeySlot>, apply: impl FnOnce(KeySlot)) {
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(new) = new {
-            *slot = new;
-        }
-        apply(*slot);
-    }
-}
-
-/// livekit 0.13 has no sender key index (G-057): set it on this
-/// participant's own cryptors.
+/// Sends everything of this client with the key in `slot`: what is published
+/// now, and later, also by the SDK itself after a reconnect. The patched SDK
+/// has the sender key index that livekit 0.13 lacks (G-057); it goes by the
+/// local tracks, never by an id the server gave.
 fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
-    let Some(index) = ring_index(provider, slot) else {
-        return;
-    };
-    let me = room.local_participant().identity();
-    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
-        if identity == me {
-            cryptor.set_key_index(index);
-        }
+    if let Some(index) = ring_index(provider, slot) {
+        room.e2ee_manager().set_send_key_index(index);
     }
 }
 
@@ -222,8 +195,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         .map_err(|_| JoinFailed)?;
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
-    let send = Arc::new(SendSlot::new(send));
-    send.apply(None, |slot| use_slot(&room, &provider, slot));
+    use_slot(&room, &provider, send);
     let checked = Checked::default();
     let receivers = Arc::new(Receivers::default());
     // Read before the events: a change since then is one of them.
@@ -238,8 +210,6 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         events,
         tx,
         room.clone(),
-        provider.clone(),
-        send.clone(),
         checked.clone(),
         receivers.clone(),
     ));
@@ -247,7 +217,6 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         room: Box::new(LiveKitRoom {
             room,
             provider,
-            send,
             checked,
             receivers,
             forward: Mutex::new(Some(forward)),
@@ -257,19 +226,21 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     })
 }
 
-/// The publications of this client that may take captured media: those known
-/// to encrypt with the call's send slot (E2E-5). The SDK publishes a track
-/// again after a full reconnect, under a new id, so nothing reaches that new
-/// sender before it was checked too.
+/// Which of this client's tracks may take captured media: those whose publish
+/// is known to be encrypted (E2E-5). The SDK publishes a track again after a
+/// full reconnect, so nothing reaches that new sender before it was checked
+/// too. Goes by the tracks' own ids and the SDK's count of publishes: the ids
+/// the server gives can repeat.
 #[derive(Clone, Default)]
 pub(super) struct Checked(Arc<Mutex<Publications>>);
 
 #[derive(Default)]
 struct Publications {
-    checked: HashSet<TrackSid>,
-    /// Those their owner ended. One ended while the SDK was publishing its
-    /// track again comes back under a new id, and ends once it has.
-    withdrawn: HashSet<TrackSid>,
+    /// The checked publish of each track.
+    checked: HashMap<String, u64>,
+    /// Tracks their owner ended. One ended while the SDK was publishing it
+    /// again comes back, and ends once it has.
+    withdrawn: HashSet<String>,
 }
 
 impl Checked {
@@ -277,30 +248,54 @@ impl Checked {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn add(&self, publication: TrackSid) {
-        self.all().checked.insert(publication);
+    fn add(&self, track: String, publish: u64) {
+        self.all().checked.insert(track, publish);
     }
 
-    fn remove(&self, publication: &TrackSid) {
-        self.all().checked.remove(publication);
+    /// Whether `track` may take media while `publish` is the one that sends
+    /// it encrypted.
+    fn contains(&self, track: &str, publish: Option<u64>) -> bool {
+        let all = self.all();
+        publish.is_some()
+            && all.checked.get(track).copied() == publish
+            && !all.withdrawn.contains(track)
     }
 
-    pub(super) fn contains(&self, publication: &TrackSid) -> bool {
-        self.all().checked.contains(publication)
+    fn withdraw(&self, track: String) {
+        self.all().withdrawn.insert(track);
     }
 
-    fn withdraw(&self, publication: TrackSid) {
-        let mut all = self.all();
-        all.checked.remove(&publication);
-        all.withdrawn.insert(publication);
+    fn is_withdrawn(&self, track: &str) -> bool {
+        self.all().withdrawn.contains(track)
+    }
+}
+
+/// What stands before one track's source.
+pub(super) struct Gate {
+    track: String,
+    checked: Checked,
+    e2ee: E2eeManager,
+}
+
+impl Gate {
+    pub(super) fn new(room: &Room, checked: Checked, track: String) -> Self {
+        let e2ee = room.e2ee_manager().clone();
+        Self {
+            track,
+            checked,
+            e2ee,
+        }
     }
 
-    /// Whether the owner of a track that was published again, as `now`,
-    /// ended it on the way. The SDK gives the track its new id a little
-    /// before it says so.
-    fn ended_meanwhile(&self, before: &TrackSid, now: &TrackSid) -> bool {
-        let withdrawn = &self.all().withdrawn;
-        withdrawn.contains(before) || withdrawn.contains(now)
+    /// Whether captured media may go to the source now.
+    pub(super) fn is_open(&self) -> bool {
+        self.checked
+            .contains(&self.track, self.e2ee.sent_encrypted(&self.track))
+    }
+
+    /// Closes it for good, for the track's owner.
+    fn close(&self) {
+        self.checked.withdraw(self.track.clone());
     }
 }
 
@@ -351,8 +346,8 @@ fn subscribe(
 }
 
 /// Ends a publication for its owner; nothing captured reaches it any more.
-pub(super) async fn withdraw(room: &Room, checked: &Checked, publication: TrackSid) {
-    checked.withdraw(publication.clone());
+pub(super) async fn withdraw(room: &Room, gate: &Gate, publication: TrackSid) {
+    gate.close();
     unpublish(room, &publication).await;
 }
 
@@ -362,12 +357,27 @@ async fn unpublish(room: &Room, publication: &TrackSid) {
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, participant.unpublish_track(publication)).await;
 }
 
-/// Publishes `track` and hands it back once its sender uses the call's send
-/// slot and the media server took it encrypted.
+/// Takes a publication of this client, by the SDK or by [`publish`], when the
+/// media server took it encrypted and it is sent encrypted. The patched SDK
+/// encrypts every sender, with the call's send slot, before this is asked.
+fn check(room: &Room, checked: &Checked, publication: &LocalTrackPublication) -> bool {
+    let Some(track) = publication.track().map(|t| t.rtc_track().id()) else {
+        return false;
+    };
+    let Some(publish) = room.e2ee_manager().sent_encrypted(&track) else {
+        tracing::warn!(target: "owncord_voice", "an own track has no frame cryptor: not sent");
+        return false;
+    };
+    let encrypted = publication.encryption_type() != EncryptionType::None;
+    if encrypted {
+        checked.add(track, publish);
+    }
+    encrypted
+}
+
+/// Publishes `track`; done once it passed the [`check`].
 async fn publish(
     room: &Room,
-    provider: &KeyProvider,
-    send: &SendSlot,
     checked: &Checked,
     track: LocalTrack,
     options: TrackPublishOptions,
@@ -380,27 +390,20 @@ async fn publish(
     let Ok(Ok(publication)) = published else {
         return Err(PublishFailed);
     };
-    // The sender cryptor was made inside `publish_track` at key index 0
-    // (G-057): set the call's send slot on it before anything captured
-    // reaches the source (E2E-5).
-    send.apply(None, |slot| use_slot(room, provider, slot));
-    if publication.encryption_type() == EncryptionType::None {
+    if !check(room, checked, &publication) {
         // Never send media the server took unencrypted.
         unpublish(room, &publication.sid()).await;
         return Err(PublishFailed);
     }
-    checked.add(publication.sid());
     Ok(())
 }
 
-/// Hands the room's connection events and remote tracks to the engine, asks for the tracks this client plays, and keeps the send slot
-/// on tracks published later.
+/// Hands the room's connection events and remote tracks to the engine, asks for the tracks this client plays, and checks what the SDK
+/// publishes again.
 async fn forward(
     mut events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
     tx: mpsc::Sender<RoomSignal>,
     room: Arc<Room>,
-    provider: KeyProvider,
-    send: Arc<SendSlot>,
     checked: Checked,
     receivers: Arc<Receivers>,
 ) {
@@ -465,14 +468,9 @@ async fn forward(
                 publication: TrackPublication::Remote(p),
                 ..
             } if p.kind() == TrackKind::Video => muted(&p, false),
-            RoomEvent::LocalTrackUnpublished { publication, .. } => {
-                checked.remove(&publication.sid());
-                continue;
-            }
             RoomEvent::LocalTrackPublished { publication, .. } => {
-                send.apply(None, |slot| use_slot(&room, &provider, slot));
-                if publication.encryption_type() != EncryptionType::None {
-                    checked.add(publication.sid());
+                // One that ended meanwhile has no track any more.
+                if check(&room, &checked, &publication) || publication.track().is_none() {
                     continue;
                 }
                 // Never send media the server took unencrypted.
@@ -481,13 +479,13 @@ async fn forward(
             }
             // After a full reconnect, under a new id.
             RoomEvent::LocalTrackRepublished {
-                previous_sid,
                 publication,
+                track,
                 participant,
                 ..
             } => {
                 let sid = publication.sid();
-                if checked.ended_meanwhile(&previous_sid, &sid) {
+                if checked.is_withdrawn(&track.rtc_track().id()) {
                     unpublish(&room, &sid).await;
                 } else if publication.source() == TrackSource::ScreenshareAudio {
                     stereo::watch(participant, sid);
@@ -689,7 +687,6 @@ fn mic_encoding(bitrate: u32) -> AudioEncoding {
 struct LiveKitRoom {
     room: Arc<Room>,
     provider: KeyProvider,
-    send: Arc<SendSlot>,
     checked: Checked,
     receivers: Arc<Receivers>,
     forward: Mutex<Option<JoinHandle<()>>>,
@@ -710,17 +707,14 @@ impl MediaRoom for LiveKitRoom {
     }
 
     fn send_with(&self, slot: KeySlot) {
-        self.send.apply(Some(slot), |slot| {
-            use_slot(&self.room, &self.provider, slot)
-        });
+        use_slot(&self.room, &self.provider, slot);
     }
 
     fn publish_microphone(
         &self,
         bitrate: Option<u32>,
     ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
-        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
-        let checked = self.checked.clone();
+        let (room, checked) = (self.room.clone(), self.checked.clone());
         Box::pin(async move {
             // Unbuffered (queue 0): the sender hands over whole 10 ms frames
             // and `capture_frame` completes at once.
@@ -736,15 +730,12 @@ impl MediaRoom for LiveKitRoom {
                 ..TrackPublishOptions::default()
             };
             let audio = LocalTrack::Audio(track.clone());
-            publish(&room, &provider, &send, &checked, audio, options).await?;
+            publish(&room, &checked, audio, options).await?;
+            let gate = Gate::new(&room, checked, track.rtc_track().id());
             Ok(Box::new(LiveKitMic {
                 room,
-                track: track.clone(),
-                sink: Arc::new(SourceSink {
-                    track,
-                    source,
-                    checked,
-                }),
+                track,
+                sink: Arc::new(SourceSink { source, gate }),
             }) as Box<dyn LocalMic>)
         })
     }
@@ -753,12 +744,11 @@ impl MediaRoom for LiveKitRoom {
         &self,
         spec: VideoSpec,
     ) -> BoxFuture<Result<Box<dyn LocalVideo>, PublishFailed>> {
-        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
-        let checked = self.checked.clone();
+        let (room, checked) = (self.room.clone(), self.checked.clone());
         Box::pin(async move {
             let (track, source) = spec.track();
             let video = LocalTrack::Video(track.clone());
-            publish(&room, &provider, &send, &checked, video, spec.options()).await?;
+            publish(&room, &checked, video, spec.options()).await?;
             let video = LiveKitVideo::new(room, track, source, checked);
             Ok(Box::new(video) as Box<dyn LocalVideo>)
         })
@@ -768,8 +758,7 @@ impl MediaRoom for LiveKitRoom {
         &self,
         sound: SharedSound,
     ) -> BoxFuture<Result<Box<dyn LocalSound>, PublishFailed>> {
-        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
-        let checked = self.checked.clone();
+        let (room, checked) = (self.room.clone(), self.checked.clone());
         Box::pin(async move {
             // Unbuffered, as the microphone: the capture paces it.
             let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 2, 0);
@@ -778,15 +767,13 @@ impl MediaRoom for LiveKitRoom {
                 RtcAudioSource::Native(source.clone()),
             );
             let audio = LocalTrack::Audio(track.clone());
-            publish(&room, &provider, &send, &checked, audio, sound_options()).await?;
+            publish(&room, &checked, audio, sound_options()).await?;
             stereo::watch(room.local_participant(), track.sid());
+            let gate = Gate::new(&room, checked, track.rtc_track().id());
             Ok(Box::new(LiveKitSound {
                 room,
-                sink: Arc::new(SourceSink {
-                    track,
-                    source,
-                    checked,
-                }),
+                track,
+                sink: Arc::new(SourceSink { source, gate }),
             }) as Box<dyn LocalSound>)
         })
     }
@@ -854,7 +841,7 @@ impl LocalMic for LiveKitMic {
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            withdraw(&self.room, &self.sink.checked, self.track.sid()).await;
+            withdraw(&self.room, &self.sink.gate, self.track.sid()).await;
         })
     }
 }
@@ -874,6 +861,7 @@ fn sound_options() -> TrackPublishOptions {
 /// A published shared sound.
 struct LiveKitSound {
     room: Arc<Room>,
+    track: LocalAudioTrack,
     sink: Arc<SourceSink>,
 }
 
@@ -886,22 +874,20 @@ impl LocalSound for LiveKitSound {
         self.room
             .local_participant()
             .track_publications()
-            .contains_key(&self.sink.track.sid())
+            .contains_key(&self.track.sid())
     }
 
     fn withdraw(self: Box<Self>) -> BoxFuture<()> {
         Box::pin(async move {
-            let SourceSink { track, checked, .. } = &*self.sink;
-            withdraw(&self.room, checked, track.sid()).await;
+            withdraw(&self.room, &self.sink.gate, self.track.sid()).await;
         })
     }
 }
 
-/// Feeds an audio track's source while its publication is a checked one.
+/// Feeds an audio track's source while its [`Gate`] is open.
 struct SourceSink {
-    track: LocalAudioTrack,
     source: NativeAudioSource,
-    checked: Checked,
+    gate: Gate,
 }
 
 impl FrameSink for SourceSink {
@@ -919,7 +905,7 @@ impl SoundSink for SourceSink {
 impl SourceSink {
     /// Sends 10 ms with `channels` samples a frame.
     fn feed(&self, samples: &[i16], channels: u32) {
-        if !self.checked.contains(&self.track.sid()) {
+        if !self.gate.is_open() {
             return;
         }
         let frame = AudioFrame {
@@ -957,36 +943,33 @@ mod tests {
     /// Edge case: a track ended while the SDK publishes it again.
     #[test]
     fn a_track_ended_while_it_is_published_again_is_known() {
-        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
-        let (old, new) = (sid("TR_a"), sid("TR_b"));
         let checked = Checked::default();
-        checked.add(old.clone());
-        assert!(!checked.ended_meanwhile(&old, &new));
-        // It had its old id, or already the new one.
-        for ended in [&old, &new] {
-            let checked = Checked::default();
-            checked.add(ended.clone());
-            checked.withdraw(ended.clone());
-            assert!(!checked.contains(ended));
-            assert!(checked.ended_meanwhile(&old, &new));
-        }
+        checked.add("mic".into(), 1);
+        assert!(!checked.is_withdrawn("mic"));
+        checked.withdraw("mic".into());
+        assert!(checked.is_withdrawn("mic") && !checked.contains("mic", Some(1)));
+        // The news of the new publish comes before the owner's end is done.
+        checked.add("mic".into(), 2);
+        assert!(checked.is_withdrawn("mic") && !checked.contains("mic", Some(2)));
     }
 
     #[test]
-    fn only_checked_publications_take_captured_media() {
-        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
+    fn only_checked_publishes_take_captured_media() {
         let checked = Checked::default();
-        assert!(!checked.contains(&sid("TR_a")));
-        checked.add(sid("TR_a"));
-        // The camera's, beside the microphone's.
-        checked.add(sid("TR_c"));
-        assert!(checked.contains(&sid("TR_a")) && checked.contains(&sid("TR_c")));
-        // Published again after a reconnect, not checked yet.
-        checked.remove(&sid("TR_a"));
-        assert!(!checked.contains(&sid("TR_b")));
-        checked.add(sid("TR_b"));
-        assert!(checked.contains(&sid("TR_b")) && !checked.contains(&sid("TR_a")));
-        assert!(checked.contains(&sid("TR_c")));
+        assert!(!checked.contains("mic", Some(1)));
+        checked.add("mic".into(), 1);
+        assert!(checked.contains("mic", Some(1)));
+        // One track's check says nothing about another, whatever ids the
+        // server gave their publications.
+        assert!(!checked.contains("camera", Some(2)));
+        checked.add("camera".into(), 2);
+        // Not sent now, then published again after a reconnect: not checked
+        // yet.
+        assert!(!checked.contains("mic", None));
+        assert!(!checked.contains("mic", Some(3)));
+        checked.add("mic".into(), 3);
+        assert!(checked.contains("mic", Some(3)));
+        assert!(checked.contains("camera", Some(2)));
     }
 
     #[test]
@@ -1022,37 +1005,6 @@ mod tests {
     async fn a_given_up_join_waits_briefly_when_the_engine_stops() {
         assert_eq!(given_up_after(false).await, GIVE_UP_WAIT);
         assert_eq!(given_up_after(true).await, GIVE_UP_WAIT_STOPPING);
-    }
-
-    /// Two writers race on the send slot: the forwarder re-applies the
-    /// current slot while the engine sets a new one. The engine's write
-    /// waits for the forwarder's apply, so the new slot is applied last.
-    #[test]
-    fn the_send_slot_applied_last_is_the_latest() {
-        use std::sync::mpsc::sync_channel;
-        let slot = Arc::new(SendSlot::new(KeySlot::Zero));
-        let applied = Arc::new(Mutex::new(Vec::new()));
-        let (done_tx, done_rx) = sync_channel::<()>(1);
-        slot.apply(None, |current| {
-            // Mid-apply, the engine sets slot 1 on another thread.
-            let engine = std::thread::spawn({
-                let (slot, applied) = (slot.clone(), applied.clone());
-                move || {
-                    slot.apply(Some(KeySlot::One), |s| applied.lock().unwrap().push(s));
-                    let _ = done_tx.send(());
-                }
-            });
-            // Without the lock the engine would apply first, and this
-            // stale apply would land after it.
-            assert!(
-                done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
-                "the engine's write waits for this apply"
-            );
-            applied.lock().unwrap().push(current);
-            drop(engine);
-        });
-        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(*applied.lock().unwrap(), [KeySlot::Zero, KeySlot::One]);
     }
 
     #[tokio::test(start_paused = true)]

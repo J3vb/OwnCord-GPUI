@@ -199,8 +199,8 @@ the engine's, as it needs state.
   and `SendWith` update the slot copy and, with a room, the key provider
   (`EncryptionType::Gcm`, shared key, ratchet window 0, failure tolerance
   -1); the slot is checked against the provider's ring before every SDK
-  call (G-021). The send slot is set on this participant's own frame
-  cryptors, again for each track published later (G-057).
+  call (G-021). The patched SDK keeps the send slot and sets it on the frame
+  cryptor of every own track, also of those published later (G-057, D-501).
 - Fail closed (E2E-5): the room is joined only after `Secured`, with every
   key the call holds; keys that changed while the join ran are put in
   again before `Connected { secured: true }`. A key the SDK refuses, or a
@@ -239,24 +239,19 @@ the engine's, as it needs state.
   for it. A joined room that is dropped without being closed (the task
   panicked) starts its own close on the runtime.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
-  inside `publish_track`, starting at key index 0 (G-057). The room sets
-  the send slot on every own cryptor on `LocalTrackPublished`, which
-  reaches it after `publish_track` returned. The microphone publish
-  (`MediaRoom::publish_microphone`) therefore sets the send slot right
-  after `publish_track` returns, and the engine sets the call's current
-  slot on the room once more when the publish comes back, before it
-  attaches capture to the track: no frame reaches the source before its
-  sender uses the call's slot, also when the slot moved while the publish
-  ran (tested with a held publish across a key switch). The room keeps
-  the slot behind one lock and applies it to the cryptors while holding
-  it, from all three places (the engine's `send_with`, the event task on
-  `LocalTrackPublished`, the publish), so the last apply always uses the
-  latest slot; applying is synchronous, so the lock is never held across
-  an `.await`.
+  inside `publish_track`, starting at key index 0 (G-057). The patched
+  `E2eeManager` keeps the slot and the senders behind one lock: a new
+  cryptor starts with the call's slot, and `set_send_key_index` moves
+  every own one. It goes by the local tracks' own ids, so an identity or
+  a track id that the server changes has no part in it, and every own
+  track gets a cryptor whatever encryption the server's answer names.
+  The engine sets the call's current slot on the room once more when a
+  publish comes back, before it attaches capture to the track.
 - After a full reconnect the SDK publishes the microphone again by itself.
-  Captured frames go only to the publication (by its id) that is known to be
-  encrypted and has the send slot (`MicGate`), so the new one gets none
-  before it was checked; one the media server took unencrypted is withdrawn. When the
+  Captured frames go only to the publish of a track that was checked
+  (`Gate`; the SDK counts its publishes), so the new one gets none before
+  that; one without a frame cryptor (which is logged), or that the media
+  server took unencrypted, is withdrawn. When the
   room is back the engine checks that the publication exists and publishes
   a new one if not (D-257).
 - Receiving (D-257): automatic subscribing is off. The room asks for each
