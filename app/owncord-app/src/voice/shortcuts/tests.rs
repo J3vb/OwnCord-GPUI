@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{KeyDownEvent, Keystroke, Modifiers, TestAppContext};
 use owncord_client::SettingValue;
 use owncord_client::types::{ChannelId, SessionId, TalkGate};
-use owncord_viewmodel::{Talk, TimeZone};
+use owncord_viewmodel::{Talk, fixtures};
 
 use super::page::{AppVoiceKeys, keep_talk_key};
 use super::system::{see, show_status};
@@ -39,7 +39,7 @@ fn started_gated(cx: &mut TestAppContext) -> (Entity<ViewModels>, Arc<SettingsSt
     let sent = Sent::default();
     let (st, out) = (Arc::clone(&store), Rc::clone(&sent));
     let models = cx.update(|cx| {
-        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let models = fixtures::models(cx);
         let (task, calls) = start_with(
             st,
             &models,
@@ -337,7 +337,7 @@ fn the_disconnect_key_leaves_the_call(cx: &mut TestAppContext) {
     let left = Rc::new(RefCell::new(Vec::new()));
     let (st, out) = (Arc::clone(&store), Rc::clone(&left));
     let models = cx.update(|cx| {
-        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let models = fixtures::models(cx);
         let leave = Box::new(move |s| out.borrow_mut().push(s));
         let (task, calls) = start_with(st, &models, Box::new(|_| {}), leave, Box::new(|_| {}), cx);
         task.detach();

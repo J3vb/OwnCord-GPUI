@@ -20,7 +20,7 @@ use owncord_app::window::shell::AppShell;
 use owncord_client::types::{KeyChange, PeerTrust, SessionId, TrustedKey};
 use owncord_ui::toast::shown;
 use owncord_ui::{DestinationRegistry, ToastKind};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 const KEYS: &str = "trusted-keys";
 const WARNING: &str = "identity-warning";
@@ -46,7 +46,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let models = cx.update(|cx| {
         feat_chat::actions::bind_keys(cx);
         let session = SessionId::new(1).unwrap();
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session, 12, cx);
         fixtures::set_rooms(&m, session, 60, cx);
         fixtures::call(&m, session, Duration::from_secs(5), cx);

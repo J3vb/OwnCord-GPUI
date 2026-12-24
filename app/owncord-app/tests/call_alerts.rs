@@ -7,18 +7,20 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+#[path = "common/recorder.rs"]
+mod recorder;
+
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
+use gpui::{Entity, Subscription, TestAppContext};
 use owncord_app::alerts::{self, sounds};
 use owncord_app::follow::notifications;
 use owncord_app::voice::dm_alerts;
-use owncord_client::platform::{Notice, NoticeTag, Notifier};
 use owncord_client::settings::registry;
-use owncord_client::sounds::{AppSound, Playback, SoundOut};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{
     AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, IncomingCall,
     LiveAlert, MemberRow, OutgoingCall, Rev, RingPhase, SessionId, UserId, UserStatus,
@@ -27,38 +29,8 @@ use owncord_client::types::{
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_ui::ToastKind;
 use owncord_ui::toast::{clear, shown};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
-
-#[derive(Default)]
-struct Recorder {
-    played: Mutex<Vec<AppSound>>,
-    stopped: Mutex<Vec<AppSound>>,
-    all: Mutex<Vec<AppSound>>,
-    notices: Mutex<Vec<Notice>>,
-    withdrawn: Mutex<Vec<NoticeTag>>,
-}
-
-impl SoundOut for Recorder {
-    fn play(&self, playback: Playback, _: &str) -> u64 {
-        self.played.lock().unwrap().push(playback.sound);
-        let mut all = self.all.lock().unwrap();
-        all.push(playback.sound);
-        all.len() as u64
-    }
-    fn stop(&self, id: u64) {
-        let sound = self.all.lock().unwrap()[usize::try_from(id).unwrap() - 1];
-        self.stopped.lock().unwrap().push(sound);
-    }
-}
-
-impl Notifier for Recorder {
-    fn show(&self, notice: Notice) {
-        self.notices.lock().unwrap().push(notice);
-    }
-    fn withdraw(&self, tag: &NoticeTag) {
-        self.withdrawn.lock().unwrap().push(tag.clone());
-    }
-}
+use owncord_viewmodel::{ViewModels, fixtures};
+use recorder::Recorder;
 
 /// `ann` (user 5) in a 1:1, and a group.
 const DM: i64 = 50;
@@ -121,7 +93,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
         owncord_ui::init(cx);
         alerts::install(Arc::clone(&out) as _, cx);
         notifications::follow(Arc::clone(&store), cx).detach();
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session(), 5, cx);
         let dms = vec![
             fixtures::dm(DM, "ann", 5, "hi"),
@@ -203,11 +175,15 @@ impl Rig {
     }
 
     fn heard(&self) -> Vec<AppSound> {
-        std::mem::take(&mut *self.out.played.lock().unwrap())
+        let played = std::mem::take(&mut *self.out.played.lock().unwrap());
+        played.into_iter().map(|(p, _)| p.sound).collect()
     }
 
     fn cut(&self) -> Vec<AppSound> {
-        std::mem::take(&mut *self.out.stopped.lock().unwrap())
+        let stopped = std::mem::take(&mut *self.out.stopped.lock().unwrap());
+        let all = self.out.all.lock().unwrap();
+        let sound = |id| all[usize::try_from(id).unwrap() - 1];
+        stopped.into_iter().map(sound).collect()
     }
 
     fn titles(&self) -> Vec<String> {

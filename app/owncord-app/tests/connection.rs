@@ -19,7 +19,7 @@ use gpui::{
 use owncord_app::window::shell::AppShell;
 use owncord_client::types::{CallStatus, SessionId, VoiceQuality};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{CallQuality, StreamKind, TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{CallQuality, StreamKind, ViewModels, fixtures};
 
 const CARD: &str = "connection-card";
 
@@ -35,7 +35,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let models = cx.update(|cx| {
         feat_chat::actions::bind_keys(cx);
         let session = SessionId::new(1).unwrap();
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         fixtures::load(&m, session, 12, cx);
         fixtures::call(&m, session, Duration::from_secs(5), cx);
         m

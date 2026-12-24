@@ -241,7 +241,7 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
     use owncord_client::SettingsStore;
     use owncord_client::types::SessionId;
-    use owncord_viewmodel::{TimeZone, VoiceControl};
+    use owncord_viewmodel::{VoiceControl, fixtures};
 
     use super::*;
 
@@ -262,7 +262,7 @@ mod tests {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let (out, field) = (Rc::clone(&sent), cx.update(|cx| cx.focus_handle()));
         let models = cx.update(|cx| {
-            let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let models = fixtures::models(cx);
             let (task, calls) = crate::voice::shortcuts::start_with(
                 Arc::new(SettingsStore::new()),
                 &models,
@@ -330,8 +330,7 @@ mod tests {
     #[gpui::test]
     fn the_settings_do_not_draw_the_screen_behind(cx: &mut TestAppContext) {
         owncord_ui::testing::init(cx);
-        let models =
-            cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+        let models = cx.update(fixtures::models);
         let draws: [Rc<std::cell::Cell<u32>>; 2] = Default::default();
         let [behind, page] = draws
             .clone()

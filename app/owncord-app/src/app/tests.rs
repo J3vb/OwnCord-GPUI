@@ -3,15 +3,13 @@
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
-use gpui::AppContext as _;
-use owncord_viewmodel::{ConnectionBadge, TimeZone, start_pump};
+use owncord_viewmodel::{ConnectionBadge, fixtures, start_pump};
 
 use owncord_client::types::{
     DeltaSink as _, SecretString, SessionId, SharedAccumulator, WindowKey,
 };
 use owncord_client::{Client, ClientTimings, ConnectParams, TeardownKind};
 use owncord_testserver::{FakeServer, MemConnector};
-use owncord_viewmodel::fixtures;
 use owncord_voice::UnavailableEngine;
 
 use super::*;
@@ -25,7 +23,7 @@ fn the_pump_kept_for_the_app_lifetime_delivers_deltas(cx: &mut gpui::TestAppCont
     let w = Arc::clone(&wake);
     let deltas = Arc::new(SharedAccumulator::new(move || w.wake()));
     let models = cx.update(|cx| {
-        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let m = fixtures::models(cx);
         let pump = start_pump(&m, Arc::clone(&deltas), wake, |_| {}, cx);
         keep_for_app_lifetime(vec![pump], Vec::new(), cx);
         m
@@ -89,7 +87,7 @@ fn a_tab_follows_the_connection_of_its_session_to_the_end(cx: &mut gpui::TestApp
     let handle = client.handle();
     let (servers, _watchers) = cx.update(|cx| {
         Tokio::init(cx, slot);
-        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        let models = fixtures::models(cx);
         let watchers = publish_navigation(&models, &handle, cx);
         let servers = models.read(cx).servers.clone();
         servers.update(cx, |s, cx| {

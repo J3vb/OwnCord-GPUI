@@ -6,7 +6,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use gpui::{AppContext as _, Entity, TestAppContext, px};
+use gpui::{Entity, TestAppContext, px};
 use owncord_app::voice::notices::show;
 use owncord_app::window::main::opened;
 use owncord_client::types::{
@@ -15,7 +15,7 @@ use owncord_client::types::{
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::{Toasts, shown};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ViewModels, fixtures};
 
 const LOUNGE: i64 = fixtures::LOUNGE;
 
@@ -30,7 +30,7 @@ fn channel(n: i64) -> ChannelId {
 fn open(cx: &mut TestAppContext) -> Entity<ViewModels> {
     cx.update(|cx| {
         owncord_ui::init(cx);
-        let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, std::rc::Rc::new(|_| {})));
+        let models = fixtures::models(cx);
         fixtures::load(&models, session(1), 5, cx);
         models
     })
