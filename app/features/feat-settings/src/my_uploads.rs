@@ -430,7 +430,6 @@ impl UploadsPage {
         if let Some(date) = server_date(&file.uploaded_at, models.times.read(cx), models.tz()) {
             meta = format!("{meta} · {date}");
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let side = (THUMB * scale).ceil().max(1.) as u32;
         let picture = self
             .session
@@ -582,10 +581,6 @@ fn usage_bar(u: StorageUsage, cx: &App) -> AnyElement {
     } else {
         Text::new(Key::UploadsUsedNoLimit).arg("used", used)
     };
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a share of a bar's width needs no more"
-    )]
     let share = u.used_bytes as f32 / u.quota_bytes.max(1) as f32;
     div()
         .debug_selector(|| "uploads-usage".into())

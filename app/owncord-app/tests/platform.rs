@@ -18,10 +18,14 @@ use feat_settings::KeptSecret;
 use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts;
-use owncord_app::platform::{
-    JumpTo, MainWindow, ReopenMain, TRAY_WAIT, apply, follow_settings, note_focus_lost,
-    set_tray_present, start_hidden, starts_hidden, tray_live, tray_tooltip, unread_badge,
-    watch_pending_links, watch_unread, window_closed,
+use owncord_app::desktop::apply;
+use owncord_app::desktop::links::{JumpTo, watch_pending_links};
+use owncord_app::desktop::tray::{
+    set_tray_present, tray_live, tray_tooltip, unread_badge, watch_unread,
+};
+use owncord_app::window::main::{
+    MainWindow, ReopenMain, TRAY_WAIT, follow_settings, note_focus_lost, start_hidden,
+    starts_hidden, window_closed,
 };
 use owncord_client::platform::{
     DeepLink, LinkHost, Notice, NoticeTag, NoticeTarget, Notifier, PlatformEvent, TrayCommand,
@@ -466,7 +470,7 @@ fn the_badge_switch_clears_the_tray_too(cx: &mut TestAppContext) {
     use owncord_client::{SettingValue, SettingsStore};
 
     let store = std::sync::Arc::new(SettingsStore::new());
-    cx.update(|cx| owncord_app::notifications::follow(std::sync::Arc::clone(&store), cx));
+    cx.update(|cx| owncord_app::follow::notifications::follow(std::sync::Arc::clone(&store), cx));
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
     let _watch = cx.update(|cx| watch_unread(&models, tray_text(), cx));
     cx.update(|cx| {
@@ -492,7 +496,7 @@ fn the_badge_switch_clears_the_tray_too(cx: &mut TestAppContext) {
 /// server's tab, which feeds the tray and the taskbar, follows at once.
 #[gpui::test]
 fn the_level_for_every_server_counts_again(cx: &mut TestAppContext) {
-    use owncord_app::notifications;
+    use owncord_app::follow::notifications;
     use owncord_client::settings::registry;
     use owncord_client::{SettingValue, SettingsStore};
     use owncord_viewmodel::{NotifyLevels, fixtures};

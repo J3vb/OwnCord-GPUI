@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use super::{BLOCK, Block, SoundProblem};
 
 /// The first build of Windows with process loopback (Windows 10 2004).
+#[cfg(windows)]
 pub(super) const FIRST_BUILD: u32 = 19_041;
 
 /// Longer chains of processes than this are not followed.

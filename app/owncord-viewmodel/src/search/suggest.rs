@@ -269,7 +269,7 @@ mod tests {
     /// The query after picking the first row at the end of `before`.
     fn completed(before: &str) -> String {
         let (at, with) = rows(before)[0].completion(before);
-        format!("{}{with}", &before[..at])
+        format!("{}{with}", before.split_at(at).0)
     }
 
     fn words(before: &str) -> Vec<&'static str> {

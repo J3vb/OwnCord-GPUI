@@ -7,7 +7,7 @@
 )]
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use owncord_app::voice_notices::show;
+use owncord_app::voice::notices::show;
 use owncord_client::types::{
     CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
     SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,

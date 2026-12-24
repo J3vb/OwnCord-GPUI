@@ -331,7 +331,7 @@ impl Downloads {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "one call site")]
     fn run(
         d: &Self,
         session: SessionId,

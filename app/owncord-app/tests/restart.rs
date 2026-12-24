@@ -13,7 +13,7 @@ use std::sync::Arc;
 use feat_settings::KeptSecret;
 use feat_settings::kept_secret::{SecretKind, keep};
 use gpui::{App, Task, TestAppContext};
-use owncord_app::restart;
+use owncord_app::process::restart;
 use owncord_bridge::{Quit, QuitPhase, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio};
 use owncord_client::settings::{SettingValue, SettingsStore, registry};
 

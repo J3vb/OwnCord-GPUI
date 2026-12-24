@@ -338,9 +338,7 @@ fn shortcode(emoji: &str) -> Option<&str> {
 
 /// `points` as physical pixels at `scale`.
 pub(crate) fn physical(points: f32, scale: f32) -> u32 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let px = (points * scale).ceil().clamp(1.0, 1024.0) as u32;
-    px
+    (points * scale).ceil().clamp(1.0, 1024.0) as u32
 }
 
 /// The username spellings `@token` may mean, as the current client tries

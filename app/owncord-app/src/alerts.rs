@@ -11,16 +11,19 @@
 //! The member list belongs to one session at a time, so in another one the
 //! user's roles and the authors of activity entries are unknown.
 
+pub mod sounds;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
+use owncord_bridge::spawn_tokio;
 use owncord_client::AlertQueue;
 use owncord_client::notify::{
     ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo,
 };
-use owncord_client::platform::{NoNotifier, NoticeTarget, NoticeWords, Notifier};
+use owncord_client::platform::{self as os, NoNotifier, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
     CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
@@ -29,7 +32,7 @@ use owncord_client::types::{
 use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::{ViewModels, title_of};
 
-use crate::call_alerts::CallNotices;
+use crate::voice::dm_alerts::CallNotices;
 
 /// The notification state of the app: one policy per signed-in session, the
 /// words, the notifier and the timer for pending mention rises.
@@ -185,10 +188,10 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
             Chime::Mention => AppSound::Mention,
             Chime::Message => AppSound::Message,
         };
-        crate::sounds::chime(sound, models.read(cx), cx);
+        crate::alerts::sounds::chime(sound, models.read(cx), cx);
     }
     if alert.flash {
-        crate::platform::flash(cx);
+        crate::window::main::flash(cx);
     }
 }
 
@@ -248,7 +251,7 @@ impl Alerts {
                 return;
             }
             LiveAlert::VoiceRoomWarning(w) => {
-                crate::call_alerts::room_warning(session, w, models, cx);
+                crate::voice::dm_alerts::room_warning(session, w, models, cx);
                 return;
             }
         };
@@ -407,11 +410,11 @@ impl AlertView for ModelView<'_> {
     }
 
     fn prefs(&self) -> AlertPrefs {
-        crate::notifications::prefs(self.cx)
+        crate::follow::notifications::prefs(self.cx)
     }
 
     fn dnd(&self) -> bool {
-        crate::sounds::dnd_at(self.models, self.session, self.cx)
+        crate::alerts::sounds::dnd_at(self.models, self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {
@@ -458,6 +461,23 @@ impl AlertView for ModelView<'_> {
     fn server_label(&self) -> Option<String> {
         self.label.clone()
     }
+}
+
+/// Connects to the OS notification service and swaps it in for the silent
+/// notifier. The app keeps running without one.
+pub(crate) fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
+    let options = os::NotifyOptions {
+        app_name: os::DISPLAY_NAME.to_owned(),
+        app_id: os::APP_ID.to_owned(),
+        open_label: open_label(),
+    };
+    let started = spawn_tokio(cx, os::SystemNotifier::start(options, events));
+    cx.spawn(async move |cx| {
+        if let Ok(Some(notifier)) = started.await {
+            cx.update(|cx| set_notifier(Arc::new(notifier), cx));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

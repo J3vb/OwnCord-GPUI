@@ -8,7 +8,7 @@ use owncord_client::types::{Delta, DeltaKind};
 
 const W: WindowKey = WindowKey(match ChannelId::new(1) {
     Some(c) => c,
-    None => unreachable!(),
+    None => panic!(),
 });
 
 fn sid(n: u64) -> SessionId {

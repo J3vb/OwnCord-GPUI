@@ -53,12 +53,12 @@ pub fn command_token(text: &str, before_caret: &str) -> Option<Token> {
 
 /// The trigger character `c` closest to the end, with the text after it.
 fn last_trigger(text: &str, c: char) -> Option<(usize, &str)> {
-    let at = text.rfind(c)?;
-    Some((at, &text[at + c.len_utf8()..]))
+    let (before, after) = text.rsplit_once(c)?;
+    Some((before.len(), after))
 }
 
 fn char_before(text: &str, at: usize) -> Option<char> {
-    text[..at].chars().next_back()
+    text.get(..at)?.chars().next_back()
 }
 
 fn token(trigger: Trigger, query: &str, start: usize) -> Token {

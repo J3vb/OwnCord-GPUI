@@ -2,8 +2,8 @@
 //! whatever a peer sends, and a panic's place without its value. One test,
 //! because the log and the panic hook belong to the whole process.
 
-use owncord_app::logging::{LogSettings, init};
-use owncord_app::panics;
+use owncord_app::process::logging::{LogSettings, init};
+use owncord_app::process::panics;
 
 #[test]
 #[expect(clippy::disallowed_methods, reason = "reads what the log wrote")]

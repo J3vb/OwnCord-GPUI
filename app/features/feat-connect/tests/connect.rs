@@ -179,7 +179,7 @@ impl ConnectBackend for Shared {
     }
     fn vouch(&self, invite: &owncord_client::platform::deep_link::InviteInput) {
         if let (Some(host), Some(cert)) = (&invite.host, &invite.cert) {
-            let said = format!("{} {}", host.as_str(), &cert.as_str()[..5]);
+            let said = format!("{} {}", host.as_str(), cert.as_str().split_at(5).0);
             self.0.vouched.borrow_mut().push(said);
         }
     }
@@ -984,7 +984,7 @@ fn kept_drafts_are_there_when_the_server_opens(cx: &mut TestAppContext) {
         ..SavedDraft::default()
     };
     let BackendStep::Connected(info) = connected() else {
-        unreachable!("connected() signs in");
+        panic!("connected() signs in");
     };
     fake.replies
         .borrow_mut()
@@ -1951,7 +1951,7 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
 fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
     let BackendStep::Connected(mut info) = connected() else {
-        unreachable!()
+        panic!()
     };
     info.notes = vec![
         SignInNote::RecoveryCodesLeft(2),
@@ -2111,7 +2111,7 @@ fn a_code_asked_after_the_window_closed_is_let_go(cx: &mut TestAppContext) {
 /// A sign-in to `key` that worked, as session `id`.
 fn signed_in_to(key: &str, id: u64) -> Option<Result<BackendStep, StepFailure>> {
     let BackendStep::Connected(mut info) = connected() else {
-        unreachable!();
+        panic!();
     };
     info.session = SessionId::new(id).unwrap();
     info.server = key.to_owned().into();
@@ -2160,7 +2160,7 @@ fn a_launch_signs_in_to_every_server(cx: &mut TestAppContext) {
             waiting: true,
             ..info
         }),
-        _ => unreachable!(),
+        _ => panic!(),
     };
     let fake = launching(
         &["home", "work"],

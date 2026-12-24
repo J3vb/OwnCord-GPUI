@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts::{self, drain_at, poll_at, timer_armed, tracked_sessions};
-use owncord_app::notifications;
+use owncord_app::follow::notifications;
 use owncord_client::notify::Level;
 use owncord_client::platform::{Notice, NoticeTag, Notifier};
 use owncord_client::types::{
