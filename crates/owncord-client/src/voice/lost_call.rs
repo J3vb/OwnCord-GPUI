@@ -122,8 +122,9 @@ impl State {
         self.lost_call.as_mut().filter(|l| l.session == session)
     }
 
-    /// Gives up the lost call of `session`, with the join that is out for it.
-    /// Returns whether there was one.
+    /// Gives up the lost call of `session`, with the join that is out for it:
+    /// the server may have made that one already. Returns whether there was a
+    /// lost call.
     pub(super) fn forget_lost_call(&mut self, session: SessionId) -> bool {
         if self.lost_call_of(session).is_none() {
             return false;
@@ -131,8 +132,10 @@ impl State {
         self.lost_call = None;
         self.videos.joining(false);
         self.sounds.joining(false);
-        if let Some(s) = self.sessions.get_mut(&session) {
-            s.outstanding.take_if(|o| o.why == JoinWhy::Lost);
+        if let Some(s) = self.sessions.get_mut(&session)
+            && (s.outstanding.take_if(|o| o.why == JoinWhy::Lost)).is_some()
+        {
+            VoiceOrchestrator::queue_leave(s, None, None);
         }
         true
     }
