@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
@@ -122,6 +123,7 @@ impl DirectDock {
         waiting: usize,
         tab: DirectTab,
         (bottom, height): (Pixels, Pixels),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
@@ -170,7 +172,7 @@ impl DirectDock {
             )
             .map(|d| {
                 if tab == DirectTab::People {
-                    d.child(self.people_body(people, cx))
+                    d.child(self.people_body(people, window, cx))
                 } else if tab == DirectTab::Requests {
                     d.child(self.requests_body(requests, cx))
                 } else {

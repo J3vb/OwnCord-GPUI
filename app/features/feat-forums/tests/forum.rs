@@ -201,3 +201,50 @@ fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
     f.vcx.simulate_click(at, Modifiers::none());
     assert_eq!(f.open_post(), Some(70));
 }
+
+/// The posts are one stop for Tab. The keys reach those past the first
+/// screen, which are not drawn, and Enter opens one; cards stand beside each
+/// other for Left and Right.
+#[gpui::test]
+fn the_keys_reach_every_post(cx: &mut TestAppContext) {
+    let mut f = Forum::open(cx, size(px(1000.), px(700.)));
+    let many: Vec<_> = (0..40)
+        .map(|n| sample::post(100 + n, "Post", 59 - u32::try_from(n).unwrap(), &[]))
+        .collect();
+    f.set_posts(&many);
+    assert!(f.seen("forum-post-100") && !f.seen("forum-post-139"));
+    let reach = |f: &mut Forum| {
+        let reached = (0..40).any(|_| {
+            f.press("tab end");
+            f.seen("forum-post-139")
+        });
+        assert!(reached, "Tab reaches the posts");
+    };
+    reach(&mut f);
+    f.press("enter");
+    let last = f.open_post().unwrap();
+    assert!(f.seen(&format!("forum-post-{last}")), "in view");
+    f.press("down enter");
+    assert_eq!(f.open_post(), Some(last), "the end");
+    f.press("up enter");
+    assert_ne!(f.open_post(), Some(last));
+    f.press("home enter");
+    assert_eq!(f.open_post(), Some(100));
+    f.press("pagedown enter");
+    let page = f.open_post().unwrap();
+    assert!(page > 105 && f.seen(&format!("forum-post-{page}")));
+
+    f.click("forum-cards");
+    f.press("home");
+    reach(&mut f);
+    f.press("home right enter");
+    assert_eq!(f.open_post(), Some(101));
+    f.press("down left enter");
+    let below = f.open_post().unwrap();
+    let (first, under) = (
+        f.bounds("forum-post-100"),
+        f.bounds(&format!("forum-post-{below}")),
+    );
+    assert_eq!(first.origin.x, under.origin.x);
+    assert!(first.origin.y < under.origin.y);
+}

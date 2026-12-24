@@ -211,3 +211,38 @@ fn the_people_tab_waits_for_the_members(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-people") && r.drawn("member-skeleton"));
     assert!(!r.drawn("dm-people-empty"));
 }
+
+/// The people are one stop for Tab, with the buttons of that row after it.
+/// The keys reach those the list does not draw yet.
+#[gpui::test]
+fn the_keys_reach_everybody_of_the_people_tab(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.vcx
+        .update(|_, cx| fixtures::crowd(&r.models, session(), 60, 0, cx));
+    r.vcx.run_until_parked();
+    r.click("direct-button");
+    r.click("dm-tab-people");
+    r.click("dm-people-all");
+    let count = people(&mut r).unwrap().1.len();
+    assert!(count > 40 && !r.drawn("dm-person-40"));
+    let asked = |r: &Rig| r.sent.2.borrow().last().map(|(_, user)| user.get());
+
+    r.click("dm-people-search");
+    r.press("tab enter");
+    let first = asked(&r).unwrap();
+    r.press("end enter");
+    let last = asked(&r).unwrap();
+    assert_ne!(last, first);
+    r.press("down enter up enter");
+    let before = asked(&r).unwrap();
+    assert_ne!(before, last);
+    r.press("home enter");
+    assert_eq!(asked(&r), Some(first));
+    // The call button of that person comes next, then Message.
+    r.press("tab enter");
+    assert_eq!(r.sent.19.borrow().last().map(|u| u.get()), Some(first));
+    let asks = r.sent.2.borrow().len();
+    r.press("tab enter");
+    assert_eq!(r.sent.2.borrow().len(), asks + 1);
+    assert_eq!(asked(&r), Some(first));
+}

@@ -91,6 +91,7 @@ pub struct DirectDock {
     pub(super) people_search: TextField,
     pub(super) people_filter: super::dm_people::PeopleFilter,
     pub(super) people_rows: owncord_ui::VirtualRows<owncord_client::types::UserId>,
+    pub(super) people_keys: owncord_ui::ListFocus<owncord_client::types::UserId>,
     /// The Requests tab's rows' busy state and refusals, and its confirm.
     pub(super) requests_ui: super::dm_requests::RequestsUi,
     /// The popup's resize handles' focus, by [`Handle::index`].
@@ -239,6 +240,7 @@ impl DirectDock {
             people_search,
             people_filter: super::dm_people::PeopleFilter::Online,
             people_rows: owncord_ui::VirtualRows::new(),
+            people_keys: owncord_ui::ListFocus::new(cx),
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             tabs_focus: cx.focus_handle().tab_stop(true),
@@ -731,7 +733,7 @@ impl Render for DirectDock {
             // A low or zoomed window has less room than the panel's height.
             let height = self.popup_room(0., window, cx).h.min(PANEL_H);
             let place = (bottom, px(height));
-            self.panel(&chats, &people, &requests, waiting, tab, place, cx)
+            self.panel(&chats, &people, &requests, waiting, tab, place, window, cx)
         });
         if let Some(right) = popup_right {
             self.popup_max = self.popup_room(right, window, cx);

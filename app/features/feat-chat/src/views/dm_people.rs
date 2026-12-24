@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, list,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
@@ -17,7 +17,7 @@ use owncord_ui::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, barred_list};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Stops, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 
 use super::direct::DirectDock;
@@ -329,7 +329,7 @@ impl DirectDock {
             .and_then(|(s, a)| avatar_picture(s, a, Spot("dm-person", user.get())));
         // By person: the rows move while somebody comes or goes.
         let id = SharedString::from(format!("dm-person-{user}"));
-        play_on_hover(owncord_ui::pressable(div().id(id), cx), &picture)
+        play_on_hover(self.people_keys.row(&user, div().id(id), cx), &picture)
             .debug_selector(move || format!("dm-person-{i}"))
             .flex_none()
             .min_h(px(52.))
@@ -423,8 +423,35 @@ impl DirectDock {
             .into_any_element()
     }
 
+    /// The rows in view, one stop for Tab.
+    fn people_list(&self, rows: Rc<Vec<Person>>, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let people = list(
+            self.people_rows.list(),
+            cx.processor(move |this, i: usize, _, cx| {
+                let row = rows.get(i).map(|p| {
+                    let keys = this.people_keys.clone();
+                    keys.parts(&p.user, || this.person_row(i, p, cx))
+                });
+                div().w_full().children(row).into_any_element()
+            }),
+        )
+        .px(t.space.s2)
+        .pb(t.space.s2);
+        let people = barred_list(people, &self.people_rows.list(), Bar::List)
+            .id("dm-people-list")
+            .flex_1()
+            .min_h_0();
+        self.people_keys.area(people).into_any_element()
+    }
+
     /// The tab's body: chips, search box and rows.
-    pub(super) fn people_body(&self, everyone: &[Person], cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn people_body(
+        &self,
+        everyone: &[Person],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = *Theme::of(cx);
         let query = self.people_search.value(cx);
         let rows: Rc<Vec<Person>> = Rc::new(
@@ -434,6 +461,10 @@ impl DirectDock {
                 .collect(),
         );
         self.people_rows.sync(rows.iter().map(|p| p.user).collect());
+        let stops: Stops<UserId> = (rows.iter().enumerate())
+            .map(|(i, p)| (p.user, i))
+            .collect();
+        (self.people_keys).begin(&stops, &self.people_rows.list(), window, cx);
         let chips = PeopleFilter::ALL.map(|f| self.chip(f, count(everyone, f), cx));
         let empty = rows.is_empty();
         div()
@@ -457,26 +488,10 @@ impl DirectDock {
                         ),
                     ),
             )
-            .map(|d| {
-                if empty {
-                    d.child(self.no_people(&query, cx))
-                } else {
-                    let people = list(
-                        self.people_rows.list(),
-                        cx.processor(move |this, i: usize, _, cx| {
-                            let row = rows.get(i).map(|p| this.person_row(i, p, cx));
-                            div().w_full().children(row).into_any_element()
-                        }),
-                    )
-                    .px(t.space.s2)
-                    .pb(t.space.s2);
-                    d.child(
-                        barred_list(people, &self.people_rows.list(), Bar::List)
-                            .id("dm-people-list")
-                            .flex_1()
-                            .min_h_0(),
-                    )
-                }
+            .child(if empty {
+                self.no_people(&query, cx)
+            } else {
+                self.people_list(rows, cx)
             })
             .into_any_element()
     }

@@ -453,6 +453,17 @@ impl Forum {
         self.settle();
     }
 
+    /// Presses `keys` one after the other. A click by key comes when the
+    /// key goes up.
+    pub fn press(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            self.vcx.simulate_keystrokes(key);
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            self.vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+            self.settle();
+        }
+    }
+
     /// Picks the second entry of the order's menu.
     pub fn pick_newest(&mut self) {
         self.click("forum-sort");

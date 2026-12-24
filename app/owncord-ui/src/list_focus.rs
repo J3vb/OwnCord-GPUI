@@ -31,6 +31,9 @@ struct Inner<T> {
     stop: RefCell<Option<T>>,
     at: Cell<usize>,
     list: RefCell<Option<ListState>>,
+    /// A key just brought the stop into view, which the list only knows once
+    /// it is laid out again.
+    brought: Cell<bool>,
 }
 
 /// The focus of a virtual list whose rows `T` names.
@@ -61,6 +64,7 @@ impl<T: Clone + PartialEq + 'static> ListFocus<T> {
             stop: RefCell::new(None),
             at: Cell::new(0),
             list: RefCell::new(None),
+            brought: Cell::new(false),
         }))
     }
 
@@ -76,12 +80,13 @@ impl<T: Clone + PartialEq + 'static> ListFocus<T> {
                     && list.item_is_below_viewport(*row) != Some(true)
             })
         };
+        let brought = i.brought.take();
         let on_row = i.row.contains_focused(window, cx);
         let resting = i.rest.is_focused(window);
         // The row that left hands over to the one in its place.
         let mut at = self.place(stops).unwrap_or(i.at.get());
         at = at.min(stops.len().saturating_sub(1));
-        if on_row && !in_view(at) {
+        if on_row && !brought && !in_view(at) {
             window.focus(&i.rest, cx);
         } else if resting && in_view(at) {
             window.focus(&i.row, cx);
@@ -190,6 +195,12 @@ impl<T: Clone + PartialEq + 'static> ListFocus<T> {
             if to == 0 {
                 // With the heading above it.
                 list.scroll_to(ListOffset::default());
+            } else if to + 1 == stops.len() {
+                // With what stands under it.
+                list.scroll_to(ListOffset {
+                    item_ix: list.item_count(),
+                    offset_in_item: gpui::px(0.),
+                });
             } else if list.bounds_for_item(*row).is_some() {
                 list.scroll_to_reveal_item(*row);
             } else {
@@ -201,6 +212,7 @@ impl<T: Clone + PartialEq + 'static> ListFocus<T> {
                 });
             }
         }
+        self.0.brought.set(true);
         window.focus(&self.0.row, cx);
         window.refresh();
         true

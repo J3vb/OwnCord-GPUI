@@ -6,6 +6,7 @@ use gpui::{
     Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, div,
     prelude::FluentBuilder as _, px,
 };
+use owncord_client::types::ChannelId;
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::ThemeTokens;
@@ -15,8 +16,14 @@ use super::{BY, DOT, Foot, LAST, REPLIES, Shape, cell};
 use crate::post::PostText;
 use crate::view::ForumView;
 
-/// A post one can press.
+/// The id of a post's element.
+pub(super) fn name(id: ChannelId) -> (&'static str, u64) {
+    ("forum-post", id.get().unsigned_abs())
+}
+
+/// A post one can press, drawn in `row`.
 pub(super) fn press(
+    row: Stateful<Div>,
     post: &PostText,
     current: bool,
     shape: Shape,
@@ -26,15 +33,11 @@ pub(super) fn press(
     let c = t.colors;
     let (id, me) = (post.id, me.clone());
     let block = matches!(shape, Shape::Cards(_) | Shape::Feed);
-    let row = div()
-        .id(("forum-post", id.get().unsigned_abs()))
+    let row = row
         .debug_selector(move || format!("forum-post-{id}"))
         .cursor_pointer()
-        .focusable()
-        .tab_index(0)
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(move |s| s.border_color(c.focus_ring))
         .hover(move |s| s.bg(c.bg_hover))
         .map(|d| match (current, block) {
             (true, _) => d.bg(c.bg_active),
