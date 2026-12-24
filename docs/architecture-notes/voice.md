@@ -480,7 +480,10 @@ the engine's, as it needs state.
   `MediaEvent::TrackRefused`. A played track is `MediaEvent::TrackPlayed`.
   The SDK's frame cryptor states (`RoomEvent::E2eeStateChanged`) arrive as
   `RoomSignal::E2ee`, are logged when they report a failure, and reach the
-  audio side as `MediaEvent::E2eeState`. `AudioIo::media_event` does nothing
+  audio side as `MediaEvent::E2eeState`, from the subscription of the track
+  on. The cryptor itself is there before the track's first packet (D-501), so
+  what a jitter buffer holds until its reader starts was decrypted too.
+  `AudioIo::media_event` does nothing
   by default; `SystemAudio` ignores it. Neither signal is a call output or
   changes the call: they are diagnostics for tests and, later, a stats view.
 - A track that ends (`TrackUnsubscribed`) has its reader aborted and its

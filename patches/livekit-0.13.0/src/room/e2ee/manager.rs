@@ -18,7 +18,8 @@ use std::{collections::HashMap, sync::Arc};
 use libwebrtc::{
     native::{
         frame_cryptor::{
-            DataPacketCryptor, EncryptedPacket, EncryptionAlgorithm, EncryptionState, FrameCryptor,
+            self as fc, DataPacketCryptor, EncryptedPacket, EncryptionAlgorithm, EncryptionState,
+            FrameCryptor,
         },
         packet_trailer,
     },
@@ -67,9 +68,23 @@ struct ManagerInner {
     publishes: u64,
 }
 
+// OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+/// What decrypts a received track. It is on the receiver from before the first packet, and
+/// goes with the track from there.
+#[derive(Clone)]
+pub struct ReceiverCryptor(FrameCryptor);
+
+impl Debug for ReceiverCryptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReceiverCryptor").finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone)]
 pub struct E2eeManager {
     inner: Arc<Mutex<ManagerInner>>,
+    /// What received tracks are decrypted with; none without E2EE options.
+    receive_key: Option<fc::KeyProvider>,
     state_changed: Arc<Mutex<Option<StateChangedHandler>>>,
 }
 
@@ -84,6 +99,7 @@ impl E2eeManager {
         });
 
         Self {
+            receive_key: options.as_ref().map(|options| options.key_provider.handle.clone()),
             inner: Arc::new(Mutex::new(ManagerInner {
                 enabled: options.is_some(), // Enabled by default if options is provided
                 dc_encryption_enabled: options.is_some() && with_dc_encryption,
@@ -121,20 +137,21 @@ impl E2eeManager {
     }
 
     // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
-    /// Called by the room as soon as a track arrives, so that no frame of it is taken before
-    /// there is a cryptor: `on_track_subscribed` waits for the publication. The room removes it
-    /// again when that never comes.
-    pub(crate) fn on_media_track(
-        &self,
-        identity: ParticipantIdentity,
-        sid: TrackSid,
-        receiver: RtpReceiver,
-    ) {
-        if self.initialized() {
-            let frame_cryptor = self.setup_rtp_receiver(&identity, receiver);
-            self.setup_cryptor(&frame_cryptor);
-            self.inner.lock().frame_cryptors.insert((identity, sid), frame_cryptor);
-        }
+    /// Called on the signalling thread as soon as a track arrives. The answer that lets its
+    /// packets in comes after that, so none is taken without the cryptor.
+    ///
+    /// It takes no lock: another thread may hold one of ours while it waits for this thread.
+    /// The key is the call's (`KeyProvider::with_shared_key`), so the cryptor needs no name.
+    pub(crate) fn on_receiver(&self, receiver: RtpReceiver) -> Option<ReceiverCryptor> {
+        let cryptor = FrameCryptor::new_for_rtp_receiver(
+            LkRuntime::instance().pc_factory(),
+            String::new(),
+            EncryptionAlgorithm::AesGcm,
+            self.receive_key.clone()?,
+            receiver,
+        );
+        cryptor.set_enabled(true);
+        Some(ReceiverCryptor(cryptor))
     }
 
     pub(crate) fn on_track_subscribed(
@@ -143,23 +160,24 @@ impl E2eeManager {
         publication: RemoteTrackPublication,
         identity: ParticipantIdentity,
     ) {
-        let receiver = track.transceiver().unwrap().receiver();
-
         // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
         // The receiver has one place for what goes over its frames, and with E2EE options that
         // is the cryptor's: no trailers are read then.
         if self.initialized() {
-            let key = (identity.clone(), publication.sid());
-            if publication.encryption_type() == EncryptionType::None {
+            let encrypted = publication.encryption_type() != EncryptionType::None;
+            let Some(ReceiverCryptor(cryptor)) = track.cryptor().filter(|_| encrypted) else {
                 // Not listed, so that nobody takes it for encrypted. The cryptor stays on the
                 // receiver, and nothing plain passes it.
-                self.remove_frame_cryptor(key.0, key.1);
-            } else if !self.inner.lock().frame_cryptors.contains_key(&key) {
-                self.on_media_track(key.0, key.1, receiver);
-            }
+                return self.remove_frame_cryptor(identity, publication.sid());
+            };
+            self.setup_cryptor(&cryptor, identity.clone());
+            let mut inner = self.inner.lock();
+            cryptor.set_enabled(inner.enabled);
+            inner.frame_cryptors.insert((identity, publication.sid()), cryptor);
             return;
         }
 
+        let receiver = track.transceiver().unwrap().receiver();
         let needs_packet_trailer_handler = needs_video_receiver_packet_trailer_handler(
             &publication.proto_info().packet_trailer_features,
         );
@@ -223,7 +241,7 @@ impl E2eeManager {
         if let Some(handler) = packet_trailer_handler.as_ref() {
             frame_cryptor.set_packet_trailer_handler(handler);
         }
-        self.setup_cryptor(&frame_cryptor);
+        self.setup_cryptor(&frame_cryptor, identity.clone());
 
         let mut inner = self.inner.lock();
         frame_cryptor.set_key_index(inner.send_key_index);
@@ -233,11 +251,11 @@ impl E2eeManager {
         inner.frame_cryptors.insert((identity, publication.sid()), frame_cryptor.clone());
     }
 
-    fn setup_cryptor(&self, frame_cryptor: &FrameCryptor) {
+    fn setup_cryptor(&self, frame_cryptor: &FrameCryptor, identity: ParticipantIdentity) {
         let state_changed = self.state_changed.clone();
-        frame_cryptor.on_state_change(Some(Box::new(move |participant_identity, state| {
+        frame_cryptor.on_state_change(Some(Box::new(move |_, state| {
             if let Some(state_changed) = state_changed.lock().as_ref() {
-                state_changed(participant_identity.into(), state);
+                state_changed(identity.clone(), state);
             }
         })));
     }
@@ -327,25 +345,6 @@ impl E2eeManager {
             EncryptionAlgorithm::AesGcm,
             options.key_provider.handle.clone(),
             sender,
-        );
-        frame_cryptor.set_enabled(inner.enabled);
-        frame_cryptor
-    }
-
-    fn setup_rtp_receiver(
-        &self,
-        participant_identity: &ParticipantIdentity,
-        receiver: RtpReceiver,
-    ) -> FrameCryptor {
-        let inner = self.inner.lock();
-        let options = inner.options.as_ref().unwrap();
-
-        let frame_cryptor = FrameCryptor::new_for_rtp_receiver(
-            LkRuntime::instance().pc_factory(),
-            participant_identity.to_string(),
-            EncryptionAlgorithm::AesGcm,
-            options.key_provider.handle.clone(),
-            receiver,
         );
         frame_cryptor.set_enabled(inner.enabled);
         frame_cryptor
@@ -506,7 +505,7 @@ mod tests {
             let Some(MediaStreamTrack::Video(rtc)) = receiver.track() else { panic!("no video") };
             let video = RemoteVideoTrack::new(sid("TR_1"), String::new(), rtc);
             video.set_transceiver(Some(transceiver));
-            manager.on_media_track(identity.clone(), sid("TR_1"), receiver);
+            video.set_cryptor(manager.on_receiver(receiver));
             let publication = RemoteTrackPublication::new(info(published), None, true);
             publication.update_info(info(now));
             let track = RemoteTrack::Video(video.clone());

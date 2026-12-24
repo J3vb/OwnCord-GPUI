@@ -29,7 +29,7 @@ use super::{
     ClientCapability, ConnectionQuality, ParticipantInner, ParticipantKind, ParticipantKindDetail,
     ParticipantState, TrackKind,
 };
-use crate::{prelude::*, rtc_engine::RtcEngine, track::TrackError};
+use crate::{e2ee::manager::ReceiverCryptor, prelude::*, rtc_engine::RtcEngine, track::TrackError};
 
 const ADD_TRACK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -155,13 +155,13 @@ impl RemoteParticipant {
         move || inner.upgrade().is_none() && remote.upgrade().is_none()
     }
 
-    /// Whether it is a subscription now.
     pub(crate) async fn add_subscribed_media_track(
         &self,
         sid: TrackSid,
         media_track: MediaStreamTrack,
         transceiver: RtpTransceiver,
-    ) -> bool {
+        cryptor: Option<ReceiverCryptor>,
+    ) {
         let wait_publication = {
             let participant = self.clone();
             let sid = sid.clone();
@@ -183,7 +183,7 @@ impl RemoteParticipant {
         if let Ok(Some(remote_publication)) = timeout(ADD_TRACK_TIMEOUT, wait_publication).await {
             let closed = self.remote.closed.lock();
             if *closed {
-                return false;
+                return;
             }
             let track = match remote_publication.kind() {
                 TrackKind::Audio => {
@@ -196,7 +196,7 @@ impl RemoteParticipant {
                         RemoteTrack::Audio(audio_track)
                     } else {
                         log::error!("track {sid:?} was published as audio and is not");
-                        return false;
+                        return;
                     }
                 }
                 TrackKind::Video => {
@@ -209,12 +209,13 @@ impl RemoteParticipant {
                         RemoteTrack::Video(video_track)
                     } else {
                         log::error!("track {sid:?} was published as video and is not");
-                        return false;
+                        return;
                     }
                 }
             };
 
             track.set_transceiver(Some(transceiver));
+            track.set_cryptor(cryptor);
 
             //track.set_muted(remote_publication.is_muted());
             track.update_info(proto::TrackInfo {
@@ -231,11 +232,10 @@ impl RemoteParticipant {
 
             remote_publication.set_track(Some(track)); // This will fire TrackSubscribed on the
                                                        // publication
-            true
         } else {
             let closed = self.remote.closed.lock();
             if *closed {
-                return false;
+                return;
             }
             log::error!("could not find published track with sid: {:?}", sid);
 
@@ -248,7 +248,6 @@ impl RemoteParticipant {
                     TrackError::TrackNotFound(sid),
                 );
             }
-            false
         }
     }
 
