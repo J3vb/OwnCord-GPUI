@@ -24,6 +24,7 @@ use super::backend::{
     OutputCallback, StreamHealth,
 };
 use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
+use super::start::{Stuck, start_within};
 
 /// The formats a stream converts from, best first: every PCM format cpal
 /// builds a stream in, but 64-bit.
@@ -289,6 +290,8 @@ impl Backend for CpalHost {
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let device = self.find(Direction::Input, id)?;
+        let stuck = Stuck::on(id);
+        stuck.check()?;
         let supported: Vec<_> = device
             .supported_input_configs()
             .map_err(|e| err("input configs", e))?
@@ -318,8 +321,14 @@ impl Backend for CpalHost {
         // 10 ms at the stream's rate.
         let frame = config.sample_rate / 100;
         let stream = build(BufferSize::Fixed(frame)).or_else(|_| build(BufferSize::Default))?;
-        stream.play().map_err(|e| err("starting capture", e))?;
-        Ok(Box::new(stream))
+        let started = start_within(stream, OPEN_TIMEOUT, &stuck, |s| {
+            s.play().map_err(|e| err("starting capture", e))
+        });
+        if started.is_err() {
+            // One that starts too late has nobody to hand its sound to.
+            drop(take(&slot));
+        }
+        Ok(Box::new(started?))
     }
 
     fn open_output(

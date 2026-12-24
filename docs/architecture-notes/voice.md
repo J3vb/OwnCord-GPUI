@@ -501,6 +501,12 @@ the engine's, as it needs state.
   A chosen device that does not open while another one plays is reported
   `Switched` once. A device thread that ended is started again with the
   next call.
+- A microphone that opens and never sends a sound (a Bluetooth headset whose
+  call profile did not start) is given up after 5 s and counts as one that
+  did not open, in a call, a recording and the microphone check. Its start
+  is left waiting on a thread of its own, at most twice on one device; the
+  device opens again once a start came through. The speaker opens before the
+  microphone, so the call is heard meanwhile.
 - Sound-server restart (D-259): the 2 s listing notices that the
   connection is gone (or that a better backend is up), connects anew and
   opens both streams on it. A connection attempt that failed is not
@@ -533,10 +539,8 @@ the engine's, as it needs state.
   over the most recent stretch of at least 200 packets (the worse of both
   directions) and the audio bitrate sent. A reading never blocks the engine
   and ends with its room.
-- Not ported yet: the current client's capture-start timeout and stuck
-  stream count (a start that hangs holds the device thread, never the
-  engine), unsubscribing remote audio while deafened, screen-share and
-  music audio tracks, the mic test and app sounds.
+- Not ported yet: unsubscribing remote audio while deafened and the mic
+  test.
 
 ## App wiring (D-59)
 

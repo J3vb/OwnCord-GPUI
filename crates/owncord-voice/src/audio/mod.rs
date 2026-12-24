@@ -26,6 +26,7 @@ mod process;
 mod recording;
 mod resample;
 mod sounds;
+mod start;
 mod system;
 #[cfg(test)]
 mod tests;

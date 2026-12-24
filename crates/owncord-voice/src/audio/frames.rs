@@ -56,7 +56,8 @@ pub const CHECK_EVERY: Duration = Duration::from_millis(250);
 /// default device and returns to a pinned device that came back.
 pub const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 
-/// How long opening a stream may take on backends that honour it.
+/// How long opening a stream may take on backends that honour it, and how
+/// long a microphone may take to send its first sound after that.
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A float sample (-1 to 1) as i16, clamped.

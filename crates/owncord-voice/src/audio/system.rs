@@ -729,9 +729,10 @@ impl DeviceThread {
 
     /// Brings both streams to the wanted state. `follow` also moves a
     /// running stream to the device its selection resolves to now (a new
-    /// choice, a moved default, a chosen device that came back).
+    /// choice, a moved default, a chosen device that came back). The output
+    /// first: a microphone that does not answer takes five seconds.
     fn apply(&mut self, follow: bool, now: Instant) {
-        for direction in [Direction::Input, Direction::Output] {
+        for direction in [Direction::Output, Direction::Input] {
             let wanted = self.want(direction);
             let open = self.lane(direction).open.as_ref().map(|o| o.device.clone());
             match (wanted, open) {
