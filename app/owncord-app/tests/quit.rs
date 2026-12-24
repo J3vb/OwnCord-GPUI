@@ -17,8 +17,8 @@ use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
 use gpui::TestAppContext;
-use owncord_app::app::install_quit;
-use owncord_app::platform::{MainWindow, window_closed};
+use owncord_app::app::quit::install_quit;
+use owncord_app::window::main::{MainWindow, window_closed};
 use owncord_bridge::{Quit, QuitPhase, RuntimeSlot, Tokio};
 use owncord_client::test_support::SlowAccount;
 use owncord_client::types::{ConnectionState, SecretString, UserId};

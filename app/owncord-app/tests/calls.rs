@@ -18,8 +18,8 @@ use gpui::{
     AppContext as _, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, px, size,
 };
-use owncord_app::call_keys;
-use owncord_app::shell::AppShell;
+use owncord_app::voice::ring_keys;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::{
     AnsweredCall, CallsView, ChannelId, ConnectionState, OutgoingCall, PeerTrust, RingPhase,
     SessionId, UserId,
@@ -59,7 +59,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     let card = cx.update(|cx| {
         feat_chat::register(&mut registry, models.clone(), chat.clone(), None, cx);
         let card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
-        call_keys::start(card.clone(), models.clone(), cx).detach();
+        ring_keys::start(card.clone(), models.clone(), cx).detach();
         card
     });
     let (m, registry) = (models.clone(), Rc::new(registry));

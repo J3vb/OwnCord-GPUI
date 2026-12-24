@@ -12,11 +12,11 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use owncord_app::platform::{
-    MainWindow, apply, follow_settings, set_tray_present, tray_live, tray_menu, watch_unread,
-    window_closed,
-};
-use owncord_app::{alerts, tray};
+use owncord_app::alerts;
+use owncord_app::desktop::apply;
+use owncord_app::desktop::tray::{set_tray_present, tray_live, tray_menu, watch_unread};
+use owncord_app::desktop::tray_words;
+use owncord_app::window::main::{MainWindow, follow_settings, window_closed};
 use owncord_client::SettingsStore;
 use owncord_client::platform::{
     Notice, NoticeTag, Notifier, PlatformEvent, TrayCommand, TrayEntryKind,
@@ -36,8 +36,8 @@ fn started(cx: &mut TestAppContext) -> (Entity<ViewModels>, Sent) {
     let models = cx.update(|cx| {
         let models = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
         let set = move |session, status| out.borrow_mut().push((session, status));
-        tray::install_with(models.downgrade(), Box::new(set), None, cx);
-        watch_unread(&models, tray::text(), cx).detach();
+        tray_words::install_with(models.downgrade(), Box::new(set), None, cx);
+        watch_unread(&models, tray_words::text(), cx).detach();
         models
     });
     (models, sent)

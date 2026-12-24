@@ -64,9 +64,9 @@
 "app/features/feat-voice-ui/src/share.rs" = 550
 "app/features/feat-voice-ui/src/share/picker.rs" = 800
 "app/features/feat-voice-ui/src/tile.rs" = 700
+"app/owncord-app/src/actions/chat.rs" = 1150
+"app/owncord-app/src/actions/connect.rs" = 600
 "app/owncord-app/src/app.rs" = 950
-"app/owncord-app/src/chat.rs" = 1150
-"app/owncord-app/src/connect_backend.rs" = 600
 "app/owncord-app/src/platform.rs" = 850
 "app/owncord-app/src/voice_keys.rs" = 750
 "app/owncord-services/src/clips.rs" = 600

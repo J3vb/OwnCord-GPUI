@@ -55,7 +55,7 @@ fn it_asks_only_after_the_first_sign_in_and_while_the_switch_is_on(cx: &mut Test
     let store = Arc::new(SettingsStore::new());
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
     let kept = cx.update(|cx| {
-        owncord_app::updates::start_with(
+        owncord_app::actions::updates::start_with(
             host.clone(),
             Arc::clone(&profiles),
             Arc::clone(&store),

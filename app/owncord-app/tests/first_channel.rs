@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Empty, TestAppContext, px, size};
-use owncord_app::shell::AppShell;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, TimeZone, ViewModels, fixtures};

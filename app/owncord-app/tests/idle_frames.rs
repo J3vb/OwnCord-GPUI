@@ -14,8 +14,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
-use owncord_app::metrics;
-use owncord_app::shell::AppShell;
+use owncord_app::process::metrics;
+use owncord_app::window::shell::AppShell;
 use owncord_client::types::SessionId;
 use owncord_ui::{DestinationRegistry, Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};

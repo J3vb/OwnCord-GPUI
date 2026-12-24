@@ -7,8 +7,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use owncord_app::logging::{self, LogInitError, LogSettings};
-use owncord_app::{RunConfig, failure, metrics, panics, restart};
+use owncord_app::RunConfig;
+use owncord_app::process::logging::{self, LogInitError, LogSettings};
+use owncord_app::process::{failure, metrics, panics, restart};
 use owncord_client::PersistRoot;
 use owncord_client::last_run::RunWatch;
 use owncord_client::logs::{ensure_log_dir, logs_dir};
