@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     fn s(n: u64) -> SessionId {
-        SessionId::new(n).unwrap_or_else(|| unreachable!("non-zero test id"))
+        SessionId::new(n).unwrap()
     }
 
     #[test]

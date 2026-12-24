@@ -183,7 +183,7 @@ fn the_age_question_comes_before_the_posts(cx: &mut TestAppContext) {
     draw_posts(&shell, &mut vcx);
     for (rev, agreed) in [(2, false), (3, true), (4, false)] {
         let DeltaKind::ChannelTreeChanged { channels } = with_forum() else {
-            unreachable!()
+            panic!()
         };
         let channels = (channels.iter())
             .map(|c| {

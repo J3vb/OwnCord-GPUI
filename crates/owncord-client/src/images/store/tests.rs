@@ -137,7 +137,8 @@ impl MediaFetch for Fake {
             }
             self.sites_in_flight.fetch_sub(1, Ordering::SeqCst);
             self.serve(format!("external {url}")).await;
-            match *self.refuse.lock().unwrap() {
+            let refuse = *self.refuse.lock().unwrap();
+            match refuse {
                 Some(f) => Err(f),
                 None => Ok(Arc::new(self.body.lock().unwrap().clone())),
             }

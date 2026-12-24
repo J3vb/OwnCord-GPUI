@@ -52,8 +52,7 @@ fn contains_segments(path: &[String], pattern: &str) -> bool {
 
 /// Whether `text` looks like a URI with a scheme (`https://`, `file://`, ...).
 fn has_scheme(text: &str) -> bool {
-    text.find("://").is_some_and(|idx| {
-        let scheme = &text[..idx];
+    text.split_once("://").is_some_and(|(scheme, _)| {
         let scheme = scheme
             .rsplit(|c: char| !(c.is_ascii_alphanumeric() || "+-.".contains(c)))
             .next()
@@ -214,6 +213,7 @@ mod tests {
             member,
             &SourceFile {
                 rel: rel.into(),
+                text: code.to_owned(),
                 ast: syn::parse_file(code).unwrap(),
             },
         )

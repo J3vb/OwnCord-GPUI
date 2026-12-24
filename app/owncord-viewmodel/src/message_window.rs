@@ -77,7 +77,7 @@ pub struct WindowRow {
     pub(crate) blocked: bool,
     /// The row is the first of its run of folded rows.
     pub(crate) starts_run: bool,
-    ms: Option<i64>,
+    pub(crate) ms: Option<i64>,
 }
 
 /// One open conversation.
@@ -585,7 +585,7 @@ mod tests {
 
     const W: WindowKey = WindowKey(match ChannelId::new(1) {
         Some(c) => c,
-        None => unreachable!(),
+        None => panic!(),
     });
 
     fn sid(n: u64) -> SessionId {

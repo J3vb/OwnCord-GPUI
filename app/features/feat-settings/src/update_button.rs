@@ -17,7 +17,7 @@ use owncord_client::updater::{Offer, UpdateError};
 use owncord_services::updates::{Progress, Updates};
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::popup;
-use owncord_ui::kit::{IconName, icon};
+use owncord_ui::kit::{FocusTrapElement as _, IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
 /// What the app says about an update that did not work.
@@ -154,7 +154,6 @@ impl UpdateButton {
         let card = popup(&t)
             .id("update-card")
             .debug_selector(|| "update-card".into())
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down_out(cx.listener(Self::press_outside))
             .w(CARD_WIDTH)
@@ -199,7 +198,9 @@ impl UpdateButton {
                         .gap(px(8.))
                         .children(shown.buttons),
                 )
-            });
+            })
+            // Escape closes it only while the keyboard is inside.
+            .focus_trap("update-card-trap", &self.focus);
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)

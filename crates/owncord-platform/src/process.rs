@@ -243,7 +243,10 @@ pub fn show_message(title: &str, text: &str) {
 pub fn show_message(title: &str, text: &str) {
     use std::process::{Command, Stdio};
 
-    eprintln!("{title}\n{text}");
+    #[expect(clippy::print_stderr, reason = "the terminal is one place to say it")]
+    {
+        eprintln!("{title}\n{text}");
+    }
     let title = format!("--title={title}");
     let tools: [(&str, Vec<String>); 2] = [
         (

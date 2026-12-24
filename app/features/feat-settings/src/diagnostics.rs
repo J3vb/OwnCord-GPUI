@@ -21,8 +21,8 @@ use owncord_client::logs::{LogLevel, LogLine};
 use owncord_client::settings::registry;
 use owncord_client::types::SessionId;
 use owncord_services::SupportDesk;
+use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{CheckBox, IconName, icon};
-use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 

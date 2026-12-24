@@ -321,7 +321,8 @@ impl AudioIo for SyntheticAudio {
     }
 
     fn remove_peer(&self, key: PeerKey) {
-        if let Some(reader) = lock(&self.state).readers.remove(&key) {
+        let reader = lock(&self.state).readers.remove(&key);
+        if let Some(reader) = reader {
             reader.abort();
         }
     }

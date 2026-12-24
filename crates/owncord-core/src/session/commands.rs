@@ -271,9 +271,7 @@ impl Task {
                     .clear_anchor(window)
                     .map(|d| self.emit(d))
                     .is_some();
-                if live.is_some() && (jumping || self.domain.is_detached(window)) {
-                    self.start_fetch(window);
-                }
+                self.show_present(window, jumping, live);
             }
             SessionCommand::JumpToMessage { window, message } => {
                 match self.domain.jump_to(window, message) {
@@ -417,6 +415,16 @@ impl Task {
         }
     }
 
+    /// Reads the newest page of a window deep in history; offline the
+    /// reconnect does.
+    fn show_present(&mut self, w: WindowKey, jumping: bool, live: Option<&Live>) {
+        if live.is_none() {
+            self.domain.owe_present(w);
+        } else if jumping || self.domain.is_detached(w) {
+            self.start_fetch(w);
+        }
+    }
+
     /// The outbox took the message `id`: its row shows and, while connected,
     /// it goes out.
     fn queued(
@@ -428,13 +436,10 @@ impl Task {
     ) {
         let d = self.domain.echo_appended(id, channel);
         self.emit(d);
-        // Sending from deep in history shows the present. Offline, the
-        // reconnect's revalidation does that.
+        // Sending from deep in history shows the present.
         let w = WindowKey(channel);
         let jumping = self.domain.clear_anchor(w).map(|d| self.emit(d)).is_some();
-        if live.is_some() && (jumping || self.domain.is_detached(w)) {
-            self.start_fetch(w);
-        }
+        self.show_present(w, jumping, live);
         if let Some(l) = live {
             self.domain.outbox_mut().owe(id, Some(request));
             self.flush_outbox(l);

@@ -492,8 +492,8 @@ async fn accepting_opens_the_dm_even_when_no_frame_follows() {
 }
 
 /// The accept went through but the DM list cannot be read after it: the
-/// request still leaves, and the answer is the read's failure, not a DM
-/// the list does not hold.
+/// request still leaves, and the answer says that its DM is not open yet
+/// rather than name one the list does not hold.
 #[tokio::test(start_paused = true)]
 async fn an_accept_whose_dm_list_read_fails_says_so() {
     let server = FakeServer::new();
@@ -504,7 +504,7 @@ async fn an_accept_whose_dm_list_read_fails_says_so() {
 
     server.fail_dm_list(100);
     let answer = me.h.accept_dm_request(me.sid, rid(r)).await;
-    assert_eq!(answer, Err(DmError::Failed));
+    assert_eq!(answer, Err(DmError::NotOpenYet));
     assert!(me.requests().is_empty(), "the request still left");
     assert!(me.dm_ids().is_empty());
 }

@@ -112,7 +112,6 @@ pub fn layout(sizes: &[Option<(u32, u32)>], column: f32) -> Vec<Mosaic> {
 }
 
 fn single(size: Option<(u32, u32)>, column: f32) -> Mosaic {
-    #[allow(clippy::cast_precision_loss)]
     let (w, h) = size
         .filter(|&(w, h)| w > 0 && h > 0)
         .map_or(UNKNOWN, |(w, h)| (w as f32, h as f32));
@@ -148,7 +147,6 @@ fn span(i: usize, n: usize) -> (usize, usize) {
 /// columns.
 fn grid(n: usize, width: f32) -> Mosaic {
     let row = if n == 2 { ROW_OF_TWO } else { ROW };
-    #[allow(clippy::cast_precision_loss)]
     let col = (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
     let mut taken: Vec<[bool; COLUMNS]> = Vec::new();
     let (mut cur_r, mut cur_c) = (0usize, 0usize);
@@ -174,7 +172,6 @@ fn grid(n: usize, width: f32) -> Mosaic {
             line[c..c + cs].fill(true);
         }
         cur_c = c + cs;
-        #[allow(clippy::cast_precision_loss)]
         tiles.push(Tile {
             x: c as f32 * (col + GAP),
             y: r as f32 * (row + GAP),
@@ -183,7 +180,6 @@ fn grid(n: usize, width: f32) -> Mosaic {
         });
     }
     let rows = taken.len();
-    #[allow(clippy::cast_precision_loss)]
     let height = rows as f32 * row + rows.saturating_sub(1) as f32 * GAP;
     Mosaic {
         tiles,
@@ -200,7 +196,6 @@ mod tests {
     fn rows(m: &Mosaic) -> Vec<Vec<(i32, i32)>> {
         // Tiles grouped by top edge, as (x, width) rounded.
         let mut out: Vec<(i32, Vec<(i32, i32)>)> = Vec::new();
-        #[allow(clippy::cast_possible_truncation)]
         for t in &m.tiles {
             let y = t.y.round() as i32;
             let cell = (t.x.round() as i32, t.width.round() as i32);
