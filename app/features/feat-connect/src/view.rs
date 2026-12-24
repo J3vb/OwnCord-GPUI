@@ -28,10 +28,12 @@ use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertificateCard, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OnChoice,
-    OverlayHost, Reveal, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText, streamer,
+    OverlayHost, Reveal, ServerIcon, Text, TextField, Theme, Toast, ToastKind, UserText,
+    ask_remove_server, streamer, time_text,
 };
 use owncord_viewmodel::{
-    ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeZone, ViewModels, local_time,
+    ComeBack, DraftKey, OnConnect, Route, RouteKind, TimeFormats, TimeZone, ViewModels, local_time,
+    today,
 };
 
 use crate::backend::NoteToast;
@@ -42,7 +44,7 @@ use crate::backend::{
 use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
 use crate::recover::RecoverDialog;
 use crate::register::RegisterDialog;
-use crate::servers::{RemoveServerDialog, ServerDialog};
+use crate::servers::ServerDialog;
 use certificate_question::CertificateQuestion;
 
 mod certificate_question;
@@ -605,7 +607,7 @@ impl ConnectView {
         }
         Some(
             Text::new(Key::ErrorOpenAsAnother)
-                .arg("server", UserText::new(entry.name.to_string()).0)
+                .arg("server", streamer::server_name(&entry.name, &entry.key, cx))
                 .arg("user", UserText::new(user.to_owned()).0)
                 .resolve(),
         )
@@ -870,17 +872,15 @@ impl ConnectView {
         let Some(server) = self.servers.iter().find(|s| s.key == key) else {
             return;
         };
-        let (me, key, name) = (
-            cx.entity().downgrade(),
-            server.key.clone(),
-            SharedString::from(server.shown_name().to_owned()),
-        );
+        let name = streamer::server_name(server.shown_name(), key, cx);
+        let open = self.models.read(cx).session_of(key, cx).is_some();
         self.in_use(cx);
-        let dialog = cx.new(|_| RemoveServerDialog::new(me, key, name));
-        let on_dismiss = self.refocus_on_dismiss(cx);
-        self.overlay.update(cx, |o, cx| {
-            o.push(dialog.into(), Some(on_dismiss), window, cx);
-        });
+        let (me, key) = (cx.entity().downgrade(), key.to_owned());
+        let remove = move |window: &mut Window, cx: &mut App| {
+            me.update(cx, |v, cx| v.remove_server(&key, window, cx))
+                .ok();
+        };
+        ask_remove_server(&self.overlay, name, open, remove, window, cx);
     }
 
     /// The remove confirmation: the server leaves the list; the form keeps
@@ -1632,9 +1632,9 @@ impl ConnectView {
         let c = t.colors;
         let active = self.selected.as_deref() == Some(server.key.as_str());
         let name = server.shown_name().to_owned();
-        // A server without a name goes by its address.
         let shown = UserText::new(name.clone()).0;
-        let shown = if name == server.address {
+        // A server without a name goes by its address.
+        let shown = if name == server.key {
             streamer::cover(shown, cx)
         } else {
             shown.into_any_element()
@@ -1650,7 +1650,8 @@ impl ConnectView {
         } else {
             self.health_line(&server.key)
         };
-        let last = last_line(server, self.models.read(cx).tz());
+        let m = self.models.read(cx);
+        let last = last_line(server, m.times.read(cx), m.tz());
         let last_key = server.key.clone();
         let key = server.key.clone();
         let (dot, line_color) = match self.health.get(&server.key).filter(|_| !launching) {
@@ -2343,7 +2344,7 @@ pub(crate) fn put_in_tab(
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
     // After the switch: leaving a server clears the messages about it.
-    let (notes, name) = (info.notes, name.to_owned());
+    let (notes, name) = (info.notes, streamer::server_name(name, &info.server, cx));
     cx.defer(move |cx| {
         for note in notes {
             note.toast(&name).show(cx);
@@ -2355,14 +2356,15 @@ pub(crate) fn put_in_tab(
     }
 }
 
-/// Who signed in last on a saved server and when: "alder · 22 Dec, 18:02".
-fn last_line(server: &SavedServer, tz: &TimeZone) -> SharedString {
+/// Who signed in last on a saved server and when, as times are written
+/// everywhere: "alder · 22/12/2026 18:02".
+fn last_line(server: &SavedServer, times: &TimeFormats, tz: &TimeZone) -> SharedString {
     let when = server
         .last_connected
         .and_then(|at| local_time(at, tz))
         .map_or_else(
             || Text::new(Key::ServerNever).resolve(),
-            |t| t.strftime("%-d %b, %H:%M").to_string().into(),
+            |t| time_text(times.time_label(t, today(tz))),
         );
     if server.username.is_empty() {
         return when;
@@ -2446,19 +2448,23 @@ impl Render for ConnectView {
 
 #[cfg(test)]
 mod tests {
+    use owncord_viewmodel::{ClockCycle, DateOrder};
+
     use super::*;
 
     #[test]
     fn a_row_says_who_signed_in_last_and_when() {
+        let times = TimeFormats::new(None, DateOrder::DayFirst, ClockCycle::Twelve);
         let profiles = owncord_client::ProfileStore::new(None);
         let key = profiles.add("Friends", "chat.example").unwrap();
-        let line = || last_line(&profiles.list()[0], &TimeZone::UTC).to_string();
+        let line = || last_line(&profiles.list()[0], &times, &TimeZone::UTC).to_string();
         assert_eq!(line(), "Never");
-        // 2026-12-22 18:02 UTC.
-        let at = 1_797_962_520;
+        // 2025-12-22 18:02 UTC, long enough ago for its date.
+        let at = 1_766_426_520;
         profiles
             .remember(&key, "chat.example", "alder", None, at)
             .unwrap();
-        assert_eq!(line(), "alder \u{b7} 22 Dec, 18:02");
+        let shown = line().replace('\u{202f}', " ");
+        assert_eq!(shown, "alder \u{b7} 22/12/2025 6:02 pm");
     }
 }

@@ -35,8 +35,8 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
 
 - Left column (400 px, `12161b`): heading SERVERS, one row per saved server:
   square server icon with a status dot, name, address, a line with online
-  count and response time, an Auto-login marker, a row menu (edit, auto-login,
-  remove). Warnings ("Server update needed") use yellow text. Add server at
+  count and response time, an "Auto connect" marker, a row menu (Auto connect,
+  edit, remove). Warnings ("Server update needed") use yellow text. Add server at
   the bottom.
 - Right: the OC gradient monogram (the current client's logo), OwnCord, the
   tagline, then server address, username, password, Remember password, Auto

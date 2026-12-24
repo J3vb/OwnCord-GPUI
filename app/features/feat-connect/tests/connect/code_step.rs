@@ -124,4 +124,18 @@ fn the_code_form_names_its_server(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("totp-hint").is_some());
     let asks = vcx.update(|_, cx| view.update(cx, |v, cx| v.code_server(cx)));
     assert_eq!(asks.as_ref(), "Home");
+
+    // Edge case: a server without a name goes by its address, which is not
+    // for a stream.
+    let fake = Rc::new(Fake::default());
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    let mut asks = |on| {
+        vcx.update(|_, cx| {
+            owncord_ui::streamer::set(on, cx);
+            view.read(cx).code_server(cx)
+        })
+    };
+    assert_eq!(asks(false).as_ref(), "h");
+    assert!(!asks(true).contains('h'));
 }

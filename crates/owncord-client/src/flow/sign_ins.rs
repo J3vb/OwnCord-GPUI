@@ -841,22 +841,21 @@ impl SignIns {
     /// launch signs in with them. The call returned tears the session down
     /// as a sign-out (its token and saved password leave the keychain and
     /// the server is told) and says what the user should know, about the
-    /// server named. `None` for a session that is not live any more (a
-    /// second press).
+    /// server given by its key and name. `None` for a session that is not
+    /// live any more (a second press).
     pub fn log_out(
         &self,
         session: SessionId,
     ) -> Option<(
-        String,
+        (String, String),
         impl Future<Output = Vec<SignInNote>> + Send + 'static,
     )> {
         let account = self.forget_login(session)?;
         let name = self.server_name(&account.key);
         let this = self.clone();
-        Some((
-            name,
-            async move { this.end_sign_in(session, &account).await },
-        ))
+        Some(((account.key.clone(), name), async move {
+            this.end_sign_in(session, &account).await
+        }))
     }
 
     fn server_name(&self, key: &str) -> String {

@@ -3,7 +3,7 @@
 
 use gpui::{App, Context, SharedString, Window};
 use owncord_client::platform::server_key_of;
-use owncord_ui::UserText;
+use owncord_ui::streamer;
 use owncord_viewmodel::OnConnect;
 
 use super::ConnectView;
@@ -18,9 +18,13 @@ impl ConnectView {
 
     /// The name of the server that asks for the code.
     pub fn code_server(&self, cx: &App) -> SharedString {
-        let host = self.host.value(cx);
-        let saved = self.servers.iter().find(|s| self.is_about(&s.key, cx));
-        UserText::new(saved.map_or(host, |s| s.shown_name().to_owned().into())).0
+        match self.servers.iter().find(|s| self.is_about(&s.key, cx)) {
+            Some(s) => streamer::server_name(s.shown_name(), &s.key, cx),
+            None => {
+                let host = self.host.value(cx);
+                streamer::server_name(&host, &host, cx)
+            }
+        }
     }
 
     /// Gives up on the code step. Returns whether it was open.

@@ -7,13 +7,38 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 
 use crate::dialog::frame;
 use crate::kit::{Button, ButtonKind};
 use crate::text::{Key, Text};
 use crate::theme::Theme;
+
+/// Asks before the saved server shown as `name` leaves this app; `open` when
+/// it is signed in to.
+pub fn ask_remove_server(
+    host: &Entity<crate::OverlayHost>,
+    name: SharedString,
+    open: bool,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ConfirmDialog> {
+    let body = Text::new(Key::ServersRemoveBody).arg("name", name);
+    let tab = open.then(|| Text::new(Key::ServersRemoveOpen));
+    ConfirmDialog::ask(
+        host,
+        "remove-server",
+        Text::new(Key::ServersRemoveTitle),
+        std::iter::once(body).chain(tab).collect(),
+        Text::new(Key::ServersRemoveConfirm),
+        ButtonKind::Danger,
+        on_confirm,
+        window,
+        cx,
+    )
+}
 
 /// Called when a button is pressed.
 pub type OnChoice = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -133,8 +158,10 @@ impl Render for ConfirmDialog {
         );
         let (cancel_sel, confirm_sel) = (cancel_id.clone(), confirm_id.clone());
         frame(&t, self.title.clone())
-            .children(self.lines.iter().map(|line| {
+            .children(self.lines.iter().enumerate().map(|(i, line)| {
+                let name = format!("{}-line-{i}", self.id);
                 div()
+                    .debug_selector(move || name)
                     .mb(t.space.s2)
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_muted)

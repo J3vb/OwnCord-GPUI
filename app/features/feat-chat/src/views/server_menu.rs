@@ -18,7 +18,7 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::IconName;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, Toast, ToastKind, UserText,
+    Theme, Toast, ToastKind, UserText, ask_remove_server, streamer,
 };
 use owncord_viewmodel::{ComeBack, OnConnect, Right, SettingsTab, ViewModels};
 
@@ -249,11 +249,11 @@ pub(super) fn tab_items(
 
 impl ServerShell {
     /// The name of the server of `session`.
-    fn server_name(&self, session: SessionId, cx: &App) -> String {
+    fn server_name(&self, session: SessionId, cx: &App) -> SharedString {
         let servers = self.models.read(cx).servers.read(cx);
         servers
             .entry(session)
-            .map(|e| e.name.to_string())
+            .map(|e| streamer::server_name(&e.name, &e.key, cx))
             .unwrap_or_default()
     }
 
@@ -308,22 +308,15 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let name = self.server_name(session, cx);
+        let servers = self.models.read(cx).servers.read(cx);
+        let open = (servers.entry(session)).is_some_and(|e| e.ended.is_none());
         let shell = cx.entity().downgrade();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "remove-server",
-            Text::new(Key::ServersRemoveTitle),
-            vec![Text::new(Key::ServersRemoveBody).arg("name", name)],
-            Text::new(Key::ServersRemoveConfirm),
-            ButtonKind::Danger,
-            move |_, cx| {
-                shell
-                    .update(cx, |s, cx| s.chat.remove_server(session, cx))
-                    .ok();
-            },
-            window,
-            cx,
-        );
+        let remove = move |_: &mut Window, cx: &mut App| {
+            shell
+                .update(cx, |s, cx| s.chat.remove_server(session, cx))
+                .ok();
+        };
+        let dialog = ask_remove_server(&self.overlay, name, open, remove, window, cx);
         self.confirm_opened(session, &dialog, cx);
     }
 

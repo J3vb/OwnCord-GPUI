@@ -3,7 +3,7 @@
 
 use gpui::{App, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div};
 use owncord_client::types::SessionId;
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, streamer};
 
 use super::ConnectView;
 
@@ -11,7 +11,8 @@ impl ConnectView {
     /// The server the user came from: the active one of those signed in to.
     fn way_back(&self, cx: &App) -> Option<(SessionId, SharedString)> {
         let entry = self.models.read(cx).servers.read(cx).active()?;
-        Some((entry.session?, entry.name.to_string().into()))
+        let name = streamer::server_name(&entry.name, &entry.key, cx);
+        Some((entry.session?, name))
     }
 
     /// The button. While servers of the launch are under way its place is

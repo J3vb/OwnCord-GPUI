@@ -91,3 +91,35 @@ fn the_message_of_the_launch_stays_until_it_is_done(cx: &mut TestAppContext) {
     });
     assert_eq!(told(&mut vcx), 0);
 }
+
+/// The question before a server is removed is the one of its tab: Enter does
+/// not remove it, and it says when the server is open.
+#[gpui::test]
+fn removing_a_server_asks_as_its_tab_does(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("home", "Home", ""), saved("work", "Work", "")]);
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, _| {
+            s.signed_in("home", "Home", session());
+        });
+    });
+    let ask = |vcx: &mut VisualTestContext, key| {
+        vcx.update(|w, cx| view.update(cx, |v, cx| v.ask_remove_server(key, w, cx)));
+        vcx.run_until_parked();
+    };
+    ask(&mut vcx, "work");
+    assert!(vcx.debug_bounds("remove-server-line-1").is_none());
+    press_enter(&mut vcx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("remove-server-confirm").is_none());
+    assert_eq!(fake.servers.borrow().len(), 2);
+
+    ask(&mut vcx, "home");
+    assert!(vcx.debug_bounds("remove-server-line-1").is_some());
+    click(&mut vcx, "remove-server-confirm");
+    assert_eq!(fake.servers.borrow().len(), 1);
+}

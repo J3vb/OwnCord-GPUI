@@ -17,6 +17,7 @@ use owncord_services::updates::{Answer, Updates};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertPrompt, CertificateCard, Key, OnChoice, Text, Theme, ThemeTokens,
+    streamer,
 };
 use owncord_viewmodel::{ComeBack, ServerEntry, SessionEnd, ViewModels};
 
@@ -364,7 +365,8 @@ pub(crate) fn page(
     cx: &mut Context<ServerShell>,
 ) -> Option<AnyElement> {
     let entry = shell.shown_server(cx)?;
-    let (end, server) = (entry.ended?, SharedString::from(entry.name.to_string()));
+    let end = entry.ended?;
+    let server = streamer::server_name(&entry.name, &entry.key, cx);
     let t = *Theme::of(cx);
     let c = t.colors;
     let look = look(end);

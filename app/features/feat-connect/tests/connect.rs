@@ -710,6 +710,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
         "the password field had the focus"
     );
 
+    vcx.simulate_keystrokes("shift-tab shift-tab");
     vcx.update(|w, cx| view.update(cx, |v, cx| v.ask_remove_server("work", w, cx)));
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
@@ -719,7 +720,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
     assert_eq!(
         host.as_ref(),
         "home:8443x",
-        "Escape gave the focus back to the form"
+        "Escape gave the focus back to the address"
     );
     vcx.update(|w, cx| view.update(cx, |v, cx| v.remove_server("work", w, cx)));
     vcx.run_until_parked();

@@ -14,8 +14,8 @@ use gpui::{
 };
 
 use crate::confirm::OnChoice;
-use crate::fonts::MONO_FONT;
 use crate::dialog::SETTLE;
+use crate::fonts::MONO_FONT;
 use crate::kit::{Button, ButtonKind, CheckBox, IconName, TextField, icon};
 use crate::text::{Key, Text};
 use crate::theme::Theme;

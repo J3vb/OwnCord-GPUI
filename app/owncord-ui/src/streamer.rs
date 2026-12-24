@@ -9,6 +9,7 @@ use gpui::{
     SharedString, Styled as _, div, px,
 };
 
+use crate::text::UserText;
 use crate::theme::Theme;
 
 /// Whether streamer mode is on.
@@ -48,6 +49,17 @@ pub fn cover(content: impl IntoElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The name of the server `key` for the middle of a sentence. A server that
+/// was never named goes by its address, which is its key: that is masked while
+/// streamer mode is on, as in a text field.
+#[must_use]
+pub fn server_name(name: &str, key: &str, cx: &App) -> SharedString {
+    if on(cx) && name == key {
+        return "\u{2022}".repeat(6).into();
+    }
+    UserText::new(name.to_owned()).0
+}
+
 /// `text` in one line, with only `secret` in it covered.
 #[must_use]
 pub fn cover_in(text: SharedString, secret: &str, cx: &App) -> AnyElement {
@@ -84,6 +96,18 @@ mod tests {
                 .child(cover(secret, cx))
                 .child(cover_in("203.0.113.7 · today".into(), "203.0.113.7", cx))
         }
+    }
+
+    /// Only an address is masked, not a name somebody chose.
+    #[gpui::test]
+    fn a_server_without_a_name_is_masked_in_a_sentence(cx: &mut TestAppContext) {
+        let shown = |cx: &mut TestAppContext, name| {
+            cx.update(|cx| server_name(name, "chat.example:443", cx).to_string())
+        };
+        assert_eq!(shown(cx, "chat.example:443"), "chat.example:443");
+        cx.update(|cx| set(true, cx));
+        assert!(!shown(cx, "chat.example:443").contains("chat"));
+        assert_eq!(shown(cx, "Friends"), "Friends");
     }
 
     /// The bar is as large as what it hides, which is not drawn at all.

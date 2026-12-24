@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::types::{SessionId, Unreached};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Key, Text, Theme, streamer};
 use owncord_viewmodel::{Lost, ViewModels};
 
 use crate::ChatActions;
@@ -179,7 +179,7 @@ impl Render for OfflineBanner {
         let m = self.models.read(cx);
         let shown = m.navigator.read(cx).session().and_then(|session| {
             let e = m.servers.read(cx).entry(session)?;
-            let name = UserText::new(e.name.to_string()).0;
+            let name = streamer::server_name(&e.name, &e.key, cx);
             // A server not reached since the app started did not lose a
             // connection (UI-151).
             let missed = e.missed.or((!e.reached).then_some(Unreached::Down));

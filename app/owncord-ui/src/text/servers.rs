@@ -9,15 +9,16 @@ keys! {
     ServerUnreachable = "Unreachable";
     /// A saved server that answered that something is failing.
     ServerDegraded = "Having problems";
-    /// The marker on a saved server that signs in at launch.
-    ServersAutoLogin = "Auto-login";
+    /// The marker on a saved server that signs in at launch, named like the
+    /// tick box of the form ([`Key::AutoConnect`]).
+    ServersAutoLogin = "Auto connect";
     /// Row menu: sign in to this server at launch.
-    ServersAutoLoginOn = "Sign in at launch";
+    ServersAutoLoginOn = "Turn on Auto connect";
     /// Toast: a server of the launch waits for a code, a password or a
     /// certificate. Argument: server.
     LaunchNeedsUser = "{server} needs you to sign in again.";
     /// Row menu: stop signing in to this server at launch.
-    ServersAutoLoginOff = "Don't sign in at launch";
+    ServersAutoLoginOff = "Turn off Auto connect";
     /// The title of the message about a start that failed.
     StartFailedTitle = "OwnCord failed to start";
     /// Where the log of a failed start is.
@@ -186,6 +187,8 @@ keys! {
     /// The remove confirmation; `{name}` is the server.
     ServersRemoveBody =
         "Remove {name} from this app? Your account on the server is not touched. You can add it again, but the saved sign-in is deleted.";
+    /// The remove confirmation, for a server that is signed in to.
+    ServersRemoveOpen = "You are signed in there now. Its tab closes.";
     /// "Remove".
     ServersRemoveConfirm = "Remove";
     /// The pins file did not load; sign-in is off (`{path}`).

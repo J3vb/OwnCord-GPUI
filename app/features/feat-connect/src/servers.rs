@@ -1,5 +1,5 @@
 //! The saved-server dialogs of the sign-in screen (`docs/design.md` UI-01):
-//! Add Server, Edit Server and the remove confirmation. Texts come from the current
+//! Add Server and Edit Server. Texts come from the current
 //! client (J3vb/OwnCord `Client/src/i18n/connect.ts`, `servers.*`).
 
 use gpui::{
@@ -274,80 +274,6 @@ impl Render for ServerDialog {
                             .on_click(move |window, cx| {
                                 me2.update(cx, |d, cx| d.submit(window, cx)).ok();
                             }),
-                    ),
-            )
-    }
-}
-
-/// Asks before a saved server leaves the list.
-pub struct RemoveServerDialog {
-    screen: WeakEntity<ConnectView>,
-    key: String,
-    name: SharedString,
-}
-
-impl RemoveServerDialog {
-    /// Asks about the server `key`, shown as `name`.
-    pub fn new(screen: WeakEntity<ConnectView>, key: String, name: SharedString) -> Self {
-        Self { screen, key, name }
-    }
-
-    /// Removes the server.
-    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (screen, key) = (self.screen.clone(), self.key.clone());
-        window.defer(cx, move |window, cx| {
-            screen
-                .update(cx, |v, cx| v.remove_server(&key, window, cx))
-                .ok();
-        });
-    }
-
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let screen = self.screen.clone();
-        window.defer(cx, move |window, cx| {
-            screen.update(cx, |v, cx| v.close_dialog(window, cx)).ok();
-        });
-    }
-}
-
-impl Render for RemoveServerDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *Theme::of(cx);
-        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let body = Text::new(Key::ServersRemoveBody).arg("name", self.name.clone());
-        card(&t)
-            .child(title(&t, Text::new(Key::ServersRemoveTitle)))
-            .child(
-                div()
-                    .text_size(t.text.sm)
-                    .text_color(t.colors.text_muted)
-                    .child(body.resolve()),
-            )
-            .child(
-                div()
-                    .mt(t.space.s5)
-                    .flex()
-                    .justify_end()
-                    .gap(t.space.s2)
-                    .child(
-                        Button::new(
-                            "remove-server-cancel",
-                            ButtonKind::Secondary,
-                            Text::new(Key::Cancel),
-                        )
-                        .on_click(move |window, cx| {
-                            me.update(cx, |d, cx| d.cancel(window, cx)).ok();
-                        }),
-                    )
-                    .child(
-                        Button::new(
-                            "remove-server-confirm",
-                            ButtonKind::Danger,
-                            Text::new(Key::ServersRemoveConfirm),
-                        )
-                        .on_click(move |window, cx| {
-                            me2.update(cx, |d, cx| d.confirm(window, cx)).ok();
-                        }),
                     ),
             )
     }
