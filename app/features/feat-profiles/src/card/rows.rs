@@ -9,7 +9,7 @@ use owncord_ui::components::{status_color, status_label};
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Key, Text, UserText};
 use owncord_viewmodel::profile::Joined;
-use owncord_viewmodel::{Member, MemberList};
+use owncord_viewmodel::{Member, MemberList, now_unix_ms};
 
 use super::ProfileCard;
 
@@ -60,7 +60,7 @@ impl ProfileCard {
         let p = &member.presence;
         let playing = match (&p.activity, &p.listening) {
             (Some(game), _) => {
-                let since = playing_for(game.started_at_ms, unix_ms()).resolve();
+                let since = playing_for(game.started_at_ms, now_unix_ms()).resolve();
                 div()
                     .flex()
                     .gap_x(px(4.))
@@ -168,11 +168,6 @@ pub(super) fn status_line(member: &Member, t: &ThemeTokens) -> Div {
                 .bg(status_color(status, &t.colors)),
         )
         .child(Text::new(status_label(status)).resolve())
-}
-
-fn unix_ms() -> i64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    now.map_or(0, |t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// How long a game runs. The clocks of two computers differ, so a start in

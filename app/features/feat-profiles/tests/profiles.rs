@@ -179,7 +179,7 @@ impl Bench {
         let (models, profiles) = cx.update(|cx| {
             let m = fixtures::models(cx);
             fixtures::load(&m, session(), 2, cx);
-            let p = feat_profiles::start(m.clone(), actions, cx);
+            let p = feat_profiles::init(m.clone(), actions, cx);
             (m, p)
         });
         let p = profiles.clone();

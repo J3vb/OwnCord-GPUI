@@ -73,8 +73,6 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
                     .icon(IconName::Volume2)
             })
         }));
-    }
-    if !me {
         let mut moderate = this.actions.moderate(person, &this.overlay, cx);
         let roles = this.actions.roles(person, cx);
         if !roles.is_empty() {
