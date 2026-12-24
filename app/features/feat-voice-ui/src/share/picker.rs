@@ -429,10 +429,8 @@ impl SharePicker {
             let label = Text::new(key)
                 .arg("count", self.in_tab(tab).count().to_string())
                 .resolve();
-            div()
-                .id(id)
+            owncord_ui::pressable(div().id(id), cx)
                 .debug_selector(move || id.into())
-                .tab_index(0)
                 .relative()
                 .px(t.space.s3)
                 .py(px(9.))
@@ -441,7 +439,6 @@ impl SharePicker {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if on { c.header_primary } else { c.text_muted })
                 .hover(move |s| s.text_color(c.header_primary))
-                .focus_visible(move |s| s.bg(c.bg_active))
                 .child(label)
                 .when(on, |d| d.child(crate::bar::in_use(cx)))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
@@ -459,10 +456,8 @@ impl SharePicker {
         let c = t.colors;
         let id = source.source;
         let on = self.picks.get(&self.tab) == Some(&id);
-        div()
-            .id(ElementId::from(("share-source", at)))
+        owncord_ui::pressable(div().id(ElementId::from(("share-source", at))), cx)
             .debug_selector(move || format!("share-source-{at}"))
-            .tab_index(0)
             .flex_none()
             .p(px(7.))
             .flex()
@@ -477,7 +472,6 @@ impl SharePicker {
             })
             .when(on, |d| d.bg(c.bg_active))
             .hover(move |s| s.bg(c.bg_active))
-            .focus_visible(move |s| s.bg(c.bg_active))
             .cursor_pointer()
             .child(
                 div()

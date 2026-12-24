@@ -15,7 +15,7 @@ use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::voice::{phase_text, tone_color, voice_buttons};
-use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText, pressable};
 use owncord_viewmodel::{CallGrid, CallViewChoices, PanelPhase};
 
 use crate::call_view::CallView;
@@ -99,8 +99,7 @@ fn dock_button(
         Look::On => (c.accent, c.accent_hover, c.on_accent, c.accent),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill, c.danger_fill),
     };
-    div()
-        .id(id)
+    pressable(div().id(id), cx)
         .debug_selector(move || id.into())
         .flex_none()
         .w(px(if compact { 42. } else { 64. }))
@@ -604,8 +603,7 @@ fn toggle(
 ) -> gpui::Stateful<gpui::Div> {
     let t = Theme::of(cx);
     let c = t.colors;
-    div()
-        .id(id)
+    pressable(div().id(id), cx)
         .debug_selector(move || id.into())
         .relative()
         .overflow_hidden()

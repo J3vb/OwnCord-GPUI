@@ -410,10 +410,8 @@ fn segments<T: Copy + PartialEq + 'static>(
     let pick = Rc::new(pick);
     let cells = options.into_iter().enumerate().map(move |(i, option)| {
         let (on, pick) = (option.value == now, Rc::clone(&pick));
-        div()
-            .id(ElementId::from((id, i)))
+        owncord_ui::pressable(div().id(ElementId::from((id, i))), cx)
             .debug_selector(move || format!("{id}-{i}"))
-            .tab_index(0)
             .relative()
             .flex_1()
             .min_w_0()
@@ -427,7 +425,6 @@ fn segments<T: Copy + PartialEq + 'static>(
             .when(i > 0, |d| d.border_l_1().border_color(c.border_strong))
             .bg(if on { c.bg_active } else { c.bg_input })
             .hover(move |s| s.bg(c.bg_active))
-            .focus_visible(move |s| s.bg(c.bg_active).text_color(c.header_primary))
             .text_color(if on { c.header_primary } else { c.text_muted })
             .child(
                 div()
