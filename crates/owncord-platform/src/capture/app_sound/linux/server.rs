@@ -3,7 +3,7 @@
 //! J3vb/OwnCord `Client/src-tauri/src/native_voice/share_audio.rs`
 //! (AGPL-3.0).
 
-use std::ffi::{CString, OsStr};
+use std::ffi::{CStr, CString, OsStr};
 use std::io::{self, Cursor, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use super::super::{BLOCK, RATE};
 const WRITE_WAIT: Duration = Duration::from_millis(250);
 /// The channel of what is not sound.
 pub(super) const CONTROL: u32 = u32::MAX;
-const OUR_NAME: &std::ffi::CStr = c"OwnCord share sound";
+const OUR_NAME: &CStr = c"OwnCord share sound";
 /// Bytes in 10 ms.
 #[expect(clippy::cast_possible_truncation, reason = "1920")]
 pub(super) const PIECE: u32 = (BLOCK * 2) as u32;
@@ -232,10 +232,22 @@ pub(super) const SOUND: SampleSpec = SampleSpec {
     sample_rate: RATE,
 };
 
+/// Asks a PipeWire session for this stream or none: a recording whose stream
+/// just ended would get the default microphone.
+const NO_FALLBACK: &CStr = c"node.dont-fallback";
+
+/// Whether a recording got a microphone, by the name of what it is linked to.
+/// What an output plays is a source called after the output, `x.monitor`. A
+/// server that names nothing linked it to another program's stream.
+pub(super) fn is_microphone(source: Option<&CStr>) -> bool {
+    source.is_some_and(|name| !name.to_bytes().ends_with(b".monitor"))
+}
+
 /// Records what `stream` plays, before it is mixed with the others.
 pub(super) fn record(stream: u32) -> Command {
     let mut props = Props::new();
     props.set(Prop::MediaName, OUR_NAME);
+    props.set_bytes(NO_FALLBACK, c"true".to_bytes_with_nul());
     Command::CreateRecordStream(RecordStreamParams {
         sample_spec: SOUND,
         channel_map: ChannelMap::stereo(),
@@ -258,6 +270,22 @@ pub(super) fn record(stream: u32) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_may_not_fall_back_to_the_microphone() {
+        let Command::CreateRecordStream(params) = record(7) else {
+            panic!("a recording");
+        };
+        assert_eq!(params.direct_on_input_index, Some(7));
+        assert_eq!(
+            params.props.get_bytes(NO_FALLBACK),
+            Some(&b"true\0"[..]),
+            "as the session reads it"
+        );
+        assert!(is_microphone(Some(c"alsa_input.usb-mic")));
+        assert!(!is_microphone(Some(c"alsa_output.pci.monitor")));
+        assert!(!is_microphone(None), "another program's stream");
+    }
 
     #[test]
     fn the_socket_is_where_pulseaudio_s_own_library_looks() {

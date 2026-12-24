@@ -561,7 +561,8 @@ fn files_and_pictures_paste_as_tiles_and_text_as_text(cx: &mut TestAppContext) {
         "file://{}\n",
         here.to_str().unwrap()
     )));
-    assert_eq!(r.up.names(1).last().map(String::as_str), Some("Cargo.toml"));
+    assert_eq!(r.up.names(1).len(), 2, "text is never taken as a file");
+    assert!(r.text().contains("Cargo.toml"));
 }
 
 /// A text too long to send goes into message.txt with one press, and waits

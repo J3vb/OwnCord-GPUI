@@ -1531,15 +1531,6 @@ impl ConnectView {
             .iter()
             .enumerate()
             .map(|(i, n)| {
-                let (key, path) = match n {
-                    SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
-                    SavedFileNotice::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
-                    SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
-                    SavedFileNotice::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
-                    SavedFileNotice::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
-                    SavedFileNotice::GamesUnreadable(p) => (Key::SavedGamesUnreadable, p),
-                    SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
-                };
                 let colour = if n.blocks_sign_in() {
                     t.colors.red
                 } else {
@@ -1556,7 +1547,7 @@ impl ConnectView {
                     .border_color(colour)
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_normal)
-                    .child(Text::new(key).arg("path", path.clone()).resolve())
+                    .child(n.text().resolve())
                     .into_any_element()
             })
             .collect()

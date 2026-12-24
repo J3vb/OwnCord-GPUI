@@ -25,7 +25,7 @@ use gpui::{
 use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
     LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
-    UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
+    UploadItem, UploadState, is_spoiler_name, plain_name, takes_long_text,
 };
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText, streamer};
@@ -533,9 +533,6 @@ impl UploadTray {
                 return text.is_some_and(|t| self.paste_long_text(t, cx));
             }
             Some(Pasted::Files(paths)) => take(&self.models, at, files_at(paths), cx),
-            Some(Pasted::Addresses(paths, text)) => {
-                self.paste_addresses(at, paths, text, window, cx);
-            }
             Some(Pasted::Picture(image)) => self.paste_image(at, image, cx),
         }
         true
@@ -579,37 +576,6 @@ impl UploadTray {
             .map(|t| t.chars().count())
             .sum();
         after > MAX_MESSAGE_CHARS && self.attach_text(text, cx)
-    }
-
-    /// Attaches what `text` names if all of it are files here, else pastes
-    /// the text.
-    fn paste_addresses(
-        &self,
-        at: DraftKey,
-        paths: Vec<PathBuf>,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let checked = cx
-            .background_executor()
-            .spawn(async move { are_files(&paths).then_some(paths) });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = checked.await;
-            drop(this.update_in(cx, |t, window, cx| match files {
-                Some(paths) => take(&t.models, at, files_at(paths), cx),
-                None if t.at == Some(at) => t.composer.insert(&text, window, cx),
-                None => {
-                    let drafts = t.models.read(cx).drafts.clone();
-                    drafts.update(cx, |d, _| {
-                        let mut draft = d.take(at);
-                        draft.text.push_str(&text);
-                        d.set(at, draft);
-                    });
-                }
-            }));
-        })
-        .detach();
     }
 
     /// Attaches a pasted picture.

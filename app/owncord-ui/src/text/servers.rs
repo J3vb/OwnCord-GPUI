@@ -205,7 +205,7 @@ keys! {
         "Saved voice security keys could not be read from {path}. Voice calls are off this run. Fix that file, then restart OwnCord.";
     /// The settings file did not load; defaults this run (`{path}`).
     SavedSettingsUnreadable =
-        "Settings could not be read from {path}. OwnCord uses its defaults this run and changes are not saved until the file is fixed or removed.";
+        "Settings could not be read from {path}. OwnCord uses its defaults this run, you start muted, no game is shown to others, and changes are not saved until the file is fixed or removed.";
     /// The file of the user's games did not load (`{path}`).
     SavedGamesUnreadable =
         "Your games could not be read from {path}. No game is shown to others until the file is fixed or removed and OwnCord is restarted.";

@@ -40,7 +40,7 @@ use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::peer_volumes::{PeerVolumeSink, PeerVolumeStore};
 use crate::profiles::{ProfileSink, ProfileStore};
-use crate::settings::{SettingsSink, SettingsStore};
+use crate::settings::{SettingsSink, SettingsStore, registry};
 use crate::themes::{ThemePictures, ThemeStore, ThemesSink};
 use crate::trusted_sites::{TrustedSites, TrustedSitesSink};
 use crate::voice_identity::PeerPinStore;
@@ -254,7 +254,8 @@ pub enum SavedDoc {
     /// `identity_pins.json` (voice peer pins). Unreadable: every call
     /// fails closed this run.
     IdentityPins,
-    /// `settings.json`. Unreadable: defaults this run, nothing saved.
+    /// `settings.json`. Unreadable: muted, no game shared and defaults for
+    /// the rest this run, nothing saved.
     Settings,
     /// `games.json`. Unreadable: no game is shared this run.
     Games,
@@ -681,6 +682,15 @@ fn load_profiles(
     ProfileStore::from_file(value, sink)
 }
 
+/// What holds while the user's settings are not known: nothing of theirs goes
+/// out that they may have kept in. The rest is the default.
+fn settings_unread() -> Map<String, Value> {
+    let kept_in = [(registry::SELF_MUTED, true), (registry::SHARE_GAME, false)];
+    (kept_in.into_iter())
+        .map(|(key, on)| (key.to_owned(), Value::Bool(on)))
+        .collect()
+}
+
 fn load_settings(
     path: PathBuf,
     outbox: &Arc<Outbox>,
@@ -692,13 +702,13 @@ fn load_settings(
     let doc = match SettingsFile::load(&path) {
         Ok(doc) => doc,
         Err(e) => {
-            tracing::error!(error = %e, "settings not loaded; defaults this run, the file is left as it is");
+            tracing::error!(error = %e, "settings not loaded; muted and on defaults this run, the file is left as it is");
             let issue = match e {
                 owncord_persist::PersistError::NewerVersion { .. } => LoadIssue::Newer,
                 _ => LoadIssue::Unreadable,
             };
             problems.push(problem(SavedDoc::Settings, issue, path));
-            return (Map::new(), None);
+            return (settings_unread(), None);
         }
     };
     let global = doc.value.global.clone();
@@ -1085,6 +1095,28 @@ mod tests {
             std::fs::read(paths.pins_file()).unwrap(),
             br#"{"version":1,"certs":{"h":"zz"}}"#
         );
+    }
+
+    /// Edge case: whether the user was muted or shared their game is not known.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn unread_settings_start_muted_and_share_no_game() {
+        let dir = Scratch::new("settings-bad");
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        let on = |p: &Persistence, key| {
+            let store = SettingsStore::new();
+            p.attach_settings(&store);
+            store.bool(key)
+        };
+        for (body, muted) in [(&b"{not json"[..], true), (br#"{"version":1}"#, false)] {
+            std::fs::write(paths.settings_file(), body).unwrap();
+            let p = Persistence::open(&PersistRoot::At(dir.path().to_owned()));
+            assert_eq!(on(&p, registry::SELF_MUTED), muted);
+            assert_eq!(on(&p, registry::SHARE_GAME), !muted);
+            assert_eq!(p.problems().is_empty(), !muted);
+            p.stop().await;
+            assert_eq!(std::fs::read(paths.settings_file()).unwrap(), body);
+        }
     }
 
     /// Which games the user hid is not known then: none is shared.

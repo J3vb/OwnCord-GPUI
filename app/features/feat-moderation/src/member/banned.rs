@@ -255,7 +255,7 @@ impl BannedList {
             )
             .small()
             .loading(self.sending.contains(&id))
-            .on_click(move |_, cx| {
+            .on_first_click(move |_, cx| {
                 let name = name.clone();
                 me.update(cx, |this, cx| this.unban(id, name, cx)).ok();
             });

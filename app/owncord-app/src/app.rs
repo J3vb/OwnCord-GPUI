@@ -280,6 +280,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             .disk()
             .map(|(_, writer)| crate::save_notice::follow(writer.unsaved(), cx));
         let connect = ClientConnect::new(handle.clone(), &persistence);
+        watchers.push(crate::save_notice::follow_unread(
+            feat_connect::ConnectBackend::saved_file_notices(&connect),
+            &models,
+            cx,
+        ));
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
             connect.clone(),

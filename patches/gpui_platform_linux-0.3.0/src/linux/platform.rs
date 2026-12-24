@@ -1255,6 +1255,32 @@ pub(super) fn paths_in_uri_list(list: &str) -> SmallVec<[PathBuf; 2]> {
         .collect()
 }
 
+/// The formats in which file managers put copied files on the clipboard. `text/uri-list` is not
+/// one of them: a web page can write that, and a paste must not take a file the user did not copy.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) const COPIED_FILES_MIME_TYPES: [&str; 3] = [
+    "x-special/gnome-copied-files",
+    "x-special/mate-copied-files",
+    "application/x-kde4-urilist",
+];
+
+/// The files in what a file manager wrote in one of [`COPIED_FILES_MIME_TYPES`]: their addresses,
+/// one per line, in the first two after a line that says `copy` or `cut`. `None` without a file.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn copied_files(bytes: &[u8]) -> Option<gpui::ClipboardItem> {
+    let list = str::from_utf8(bytes).ok()?;
+    let list = list
+        .strip_prefix("copy\n")
+        .or_else(|| list.strip_prefix("cut\n"))
+        .unwrap_or(list);
+    let paths = paths_in_uri_list(list.trim_end_matches(['\0', '\r', '\n']));
+    (!paths.is_empty()).then(|| gpui::ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+            paths,
+        ))],
+    })
+}
+
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn open_uri_internal(
     executor: BackgroundExecutor,
@@ -2094,6 +2120,29 @@ mod other_programs_tests {
         }
 
         fn flush(&self) {}
+    }
+
+    #[test]
+    fn copied_files_are_read_as_file_managers_write_them() {
+        let paths = |bytes: &[u8]| {
+            copied_files(bytes).map(|item| match item.entries().first() {
+                Some(gpui::ClipboardEntry::ExternalPaths(paths)) => paths.paths().to_vec(),
+                other => panic!("{other:?}"),
+            })
+        };
+        let both = vec![PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/c.txt")];
+        for written in [
+            "copy\nfile:///tmp/a%20b.png\nfile:///tmp/c.txt",
+            "cut\nfile:///tmp/a%20b.png\nfile:///tmp/c.txt\0",
+            "file:///tmp/a%20b.png\r\nfile:///tmp/c.txt\r\n",
+        ] {
+            assert_eq!(paths(written.as_bytes()), Some(both.clone()), "{written}");
+        }
+        for nothing in ["", "copy", "copy\nsmb://host/a.txt", "file://host/share/a.txt"] {
+            assert_eq!(paths(nothing.as_bytes()), None, "{nothing}");
+        }
+        assert_eq!(paths(b"copy\nfile:///tmp/\xff"), None);
+        assert!(!COPIED_FILES_MIME_TYPES.contains(&"text/uri-list"));
     }
 
     #[test]
