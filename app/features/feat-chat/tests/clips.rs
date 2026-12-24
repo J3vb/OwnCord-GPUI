@@ -485,9 +485,9 @@ fn a_voice_message_left_for_another_clip_keeps_its_place(cx: &mut TestAppContext
 #[gpui::test]
 fn a_voice_message_whose_output_fails_keeps_its_place(cx: &mut TestAppContext) {
     let (_files, out) = start(cx);
-    cx.update(|cx| Clips::toggle(session(), &voice("v"), cx));
+    cx.update(|cx| Clips::toggle(session(), &voice("v"), None, cx));
     assert!(matches!(settled(cx, "v"), ClipView::Active { .. }));
-    cx.update(|cx| Clips::seek(session(), "v", 0.4, cx));
+    cx.update(|cx| Clips::seek_voice(session(), "v", 0.4, cx));
     out.fail.store(true, Ordering::SeqCst);
     cx.executor().advance_clock(Duration::from_millis(250));
     cx.run_until_parked();
