@@ -23,6 +23,14 @@ required-features = ["bench"]
 name = "budgets"
 required-features = ["bench"]
 
+[[example]]
+name = "ticks"
+required-features = ["bench"]
+
+[[example]]
+name = "soak"
+required-features = ["bench"]
+
 [dependencies]
 owncord-client.workspace = true
 owncord-voice.workspace = true

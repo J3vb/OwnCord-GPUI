@@ -18,10 +18,14 @@ use crate::actions::{
 
 /// Puts the shell's shortcuts on its element.
 pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>) -> E {
-    el.on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step(1, false, cx)))
-        .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step(-1, false, cx)))
-        .on_action(cx.listener(|this, _: &NextUnread, _, cx| this.step(1, true, cx)))
-        .on_action(cx.listener(|this, _: &PreviousUnread, _, cx| this.step(-1, true, cx)))
+    el.on_action(cx.listener(|this, _: &NextChannel, w, cx| this.step_key(1, false, w, cx)))
+        .on_action(cx.listener(|this, _: &PreviousChannel, w, cx| {
+            this.step_key(-1, false, w, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NextUnread, w, cx| this.step_key(1, true, w, cx)))
+        .on_action(cx.listener(|this, _: &PreviousUnread, w, cx| {
+            this.step_key(-1, true, w, cx);
+        }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
             this.focus_search(window, cx);
         }))
@@ -32,9 +36,19 @@ pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>
             this.mark_server_read_key(window, cx);
         }))
         .on_action(cx.listener(|this, _: &OpenEmoji, window, cx| {
-            this.toggle_emoji_key(window, cx);
+            if this.in_another_field(window, cx) {
+                cx.propagate();
+            } else {
+                this.toggle_emoji_key(window, cx);
+            }
         }))
-        .on_action(cx.listener(|this, _: &OpenGifs, window, cx| this.toggle_gifs(window, cx)))
+        .on_action(cx.listener(|this, _: &OpenGifs, window, cx| {
+            if this.in_another_field(window, cx) {
+                cx.propagate();
+            } else {
+                this.toggle_gifs(window, cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &AttachFiles, window, cx| {
             let tray = this.key_tray(window, cx);
             tray.update(cx, |t, cx| t.pick_with_key(cx));
@@ -42,6 +56,23 @@ pub(super) fn on_actions<E: InteractiveElement>(el: E, cx: &Context<ServerShell>
 }
 
 impl ServerShell {
+    /// Whether the keyboard is in a text field that is no message box and
+    /// belongs to no open picker, such as a search. It keeps the keys that
+    /// change the channel or act on a message box.
+    fn in_another_field(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.reaction_picker.is_none()
+            && window.context_stack().iter().any(|c| c.contains("Input"))
+            && self.focused_tray(window, cx).is_none()
+    }
+
+    fn step_key(&mut self, step: isize, unread: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.in_another_field(window, cx) {
+            cx.propagate();
+        } else {
+            self.step(step, unread, cx);
+        }
+    }
+
     /// Opens the channel `step` places on; with `unread`, the next one that
     /// way with something to read. In a direct message it moves through the
     /// direct messages.
@@ -100,15 +131,23 @@ impl ServerShell {
         }
     }
 
-    /// The message box the keyboard is in, else the main one.
-    pub(super) fn key_tray(&self, window: &Window, cx: &gpui::App) -> Entity<UploadTray> {
+    /// The message box the keyboard is in: the channel's, a thread's or the
+    /// direct message popup's.
+    fn focused_tray<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a gpui::App,
+    ) -> Option<&'a Entity<UploadTray>> {
         let thread = self.thread_panel.read(cx).tray();
         let dm = self.dock.read(cx).tray();
-        [thread, dm]
+        [&self.tray, thread, dm]
             .into_iter()
             .find(|t| t.read(cx).has_focus(window, cx))
-            .unwrap_or(&self.tray)
-            .clone()
+    }
+
+    /// The message box the keyboard is in, else the main one.
+    pub(super) fn key_tray(&self, window: &Window, cx: &gpui::App) -> Entity<UploadTray> {
+        self.focused_tray(window, cx).unwrap_or(&self.tray).clone()
     }
 
     /// Opens the emoji picker for the message box the keyboard is in, or

@@ -26,6 +26,13 @@ licence = "Apache-2.0"
 reason = "IME: draw the caret where the input method put it inside the marked text"
 
 [[crate]]
+name = "gpui-component"
+version = "1.0.0"
+sha256 = "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339"
+licence = "Apache-2.0"
+reason = "A context menu stays open when the row it was opened on moves"
+
+[[crate]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
 sha256 = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
@@ -52,3 +59,19 @@ version = "0.2.5"
 sha256 = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 licence = "MIT OR Apache-2.0"
 reason = "WebP: a lossless image has no more Huffman groups than blocks, and at most 4,096. The second chunk of an animation frame is read where it starts"
+
+[[crate]]
+name = "gpui_renderer_wgpu"
+version = "0.3.0"
+sha256 = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
+licence = "Apache-2.0"
+reason = "Linux: the first window tries Vulkan alone, and loads OpenGL only when Vulkan has no graphics card for it"
+
+[[crate]]
+name = "cosmic-text"
+version = "0.19.0"
+sha256 = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
+licence = "MIT OR Apache-2.0"
+reason = "Linux: fonts are read when they are needed. The weight range of a font is read when its family is asked for, and a character no fallback list covers loads only a font that has it"
+# Not needed to build it, and its fonts are Git LFS files.
+omit = [".gitattributes", ".gitignore", ".github", "benches", "deny.toml", "fonts", "sample", "screenshots", "tests", "ci.sh", "editor-test.sh", "editor.sh", "multiview.sh", "redoxer.sh", "rich-text.sh", "terminal.sh", "test.sh"]

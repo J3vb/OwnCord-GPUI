@@ -295,3 +295,146 @@ fn a_press_ends_the_wait_for_a_tooltip(cx: &mut TestAppContext) {
     wait(&mut vcx, 2000);
     assert_eq!(shown.get(), 1, "pointing at it again shows it");
 }
+
+/// Counts the presses it takes, with the overlay host over it.
+struct Behind {
+    host: Entity<OverlayHost>,
+    pressed: Rc<Cell<u32>>,
+}
+
+impl Render for Behind {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (left, right) = (Rc::clone(&self.pressed), Rc::clone(&self.pressed));
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("behind")
+                    .size_full()
+                    .on_click(move |_, _, _| left.set(left.get() + 1))
+                    .on_mouse_down(gpui::MouseButton::Right, move |_, _, _| {
+                        right.set(right.get() + 1);
+                    }),
+            )
+            .child(self.host.clone())
+    }
+}
+
+/// A click beside a dialog closes it and does nothing else: not what lies
+/// there, and no menu on a right click.
+#[gpui::test]
+fn a_click_beside_a_dialog_stays_with_the_dialog(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let pressed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pressed);
+    let (shell, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(800.), px(600.)), move |_, cx| {
+            let host = cx.new(OverlayHost::new);
+            cx.new(|_| Behind {
+                host,
+                pressed: count,
+            })
+        });
+    let host = vcx.read_entity(&shell, |s, _| s.host.clone());
+    push(&host, Some(Rc::new(Cell::new(0))), &mut vcx);
+    let beside = gpui::point(px(10.), px(10.));
+    vcx.simulate_mouse_down(beside, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.simulate_mouse_up(beside, gpui::MouseButton::Right, gpui::Modifiers::none());
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 1);
+    vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
+    assert_eq!(pressed.get(), 0);
+    vcx.simulate_click(beside, gpui::Modifiers::none());
+    assert_eq!(pressed.get(), 1, "with the dialog gone it takes the click");
+}
+
+/// Wider and higher than the test window, with a button at the very end.
+struct Large(FocusHandle, FocusHandle);
+
+impl Render for Large {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let stop = |id: &'static str, focus: &FocusHandle| {
+            owncord_ui::kit::Button::new(
+                id,
+                owncord_ui::kit::ButtonKind::Primary,
+                owncord_ui::text::Text::new(owncord_ui::text::Key::Close),
+            )
+            .track_focus(focus)
+        };
+        div()
+            .debug_selector(|| "large".into())
+            .w(px(1000.))
+            .max_w_full()
+            .child(stop("first", &self.0))
+            .child(div().h(px(900.)))
+            .child(
+                div()
+                    .debug_selector(|| "last".into())
+                    .child(stop("last", &self.1)),
+            )
+    }
+}
+
+/// A dialog larger than the window is as wide as the window, scrolls, and
+/// Tab brings the button it moves to into view.
+#[gpui::test]
+fn a_dialog_larger_than_the_window_can_be_reached(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    let first = vcx.update(|window, cx| {
+        let (first, last) = (cx.focus_handle(), cx.focus_handle());
+        let view = cx.new(|_| Large(first.clone(), last)).into();
+        host.update(cx, |h, cx| h.push(view, None, window, cx));
+        window.focus(&first, cx);
+        first
+    });
+    vcx.run_until_parked();
+    let large = vcx.debug_bounds("large").unwrap();
+    assert_eq!((large.left(), large.right()), (px(0.), px(800.)));
+    assert_eq!(large.top(), px(0.), "it starts at its top");
+    assert!(vcx.debug_bounds("last").unwrap().top() > px(600.));
+
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert!(!vcx.update(|window, _| first.is_focused(window)));
+    assert!(vcx.debug_bounds("last").unwrap().bottom() <= px(600.));
+}
+
+/// A confirm dialog closes itself and not the dialog that was put over it,
+/// and confirms once.
+#[gpui::test]
+fn a_confirm_dialog_closes_only_itself(cx: &mut TestAppContext) {
+    use owncord_ui::text::{Key, Text};
+    let (host, mut vcx) = open(cx);
+    let confirmed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&confirmed);
+    let press = vcx.update(|window, cx| {
+        let again = host.downgrade();
+        let dialog = owncord_ui::ConfirmDialog::ask(
+            &host,
+            "ask",
+            Text::new(Key::Close),
+            Vec::new(),
+            Text::new(Key::Close),
+            owncord_ui::kit::ButtonKind::Danger,
+            move |window, cx| {
+                count.set(count.get() + 1);
+                let next = cx.new(|_| Card).into();
+                again
+                    .update(cx, |h, cx| h.push(next, None, window, cx))
+                    .unwrap();
+            },
+            window,
+            cx,
+        );
+        dialog.read(cx).confirm_handler()
+    });
+    vcx.update(|window, cx| press(window, cx));
+    vcx.update(|window, cx| press(window, cx));
+    assert_eq!(confirmed.get(), 1);
+    assert_eq!(
+        vcx.read_entity(&host, |h, _| h.depth()),
+        1,
+        "the dialog it opened is still there"
+    );
+}

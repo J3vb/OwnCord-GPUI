@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use owncord_client::SettingsStore;
@@ -99,7 +99,7 @@ impl WhatsNew {
             .into_any_element()
     }
 
-    fn dialog(&self, release: &Release, cx: &Context<Self>) -> AnyElement {
+    fn dialog(&self, release: &Release, height: Pixels, cx: &Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let over = Text::new(Key::WhatsNewUpdatedTo).arg("version", release.version.clone());
@@ -107,7 +107,7 @@ impl WhatsNew {
             .debug_selector(|| "whats-new".into())
             .w(px(560.))
             .max_w_full()
-            .max_h(px(560.))
+            .max_h(px(560.).min(height))
             .mx(px(16.))
             .flex()
             .flex_col()
@@ -278,7 +278,7 @@ impl Render for WhatsNew {
                 self.back = window.focused(cx);
                 window.focus(&self.focus, cx);
             }
-            return self.dialog(release, cx);
+            return self.dialog(release, window.viewport_size().height, cx);
         }
         if let Some(back) = self.back.take()
             && navigator.settings().is_none()
