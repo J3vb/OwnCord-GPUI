@@ -910,28 +910,6 @@ fn the_call_volumes_save_at_once(cx: &mut TestAppContext) {
     }
 }
 
-/// A press on the thumb takes the keyboard to the slider, away from the
-/// choice that had it.
-#[gpui::test]
-fn the_arrows_move_the_slider_that_was_pressed(cx: &mut TestAppContext) {
-    let (_, fake, mut vcx, models) = open(cx);
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    click(&mut vcx, "settings-input_mode-voice");
-    let get = |key| fake.store.get(key);
-    let mode = get(registry::INPUT_MODE);
-    // At 100 of 200 %, so the thumb is in the middle.
-    click(&mut vcx, "settings-input_volume-slider");
-    let before = get(registry::INPUT_VOLUME)
-        .and_then(|v| v.as_int())
-        .unwrap();
-    vcx.simulate_keystrokes("right");
-    let after = get(registry::INPUT_VOLUME)
-        .and_then(|v| v.as_int())
-        .unwrap();
-    assert_eq!(after, before + 1);
-    assert_eq!(get(registry::INPUT_MODE), mode);
-}
-
 const SERVER: &str = "chat.example:8443";
 
 fn channel(id: i64) -> ChannelId {

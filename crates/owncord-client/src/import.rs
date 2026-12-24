@@ -578,6 +578,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
+    let dm_call_height = number("dmCallHeight", 0.0, 2000.0).map(int);
     // A key that can go with Ctrl+Shift here too; its codes are the same.
     let shortcut_key = |name: &str| {
         let vk = i32::try_from(pref(name)?.as_i64()?).ok()?;
@@ -744,10 +745,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.call_self_camera", flag("callShowSelfCamera")),
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
-        (
-            "voice.dm_call_height",
-            number("dmCallHeight", 0.0, 2000.0).map(int),
-        ),
+        ("voice.dm_call_height", dm_call_height),
         ("voice.camera_quality", word("streamQuality")),
         ("voice.share_mode", share.mode.map(|m| text(&m))),
         ("voice.share_quality", share.quality.map(|q| text(&q))),

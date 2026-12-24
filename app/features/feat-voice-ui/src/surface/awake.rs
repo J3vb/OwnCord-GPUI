@@ -48,11 +48,9 @@ pub(super) fn watch(surface: &Entity<Surface>, cx: &mut App) {
         awake.surfaces.push(surface);
         awake.looks.get_or_insert_with(|| {
             cx.spawn(async move |cx| {
-                loop {
+                cx.background_executor().timer(LOOK).await;
+                while cx.update(look) {
                     cx.background_executor().timer(LOOK).await;
-                    if !cx.update(look) {
-                        return;
-                    }
                 }
             })
         });
