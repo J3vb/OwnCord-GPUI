@@ -476,6 +476,7 @@ pub fn dm(channel: i64, peer_name: &str, peer_id: i64, preview: &str) -> Arc<DmR
         owner: None,
         icon: Arc::from(""),
         last_message: None,
+        last_author: None,
         preview: owncord_client::types::rich_of(preview),
         last_at: Arc::from(at.to_string()),
     })
@@ -581,6 +582,7 @@ pub fn group(
         owner: owner.map(user),
         icon: Arc::from(""),
         last_message: None,
+        last_author: None,
         preview: owncord_client::types::rich_of(preview),
         last_at: Arc::from(at.to_string()),
     })
