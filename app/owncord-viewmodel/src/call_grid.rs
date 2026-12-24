@@ -228,9 +228,13 @@ impl CallGrid {
         self.choices
     }
 
-    /// Sets the View menu's choices. Whether they changed.
+    /// Sets the View menu's choices. Whether they changed. The own camera
+    /// leaves the stage when it is hidden.
     pub fn set_choices(&mut self, choices: CallViewChoices) -> bool {
-        std::mem::replace(&mut self.choices, choices) != choices
+        let changed = std::mem::replace(&mut self.choices, choices) != choices;
+        let hidden = (self.stage()).is_some_and(|on| !self.videos().any(|v| v == on));
+        self.focus.take_if(|_| hidden);
+        changed
     }
 
     /// Takes who is in the call at `place` now. Another call starts anew.
@@ -1025,6 +1029,20 @@ mod tests {
         assert!(!keys(&g, 900.0, 600.0).contains(&TileKey::Video(camera(ME))));
         // Without a tile I am one of the people without video.
         assert!(g.without_video().any(|p| p.me));
+
+        g.set_choices(all);
+        g.set_stage(Some(camera(ME)));
+        assert_eq!(g.size(screen(2)), TileSize::Small);
+        g.set_choices(CallViewChoices {
+            self_camera: false,
+            ..all
+        });
+        assert_eq!(g.stage(), None, "nothing is left on it");
+        assert_eq!(g.size(screen(2)), TileSize::Large);
+        // Another choice leaves the stage alone.
+        g.set_stage(Some(screen(2)));
+        g.set_choices(all);
+        assert_eq!(g.stage(), Some(screen(2)));
     }
 
     #[test]
