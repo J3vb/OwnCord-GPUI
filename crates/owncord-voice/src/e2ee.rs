@@ -54,6 +54,9 @@ pub const RETRY_OFFER_WAIT: Duration = Duration::from_secs(5);
 /// After a resume, or after somebody with the key left, how long a member
 /// waits for a fresh offer before it announces once more.
 pub const RESUME_CONFIRM_WAIT: Duration = Duration::from_secs(5);
+/// The same wait after a member asked because it was offered a key that had
+/// been replaced. It asks for that reason at most once in this time.
+pub const REPLACED_KEY_WAIT: Duration = Duration::from_secs(10);
 /// Offers sent per [`OFFER_WINDOW`], under the server's 64 per second.
 pub const OFFER_BUDGET: usize = 60;
 /// The pacing window for [`OFFER_BUDGET`].
@@ -232,6 +235,7 @@ impl<K: KeySource> E2eeMachine<K> {
             serial: 0,
             left: false,
             asked_anew: false,
+            asked_at: None,
             epoch: Epoch::ZERO,
             slots: Slots::new(),
             queue: VecDeque::new(),
@@ -284,7 +288,7 @@ impl<K: KeySource> E2eeMachine<K> {
             if !j.left {
                 j.confirm = None;
             }
-            await_offer(j, now);
+            await_offer(j, now, RESUME_CONFIRM_WAIT);
         }
     }
 
@@ -343,16 +347,10 @@ impl<K: KeySource> E2eeMachine<K> {
     /// asks for it with a new ephemeral key, which no earlier offer opens
     /// with. The second time sending stops; it goes on asking.
     fn key_missed(&mut self, now: Instant, wait: Confirm, out: &mut Vec<Action>) {
-        let made = (self.join.as_ref().is_some_and(|j| !j.asked_anew))
-            .then(|| self.new_announce().ok())
-            .flatten();
-        let Some(j) = self.join.as_mut() else { return };
-        if let Some((ephemeral, announce)) = made {
-            (j.ephemeral, j.announce) = (ephemeral, announce);
-            j.asked_anew = true;
-            // What opens from here on was sent after this.
-            j.had.drain(..j.had.len().saturating_sub(1));
+        if self.join.as_ref().is_some_and(|j| !j.asked_anew) {
+            self.renew_ephemeral();
         }
+        let Some(j) = self.join.as_mut() else { return };
         let next = if wait.asked {
             if std::mem::take(&mut j.secured) {
                 out.push(Action::Unsecured);
@@ -368,6 +366,17 @@ impl<K: KeySource> E2eeMachine<K> {
         });
         // This asks as well.
         j.stale_at = Some(now + KEY_STALE_AFTER);
+    }
+
+    /// Makes the ephemeral key the next announce asks with. Whatever opens
+    /// from here on was sent after this, so any key counts again.
+    fn renew_ephemeral(&mut self) {
+        let made = self.new_announce().ok();
+        if let (Some(j), Some((ephemeral, announce))) = (&mut self.join, made) {
+            (j.ephemeral, j.announce) = (ephemeral, announce);
+            j.asked_anew = true;
+            j.had.drain(..j.had.len().saturating_sub(1));
+        }
     }
 }
 

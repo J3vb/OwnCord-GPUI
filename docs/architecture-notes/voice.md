@@ -161,8 +161,15 @@ the engine's, as it needs state.
   a new ephemeral key). Of the keys that came for this client's ephemeral
   key only the last one counts when it comes again, whoever sends it; digests
   of the others, and of the keys made here, are kept to know them (1,024
-  each). Outgoing offers queue one per peer and are wrapped
-  when the pacing budget allows, so a queued offer always carries the
+  each). A holder can honestly offer one of the others: it lost the
+  connection for a moment, somebody who joined meanwhile made a key, and it
+  goes on with its own. So the member refuses that offer and asks at once
+  with a new ephemeral key, which no earlier offer opens with; the answer
+  counts, whatever key it brings. It does so for any verified sender, since
+  the lowest id it knows can be away itself, at most once in 10 s
+  (`REPLACED_KEY_WAIT`), announces again after that time when no answer came,
+  and goes on sending meanwhile. Outgoing offers queue one per peer and are
+  wrapped when the pacing budget allows, so a queued offer always carries the
   current key or is dropped. One goes only to somebody the roster shows, and
   to who comes into the running call once it showed them for 500 ms
   (`SHOWN_BEFORE_KEY`, D-504); a leave starts that over. Who is there when

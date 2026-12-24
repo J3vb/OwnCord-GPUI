@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use owncord_crypto::{EphemeralKey, Epoch, Placement, RoomKey, VerifiedPeer};
 use owncord_proto::UserId;
@@ -71,6 +71,8 @@ pub(super) struct Join {
     pub(super) left: bool,
     /// `ephemeral` was made after that, so only an answer to it opens.
     pub(super) asked_anew: bool,
+    /// When this member last asked because it was offered a replaced key.
+    pub(super) asked_at: Option<Instant>,
     pub(super) epoch: Epoch,
     pub(super) slots: Slots,
     pub(super) queue: VecDeque<Queued>,
@@ -107,22 +109,30 @@ pub(super) fn stand_down(j: &mut Join, now: Instant) {
     j.queue.clear();
     if j.left {
         // The key this holder still had to make comes from the next one.
-        await_offer(j, now);
+        await_offer(j, now, RESUME_CONFIRM_WAIT);
     }
 }
 
 /// Has a member wait for an offer after the key it has. A wait for one that
-/// runs already keeps its time.
-pub(super) fn await_offer(j: &mut Join, now: Instant) {
+/// runs already keeps its time, unless this one is over before it.
+pub(super) fn await_offer(j: &mut Join, now: Instant, wait: Duration) {
     let Some(serial) = j.room.as_ref().map(|room| room.serial) else {
         return;
     };
-    if j.confirm.is_none_or(|c| c.serial != serial) {
-        j.confirm = Some(Confirm {
-            due: now + RESUME_CONFIRM_WAIT,
-            serial,
-            asked: false,
-        });
+    let due = now + wait;
+    match &mut j.confirm {
+        Some(runs) if runs.serial == serial => {
+            if !runs.asked {
+                runs.due = runs.due.min(due);
+            }
+        }
+        confirm => {
+            *confirm = Some(Confirm {
+                due,
+                serial,
+                asked: false,
+            });
+        }
     }
 }
 

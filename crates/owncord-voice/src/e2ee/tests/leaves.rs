@@ -131,6 +131,56 @@ fn a_key_from_an_earlier_holder_comes_back_only_as_an_answer() {
     }
 }
 
+/// An offer of a key that was replaced makes this member ask with a new
+/// ephemeral key at once, but once in a while only, and it never stops
+/// sending over it. The offer that made it ask opens no more.
+#[test]
+fn a_replaced_key_is_asked_for_and_not_all_the_time() {
+    let (mut c, own) = joined_member(3, &[1, 2, 3, 9]);
+    let peers = [1, 2, 9].map(FakePeer::new);
+    for p in &peers {
+        c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+    }
+    let [k1, k2] = [(); 2].map(|()| RoomKey::generate().unwrap());
+    let offer = |from: &FakePeer, to: &PeerAnnounce, key: &RoomKey| {
+        Input::Offer(from.offer(uid(3), to, key, 1, OfferVersion::V3, Placement::LEGACY))
+    };
+    let asks = |out: &[Action]| -> Vec<PeerAnnounce> {
+        let own = announces(out).into_iter();
+        own.map(|a| as_peer_announce(uid(3), a)).collect()
+    };
+    let now = t0();
+    c.m.handle(now, offer(&peers[0], &own, &k1));
+    c.m.handle(now, offer(&peers[1], &own, &k2));
+    let again = offer(&peers[0], &own, &k1);
+    let out = c.m.handle(now, again.clone());
+    assert_eq!(refused(&out), [E2eeFailure::EpochRollback]);
+    assert!(set_keys(&out).is_empty() && c.m.is_secured());
+    let anew = asks(&out).remove(0);
+    assert_ne!(anew.public_key, own.public_key);
+    let out = c.m.handle(now, again);
+    assert_eq!(refused(&out), [E2eeFailure::BadFormat]);
+    assert!(asks(&out).is_empty());
+    let out = c.m.handle(now, offer(&peers[0], &anew, &k1));
+    assert_eq!(set_keys(&out)[0].1, material(&k1));
+
+    // The other one too, too soon: it asks when the time is over.
+    let other = offer(&peers[1], &anew, &k2);
+    let out = c.m.handle(now, other.clone());
+    assert_eq!(refused(&out), [E2eeFailure::EpochRollback]);
+    assert!(asks(&out).is_empty());
+    let later = now + REPLACED_KEY_WAIT;
+    let out = c.m.handle(later, Input::Tick);
+    assert_eq!(asks(&out)[0].public_key, anew.public_key);
+    let out = c.m.handle(later, other);
+    assert_ne!(asks(&out)[0].public_key, anew.public_key);
+    // A leave does not wait for that time.
+    c.m.handle(later, Input::PeerLeft(uid(9)));
+    let out = c.m.handle(later + RESUME_CONFIRM_WAIT, Input::Tick);
+    assert_eq!(asks(&out).len(), 1);
+    assert!(c.m.is_secured());
+}
+
 /// However often this client resumes, and whoever leaves next: it asks 5 s
 /// after the first leave and stops sending 5 s later.
 #[test]
