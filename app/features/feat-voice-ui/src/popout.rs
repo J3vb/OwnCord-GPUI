@@ -27,7 +27,7 @@ use crate::preview::PreviewPlace;
 use crate::surface::{Shape, Surface, open, open_own};
 use crate::tile::shown_name;
 use crate::volume::Volume;
-use crate::watching::{stream, volume_strip};
+use crate::watching::{chips, stream, volume_strip};
 use crate::{CallActions, Own, Pickers, ToggleFullScreen};
 
 /// The key context of a video's own window.
@@ -366,7 +366,12 @@ impl PopOut {
         let shapes = grid.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        surface.update(cx, |s, cx| s.allow_zoom(screen, focus.clone(), cx));
+        surface.update(cx, |s, cx| {
+            s.allow_zoom(screen, focus.clone(), cx);
+            if screen {
+                s.count(cx);
+            }
+        });
         let volume = (screen && !own).then(|| Volume::new(&music, stream(source.user), window, cx));
         let above = actions.can_keep_above(window).then_some(false);
         let keys = let_keys_go(&actions, window, cx);
@@ -500,7 +505,8 @@ impl PopOut {
                     .h(px(24.))
                     .child(div().min_w_0().truncate().child(name))
                     .when(self.source.kind == VideoKind::Screen, |d| {
-                        d.child(live_badge(cx))
+                        let chips = chips(grid, self.source, Some(&self.surface), cx);
+                        d.child(live_badge(cx)).child(chips)
                     }),
             )
             .when_some(self.above.filter(|_| !full), |d, above| {
