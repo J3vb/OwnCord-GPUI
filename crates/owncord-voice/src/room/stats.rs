@@ -89,7 +89,9 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
         match report {
             RtcStats::CandidatePair(pair) => {
                 let ms = pair.candidate_pair.current_round_trip_time * 1000.0;
-                if ms > 0.0 && rtt.is_none_or(|best| ms < best) {
+                // 0 is a measurement too, once an answer came.
+                let measured = ms > 0.0 || pair.candidate_pair.responses_received > 0;
+                if measured && rtt.is_none_or(|best| ms < best) {
                     rtt = Some(ms);
                 }
                 let wire = &mut out.sent.wire_bytes;
@@ -365,6 +367,10 @@ mod tests {
         assert_eq!(got.received, flow(600, 50, 700), "of the busiest pair");
         assert_eq!(got.decoded["in"].samples, 400, "without the filled gaps");
         assert_eq!(read(&[pair(0.0)]).rtt_ms, None, "not measured yet");
+        let mut quick = CandidatePairStats::default();
+        quick.candidate_pair.responses_received = 3;
+        let quick = RtcStats::CandidatePair(quick);
+        assert_eq!(read(&[quick]).rtt_ms, Some(1), "less than 1 ms");
     }
 
     #[test]
