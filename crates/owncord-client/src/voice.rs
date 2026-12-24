@@ -2701,35 +2701,26 @@ impl VoiceOrchestrator {
         held_here: Option<VoiceOwner>,
     ) {
         let now = Instant::now();
-        let mut me = None;
+        let mine = st.sessions.get(&session).and_then(|s| s.me) == Some(user);
         let mut resumed = false;
         let mut switching = false;
-        if st.sessions.get(&session).and_then(|s| s.me) == Some(user) {
+        if mine {
             Self::lost_call_left(st, session, channel);
         }
         if let Some(s) = st.sessions.get_mut(&session) {
-            me = s.me;
-            if me == Some(user) {
-                // The server answers in order: no token of before comes now.
-                s.late_refresh.take_if(|(c, _)| *c == channel);
-            }
             resumed = s
                 .resumed_at
                 .is_some_and(|(at, _)| now.saturating_duration_since(at) < REPLAY_WINDOW);
             switching = s.outstanding.is_some();
             let held = held_here.map(|o| o.request_id);
-            if me == Some(user) && s.leave_ends_earlier_stay(channel, held, now) {
+            if mine && s.left_earlier_stay(channel, held, now) {
                 return;
-            }
-            if me == Some(user) {
-                s.spare.take_if(|(_, t)| t.channel == channel);
-                s.cut.take_if(|c| c.join.channel == channel);
             }
         }
         if let Some(owner) = held_here
             && channel == owner.channel
         {
-            if me == Some(user) {
+            if mine {
                 let room_lost = st.media_owner == Some(owner)
                     && st.media.was_connected
                     && !matches!(st.media.state, Some(EngineState::Connected { .. }));
