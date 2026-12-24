@@ -1787,9 +1787,11 @@ impl VoiceOrchestrator {
     }
 
     /// Records the server's row for this user when `row` is it, in the
-    /// held call `owner`. A moderator's mute or deafen reaches the engine;
-    /// on a lift, which also clears the row's own fields, the user's own
-    /// state is restated (the current client's `enforceModeratorAudioState`).
+    /// held call `owner`. A moderator's mute or deafen reaches the engine.
+    /// A lift also clears the row's own fields, so what the server was told
+    /// before no longer counts (the current client's
+    /// `enforceModeratorAudioState`). The caller then has the row put right
+    /// ([`Self::sync_self`]).
     fn note_own_row(
         &self,
         st: &mut State,
@@ -1811,7 +1813,6 @@ impl VoiceOrchestrator {
             st.told.muted = None;
             st.told.deafened = None;
             st.videos.trust_row();
-            self.sync_self(st, owner);
         }
     }
 
@@ -2685,6 +2686,9 @@ impl VoiceOrchestrator {
                     && row.channel_id == owner.channel
                 {
                     self.note_own_row(st, session, owner, &row);
+                    // Also a mute whose echo went with the connection, and
+                    // which the user undid since.
+                    self.sync_self(st, owner);
                     self.submit(
                         st,
                         VoiceDirective::Signal {
@@ -3234,8 +3238,7 @@ impl VoiceOrchestrator {
                 .iter()
                 .find(|r| r.user_id == me && r.channel_id == owner.channel)
             {
-                // As a `voice_state`: a moderator's lift seen here also
-                // restates the user's own state.
+                // As a `voice_state`.
                 self.note_own_row(st, session, owner, row);
                 // The row as the server has it now: anything the user
                 // changed while it could not be told is restated. A

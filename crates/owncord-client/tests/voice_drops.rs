@@ -569,3 +569,25 @@ async fn a_lost_or_moved_call_does_not_undo_a_join_elsewhere() {
         s.h.shutdown().await;
     }
 }
+
+/// The connection drops between a mute and its echo, and the user unmutes
+/// before it is back: the row the replay brings still says muted, and is put
+/// right once.
+#[tokio::test(start_paused = true)]
+async fn a_mute_undone_without_a_connection_is_taken_back() {
+    let s = Setup::held().await;
+    s.h.set_voice_muted(true);
+    until("muted", || s.sent("voice_mute") == 1).await;
+    s.offline().await;
+    s.h.set_voice_muted(false);
+    let row = json!({"channel_id": 10, "user_id": 7, "username": "me", "muted": true});
+    s.server.broadcast("voice_state", row);
+    s.conn.fail_next_dials(0);
+    until("unmuted", || s.sent("voice_mute") == 2).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mutes = s.server.client_frames_of(A, "voice_mute");
+    let said: Vec<_> = mutes.iter().map(|f| &f["payload"]["muted"]).collect();
+    assert_eq!(said, [&json!(true), &json!(false)]);
+    assert_eq!(s.held_in(), Some(ch(10)));
+    s.h.shutdown().await;
+}
