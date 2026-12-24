@@ -680,7 +680,7 @@ fn remote_sound(sid: &str, user: i64, sound: Sound) -> (RoomSignal, mpsc::Sender
     (
         RoomSignal::RemoteAudio(RemoteAudio {
             sid: Arc::from(sid),
-            user: UserId::new(user),
+            user: uid(user),
             sound,
             pcm: Box::pin(pcm),
         }),
@@ -2219,6 +2219,40 @@ mod audio {
         h.settle().await;
         assert_eq!(h.script.log().last(), Some(&Log::RemovePeer { key: 2 }));
         assert!(pcm.is_closed());
+        h.engine.close().await;
+    }
+
+    /// One microphone a user is played, so everybody has a place in the
+    /// mixer.
+    #[tokio::test(start_paused = true)]
+    async fn a_users_newest_microphone_replaces_the_older_one() {
+        let script = Arc::new(Script::default());
+        let h = Harness::with_script(script.clone(), FakeAudio::new(script));
+        h.start(owner(1), KeyRole::Holder);
+        h.settle().await;
+        let mut readers = Vec::new();
+        for n in 1..=3 {
+            let (track, pcm) = remote_track(&format!("TR_{n}"), 7);
+            h.script.signal(1, track).await;
+            readers.push(pcm);
+        }
+        // Shared sound and other users have places of their own.
+        let (music, _music) = remote_sound("TR_m", 7, Sound::Shared(SharedSound::Music));
+        h.script.signal(1, music).await;
+        let (other, _other) = remote_track("TR_o", 8);
+        h.script.signal(1, other).await;
+        h.settle().await;
+        let log = h.script.log();
+        let removed: Vec<_> = log
+            .iter()
+            .filter_map(|l| match l {
+                Log::RemovePeer { key } => Some(*key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removed, [1, 2]);
+        let closed: Vec<_> = readers.iter().map(mpsc::Sender::is_closed).collect();
+        assert_eq!(closed, [true, true, false]);
         h.engine.close().await;
     }
 

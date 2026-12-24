@@ -2,6 +2,7 @@
 //! state handling runs in tests without a LiveKit server (section 12).
 
 mod livekit;
+mod microphone;
 mod publish;
 mod sound;
 mod stats;
@@ -46,8 +47,8 @@ pub(crate) type PcmStream = Pin<Box<dyn Stream<Item = Vec<i16>> + Send + 'static
 pub(crate) struct RemoteAudio {
     /// The track's id in the room.
     pub(crate) sid: Arc<str>,
-    /// Its participant's user, when the identity names one.
-    pub(crate) user: Option<UserId>,
+    /// Its participant's user: nobody else is played.
+    pub(crate) user: UserId,
     pub(crate) sound: Sound,
     /// Its decoded audio; ends when the track does.
     pub(crate) pcm: PcmStream,

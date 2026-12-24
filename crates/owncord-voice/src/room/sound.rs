@@ -217,7 +217,7 @@ fn send_setting(publication: &RemoteTrackPublication) {
 }
 
 /// Stops receiving a publication for good (G-643).
-fn give_up(publication: &RemoteTrackPublication) {
+pub(super) fn give_up(publication: &RemoteTrackPublication) {
     if let Some(track) = publication.track() {
         track.disable();
     }

@@ -156,6 +156,8 @@ pub(crate) const MAX_PUBLISH_TRIES: u32 = 4;
 
 /// One remote track being played: its playout ring and its reader task.
 struct Track {
+    user: UserId,
+    sound: Sound,
     key: PeerKey,
     reader: AbortHandle,
 }
@@ -1454,7 +1456,8 @@ impl EngineTask {
     }
 
     /// A remote microphone or shared sound of room `id` to play: its reader copies
-    /// the decoded audio into a playout ring of its own.
+    /// the decoded audio into a playout ring of its own. A user has one of
+    /// each sound; the newest replaces an older one.
     fn remote_audio(&mut self, id: u64, track: RemoteAudio) {
         let Some(Call {
             media: Media::Live {
@@ -1468,20 +1471,38 @@ impl EngineTask {
         if *live != id {
             return;
         }
-        if let Some(old) = audio.tracks.remove(&track.sid) {
-            old.reader.abort();
-            self.audio.remove_peer(old.key);
-        }
-        let Some(feed) = self.audio.add_peer(track.user, track.sound) else {
+        let RemoteAudio {
+            sid,
+            user,
+            sound,
+            pcm,
+        } = track;
+        audio.tracks.retain(|old_sid, old| {
+            let replaced = *old_sid == sid || (old.user == user && old.sound == sound);
+            if replaced {
+                old.reader.abort();
+                self.audio.remove_peer(old.key);
+            }
+            !replaced
+        });
+        let Some(feed) = self.audio.add_peer(Some(user), sound) else {
             return;
         };
         let key = feed.key();
         self.audio.media_event(MediaEvent::TrackPlayed {
-            user: track.user,
-            sound: track.sound,
+            user: Some(user),
+            sound,
         });
-        let reader = self.readers.spawn(read_track(track.pcm, feed));
-        audio.tracks.insert(track.sid, Track { key, reader });
+        let reader = self.readers.spawn(read_track(pcm, feed));
+        audio.tracks.insert(
+            sid,
+            Track {
+                user,
+                sound,
+                key,
+                reader,
+            },
+        );
     }
 
     /// Whether room `id` is the live room of the held call.

@@ -259,6 +259,9 @@ the engine's, as it needs state.
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
   only while a view wants them (see "Video"). Music is not received.
+  A user has one microphone, as they have one camera (`room/microphone.rs`):
+  the newest, of the participant that joined last. An older one is given up.
+  A participant whose identity names no user is not received.
 - libwebrtc starts with the first call, which asks it for its video formats
   before it joins; building the engine and `devices` never touch it.
 

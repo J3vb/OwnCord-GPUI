@@ -34,6 +34,7 @@ use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
     ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
     VideoSignal, VideoSpec, WantedSounds, WantedVideo, identity_user,
+    microphone::{self, Microphones},
     publish::LiveKitVideo,
     sound::{self, SoundReceiver},
     stats, stereo,
@@ -147,9 +148,10 @@ fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
     }
 }
 
-/// What a room receives beside the microphones.
+/// What a room receives.
 #[derive(Default)]
 struct Receivers {
+    microphones: Microphones,
     video: VideoReceiver,
     sounds: SoundReceiver,
 }
@@ -318,7 +320,7 @@ fn rights(can_publish: bool, sources: &[i32]) -> Rights {
     }
 }
 
-/// Asks for a published track when this client plays or shows it: a
+/// Asks for a published track when this client plays or shows it: a user's
 /// microphone, or a camera, screen or shared sound it wants. One that is not
 /// encrypted is refused. The signal says so, or which sounds are shared now.
 fn subscribe(
@@ -326,20 +328,23 @@ fn subscribe(
     publication: &RemoteTrackPublication,
     receivers: &Receivers,
 ) -> Option<RoomSignal> {
-    let Receivers { video, sounds } = receivers;
+    let Receivers {
+        microphones,
+        video,
+        sounds,
+    } = receivers;
     if let Some(source) = sound::source(participant, publication) {
         return Some(RoomSignal::SharedSounds(sounds.meet(source, publication)));
     }
     if let Some(source) = video::source(participant, publication) {
         return video.meet(source, publication).map(RoomSignal::Video);
     }
-    if publication.source() != TrackSource::Microphone {
+    let user = microphone::source(participant, publication)?;
+    if !microphones.meet(user, participant, publication) {
         return None;
     }
     if publication.encryption_type() != EncryptionType::Gcm {
-        return Some(RoomSignal::RemoteAudioRefused {
-            user: identity_user(participant.identity().as_str()),
-        });
+        return Some(RoomSignal::RemoteAudioRefused { user: Some(user) });
     }
     publication.set_subscribed(true);
     None
@@ -407,7 +412,11 @@ async fn forward(
     checked: Checked,
     receivers: Arc<Receivers>,
 ) {
-    let Receivers { video, sounds } = &*receivers;
+    let Receivers {
+        microphones,
+        video,
+        sounds,
+    } = &*receivers;
     let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
         let signal = match event {
@@ -447,6 +456,10 @@ async fn forward(
                 publication,
                 participant,
             } => {
+                if let Some(user) = microphone::source(&participant, &publication) {
+                    microphones.gone(user, &publication);
+                    continue;
+                }
                 if let Some(source) = sound::source(&participant, &publication) {
                     match sounds.gone(source, &publication) {
                         Some(left) => RoomSignal::SharedSounds(left),
@@ -502,11 +515,12 @@ async fn forward(
                 participant,
             } => {
                 let shared = sound::source(&participant, &publication);
-                let sound = match shared {
-                    Some(source) => Sound::Shared(source.sound),
-                    None if publication.source() == TrackSource::Microphone => Sound::Voice,
-                    // Nothing here plays it.
-                    None => {
+                let voice = microphone::source(&participant, &publication);
+                let (user, sound) = match (shared, voice) {
+                    (Some(source), _) => (source.user, Sound::Shared(source.sound)),
+                    (None, Some(user)) => (user, Sound::Voice),
+                    // Nothing here plays it, or nobody is known to send it.
+                    (None, None) => {
                         publication.set_subscribed(false);
                         continue;
                     }
@@ -520,11 +534,13 @@ async fn forward(
                 {
                     // Never play media the publisher did not encrypt.
                     publication.set_subscribed(false);
-                    RoomSignal::RemoteAudioRefused {
-                        user: identity_user(participant.identity().as_str()),
-                    }
+                    RoomSignal::RemoteAudioRefused { user: Some(user) }
                 } else {
-                    if shared.is_some_and(|source| !sounds.arrived(source, &publication)) {
+                    let newest = match shared {
+                        Some(source) => sounds.arrived(source, &publication),
+                        None => microphones.arrived(user, &publication),
+                    };
+                    if !newest {
                         continue;
                     }
                     let channels = if sound.channels() == 2 { 2 } else { 1 };
@@ -534,7 +550,7 @@ async fn forward(
                             .map(|frame| frame.data.into_owned());
                     RoomSignal::RemoteAudio(RemoteAudio {
                         sid: Arc::from(publication.sid().to_string()),
-                        user: identity_user(participant.identity().as_str()),
+                        user,
                         sound,
                         pcm: Box::pin(stream),
                     })
