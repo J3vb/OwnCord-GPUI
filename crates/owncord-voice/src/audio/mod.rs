@@ -24,6 +24,7 @@ mod noise_floor;
 mod probe;
 mod process;
 mod recording;
+mod reopen;
 mod resample;
 mod sounds;
 mod start;
