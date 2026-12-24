@@ -277,6 +277,22 @@ fn a_missed_call_is_said_and_a_replaced_one_only_here(cx: &mut TestAppContext) {
     assert_eq!(said(cx), ["Missed call from ann"]);
 }
 
+/// The system's notices of a call name nobody while streaming.
+#[gpui::test]
+fn call_notices_name_no_caller_while_streaming(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| owncord_ui::streamer::set(true, cx));
+    rig.ring(DM, cx);
+    let missed = vec![CallEvent::Missed(incoming(DM))];
+    rig.turn(CallsView::default(), missed, cx);
+    let notices = std::mem::take(&mut *rig.out.notices.lock().unwrap());
+    let said: Vec<_> = (notices.iter().map(|n| (&*n.title, &*n.body))).collect();
+    assert_eq!(
+        said,
+        [("OwnCord", "Incoming call"), ("OwnCord", "Missed call")]
+    );
+}
+
 /// Edge case: a call that ends in the turn it began in leaves no notice.
 #[gpui::test]
 fn a_call_that_is_over_at_once_shows_no_ringing_notice(cx: &mut TestAppContext) {

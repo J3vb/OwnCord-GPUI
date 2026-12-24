@@ -40,6 +40,8 @@ use crate::call_alerts::CallNotices;
 /// words, the notifier and the timer for pending mention rises.
 pub struct Alerts {
     policies: HashMap<SessionId, AlertPolicy>,
+    /// The server of each signed-in session, to take its notices back.
+    servers: HashMap<SessionId, Arc<str>>,
     words: NoticeWords,
     notifier: Arc<dyn Notifier>,
     calls: CallNotices,
@@ -66,6 +68,8 @@ pub fn notice_words() -> NoticeWords {
         attachment_other: raw(Key::NoticeAttachmentOther),
         streamer_title: raw(Key::NoticeStreamerTitle),
         streamer_body: raw(Key::NoticeStreamerBody),
+        streamer_call: raw(Key::NoticeStreamerCall),
+        streamer_missed_call: raw(Key::NoticeStreamerMissedCall),
         webhook_tagged: raw(Key::NoticeWebhookTagged),
         webhook_unknown: raw(Key::NoticeWebhookUnknown),
         calling: raw(Key::NoticeCalling),
@@ -84,6 +88,7 @@ pub fn open_label() -> String {
 pub fn install(notifier: Arc<dyn Notifier>, cx: &mut App) {
     cx.set_global(Alerts {
         policies: HashMap::new(),
+        servers: HashMap::new(),
         words: notice_words(),
         notifier,
         calls: CallNotices::default(),
@@ -113,6 +118,14 @@ pub(crate) fn clicked(token: &str, cx: &App) -> Option<NoticeTarget> {
 pub(crate) fn tell(title: &str, body: &str, cx: &App) -> bool {
     cx.try_global::<Alerts>()
         .is_some_and(|a| a.notifier.tell(title, body))
+}
+
+/// Takes the notices of the server with `key` back: it left the saved list,
+/// with or without a sign-in.
+pub(crate) fn server_removed(key: &str, cx: &App) {
+    if let Some(alerts) = cx.try_global::<Alerts>() {
+        alerts.notifier.withdraw_server(&key.into());
+    }
 }
 
 /// Sessions that have a policy now.
@@ -199,10 +212,19 @@ fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, c
 
 impl Alerts {
     /// Drops the policies of sessions that are no longer signed in, with
-    /// their pending rises.
+    /// their pending rises, and takes the notices of their servers back,
+    /// those of an earlier run too.
     fn forget_ended(&mut self, models: &Entity<ViewModels>, cx: &App) {
-        let servers = models.read(cx).servers.read(cx);
-        self.policies.retain(|s, _| servers.entry(*s).is_some());
+        let open = models.read(cx).servers.read(cx);
+        self.policies.retain(|s, _| open.entry(*s).is_some());
+        for (_, server) in self.servers.extract_if(|s, _| open.entry(*s).is_none()) {
+            self.notifier.withdraw_server(&server);
+        }
+        for entry in open.entries() {
+            if let Some(session) = entry.session {
+                (self.servers.entry(session)).or_insert_with(|| Arc::clone(&entry.key));
+            }
+        }
     }
 
     fn handle(
@@ -330,7 +352,9 @@ impl<'a> ModelView<'a> {
             session,
             me,
             key: Arc::clone(&entry.key),
-            label: (signed_in > 1).then(|| entry.name.to_string()),
+            label: (signed_in > 1).then(|| {
+                owncord_ui::streamer::server_text(&entry.key, &entry.name, cx).to_string()
+            }),
             members: models.members_of(session, cx),
         })
     }

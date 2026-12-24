@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: no trailers with E2EE options. See patches/README.md.
 // Copyright 2026 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -108,6 +109,7 @@ async fn test_timestamp_and_frame_id_vp8() -> Result<()> {
 }
 
 #[test_log::test(tokio::test)]
+#[ignore = "with E2EE options no trailers are read (patches/README.md, D-501)"]
 async fn test_timestamp_and_frame_id_vp8_e2ee() -> Result<()> {
     run_packet_trailer_test(PacketTrailerTestParams {
         attach_timestamp: true,
@@ -149,6 +151,7 @@ async fn test_user_data_with_timestamp_and_frame_id_vp8() -> Result<()> {
 }
 
 #[test_log::test(tokio::test)]
+#[ignore = "with E2EE options no trailers are read (patches/README.md, D-501)"]
 async fn test_user_data_vp8_e2ee() -> Result<()> {
     let payload = b"encrypted-user-data".to_vec();
     run_packet_trailer_test(PacketTrailerTestParams {

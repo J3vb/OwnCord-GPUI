@@ -44,7 +44,7 @@ fn auto_connect_alone_keeps_the_session_and_no_password(cx: &mut TestAppContext)
     });
     assert!(kept(&s).is_empty(), "no password");
 
-    let file = ProfileStore::to_file(&b.saved_servers());
+    let file = b.profiles.to_file();
     let steps = FakeSteps::new(vec![], vec![Connect::Ok]);
     steps.sessions.lock().unwrap().push_back(Session::Live);
     let again = setup_with(cx, steps, ProfileStore::from_file(file, None));

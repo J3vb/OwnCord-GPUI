@@ -25,7 +25,7 @@ use gpui::{
 use owncord_client::device_codes::QrText;
 use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
-use owncord_ui::{DestinationRegistry, Key, Text};
+use owncord_ui::{DestinationRegistry, Key, Text, streamer};
 use owncord_viewmodel::{TimeZone, ViewModels};
 
 type Reply = Result<BackendStep, StepFailure>;
@@ -252,6 +252,24 @@ fn a_phone_signs_this_pc_in(cx: &mut TestAppContext) {
     assert!(s.on_form());
 }
 
+/// The code names the server: nobody who watches a stream can scan it.
+#[gpui::test]
+fn the_code_is_covered_in_streamer_mode(cx: &mut TestAppContext) {
+    let mut s = Screen::start(cx, [code(), Err(FailureKind::NotApproved.into())]);
+    s.wait(1);
+    let card = s.vcx.debug_bounds("qr-card").unwrap();
+    s.vcx.update(|_, cx| streamer::set(true, cx));
+    s.vcx.run_until_parked();
+    assert!(!s.drawn("qr-card"));
+    let covered = s.vcx.debug_bounds("qr-covered");
+    assert_eq!(covered, Some(card), "nothing moves");
+    s.vcx.update(|_, cx| streamer::set(false, cx));
+    s.vcx.run_until_parked();
+    assert!(s.drawn("qr-card") && !s.drawn("qr-covered"));
+    s.wait(1);
+    assert!(s.on_form());
+}
+
 /// A code nobody scans gives way to the next, a few times.
 #[gpui::test]
 fn an_old_code_gives_way_to_a_new_one(cx: &mut TestAppContext) {
@@ -381,7 +399,7 @@ fn an_empty_address_is_asked_for(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_ended_session_makes_room_for_the_phone(cx: &mut TestAppContext) {
     use owncord_client::types::{ConnectionState, TerminalReason};
-    let mut s = Screen::open(cx, []);
+    let mut s = Screen::open(cx, [Err(FailureKind::NoPhoneSignIn.into())]);
     let session = SessionId::new(7).unwrap();
     let models = s.models.clone();
     s.vcx.update(|_, cx| {

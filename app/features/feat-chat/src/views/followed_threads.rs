@@ -16,7 +16,8 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId, ThreadAction, ThreadRow};
 use owncord_ui::components::{ChannelGlyph, ChannelRowView};
 use owncord_ui::kit::{IconName, MenuItem, context_menu};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::streamer;
+use owncord_ui::{Key, Text, Theme};
 
 use super::channel_menu::MenuSource;
 use super::shell::ServerShell;
@@ -87,7 +88,7 @@ pub(super) fn rows(
             let (unread, mentions) = activity.unread(session, id);
             let row = ChannelRowView::new(
                 thread_key(id),
-                UserText::new(t.name.to_string()),
+                streamer::line(&t.name, cx),
                 ChannelGlyph::Thread,
             )
             .active(open == Some(id))

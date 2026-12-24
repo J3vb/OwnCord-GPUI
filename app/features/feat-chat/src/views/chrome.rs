@@ -17,6 +17,7 @@ use owncord_client::types::SessionId;
 use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
+use owncord_ui::streamer;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{
     Button, Ground, Key, ServerFace, Text, Theme, ThemeTokens, name_tooltip, name_width,
@@ -28,7 +29,7 @@ use super::own_face::{own_name, own_picture};
 use super::own_status::status_menu;
 use super::server_away;
 use super::server_folders::{
-    FolderLook, folder_extra, folder_name, folder_row, folder_tab, movable, tab_slots,
+    FolderLook, all_mentions, folder_extra, folder_name, folder_row, folder_tab, movable, tab_slots,
 };
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
@@ -130,7 +131,7 @@ fn server_tabs(
     let slots = tab_slots(shell.models.read(cx), cx);
     let mentions = |slot: &TabSlot| -> u32 {
         let inside = slot.servers().iter().filter_map(|i| entries.get(*i));
-        inside.map(|e| e.mentions).sum()
+        all_mentions(inside.map(|e| e.mentions))
     };
     let name_of = |at: usize| SharedString::from(entries[at].name.to_string());
     let names: Vec<f32> = slots
@@ -263,7 +264,7 @@ fn server_tabs(
                             .min_w_0()
                             .max_w(px(TAB_NAME_MAX))
                             .truncate()
-                            .child(name.clone()),
+                            .child(streamer::server_name(&e.key, name.clone(), cx)),
                     )
                     .when(e.mentions > 0, |d| d.child(mention_pill(e.mentions, cx))),
                 TabMode::Icon => d.when(e.mentions > 0, |d| {
@@ -277,8 +278,9 @@ fn server_tabs(
                 }),
             })
             .when(cut || away.is_some(), |d| {
-                let why = away.map(|_| server_away::why(e));
-                d.tooltip(name_tooltip(name.clone(), why))
+                let why = away.map(|_| server_away::why(e, cx));
+                let name = streamer::server_text(&e.key, &e.name, cx);
+                d.tooltip(name_tooltip(name, why))
             });
         let key = SharedString::from(e.key.to_string());
         let item = TabItem::Server(Arc::clone(&e.key));

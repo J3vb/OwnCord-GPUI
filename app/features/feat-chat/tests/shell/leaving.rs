@@ -9,23 +9,32 @@ fn with_link(
     cx: &mut TestAppContext,
     text: &str,
 ) -> (VisualTestContext, gpui::Point<gpui::Pixels>) {
-    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let (vcx, _, at) = with_message(cx, text);
+    (vcx, at)
+}
+
+/// [`with_link`] with the models, for a message that changes.
+fn with_message(
+    cx: &mut TestAppContext,
+    text: &str,
+) -> (
+    VisualTestContext,
+    Entity<ViewModels>,
+    gpui::Point<gpui::Pixels>,
+) {
+    use owncord_client::types::{DeltaKind, Rev};
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    vcx.update(|_, cx| {
-        owncord_services::init_trusted_sites(Arc::default(), cx);
-        models.update(cx, |m, cx| {
-            let snapshot = DeltaKind::WindowSnapshot {
-                window: WindowKey(ch(fixtures::GENERAL)),
-                rev: Rev(9),
-                rows: fixtures::messages_with(fixtures::GENERAL, &["plain words", text]),
-                stale: false,
-            };
-            m.apply_group(DeltaGroup::new(session(), Rev(9), vec![snapshot]), cx);
-        });
-    });
-    vcx.run_until_parked();
+    vcx.update(|_, cx| owncord_services::init_trusted_sites(Arc::default(), cx));
+    let snapshot = DeltaKind::WindowSnapshot {
+        window: WindowKey(ch(fixtures::GENERAL)),
+        rev: Rev(9),
+        rows: fixtures::messages_with(fixtures::GENERAL, &["plain words", text]),
+        stale: false,
+    };
+    apply(&models, &mut vcx, 9, snapshot);
     let row = bounds(&mut vcx, "message-row-1");
-    (vcx, gpui::point(row.left() + px(75.), row.top() + px(12.)))
+    let at = gpui::point(row.left() + px(75.), row.top() + px(12.));
+    (vcx, models, at)
 }
 
 fn follow(vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
@@ -136,4 +145,31 @@ fn the_question_says_what_is_odd(cx: &mut TestAppContext) {
         assert_eq!(vcx.debug_bounds("leaving-says").is_some(), says, "{text}");
         assert_eq!(vcx.debug_bounds("leaving-trust").is_some(), trust, "{text}");
     }
+}
+
+/// An edit closes what the reader opened: the next click opens the new
+/// spoiler and does not follow the link in it.
+#[gpui::test]
+fn an_edit_closes_an_opened_spoiler(cx: &mut TestAppContext) {
+    use owncord_client::types::DeltaKind;
+    let (mut vcx, models, at) = with_message(cx, "||[the hint](https://a.example/)||");
+    let asks = |vcx: &mut VisualTestContext| {
+        follow(vcx, at);
+        let asks = vcx.debug_bounds("leaving-dialog").is_some();
+        tap(vcx, "escape");
+        asks
+    };
+    assert!(!asks(&mut vcx), "the first click opens the spoiler");
+    assert!(asks(&mut vcx));
+
+    let texts = ["plain words", "||[the answer](https://a.example/)||"];
+    let edited = Arc::clone(&fixtures::messages_with(fixtures::GENERAL, &texts)[1]);
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let kind = DeltaKind::MessageReplaced {
+        window,
+        row: edited,
+    };
+    apply(&models, &mut vcx, 10, kind);
+    assert!(!asks(&mut vcx), "closed again");
+    assert!(asks(&mut vcx));
 }

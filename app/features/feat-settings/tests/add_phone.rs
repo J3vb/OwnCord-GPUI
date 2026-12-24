@@ -195,11 +195,11 @@ fn the_code_is_covered_when_others_may_see_it(cx: &mut TestAppContext) {
     let mut p = row(cx);
     p.show_code();
     p.vcx.update(|_, cx| streamer::set(true, cx));
-    assert!(p.drawn("add-phone-covered") && !p.drawn("qr-card"));
+    assert!(p.drawn("qr-covered") && !p.drawn("qr-card"));
     p.vcx.update(|_, cx| streamer::set(false, cx));
     assert!(p.drawn("qr-card"));
     p.vcx.deactivate_window();
-    assert!(p.drawn("add-phone-covered") && !p.drawn("qr-card"));
+    assert!(p.drawn("qr-covered") && !p.drawn("qr-card"));
     p.vcx.executor().advance_clock(Duration::from_secs(2));
     assert!(p.drawn("add-phone"));
 }

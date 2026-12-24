@@ -986,7 +986,8 @@ handshake" state.
 - A panic while a session reads one frame ends the connection as one that
   cannot be read. The next one starts from the full state, and the screen is
   told all of it: half of a change may have reached the state. A panic anywhere
-  else in the session's task ends the session, which then says it is closed.
+  else in the session's task ends the session, and the server's page says the
+  connection stopped and offers to try again.
 - A panic in another tokio task surfaces as `JoinError`; its owner treats it as
   a failure of that subsystem (voice leaves with an error).
   A panic on the GPUI thread ends the process with a crash record.
@@ -1078,8 +1079,13 @@ Requirements with stable IDs; PRs and tests cite them.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the
   server session and caches for that (server, account). Sign-out keeps the
   identity key, so signing in again keeps the voice identity others have
-  pinned; forget removes it too.
-- **KEY-7** Linux release builds set `PR_SET_DUMPABLE=0`.
+  pinned; forget removes it too. What is to go is noted in `profiles.json`
+  (`leftovers`: server key, account and which parts, at most 256, no secrets)
+  in the same write that takes the account or the server off the list, and
+  leaves that list only once the system keychain was asked and all of it is
+  gone; it is tried again at each start and after each sign-in. A sign-in takes
+  back what it uses.
+- **KEY-7** Dropped: the Linux app stays visible to the crash recorder (D-500).
 - **KEY-8** Keychain calls run on the blocking pool with a 10 s timeout, show a
   "waiting for keyring" state when slow, and are never on the B1 critical path
   (the token is read after the skeleton UI is painted).
@@ -1118,6 +1124,10 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **REN-5** Code highlighting off the UI thread, size cap 20 KB, backtrack
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
+  Message text is drawn without the characters that force a direction and with
+  at most six marks on a letter. Editing and copying use the text as sent.
+  Where only the start of a message is known (the quote over a reply, the
+  preview of a forum post), a spoiler that does not close hides what follows.
 - **REN-7** No embedded web content but YouTube's player, in a web view that
   loads nothing else, keeps nothing and can ask the app for nothing (D-456).
 - **REN-8** Notification text is plain; Linux escapes body markup when the
@@ -1130,8 +1140,12 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **IMG-2** Format from magic bytes; Content-Type and extension are hints.
 - **IMG-3** Header first: refuse side > 16,384, > 40 MP stills, > 16 MP per
   animation frame, > 1,000 frames, > 256 MiB decoded, > 16 MiB input; decoder
-  limits set too, for PNG when it is built (32 MiB until the pixels). A WebP
-  whose bitstream has another size than its container declares is refused.
+  limits set too, for PNG when it is built (32 MiB until the pixels). A GIF's
+  frames are each held to the limits by the size they state, which may pass the
+  canvas. A WebP whose bitstream has another size than its container declares,
+  or whose metadata goes on after the end of the file, is refused, and so is a
+  lossless one with more than 4,096 groups of Huffman codes or more of them
+  than blocks (`patches/README.md`).
 - **IMG-4** Decode on a bounded pool with a time budget and `catch_unwind`;
   failure is a placeholder.
 - **IMG-5** A helper-process decode sandbox is required before any C decoder.
@@ -1143,6 +1157,7 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 
 - **EXT-1** Nothing fetched from third parties until the user opted in per
   server profile; consent is checked in the client data layer, not per view.
+  Of the servers a media server names to help a call, only relays are used (D-507).
 - **EXT-2** HTTPS on 443 only; resolve, vet every address against the shared
   block list, dial only vetted addresses, manual redirects (max 3, re-checked).
 - **EXT-3** Streaming byte caps, sniffed content types, concurrency and total
@@ -1349,7 +1364,14 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     without a local call sets `ElsewhereOnAccount`, never a leave.
   - The server ending the call ends `HeldHere` without a `voice_leave`: a
     `voice_leave` broadcast for the user in the held channel (one that
-    belongs to an earlier stay in it is ignored).
+    belongs to an earlier stay in it is ignored). The user's own
+    `voice_state` for another channel, with no join outstanding and not
+    within 5 s of a resume, ends it as a call moved to another device. A
+    switch can overtake such a row: one for a channel the user was in before
+    is passed over until the `voice_leave` there, 10 s at most.
+  - Core reads who is in a channel from a `voice_roster` only between the
+    `voice_token` and the `voice_config` of a join; after a resume the frame
+    brings keys and watch sets.
   - A drop the server did not wait for (D-255; it keeps a call 15 s) is no
     end: a `ready` roster without the user, or their own `voice_leave`
     replayed within 5 s of a resume or while the media room is lost too, is
@@ -1376,8 +1398,8 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
   - Media reconnect and rejoin recovery apply only to `HeldHere`.
   - `voice_disconnected` from a session that does not own the call, and
     `voice_moved` from a session that neither owns the call, has a join
-    outstanding nor just had its call ended by the server, are ignored for
-    the call.
+    outstanding nor had its call ended by the server in the last 15 s, are
+    ignored for the call.
 - libwebrtc and audio devices initialise on first join only. The device
   callbacks run at raised priority on Windows, not on Linux (D-514).
 
@@ -1429,7 +1451,10 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - Roster events reach the machine in order through `VoiceInbound`: the roster
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
-  never missed across a reconnect.
+  never missed across a reconnect. After every frame that changed it core also
+  compares its roster with what it signalled so far and signals the
+  difference, so the machine and the screen always have the same people in the
+  call.
 - A peer's announce without its own `identity_public_key` reaches the engine
   with the member's published key (the protocol's verify rule), and again
   when that key changes; a key the announce carries is never replaced
@@ -1442,6 +1467,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The staged-switch timer (about 2 s) and the rotation timer belong to the join
   attempt and die with it. Invariant (tested): every join attempt uses a new
   ephemeral key, so a late offer meant for a previous call cannot decrypt.
+  A member whose holder sends no new key after somebody left asks with a new
+  one as well.
 - Interop: golden vectors per PR; live calls against the current client
   (`tests/interop`, D-58) on path-filtered PRs and nightly, and as a required
   manual check for voice PRs.
@@ -1664,7 +1691,7 @@ first-run import.
 | --- | --- | --- | --- |
 | Tokens, remembered passwords, identity private keys, outbox sealing keys | OS keychain, service `com.owncord.native` | keychain entries | OS; read-back verified |
 | Settings (global, per server, per account, per channel), keybinds | `<config>/settings.json` | versioned JSON | owner-only; no secrets |
-| Server profiles | `<config>/profiles.json` | versioned JSON | owner-only |
+| Server profiles, and what removed ones left (KEY-6) | `<config>/profiles.json` | versioned JSON | owner-only |
 | Window place and layout (D-233) | `<config>/layout.json` | versioned JSON | owner-only |
 | Notification levels and mutes per server | `<config>/notifications.json` | versioned JSON | owner-only |
 | Sites whose links open without asking | `<config>/trusted_sites.json` | versioned JSON | owner-only |
@@ -1682,13 +1709,16 @@ first-run import.
 | Warm-start snapshot (channel tree, read state, last navigation; no message bodies) | `<data>/accounts/<server-key-hash>/<userId>/snapshot.json` | versioned JSON, disposable | owner-only (O-08) |
 | Drafts and outbox | `<data>/accounts/<server-key-hash>/<userId>/outbox.sealed` | versioned, sealed | owner-only; AES-256-GCM (11.3) |
 | Image and attachment cache | `<cache>/accounts/<server-key-hash>/<userId>/blobs/` | content-addressed files | owner-only, size-capped (256 MB default), wiped on sign-out/forget |
+| Videos opened in another app | `<cache>/accounts/<server-key-hash>/<userId>/opened/` | files, the newest few | owner-only, wiped with the cached images and on sign-out/forget |
+| Where unfinished saves lie (D-155) | `<data>/parts/` | one path each | owner-only, gone with the part file |
 | Logs, crash records | `<data>/logs/` | rolling text | owner-only, redacted |
 | The run in progress and its native crash (D-353) | `<data>/logs/run.json`, `<data>/logs/crash.txt` | JSON, one line | owner-only, no names |
 
 Directories come from `directories` (`%APPDATA%\OwnCordNative`,
 `%LOCALAPPDATA%\OwnCordNative`, XDG dirs with `owncord-native`). None are
-shared with the current client. Nothing is keyed by server
-alone except pins and call volumes.
+shared with the current client. Only pins, notification choices, the layout
+and call volumes are keyed by server alone; all but the pins go when the user
+removes the server.
 
 ### 11.2 Writes and migrations
 
@@ -1809,10 +1839,9 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
     non-decreasing sequence (from `update_state.json`), size, hash and artifact
     signature, then handoff (NSIS passive; atomic AppImage replace; deb per
     O-13);
-  - **epoch gate**: an update that raises the epoch is offered only when every
-    saved profile's `last_known_epoch` (from `server-info`, with its date) has
-    reached it; an unknown epoch counts as "not reached" and the banner names
-    the server;
+  - **epoch warning**: an update of another epoch is offered with the names of
+    the saved servers whose `last_known_epoch` (from `server-info`, with its
+    date) is not that one (UI-192); an unknown epoch counts as "not there yet";
   - background checks are a setting with a first-run disclosure, because they
     contact GitHub (O-12);
   - an update can be offered to a percentage of installs

@@ -200,6 +200,88 @@ fn offers_are_paced_under_the_servers_limit_from_one_shared_budget() {
 }
 
 #[test]
+fn only_somebody_the_roster_shows_is_offered_a_key() {
+    let (mut c, _) = joined_holder(1, &[1, 2]);
+    // Announced, not listed (yet): the ones listed don't wait for it.
+    let out =
+        c.m.handle(t0(), Input::Announce(FakePeer::new(3).announce(true, true)));
+    assert!(offers(&out).is_empty());
+    let out =
+        c.m.handle(t0(), Input::Announce(FakePeer::new(2).announce(true, true)));
+    assert_eq!(offer_targets(&out), vec![uid(2)]);
+    // Nor on a resume.
+    let out = c.m.handle(t0(), Input::Resumed);
+    assert_eq!(offer_targets(&out), vec![uid(2)]);
+    let now = t0();
+    let out = c.m.handle(now, Input::PeerJoined(uid(3)));
+    assert!(offers(&out).is_empty());
+    let out = c.m.handle(now + SHOWN_BEFORE_KEY, Input::Tick);
+    assert_eq!(offer_targets(&out), vec![uid(3)]);
+}
+
+/// Somebody who comes into the running call and is gone again before their
+/// row was up for its time never gets the key, in whatever order it came.
+#[test]
+fn who_comes_and_goes_at_once_is_offered_no_key() {
+    let ms = Duration::from_millis;
+    for state_first in [true, false] {
+        let (mut c, _) = joined_holder(1, &[1, 2]);
+        c.m.handle(t0(), Input::Announce(FakePeer::new(2).announce(true, true)));
+        let now = t0();
+        let mut came = [
+            Input::PeerJoined(uid(99)),
+            Input::Announce(FakePeer::new(99).announce(true, true)),
+        ];
+        if !state_first {
+            came.reverse();
+        }
+        let mut out = Vec::new();
+        for (at, input) in came.into_iter().enumerate() {
+            out.extend(c.m.handle(now + ms(at as u64 * 50), input));
+        }
+        out.extend(c.m.handle(now + SHOWN_BEFORE_KEY - ms(1), Input::Tick));
+        assert!(offers(&out).is_empty(), "{state_first}");
+        let left = now + SHOWN_BEFORE_KEY - ms(1);
+        let out = c.m.handle(left, Input::PeerLeft(uid(99)));
+        assert_eq!(set_keys(&out).len(), 1, "a leave makes a new key");
+        assert_eq!(offer_targets(&out), vec![uid(2)], "at once");
+        // Back: the time starts over.
+        c.m.handle(left, Input::PeerJoined(uid(99)));
+        let out = c.m.handle(
+            left,
+            Input::Announce(FakePeer::new(99).announce(true, true)),
+        );
+        assert!(offers(&out).is_empty());
+        assert_eq!(c.m.next_deadline(), Some(left + SHOWN_BEFORE_KEY));
+        let out = c.m.handle(left + SHOWN_BEFORE_KEY, Input::Tick);
+        assert_eq!(offer_targets(&out), vec![uid(99)]);
+    }
+}
+
+/// Only somebody new waits: not who was there when this holder joined, nor
+/// who a later roster lists again.
+#[test]
+fn who_was_there_when_the_holder_joined_is_offered_the_key_at_once() {
+    let mut c = client(1);
+    let now = t0();
+    let role = KeyRole::Holder;
+    c.m.handle(now, Input::JoinStarted { role });
+    let announce = |id| Input::Announce(FakePeer::new(id).announce(true, true));
+    c.m.handle(now, Input::PeerJoined(uid(2)));
+    assert_eq!(offer_targets(&c.m.handle(now, announce(2))), vec![uid(2)]);
+    c.m.handle(now, Input::Roster(vec![uid(1), uid(2), uid(3)]));
+    assert_eq!(offer_targets(&c.m.handle(now, announce(3))), vec![uid(3)]);
+
+    c.m.handle(now, Input::Roster((1..=4).map(uid).collect()));
+    assert!(offers(&c.m.handle(now, announce(4))).is_empty());
+    let out = c.m.handle(now, Input::Resumed);
+    assert_eq!(offer_targets(&out), vec![uid(2), uid(3)]);
+    let later = now + SHOWN_BEFORE_KEY;
+    let again = Input::Roster((1..=4).map(uid).collect());
+    assert_eq!(offer_targets(&c.m.handle(later, again)), vec![uid(4)]);
+}
+
+#[test]
 fn a_queued_offer_for_a_replaced_key_is_never_sent() {
     let ids: Vec<i64> = (1..=70).collect();
     let (mut c, _) = joined_holder(1, &ids);

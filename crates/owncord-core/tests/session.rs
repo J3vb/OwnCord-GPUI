@@ -15,6 +15,8 @@
 
 #[path = "session/again.rs"]
 mod again;
+#[path = "session/certificate.rs"]
+mod certificate;
 mod common;
 #[path = "session/connection.rs"]
 mod connection;

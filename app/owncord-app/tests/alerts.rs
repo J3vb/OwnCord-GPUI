@@ -29,7 +29,7 @@ use owncord_ui::{ToastKind, toast};
 use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Notice>>);
+struct Recorder(Mutex<Vec<Notice>>, Mutex<Vec<Arc<str>>>);
 
 impl Recorder {
     fn notices(&self) -> Vec<Notice> {
@@ -42,6 +42,9 @@ impl Notifier for Recorder {
         self.0.lock().unwrap().push(notice);
     }
     fn withdraw(&self, _tag: &NoticeTag) {}
+    fn withdraw_server(&self, server: &Arc<str>) {
+        self.1.lock().unwrap().push(Arc::clone(server));
+    }
 }
 
 fn session(n: u64) -> SessionId {
@@ -174,6 +177,12 @@ impl Rig {
             newer,
         };
         self.apply(1, kind, cx);
+    }
+
+    /// The servers whose notices were taken back.
+    fn taken_back(&self) -> Vec<String> {
+        let servers = self.recorder.1.lock().unwrap();
+        servers.iter().map(ToString::to_string).collect()
     }
 
     fn end(&self, s: u64, cx: &mut TestAppContext) {
@@ -494,6 +503,38 @@ fn a_pending_mention_rise_alerts_when_it_comes_due(cx: &mut TestAppContext) {
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "You were mentioned in #games");
     assert!(!cx.update(|cx| timer_armed(cx)), "nothing left to wait for");
+}
+
+/// A notice shows who wrote and what: it does not outlive the sign-in.
+#[gpui::test]
+fn a_session_that_ends_takes_its_notices_back(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    rig.offer(1, chat(GAMES, 9, FOX), cx);
+    assert_eq!(rig.recorder.notices().len(), 1);
+    assert!(rig.taken_back().is_empty());
+
+    rig.end(1, cx);
+    for _ in 0..2 {
+        cx.update(|cx| drain_at(&rig.queue, &rig.models, rig.t0, cx));
+        assert_eq!(rig.taken_back(), [SERVER], "once");
+    }
+}
+
+/// Edge case: the notices are from before the app was started again, so
+/// nothing alerted in this run.
+#[gpui::test]
+fn a_session_without_an_alert_takes_back_what_an_earlier_run_left(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let drain = |rig: &Rig, cx: &mut TestAppContext| {
+        cx.update(|cx| drain_at(&rig.queue, &rig.models, rig.t0, cx));
+    };
+    drain(&rig, cx);
+    assert_eq!(tracked_sessions_of(cx), 0);
+    assert!(rig.taken_back().is_empty());
+    rig.end(1, cx);
+    drain(&rig, cx);
+    assert_eq!(rig.taken_back(), [SERVER]);
 }
 
 /// Edge case: the session ends while a mention rise is pending.

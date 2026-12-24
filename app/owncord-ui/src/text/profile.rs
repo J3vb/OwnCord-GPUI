@@ -313,7 +313,7 @@ keys! {
     AccountSignedInCount = "{count} devices";
     /// Settings > Account text.
     AccountSignedInAbout =
-        "Every device signed in to your account. A device you sign out can no longer connect.";
+        "Every device signed in to your account. To keep a device out for good, change your password too.";
     /// "Couldn't load your devices.".
     AccountSignedInFailed = "Couldn't load your devices.";
     /// "This device".
@@ -336,8 +336,8 @@ keys! {
     AccountSignedInUnknown = "Unknown device";
     /// "Sign out".
     AccountSignedInEnd = "Sign out";
-    /// "Device signed out. It can no longer connect.".
-    AccountSignedInEnded = "Device signed out. It can no longer connect.";
+    /// "Device signed out. Change your password if it must stay out.".
+    AccountSignedInEnded = "Device signed out. Change your password if it must stay out.";
     /// "Couldn't sign out the device. It is still signed in. Try again.".
     AccountSignedInEndFailed = "Couldn't sign out the device. It is still signed in. Try again.";
     /// "Sign out everywhere".

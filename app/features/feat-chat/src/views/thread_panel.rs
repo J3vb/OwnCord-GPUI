@@ -7,7 +7,6 @@
 mod open;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -22,11 +21,12 @@ use owncord_client::types::{
 };
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
+use owncord_ui::streamer;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, OverlayHost, Text,
-    Theme, UserText, pressable, relative_text,
+    Theme, pressable, relative_text,
 };
-use owncord_viewmodel::{Date, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, ShownAgain, ViewModels, now_unix, parse_rfc3339};
 
 use super::conversation::{Conversation, PaneShared};
 use super::message_actions::Shown;
@@ -34,12 +34,12 @@ use super::message_box::MessageBox;
 use super::messages::{Names, RowContext};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
+use super::revealed::Opened;
 use super::rich::{SeenNames, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
-use starter::starter_view;
 
 mod rows;
 mod starter;
@@ -52,12 +52,14 @@ struct OpenThread {
     pub(super) pane: Entity<Conversation>,
     /// The starter message's revealed spoilers.
     starter_open: StarterOpen,
+    /// Whether the starter of somebody blocked shows all the same.
+    shown_again: ShownAgain,
     _reading: Subscription,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
 
-type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
+type StarterOpen = Rc<RefCell<Opened>>;
 
 /// The view of the thread beside the chat.
 pub struct ThreadPanel {
@@ -135,7 +137,7 @@ impl ThreadPanel {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         let m = models.read(cx);
-        let (blocks, direct) = (m.blocks.clone(), m.direct.clone());
+        let direct = m.direct.clone();
         let (navigator, servers, threads, members, tree, times) = (
             m.navigator.clone(),
             m.servers.clone(),
@@ -144,8 +146,15 @@ impl ThreadPanel {
             m.shown_tree().clone(),
             m.times.clone(),
         );
+        let blocks = m.blocks.clone();
         let names_seen = SeenNames::now(m, cx);
         let subs = vec![
+            cx.observe(&blocks, |this, blocks, cx| {
+                if let Some(open) = &mut this.open {
+                    open.shown_again.follow(blocks.read(cx), open.session);
+                }
+                cx.notify();
+            }),
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 // The connection came or went.
                 this.read_starter(cx);
@@ -179,6 +188,7 @@ impl ThreadPanel {
                 this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
+            streamer::observe(window, cx, Self::update_placeholder),
         ];
         let tray = {
             let (models, message_box) = (models.clone(), message_box.clone());
@@ -415,7 +425,7 @@ impl ThreadPanel {
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else {
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string())
+            Text::new(Key::ThreadPlaceholder).arg("name", streamer::line(&row.name, cx).0)
         };
         self.tray
             .update(cx, |t, cx| t.set_placeholder(text, window, cx));
@@ -607,7 +617,7 @@ impl ThreadPanel {
             &host,
             "delete-thread",
             Text::new(Key::ThreadDeleteTitle),
-            vec![Text::new(Key::ThreadDeleteBody).arg("name", row.name.to_string())],
+            vec![Text::new(Key::ThreadDeleteBody).arg("name", streamer::line(&row.name, cx).0)],
             Text::new(Key::ThreadDeleteConfirm),
             ButtonKind::Danger,
             move |_, cx| {
@@ -782,7 +792,7 @@ impl Render for ThreadPanel {
                                     .truncate()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c.header_primary)
-                                    .child(UserText::new(name).0),
+                                    .child(streamer::line(&name, cx).0),
                             )
                             .child(
                                 div()
@@ -806,10 +816,10 @@ impl Render for ThreadPanel {
                     .children(more)
                     .child(close),
             )
-            .child(starter_view(
+            .child(starter::starter_view(
                 self,
                 row.as_deref(),
-                &open.starter_open,
+                open,
                 window.scale_factor(),
                 cx,
             ))
@@ -906,7 +916,7 @@ pub(crate) fn thread_chip(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text_link)
                     .truncate()
-                    .child(UserText::new(thread.name.to_string()).0),
+                    .child(streamer::line(&thread.name, cx).0),
             )
             .child(
                 div()

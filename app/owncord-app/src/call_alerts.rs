@@ -436,6 +436,7 @@ fn notice(
         &call.username,
         missed,
         view.server_label().as_deref(),
+        view.streamer_mode(),
         target,
     )
 }

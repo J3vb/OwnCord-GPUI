@@ -172,6 +172,10 @@ keys! {
     NoticeStreamerTitle = "OwnCord";
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody = "New message";
+    /// "Incoming call" (the notification of a call in streamer mode).
+    NoticeStreamerCall = "Incoming call";
+    /// "Missed call" (the notification of a missed call in streamer mode).
+    NoticeStreamerMissedCall = "Missed call";
     /// "{name} (BOT)": a webhook's byline in a notification title.
     NoticeWebhookTagged = "{name} (BOT)";
     /// "Webhook": the byline of a webhook whose name is empty.

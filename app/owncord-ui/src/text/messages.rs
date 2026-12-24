@@ -124,6 +124,16 @@ keys! {
     BlockedRunShow = "Show";
     /// Folds them again.
     BlockedRunHide = "Hide";
+    /// Under a list that leaves out one blocked person's message (UI-190).
+    LeftOutMessage = "1 blocked message left out";
+    /// Several of them.
+    LeftOutMessages = "{count} blocked messages left out";
+    /// Under a forum's list, for one post.
+    LeftOutPost = "1 blocked post left out";
+    /// Several of them.
+    LeftOutPosts = "{count} blocked posts left out";
+    /// In the media window's header: files of blocked people, "2 blocked".
+    LeftOutFiles = "{count} blocked";
     /// A reply to a message with attachments and no text, "Attachment" (UI-26).
     ReplyAttachment = "Attachment";
     /// The hover bar's Reply.

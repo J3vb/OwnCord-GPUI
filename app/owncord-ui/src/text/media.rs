@@ -153,8 +153,8 @@ keys! {
     LeavingGoesTo = "It goes to";
     /// The link's text is an address of its own.
     LeavingOtherSite = "The text names another site than the one this link goes to.";
-    /// The address has letters that look like others.
-    LeavingLookAlike = "This address has letters that look like those of another address.";
+    /// The address has characters that look like others, or that do not show.
+    LeavingLookAlike = "This address has characters that can make it look like another address.";
     /// The address starts with a name and an @.
     LeavingUserName = "The part before the @ is a name, not the site this link goes to.";
     /// "Always open links to {host}": the tick box.

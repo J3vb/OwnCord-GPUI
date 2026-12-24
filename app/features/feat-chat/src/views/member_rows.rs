@@ -13,6 +13,7 @@ use owncord_services::{Person, Spot, avatar_picture, opens_profile, people_chat,
 use owncord_ui::components::{MemberRowView, OnJoin, section_label};
 use owncord_ui::kit::{TextField, context_menu};
 use owncord_ui::scroll_bar::{Bar, barred_list};
+use owncord_ui::streamer;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key as Words, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
@@ -215,7 +216,7 @@ fn member_row(
     )
     .status(member.status())
     .color(Theme::name_color(color.and_then(parse_hex), cx))
-    .line(member_line(member))
+    .line(member_line(member).map(|l| streamer::line(&l, cx).0))
     .phone(member.presence.mobile)
     .room(room, join.flatten())
     .on_press(person.map(opens_profile))

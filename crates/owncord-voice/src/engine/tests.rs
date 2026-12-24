@@ -8,6 +8,7 @@ mod harness;
 mod heard_sounds;
 mod joining;
 mod microphone;
+mod others;
 mod playout;
 mod queue;
 mod rejoining;

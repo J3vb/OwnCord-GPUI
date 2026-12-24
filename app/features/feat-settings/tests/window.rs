@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    Actions, Fake, SOUND_LENGTH, bounds, click, open, open_now, open_on, open_tab, press, reveal,
-    session,
+    Actions, Fake, SOUND_LENGTH, bounds, click, double_click, open, open_now, open_on, open_tab,
+    press, reveal, session,
 };
 use feat_settings::advanced::{CONFIRM_SHOWN, Clear, ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsWindow, notifications};
@@ -732,6 +732,15 @@ fn unblock_removes_the_row_once_the_server_agrees(cx: &mut TestAppContext) {
 
     click(&mut vcx, "settings-unblock-2");
     assert!(vcx.debug_bounds("settings-unblock-2").is_none());
+    assert_eq!(*fake.blocked.borrow(), vec![UserId::new(77).unwrap()]);
+}
+
+/// Edge case: the next row stands under the pointer by the second press.
+#[gpui::test]
+fn a_double_click_unblocks_one_person(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    double_click(&mut vcx, "settings-unblock-2");
     assert_eq!(*fake.blocked.borrow(), vec![UserId::new(77).unwrap()]);
 }
 

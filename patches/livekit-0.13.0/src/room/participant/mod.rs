@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: server input is checked. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -238,7 +239,9 @@ pub(super) fn update_info(
     info.disconnect_reason = new_info.disconnect_reason().into();
     info.kind = new_info.kind().into();
     info.kind_details = crate::utils::convert_kind_details(&new_info.kind_details);
-    info.sid = new_info.sid.try_into().unwrap();
+    if let Some(sid) = crate::room::participant_sid(&new_info.sid) {
+        info.sid = sid;
+    }
     info.identity = new_info.identity.into();
     info.joined_at = new_info.joined_at_ms;
 

@@ -36,23 +36,20 @@ impl VoiceOrchestrator {
             away,
         } = ready;
         let held_here = self.keep_after(st, held, away);
+        // Without `complete`, the entry that could not be read may be the
+        // user's own: the call goes on, with the others listed.
+        let listed = |c| (roster.iter()).any(|r| r.user_id == me && r.channel_id == c);
+        let kept = held_here.filter(|o| !after_restart && (!complete || listed(o.channel)));
         if let Some(s) = st.sessions.get_mut(&session) {
             s.server_left = None;
             // A new socket: no older `voice_leave` comes any more.
-            s.stays.clear();
+            (s.stays).retain(|stay| kept.is_some_and(|o| o.request_id == stay.request));
             s.spare = None;
         }
         if let Some(owner) = held_here
             && !after_restart
-            && !roster
-                .iter()
-                .any(|r| r.user_id == me && r.channel_id == owner.channel)
+            && kept.is_none()
         {
-            if !complete {
-                // The entry that could not be read may be the
-                // user's own: the call goes on.
-                return;
-            }
             let mine = roster.iter().find(|r| r.user_id == me);
             let cut = mine.and_then(|row| st.take_cut(session, row.channel_id));
             if let Some(join) = cut {

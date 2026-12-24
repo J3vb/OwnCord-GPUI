@@ -371,14 +371,29 @@ impl DiagnosticsPage {
     }
 
     fn copy(&mut self, what: Copied, cx: &mut Context<Self>) {
-        let text = match what {
-            Copied::Report => self.actions.diagnostics_report(&self.results),
+        match what {
+            Copied::Report => {
+                let text = self.actions.diagnostics_report(&self.results);
+                self.copy_text(what, text, cx);
+            }
             Copied::Lines => {
                 let tz = self.models.read(cx).tz();
                 let lines: Vec<String> = self.lines.iter().map(|l| line_text(l, tz)).collect();
-                lines.join("\n")
+                // The lines are for somebody else to read, as a saved report.
+                let text = cx.background_executor().spawn(async move {
+                    owncord_client::support::without_secrets(&lines.join("\n"))
+                });
+                cx.spawn(async move |this, cx| {
+                    let text = text.await;
+                    this.update(cx, |this, cx| this.copy_text(what, text, cx))
+                        .ok();
+                })
+                .detach();
             }
-        };
+        }
+    }
+
+    fn copy_text(&mut self, what: Copied, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         let timer = cx.background_executor().timer(COPIED);
         let back = cx.spawn(async move |this, cx| {

@@ -324,6 +324,18 @@ impl Task {
         }
     }
 
+    /// The server sends a `ready` once, right after an `auth_ok` without a
+    /// replay. Another one is not read: the next connection starts from a
+    /// `ready` of its own.
+    fn refuses_ready(&mut self, kind: ServerMsgType, ctx: &AttemptCtx) -> bool {
+        let refused = kind == ServerMsgType::Ready && !ctx.expect_ready && !ctx.source_unknown;
+        if refused {
+            bump(&self.counters.decode_failures);
+            self.full_state_owed = true;
+        }
+        refused
+    }
+
     pub(super) fn dispatch(
         &mut self,
         env: &Envelope<'_>,
@@ -334,6 +346,11 @@ impl Task {
             bump(&self.counters.unknown_types);
             return None;
         };
+        if self.refuses_ready(kind, ctx) {
+            return Some(AttemptEnd::Unreadable {
+                healthy: healthy(ctx),
+            });
+        }
         let next = self.rev.next();
         let decoded = match kind {
             ServerMsgType::Ready => decode(env).map(|r: Ready| {
@@ -416,7 +433,7 @@ impl Task {
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
                         me,
-                        roster: r.voice_states.to_vec(),
+                        roster: self.domain.voice_roster(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
                         away: self.away(),
@@ -632,30 +649,12 @@ impl Task {
                 // At once: it may be back with the next frame.
                 self.follow_access(Some(live));
             }),
-            ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
-                if self
-                    .outstanding_join
-                    .is_some_and(|(r, c)| Some(r) == env.id || c == t.channel_id)
-                {
-                    self.outstanding_join = None;
-                }
-                self.voice(VoiceSignal::Token {
-                    channel: t.channel_id,
-                    request: env.id,
-                    url: t.url,
-                    direct_url: t.direct_url.filter(|u| !u.is_empty()),
-                    token: t.token,
-                    key_holder: t.is_key_holder,
-                });
-            }),
-            ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
-                self.voice_left_behind(&s.0);
-                if self.domain.apply_voice_state(&s.0) {
-                    self.roster_changed();
-                }
-                self.actions.voice_state_shown(&s.0);
-                self.voice(VoiceSignal::State(s.0));
-            }),
+            ServerMsgType::VoiceToken => {
+                decode(env).map(|t: VoiceTokenFrame| self.voice_token(t, env.id))
+            }
+            ServerMsgType::VoiceState => {
+                decode(env).map(|s: VoiceStateFrame| self.voice_state(s.0))
+            }
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
                     self.roster_changed();
@@ -676,27 +675,9 @@ impl Task {
                     bump(&self.counters.voice_frames_refused);
                 }
             }),
-            ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
-                // States, then keys, then watch sets (protocol.md
-                // `voice_roster`).
-                let mut changed = false;
-                for s in r.states {
-                    self.voice_left_behind(&s);
-                    changed |= self.domain.apply_voice_state(&s);
-                    self.voice(VoiceSignal::State(s));
-                }
-                if changed {
-                    self.domain.voice_resynced();
-                    self.roster_changed();
-                }
-                for a in r.keys {
-                    self.voice_announce(a);
-                }
-                for w in r.watching {
-                    self.domain.apply_voice_watching(w);
-                }
-                self.signal_watching();
-            }),
+            ServerMsgType::VoiceRoster => {
+                decode(env).map(|r: VoiceRosterFrame| self.voice_roster(r))
+            }
             ServerMsgType::VoiceWatching => decode(env).map(|w: VoiceWatching| {
                 self.domain.apply_voice_watching(w);
                 self.signal_watching();
@@ -715,6 +696,9 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceConfig => decode(env).map(|c: VoiceConfig| {
+                self.desk
+                    .roster_due
+                    .take_if(|due| due.channel == c.channel_id);
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
@@ -815,6 +799,7 @@ impl Task {
             // (section 5.5).
             _ => Ok(()),
         };
+        self.signal_roster();
         decoded
             .err()
             .and_then(|e| self.on_unread(kind, env.seq.is_some(), &e, ctx))

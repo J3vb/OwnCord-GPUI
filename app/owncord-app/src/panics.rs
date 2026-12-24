@@ -46,12 +46,31 @@ pub fn install() {
     }));
 }
 
-/// The panic's message without the value some end with (`unwrap` on an
-/// error, a failed comparison): it could hold what a message or a name says
-/// (LOG-1).
+/// Rust's own messages that quote code.
+const QUOTES_CODE: &[&str] = &[
+    "called `Result::unwrap()` on an `Err`",
+    "called `Result::unwrap_err()` on an `Ok`",
+    "called `Option::unwrap()` on a `None`",
+    "assertion `left == right` failed",
+    "assertion `left != right` failed",
+];
+
+/// The panic's message without the values in it (`unwrap` and `expect` on an
+/// error, what a library was given): one could hold what a message or a name
+/// says (LOG-1). A message that quotes something ends at its first colon or
+/// quote.
 fn reason(message: &str) -> &str {
     let first = message.lines().next().unwrap_or_default();
-    first.split(" value: ").next().unwrap_or_default()
+    let first = first.split(" value: ").next().unwrap_or_default();
+    let code = QUOTES_CODE.iter().find(|c| first.starts_with(**c));
+    let (own, rest) = first.split_at(code.map_or(0, |c| c.len()));
+    let quotes = ['"', '`', '\u{201c}', '\u{ab}'];
+    let Some(quote) = rest.find(quotes).or_else(|| rest.find(" '")) else {
+        return first;
+    };
+    let before = &rest[..quote];
+    let end = own.len() + before.find(": ").unwrap_or(before.len());
+    first[..end].trim_end()
 }
 
 #[cfg(test)]
@@ -66,6 +85,21 @@ mod tests {
         assert_eq!(reason(compare), "assertion `left == right` failed");
         let index = "index out of bounds: the len is 3 but the index is 5";
         assert_eq!(reason(index), index);
+        let none = "called `Option::unwrap()` on a `None` value";
+        assert_eq!(reason(none), none);
+        let plain = "couldn't make a texture: out of memory";
+        assert_eq!(reason(plain), plain);
+        for quoted in [
+            "bad input: \"hello secret\"",
+            "bad input: hello secret \"x\"",
+            "bad input: Custom { kind: Other, error: \"hello secret\" }",
+            "bad input `hello secret`",
+            "bad input 'hello secret'",
+        ] {
+            assert_eq!(reason(quoted), "bad input", "{quoted}");
+        }
+        let told = "assertion `left == right` failed: got \"hello secret\"";
+        assert_eq!(reason(told), "assertion `left == right` failed");
         assert_eq!(reason(""), "");
     }
 }

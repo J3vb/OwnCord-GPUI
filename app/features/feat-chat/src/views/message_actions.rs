@@ -21,7 +21,7 @@ use owncord_ui::errors::refusal;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, MessageListEvent,
-    Text, Theme, Toast, ToastKind, toast,
+    Text, Theme, Toast, ToastKind, streamer, toast,
 };
 use owncord_viewmodel::autocomplete::{
     PickedMention, apply_picked_mentions, named_mentions, readable_mentions,
@@ -852,7 +852,7 @@ impl ServerShell {
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
     /// Cancel has the focus. With Shift held the message goes at once.
     pub fn ask_delete(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(message) = row.server_id() else {
+        let (Some(message), Some(session)) = (row.server_id(), self.session(cx)) else {
             return;
         };
         let channel = row.channel;
@@ -866,7 +866,7 @@ impl ServerShell {
         let preview = (!row.is_server_row()).then(|| {
             let names = self.names.borrow();
             let time = say_time(self.models.read(cx), None, cx);
-            let text = plain_text(&row.content, &names, &time);
+            let text = plain_text(&row.content, &names, streamer::on(cx), &time);
             Text::new(Key::DeletePreview)
                 .arg("author", author_names(row, &names).0)
                 .arg("text", super::delete_preview::says(row, text))
@@ -883,14 +883,17 @@ impl ServerShell {
             Text::new(Key::ActionDelete),
             ButtonKind::Danger,
             move |_, cx| {
-                drop(shell.update(cx, |s, cx| s.delete_message(channel, message, cx)));
+                drop(shell.update(cx, |s, cx| {
+                    // Message numbers are per server.
+                    if s.session(cx) == Some(session) {
+                        s.delete_message(channel, message, cx);
+                    }
+                }));
             },
             window,
             cx,
         );
-        if let Some(session) = self.models.read(cx).navigator.read(cx).session() {
-            self.dialog_shows(session, channel, dialog.entity_id());
-        }
+        self.dialog_shows(session, channel, dialog.entity_id());
     }
 }
 

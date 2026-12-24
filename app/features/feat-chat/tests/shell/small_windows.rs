@@ -75,7 +75,7 @@ fn a_long_name_leaves_room_for_the_quoted_text(cx: &mut TestAppContext) {
             author_name: Arc::from(LONG),
             byline: Byline::Member,
             avatar: None,
-            text: Arc::from("what was said"),
+            text: Arc::new(owncord_ui::parse_markup("what was said")),
             has_attachments: false,
         }),
     }));

@@ -358,6 +358,31 @@ async fn an_incoming_call_rings_and_is_missed_when_the_caller_leaves() {
     h.finish().await;
 }
 
+/// The server holds back the calls of someone blocked in a direct message,
+/// not in a group.
+#[tokio::test(start_paused = true)]
+async fn a_blocked_person_rings_nobody_here() {
+    let server = FakeServer::new();
+    let alice = device(&server, "alice", ALICE, "alice");
+    let bob = device(&server, "bob", BOB, "bob");
+    let (dm, other) = (server.add_dm(ALICE, 0), server.add_dm(BOB, 0));
+    server.set_blocked(&[uid(ALICE)]);
+    let mut h = Harness::connected(&server).await;
+    alice.send("voice_join", json!({"channel_id": dm}));
+    alice.send("call_ring", json!({"channel_id": dm}));
+    bob.send("voice_join", json!({"channel_id": other}));
+    bob.send("call_ring", json!({"channel_id": other}));
+    h.until("ringing", |h| {
+        h.calls()
+            .incoming
+            .as_ref()
+            .is_some_and(|c| c.from == uid(BOB))
+    })
+    .await;
+    assert_eq!(h.alerts.calls(), [(true, other)]);
+    h.finish().await;
+}
+
 /// Edge case: the user's other device declines; the ring here stops and
 /// nothing counts as missed.
 #[tokio::test(start_paused = true)]

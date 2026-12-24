@@ -7,7 +7,7 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
@@ -42,6 +42,7 @@ mod connection;
 mod dispatch;
 mod dm_requests;
 mod dms;
+mod failure;
 mod handle;
 mod history;
 mod own_status;
@@ -192,6 +193,9 @@ struct AttemptCtx {
     unread_kinds: HashSet<owncord_proto::ServerMsgType>,
 }
 
+/// How long after its `voice_token` a join waits for who is in the channel.
+const ROSTER_WAIT: Duration = Duration::from_secs(10);
+
 /// The shortest and the longest a server's `Retry-After` holds the next
 /// dial.
 const MIN_BUSY_WAIT: Duration = Duration::from_secs(5);
@@ -216,6 +220,8 @@ struct Task {
     alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// Who is in which voice channel, as the signals so far tell it.
+    voice_told: BTreeMap<UserId, ChannelId>,
     /// The app's last word on whether the user is away from the PC.
     user_away: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
@@ -302,6 +308,8 @@ struct Task {
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
     pings: Vec<oneshot::Sender<()>>,
     terminal: Option<TerminalReason>,
+    /// [`SessionCommand::CertForgotten`] came since the last dial began.
+    cert_forgotten: bool,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,

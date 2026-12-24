@@ -73,6 +73,10 @@ impl Resolve for LineResolve<'_> {
         tree.channel(id).map(|c| format!("#{}", c.name).into())
     }
 
+    fn streaming(&self) -> bool {
+        owncord_ui::streamer::on(self.cx)
+    }
+
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
         let m = self.models.read(self.cx);
         timestamp_text(unix, style, m.tz(), m.times.read(self.cx), now_unix())

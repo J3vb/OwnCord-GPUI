@@ -134,7 +134,7 @@ impl ConnectView {
             && wanted
             && !now
         {
-            let name = streamer::server_name(server.shown_name(), key, cx);
+            let name = streamer::server_text(key, server.shown_name(), cx);
             let text = Text::new(Key::SessionNotKept).arg("server", name);
             Toast::new(ToastKind::Warning, text).sticky().show(cx);
         }

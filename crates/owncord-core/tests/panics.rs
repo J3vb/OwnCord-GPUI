@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use owncord_core::{
     ConnectionState, DeltaGroup, DeltaKind, DeltaSink, PushOutcome, SessionParams,
-    SharedAccumulator, WindowKey,
+    SharedAccumulator, TerminalReason, WindowKey,
 };
 use owncord_proto::PROTOCOL_EPOCH;
 use owncord_testserver::{FakeServer, MemConnector};
@@ -269,12 +269,13 @@ async fn a_panic_after_a_good_while_waits_only_shortly() {
 
 /// Edge case: a panic anywhere else ends the session, and it says so.
 #[tokio::test(start_paused = true)]
-async fn a_session_that_panicked_is_closed() {
+async fn a_session_that_panicked_says_it_failed() {
     let (mut h, screen) = spawn(server());
     shows(&mut h, &screen, "the tree", |h| !h.view.channels.is_empty()).await;
     screen.boom(Boom::Once(anything));
     h.handle.send_message(ch(1), "hello".into()).unwrap();
-    let closed = |h: &mut Harness| h.state() == ConnectionState::Closed;
-    h.wait("closed", Duration::from_secs(120), closed).await;
+    let failed =
+        |h: &mut Harness| matches!(h.state(), ConnectionState::Terminal(TerminalReason::Failed));
+    h.wait("failed", Duration::from_secs(120), failed).await;
     h.finish().await;
 }

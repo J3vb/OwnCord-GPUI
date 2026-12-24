@@ -13,7 +13,7 @@ use gpui::{
 use owncord_services::{Spot, member_picture};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::voice::{phase_text, tone_color};
-use owncord_ui::{Avatar, Key, ServerIcon, Text, Theme, ThemeTokens, name_tooltip};
+use owncord_ui::{Avatar, Key, ServerIcon, Text, Theme, ThemeTokens, name_tooltip, streamer};
 use owncord_viewmodel::{ServerEntry, ViewModels, VoicePanel, format_call_timer};
 
 use super::chrome::{own_buttons, own_lines};
@@ -77,11 +77,9 @@ fn call_card(shell: &ServerShell, server: &ServerEntry, call: &VoicePanel, cx: &
     let room = (m.voice.read(cx).channel_name())
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
-    let server_name = SharedString::from(server.name.to_string());
-    let on = Text::new(Key::CallOnServer)
-        .arg("server", server_name.clone())
-        .resolve();
-    let face = ServerIcon::new(server.key.to_string(), server_name, px(26.));
+    let name = streamer::server_text(&server.key, &server.name, cx);
+    let on = Text::new(Key::CallOnServer).arg("server", name).resolve();
+    let face = ServerIcon::new(server.key.to_string(), server.name.to_string(), px(26.));
     let (phase, tone) = phase_text(call.phase);
     let (chat, session) = (Rc::clone(&shell.chat), call.session);
 

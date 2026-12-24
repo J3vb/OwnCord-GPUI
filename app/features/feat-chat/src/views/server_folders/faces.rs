@@ -9,7 +9,7 @@ use gpui::{
 use owncord_ui::{AwaySign, Ground, ServerFace, ServerIcon, away_mark, dimmed, unread_mark};
 use owncord_viewmodel::{FolderSlot, ServerEntry};
 
-use super::FolderLook;
+use super::{FolderLook, all_mentions};
 use crate::views::server_away;
 use crate::views::tabs::TabMode;
 
@@ -58,7 +58,7 @@ pub(super) fn faces(
     let inside: Vec<&ServerEntry> = (folder.servers.iter())
         .filter_map(|i| entries.get(*i))
         .collect();
-    let mentions: u32 = inside.iter().map(|e| e.mentions).sum();
+    let mentions = all_mentions(inside.iter().map(|e| e.mentions));
     let unread = mentions == 0 && inside.iter().any(|e| e.unread);
     let size = if look.mode == TabMode::Full || inside.len() < 2 {
         FOLDER_ICON

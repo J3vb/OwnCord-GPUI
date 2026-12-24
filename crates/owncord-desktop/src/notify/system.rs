@@ -1,11 +1,13 @@
 //! Showing notices through the system's notifier, and remembering where a
 //! click on each leads.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use owncord_text::deep_link::{DeepLink, NOTICE_PARAM};
 
+use super::targets::Targets;
 use super::{Notice, NoticeTag, NotifyOptions};
+use owncord_platform::notify::GROUP_END;
 #[cfg(any(target_os = "linux", windows))]
 use owncord_platform::notify::OsNotice;
 
@@ -24,6 +26,10 @@ pub trait Notifier: Send + Sync {
     fn show(&self, notice: Notice);
     /// Removes the notice with `tag`, where the OS allows it.
     fn withdraw(&self, tag: &NoticeTag);
+    /// Removes every notice of the server with key `server`, as
+    /// [`Self::withdraw`] does; those an earlier run left too, where the OS
+    /// still knows them.
+    fn withdraw_server(&self, _server: &Arc<str>) {}
     /// Tells the user something about the app itself; a click brings the
     /// window forward. Returns whether it could be shown.
     fn tell(&self, _title: &str, _body: &str) -> bool {
@@ -46,61 +52,16 @@ pub(super) fn notice_link(link: &DeepLink, token: &str) -> String {
     format!("{}&{NOTICE_PARAM}={token}", link.format())
 }
 
-/// How many notice targets a click can still reach, newest kept.
-pub const REMEMBERED_TARGETS: usize = owncord_platform::notify::REMEMBERED_NOTICES;
-
-/// The OS key of what the app says about itself. A server's notice has the
-/// separator of [`tag_key`] in its key, so it cannot be this one.
+/// The OS key of what the app says about itself. A server's notice has a
+/// [`GROUP_END`] in its key, so it cannot be this one.
 pub(super) const APP_KEY: &str = "app";
 
-/// The OS key of a tag: server key, channel id and what it is about. A
-/// server key holds no control characters, so the separator cannot be forged.
+/// The OS key of a tag: server key, which is its group, channel id and what
+/// it is about. A server key holds no control characters, so the separator
+/// cannot be forged.
 pub(super) fn tag_key(tag: &NoticeTag) -> Arc<str> {
     let about = if tag.call { "\u{1f}call" } else { "" };
-    format!("{}\u{1f}{}{about}", tag.server, tag.channel.get()).into()
-}
-
-/// One live notice: its tag's key, the token in its link and where a click
-/// leads.
-#[derive(Debug)]
-struct Live {
-    key: Arc<str>,
-    token: String,
-    target: NoticeTarget,
-}
-
-/// Where a click on each live notice leads, newest last.
-#[derive(Debug, Default)]
-pub(super) struct Targets(Mutex<Vec<Live>>);
-
-impl Targets {
-    pub(super) fn remember(&self, key: Arc<str>, token: String, target: NoticeTarget) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|n| n.key != key);
-        all.push(Live { key, token, target });
-        if all.len() > REMEMBERED_TARGETS {
-            all.remove(0);
-        }
-    }
-
-    pub(super) fn forget(&self, key: &str) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|n| &*n.key != key);
-    }
-
-    pub(super) fn get(&self, key: &str) -> Option<NoticeTarget> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.iter()
-            .find(|n| &*n.key == key)
-            .map(|n| n.target.clone())
-    }
-
-    pub(super) fn clicked(&self, token: &str) -> Option<NoticeTarget> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.iter()
-            .find(|n| n.token == token)
-            .map(|n| n.target.clone())
-    }
+    format!("{}{GROUP_END}{}{about}", tag.server, tag.channel.get()).into()
 }
 
 /// What a click on the notice with `key` asks of the app, if it is known.
@@ -193,6 +154,14 @@ impl Notifier for SystemNotifier {
         self.targets.forget(&key);
         #[cfg(any(target_os = "linux", windows))]
         if !self.os.withdraw(key) {
+            tracing::debug!("a withdrawal was dropped: the queue is full");
+        }
+    }
+
+    fn withdraw_server(&self, server: &Arc<str>) {
+        self.targets.forget_server(server);
+        #[cfg(any(target_os = "linux", windows))]
+        if !self.os.withdraw_group(Arc::clone(server)) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
     }

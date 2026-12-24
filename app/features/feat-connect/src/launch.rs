@@ -226,7 +226,7 @@ impl Launch {
         let name = (saved.iter())
             .find(|s| *s.key == *key)
             .map_or(&*key, SavedServer::shown_name);
-        let name = streamer::server_name(name, &key, cx);
+        let name = streamer::server_text(&key, name, cx);
         let to = come_back_to(Arc::clone(&key), saved);
         let models = self.models.downgrade();
         let words = Text::new(Key::LaunchNeedsUser).arg("server", name);

@@ -23,7 +23,8 @@ pub(in crate::session) enum AttemptEnd {
     Dropped { healthy: Option<Duration> },
     /// `SERVER_BUSY` before `auth_ok`.
     Busy(Duration),
-    /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
+    /// A `cseq` gap, an unreadable frame or a certificate the user no longer
+    /// trusts: redial now with `last_seq`.
     GapResume,
     /// `auth_ok` or `ready` did not decode, or a frame panicked: the
     /// connection is of no use. `healthy` as above.
@@ -86,6 +87,7 @@ impl Task {
             voice_seqs: HashMap::new(),
             unread_kinds: HashSet::new(),
         };
+        self.desk.roster_due = None;
         self.marks_held = true;
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
@@ -203,6 +205,7 @@ impl Task {
                             self.wake(&live, &mut ctx);
                         }
                     }
+                    Some(SessionCommand::CertForgotten) => break AttemptEnd::GapResume,
                     Some(c) => self.handle_command(c, connected.then_some(&live)),
                     None => break AttemptEnd::Stopped,
                 },

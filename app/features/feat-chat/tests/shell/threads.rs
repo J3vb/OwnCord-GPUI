@@ -402,27 +402,6 @@ fn the_thread_panel_says_archived_and_deleted_starter(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("thread-starter").is_none());
 }
 
-/// The message a thread began from is hidden while its author is blocked, as
-/// their messages in the chat are.
-#[gpui::test]
-fn a_blocked_persons_starter_is_not_shown_in_the_thread(cx: &mut TestAppContext) {
-    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
-    click(&mut vcx, "thread-chip-3");
-    assert!(vcx.debug_bounds("thread-starter").is_some());
-    let author = fixtures::messages(fixtures::GENERAL, 12)[3].author;
-    let mut block = |rev, users| {
-        let kind = owncord_client::types::DeltaKind::BlocksChanged { users };
-        apply(&models, &mut vcx, rev, kind);
-        (
-            vcx.debug_bounds("thread-starter").is_some(),
-            vcx.debug_bounds("thread-starter-blocked").is_some(),
-        )
-    };
-    assert_eq!(block(3, [author].into()), (false, true));
-    assert_eq!(block(4, [].into()), (true, false));
-}
-
 /// Reply, the lists and edit in place work in the thread's own message box.
 /// Closing the thread drops them and keeps picked mentions with its draft;
 /// a thread closed to the viewer offers none of it.

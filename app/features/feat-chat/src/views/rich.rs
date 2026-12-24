@@ -16,7 +16,7 @@ use owncord_client::types::{Byline, ChannelId, Mentions, MessageRow, RoleId, Ses
 use owncord_services::{Spot, avatar_picture, file_picture};
 use owncord_ui::AvatarPicture;
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{EmojiPicture, Key, NoResolve, Resolve, Text, TimestampStyle, timestamp_text};
+use owncord_ui::{EmojiPicture, Key, Resolve, Text, TimestampStyle, invite_text, timestamp_text};
 use owncord_viewmodel::{Revision, TimeFormats, TimeZone, ViewModels};
 
 mod clock;
@@ -407,6 +407,8 @@ pub(crate) struct ChatResolve<'a> {
     /// Where server emoji pictures come from and the side they are decoded
     /// for, in physical pixels; without it shortcodes show as text.
     pub(crate) emoji: Option<(&'a App, u32)>,
+    /// The user streams: an invite does not say for which server it is.
+    pub(crate) streaming: bool,
 }
 
 /// The code of `emoji` when it is a `:shortcode:`.
@@ -486,9 +488,11 @@ impl Resolve for ChatResolve<'_> {
         if key.is_some_and(|k| self.index.servers.contains(k.as_str())) {
             return Text::new(Key::InviteAlreadyIn).resolve();
         }
-        // While streaming the chip does not say which server it is.
-        let streaming = (self.emoji).is_some_and(|(cx, _)| owncord_ui::streamer::on(cx));
-        NoResolve.invite(host.filter(|_| !streaming))
+        invite_text(host.filter(|_| !self.streaming))
+    }
+
+    fn streaming(&self) -> bool {
+        self.streaming
     }
 
     fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
@@ -603,6 +607,7 @@ mod tests {
             times: &TimeFormats::default(),
             now: 0,
             emoji: None,
+            streaming: false,
             soonest: Cell::default(),
         };
         assert_eq!(r.user_by_name("bob.", &[]), None);
@@ -613,24 +618,24 @@ mod tests {
     }
 
     /// While streaming a pasted invite does not name its server.
-    #[gpui::test]
-    fn an_invite_names_its_server_unless_streaming(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn an_invite_names_its_server_unless_streaming() {
         let index = NameIndex::default();
         let host = LinkHost::new("chat.example").unwrap();
-        let reads = |cx: &App| {
+        let reads = |streaming| {
             ChatResolve {
                 index: &index,
                 tz: &TimeZone::UTC,
                 times: &TimeFormats::default(),
                 now: 0,
-                emoji: Some((cx, 1)),
+                emoji: None,
+                streaming,
                 soonest: Cell::default(),
             }
             .invite(Some(&host))
         };
-        assert_eq!(cx.update(|cx| reads(cx)), "Join chat.example");
-        cx.update(|cx| owncord_ui::streamer::set(true, cx));
-        assert_eq!(cx.update(|cx| reads(cx)), "Join with an invite link");
+        assert_eq!(reads(false), "Join chat.example");
+        assert_eq!(reads(true), "Join with an invite link");
     }
 
     #[test]

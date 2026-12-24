@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use owncord_client::types::{ChannelId, DmRow, SessionId, UserStatus, WindowKey};
-use owncord_ui::{Key, Text, one_line};
+use owncord_ui::{Key, RichText, Text, one_line, streamer};
 use owncord_viewmodel::{CallMark, DmEntry, Member, RelUnit, ViewModels, parse_rfc3339, relative};
 
 use super::rich::{ChatResolve, NameIndex};
@@ -179,8 +179,33 @@ impl ChatLine {
 
 /// A stranger's held message as one plain line: it names nobody and hides
 /// its spoilers.
-pub(super) fn held_line(held: &owncord_client::types::RequestPreview) -> SharedString {
-    one_line(&held.content, &owncord_ui::NoResolve)
+pub(super) fn held_line(
+    m: &ViewModels,
+    held: &owncord_client::types::RequestPreview,
+    now: i64,
+    cx: &App,
+) -> SharedString {
+    plain_line(m, &held.content, &NameIndex::default(), now, cx)
+}
+
+/// `rich` as one plain line, with the names in `names`.
+fn plain_line(
+    m: &ViewModels,
+    rich: &RichText,
+    names: &NameIndex,
+    now: i64,
+    cx: &App,
+) -> SharedString {
+    let resolve = ChatResolve {
+        index: names,
+        tz: m.tz(),
+        times: m.times.read(cx),
+        now,
+        emoji: None,
+        streaming: owncord_ui::streamer::on(cx),
+        soonest: std::cell::Cell::default(),
+    };
+    one_line(rich, &resolve)
 }
 
 /// What `member` does now: the game, else the song.
@@ -270,15 +295,7 @@ pub(super) fn chat_line(
     } else if blocked_preview(m, session, &entry.row, cx) {
         Text::new(Key::BlockedMessage).resolve()
     } else {
-        let resolve = ChatResolve {
-            index: names,
-            tz: m.tz(),
-            times: m.times.read(cx),
-            now,
-            emoji: None,
-            soonest: std::cell::Cell::default(),
-        };
-        one_line(&entry.row.preview, &resolve)
+        plain_line(m, &entry.row.preview, names, now, cx)
     };
     let icon = Some(&entry.row.icon).filter(|i| group && !i.is_empty());
     let avatar = match (icon, member) {
@@ -299,7 +316,9 @@ pub(super) fn chat_line(
             })
             .flatten(),
         members: group.then(|| entry.row.peers.len() + 1),
-        activity: member.filter(|_| !group).and_then(activity_line),
+        activity: (member.filter(|_| !group))
+            .and_then(activity_line)
+            .map(|line| streamer::line(&line, cx).0),
         active: nav.open_dm() == Some(entry.id()) || nav.main_channel() == Some(entry.id()),
         tab: nav.dm_tabs().contains(&entry.id()),
         avatar_name,

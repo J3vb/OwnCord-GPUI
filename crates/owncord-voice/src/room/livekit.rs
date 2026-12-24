@@ -24,14 +24,13 @@ use super::{
     BoxFuture, JoinFailed, Joined, ROOM_EVENT_CAPACITY, Rights, RoomConnector, RoomRequest,
     RoomSignal, receive_sound::SoundReceiver, receive_video::VideoReceiver,
 };
-use crate::audio::SAMPLE_RATE;
 use crate::video::Encoders;
 
 use audio_tracks::{LiveKitMic, LiveKitSound, SourceSink, mic_encoding, sound_options};
-pub(super) use checked::{Checked, Subscription, classify_subscription, withdraw};
-use checked::{publish, rights, subscribe, unpublish};
+pub(super) use checked::{Checked, Gate, Subscription, classify_subscription, withdraw};
+use checked::{check, publish, rights, subscribe, unpublish};
 use events::forward;
-use keys::{SendSlot, key_options, set_key, use_slot};
+use keys::{key_options, set_key, use_slot};
 use media_room::LiveKitRoom;
 
 /// The longest a join may take, signalling retries included.
@@ -107,7 +106,7 @@ where
     Err(JoinFailed)
 }
 
-/// What a room receives beside the microphones.
+/// What a room receives.
 #[derive(Default)]
 struct Receivers {
     video: VideoReceiver,
@@ -167,8 +166,7 @@ async fn open(
         .map_err(|_| JoinFailed)?;
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
-    let send = Arc::new(SendSlot::new(send));
-    send.apply(None, |slot| use_slot(&room, &provider, slot));
+    use_slot(&room, &provider, send);
     let checked = Checked::default();
     let receivers = Arc::new(Receivers::default());
     // Read before the events: a change since then is one of them.
@@ -183,25 +181,18 @@ async fn open(
         events,
         tx,
         room.clone(),
-        provider.clone(),
-        send.clone(),
         checked.clone(),
         receivers.clone(),
     ));
     let room = LiveKitRoom {
         room,
         provider,
-        send,
         checked,
         receivers,
         forward: Mutex::new(Some(forward)),
     };
     Ok((room, rx, rights))
 }
-
-/// The sample rate as libwebrtc's stream takes it.
-#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
-const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
 
 #[cfg(test)]
 #[expect(

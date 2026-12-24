@@ -11,6 +11,7 @@
 //! and calls again with [`Input::Tick`] at [`E2eeMachine::next_deadline`].
 
 mod announces;
+mod io;
 mod join;
 mod offers;
 mod room_key;
@@ -18,22 +19,19 @@ mod roster;
 mod slots;
 mod trust;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use owncord_crypto::{CryptoError, EphemeralKey, Epoch, IdentityKey, KeySlot, Placement, RoomKey};
+use owncord_crypto::{Epoch, IdentityKey, Placement};
 use owncord_proto::UserId;
-use owncord_voice_api::{
-    CallSecurity, E2eeFailure, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
-    PinBook,
-};
-use zeroize::Zeroizing;
+use owncord_voice_api::{CallSecurity, E2eeFailure, KeyRole, PinBook};
 
+pub use io::{Action, FrameKey, Input, KeySource, SystemKeys};
 use join::{
-    Join, Peer, Room, Wait, cap_roster, digest, enqueue, lowest_id, replaced_or_new, retire,
-    stand_down,
+    Confirm, Join, Peer, Room, Wait, await_offer, digest, enqueue, keep, list, lowest_id,
+    replaced_or_new, retire, stand_down,
 };
 use slots::Slots;
 
@@ -41,8 +39,8 @@ use slots::Slots;
 pub const MAX_PEERS: usize = 200;
 /// Most retired peer keys remembered against announce replay.
 pub const MAX_RETIRED_KEYS: usize = 1024;
-/// Most room keys of one join kept by digest.
-pub const MAX_MADE_KEYS: usize = 1024;
+/// Most room keys of one join kept by digest, made and received each.
+pub const MAX_KEPT_KEYS: usize = 1024;
 /// Interval between the holder's periodic rotations.
 pub const ROTATION_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// A member that had no new key for this long announces again.
@@ -53,128 +51,20 @@ pub const KEY_SWITCH_DELAY: Duration = Duration::from_secs(2);
 pub const FIRST_OFFER_WAIT: Duration = Duration::from_secs(10);
 /// The second wait; when it ends without a key the call fails closed.
 pub const RETRY_OFFER_WAIT: Duration = Duration::from_secs(5);
-/// After a resume, how long a member waits for its key to be confirmed by a
-/// fresh offer before it announces once more.
+/// After a resume, or after somebody with the key left, how long a member
+/// waits for a fresh offer before it announces once more.
 pub const RESUME_CONFIRM_WAIT: Duration = Duration::from_secs(5);
+/// The same wait after a member asked because it was offered a key that had
+/// been replaced. It asks for that reason at most once in this time.
+pub const REPLACED_KEY_WAIT: Duration = Duration::from_secs(10);
 /// Offers sent per [`OFFER_WINDOW`], under the server's 64 per second.
 pub const OFFER_BUDGET: usize = 60;
 /// The pacing window for [`OFFER_BUDGET`].
 pub const OFFER_WINDOW: Duration = Duration::from_millis(1_100);
-
-/// Where ephemeral and room keys come from; tests substitute their own.
-pub trait KeySource {
-    /// A new per-join ECDH key.
-    fn ephemeral(&mut self) -> Result<EphemeralKey, CryptoError>;
-    /// A new room key.
-    fn room_key(&mut self) -> Result<RoomKey, CryptoError>;
-}
-
-/// The system random source.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemKeys;
-
-impl KeySource for SystemKeys {
-    fn ephemeral(&mut self) -> Result<EphemeralKey, CryptoError> {
-        EphemeralKey::generate()
-    }
-
-    fn room_key(&mut self) -> Result<RoomKey, CryptoError> {
-        RoomKey::generate()
-    }
-}
-
-/// The bytes the key provider gets for a room key (UTF-8 of its base64
-/// text), wiped on drop and never printed.
-pub struct FrameKey(Zeroizing<Vec<u8>>);
-
-impl FrameKey {
-    /// The key bytes, for the key provider only.
-    pub fn expose(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl fmt::Debug for FrameKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("FrameKey([redacted])")
-    }
-}
-
-/// What happened, in the order the engine learned it.
-#[derive(Debug, Clone)]
-pub enum Input {
-    /// This client started a join attempt: a fresh ephemeral key, all
-    /// per-call state reset. `role` is `voice_token.is_key_holder`.
-    JoinStarted {
-        /// The initial role.
-        role: KeyRole,
-    },
-    /// The server socket resumed while the call is held here.
-    Resumed,
-    /// A participant joined or changed state.
-    PeerJoined(UserId),
-    /// A participant left.
-    PeerLeft(UserId),
-    /// The full set of participants (this user may be in it).
-    Roster(Vec<UserId>),
-    /// A resync: the participants, their latest announces, and whether
-    /// signals were lost.
-    Resync {
-        /// Everyone in the call.
-        roster: Vec<UserId>,
-        /// Their latest announces.
-        announces: Vec<PeerAnnounce>,
-        /// Signals may have been dropped.
-        lost: bool,
-    },
-    /// A peer's announce.
-    Announce(PeerAnnounce),
-    /// A wrapped room key for this client.
-    Offer(PeerOffer),
-    /// The user changed `user`'s pins: check that peer's announce again.
-    PinsChanged(UserId),
-    /// Timers due at the instant given with it.
-    Tick,
-    /// The call ended: forget every key.
-    Ended,
-}
-
-/// What the engine must do, in order.
-#[derive(Debug)]
-pub enum Action {
-    /// Send a frame on the server socket.
-    Send(OutboundSignal),
-    /// Put a key in `slot`; with `send`, also send with that slot from now.
-    SetKey {
-        /// The slot (0 or 1 by type).
-        slot: KeySlot,
-        /// The key bytes.
-        material: FrameKey,
-        /// Send with it at once (else received with only).
-        send: bool,
-    },
-    /// Send with the key already in this slot.
-    SendWith(KeySlot),
-    /// Drop every key from the key provider.
-    ClearKeys,
-    /// The first room key of this join is in place: media may flow.
-    Secured,
-    /// A peer's standing changed.
-    Peer(PeerSecurity),
-    /// A peer that had a standing left; it has none until it is checked
-    /// again.
-    PeerGone(UserId),
-    /// An offer was refused (diagnostics only; the call goes on).
-    Refused {
-        /// The claimed sender.
-        #[expect(dead_code, reason = "diagnostics: only Debug shows it")]
-        from: UserId,
-        /// Why.
-        why: E2eeFailure,
-    },
-    /// The call cannot be secured: the engine leaves (E2E-5).
-    Failed(E2eeFailure),
-}
+/// How long the roster shows somebody who comes into a running call before
+/// the holder gives them the key: their row is drawn and their join sounded
+/// (D-504).
+pub const SHOWN_BEFORE_KEY: Duration = Duration::from_millis(500);
 
 /// One call's E2EE key exchange. Every per-call secret lives in here and is
 /// wiped when the join ends, fails or the machine is dropped (E2E-4).
@@ -231,16 +121,20 @@ impl<K: KeySource> E2eeMachine<K> {
     /// When to call again with [`Input::Tick`].
     pub fn next_deadline(&self) -> Option<Instant> {
         let j = self.join.as_ref()?;
-        let pacing = (!j.queue.is_empty() && j.sent.len() >= OFFER_BUDGET)
-            .then(|| j.sent.front().map(|t| *t + OFFER_WINDOW))
-            .flatten();
+        let next_offer = if j.sent.len() < OFFER_BUDGET {
+            let from = j.queue.iter().filter_map(|q| j.roster.get(&q.target));
+            from.min().copied()
+        } else {
+            let pacing = j.sent.front().map(|t| *t + OFFER_WINDOW);
+            pacing.filter(|_| !j.queue.is_empty())
+        };
         [
             j.rotation_due,
             j.slots.switch_due(),
             j.wait.map(|w| w.due),
-            j.confirm.map(|(due, _)| due),
+            j.confirm.map(|c| c.due),
             j.stale_at.filter(|_| j.role == KeyRole::Member),
-            pacing,
+            next_offer,
         ]
         .into_iter()
         .flatten()
@@ -272,10 +166,7 @@ impl<K: KeySource> E2eeMachine<K> {
             Input::Resumed => self.resumed(now, out),
             Input::PeerJoined(user) => {
                 if user != self.me {
-                    self.with_join(|j| {
-                        j.roster.insert(user);
-                        cap_roster(&mut j.roster);
-                    });
+                    self.with_join(|j| list(j, user, now));
                     self.derive_role(now, false, out);
                 }
             }
@@ -324,33 +215,27 @@ impl<K: KeySource> E2eeMachine<K> {
         if self.join.take().is_some() {
             out.push(Action::ClearKeys);
         }
-        let Ok(ephemeral) = self.keys.ephemeral() else {
-            return self.fail(E2eeFailure::NoRoomKey, out);
-        };
-        let Ok(signature) = self.identity.sign_announce(self.me, ephemeral.public()) else {
-            return self.fail(E2eeFailure::BadFormat, out);
-        };
-        let announce = OutboundSignal::Announce {
-            public_key: Arc::from(ephemeral.public().to_base64()),
-            signature: Arc::from(signature.to_base64()),
-            identity_public_key: Arc::from(self.identity.public().to_base64()),
-            video_decode: self.video_decode.clone(),
-            key_slots: true,
-            bound_offers: true,
+        let (ephemeral, announce) = match self.new_announce() {
+            Ok(made) => made,
+            Err(why) => return self.fail(why, out),
         };
         self.join = Some(Join {
             ephemeral,
             announce,
             role,
             snapshot_seen: false,
-            roster: BTreeSet::new(),
+            roster: BTreeMap::new(),
             announces: BTreeMap::new(),
             trust: BTreeMap::new(),
             peers: BTreeMap::new(),
             retired: VecDeque::new(),
             made: VecDeque::new(),
+            had: VecDeque::new(),
             room: None,
             serial: 0,
+            left: false,
+            asked_anew: false,
+            asked_at: None,
             epoch: Epoch::ZERO,
             slots: Slots::new(),
             queue: VecDeque::new(),
@@ -397,8 +282,13 @@ impl<K: KeySource> E2eeMachine<K> {
                     enqueue(j, target, false);
                 }
             }
-        } else if let Some(room) = &j.room {
-            j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
+        } else {
+            // After a leave the time runs from that, however often this
+            // client resumes.
+            if !j.left {
+                j.confirm = None;
+            }
+            await_offer(j, now, RESUME_CONFIRM_WAIT);
         }
     }
 
@@ -407,13 +297,18 @@ impl<K: KeySource> E2eeMachine<K> {
     fn tick(&mut self, now: Instant, out: &mut Vec<Action>) {
         let Some(j) = self.join.as_mut() else { return };
         j.slots.tick(now, out);
-        if let Some((due, serial)) = j.confirm
-            && due <= now
+        if let Some(wait) = j.confirm
+            && wait.due <= now
         {
             j.confirm = None;
             let unconfirmed = j.role == KeyRole::Member
-                && j.room.as_ref().is_some_and(|room| room.serial == serial);
+                && j.room
+                    .as_ref()
+                    .is_some_and(|room| room.serial == wait.serial);
             if unconfirmed {
+                if j.left {
+                    self.key_missed(now, wait, out);
+                }
                 self.send_announce(out);
             }
         }
@@ -445,6 +340,42 @@ impl<K: KeySource> E2eeMachine<K> {
             .is_some_and(|due| due <= now)
         {
             self.rotate(now, out);
+        }
+    }
+
+    /// No new key came after somebody with the current one left. This client
+    /// asks for it with a new ephemeral key, which no earlier offer opens
+    /// with. The second time sending stops; it goes on asking.
+    fn key_missed(&mut self, now: Instant, wait: Confirm, out: &mut Vec<Action>) {
+        if self.join.as_ref().is_some_and(|j| !j.asked_anew) {
+            self.renew_ephemeral();
+        }
+        let Some(j) = self.join.as_mut() else { return };
+        let next = if wait.asked {
+            if std::mem::take(&mut j.secured) {
+                out.push(Action::Unsecured);
+            }
+            FIRST_OFFER_WAIT
+        } else {
+            RETRY_OFFER_WAIT
+        };
+        j.confirm = Some(Confirm {
+            due: now + next,
+            asked: true,
+            ..wait
+        });
+        // This asks as well.
+        j.stale_at = Some(now + KEY_STALE_AFTER);
+    }
+
+    /// Makes the ephemeral key the next announce asks with. Whatever opens
+    /// from here on was sent after this, so any key counts again.
+    fn renew_ephemeral(&mut self) {
+        let made = self.new_announce().ok();
+        if let (Some(j), Some((ephemeral, announce))) = (&mut self.join, made) {
+            (j.ephemeral, j.announce) = (ephemeral, announce);
+            j.asked_anew = true;
+            j.had.drain(..j.had.len().saturating_sub(1));
         }
     }
 }

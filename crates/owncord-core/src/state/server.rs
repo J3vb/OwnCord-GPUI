@@ -14,9 +14,13 @@ use owncord_proto::payloads::{
     WireCategory, WireEmoji, WireSticker,
 };
 
+use super::distinct;
 use crate::delta::DeltaKind;
 use crate::rows::DEFAULT_MAX_UPLOAD_BYTES;
 use crate::rows::{CategoryRow, EmojiRow, ServerPolicies, StickerRow};
+
+/// Most sidebar pins held; the server takes 50.
+const MAX_PINS: usize = 200;
 
 /// Server-wide state of one session.
 #[derive(Debug, Default)]
@@ -255,17 +259,14 @@ impl ServerState {
     }
 
     fn take_pins(&mut self, pins: &SidebarPins) -> Vec<DeltaKind> {
-        let same = self
-            .pins
-            .as_ref()
-            .is_some_and(|(held, _)| **held == *pins.channel_ids);
+        let list = distinct(&pins.channel_ids, MAX_PINS);
+        let same = self.pins.as_ref().is_some_and(|(held, _)| *held == list);
         if same {
             if let Some((_, rev)) = self.pins.as_mut() {
                 *rev = pins.rev;
             }
             return Vec::new();
         }
-        let list: Arc<[ChannelId]> = pins.channel_ids.as_slice().into();
         self.pins = Some((Arc::clone(&list), pins.rev));
         vec![DeltaKind::SidebarPinsChanged { channels: list }]
     }

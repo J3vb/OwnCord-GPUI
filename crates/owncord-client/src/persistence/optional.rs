@@ -141,7 +141,8 @@ pub(super) fn load_themes(
     ThemeStore::new(file, Some(sink)).with_pictures(ThemePictures::new(pictures))
 }
 
-/// What the user decided about their games.
+/// What the user decided about their games. Which ones are hidden is not
+/// known when that does not load, so none is shared.
 pub(super) fn load_games(
     paths: &AppPaths,
     outbox: &Arc<Outbox>,
@@ -149,7 +150,7 @@ pub(super) fn load_games(
 ) -> GameStore {
     let path = paths.games_file();
     let Some(doc) = load_or_go_without(SavedDoc::Games, path, GamesFile::load, problems) else {
-        return GameStore::default();
+        return GameStore::unread();
     };
     let file = doc.value.clone();
     if doc.access() != Access::ReadWrite {

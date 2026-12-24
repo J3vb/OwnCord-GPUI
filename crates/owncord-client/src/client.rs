@@ -23,6 +23,7 @@ mod messages;
 mod moderation;
 mod polls;
 mod profile;
+mod sign_ins;
 mod status;
 mod unsent;
 mod voice;
@@ -823,8 +824,9 @@ impl ClientHandle {
 
     /// Removes the pictures kept on disk: those of the live sessions, whose
     /// caches stay open, and those of every other account under `paths`.
-    /// Pictures already on screen stay in memory. Reports whether every
-    /// file went. Blocking file I/O: call it off the UI thread.
+    /// Pictures already on screen stay in memory. The videos opened in
+    /// another app, which lie beside them, go too. Reports whether every file
+    /// went. Blocking file I/O: call it off the UI thread.
     pub fn clear_image_cache(&self, paths: Option<&AppPaths>) -> bool {
         let live: Vec<Arc<BlobCache>> = lock(&self.inner.registry)
             .sessions
@@ -838,6 +840,7 @@ impl ClientHandle {
         if let Some(paths) = paths {
             // Every folder, also a live one: its cache may have closed since.
             all &= owncord_persist::clear_blob_folders(paths);
+            all &= owncord_persist::clear_opened_folders(paths);
         }
         all
     }
@@ -866,41 +869,6 @@ impl ClientHandle {
     /// teardown on, before its call ends and long before `SessionEnded`.
     pub fn has_session(&self, session: SessionId) -> bool {
         lock(&self.inner.registry).sessions.contains_key(&session)
-    }
-
-    /// Notes what `session` signed in as, until it is taken or torn down.
-    pub(crate) fn note_sign_in(&self, session: SessionId, live: Live) {
-        lock(&self.inner.registry).sign_ins.insert(session, live);
-    }
-
-    /// What `session` signed in as; `None` once it is not live.
-    pub(crate) fn sign_in_of(&self, session: SessionId) -> Option<Live> {
-        lock(&self.inner.registry).sign_ins.get(&session).cloned()
-    }
-
-    /// [`Self::sign_in_of`], once: whoever gets it ends the session.
-    pub(crate) fn take_sign_in(&self, session: SessionId) -> Option<Live> {
-        lock(&self.inner.registry).sign_ins.remove(&session)
-    }
-
-    /// Takes every live sign-in of the saved server `key`, oldest first.
-    pub(crate) fn take_sign_ins_for(&self, key: &str) -> Vec<SessionId> {
-        let mut reg = lock(&self.inner.registry);
-        let mut sessions: Vec<SessionId> = (reg.sign_ins.iter())
-            .filter(|(_, l)| l.key == key)
-            .map(|(id, _)| *id)
-            .collect();
-        sessions.sort_unstable_by_key(|s| s.get());
-        for session in &sessions {
-            reg.sign_ins.remove(session);
-        }
-        sessions
-    }
-
-    /// Whether the saved server `key` has a live sign-in.
-    pub(crate) fn is_signed_in_to(&self, key: &str) -> bool {
-        let reg = lock(&self.inner.registry);
-        reg.sign_ins.values().any(|l| l.key == key)
     }
 
     /// How many sign-ins are live (tests).
@@ -1189,6 +1157,11 @@ impl ClientHandle {
     /// call it once at start.
     pub fn set_peer_volumes(&self, volumes: Arc<PeerVolumeStore>) {
         *lock(&self.inner.peer_volumes) = volumes;
+    }
+
+    /// Drops the call volumes saved for `server`.
+    pub fn forget_peer_volumes(&self, server: &str) {
+        lock(&self.inner.peer_volumes).forget_server(server);
     }
 
     /// Sets the diagnostic event log; call it once at start.
@@ -1798,7 +1771,7 @@ impl crate::downloads::FileSaver for SessionMedia {
             .blobs
             .clone()?;
         // The blob cache sits in the account's cache folder (D-153).
-        Some(blobs.parent()?.join("opened"))
+        Some(blobs.parent()?.join(owncord_persist::OPENED_DIR))
     }
 }
 
@@ -1886,6 +1859,34 @@ mod tests {
         assert_eq!(h.sign_in_of(closed), None);
         h.shutdown().await;
         assert_eq!(h.sign_in_of(open), Some(live()));
+    }
+
+    /// Forgetting a certificate ends what is connected to its server, and
+    /// only that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_forgotten_certificate_ends_the_connections_to_its_server() {
+        let server = FakeServer::new();
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        for (token, key) in [("device-a", "a.example"), ("device-b", "b.example")] {
+            let session = connect_fake(&h, &server, token).await;
+            let key = key.to_owned();
+            h.note_sign_in(session, Live { key, user: None });
+        }
+        let sign_ins = |token| server.client_frames_of(token, "auth").len();
+        let wait_for = async |a: usize, b: usize| {
+            while (sign_ins("device-a"), sign_ins("device-b")) != (a, b) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let limit = Duration::from_secs(10);
+        tokio::time::timeout(limit, wait_for(1, 1)).await.unwrap();
+        h.certificate_forgotten("a.example");
+        tokio::time::timeout(limit, wait_for(2, 1)).await.unwrap();
+        h.shutdown().await;
+        assert_eq!(sign_ins("device-b"), 1);
     }
 
     /// Shutdown that starts while a UI teardown has removed its session

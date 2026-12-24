@@ -745,7 +745,7 @@ impl AccountPage {
                 Button::new(name, kind, Text::new(label))
                     .small()
                     .disabled(self.busy)
-                    .on_click(move |window, cx| {
+                    .on_first_click(move |window, cx| {
                         me.update(cx, |this, cx| run(this, window, cx)).ok();
                     }),
             )

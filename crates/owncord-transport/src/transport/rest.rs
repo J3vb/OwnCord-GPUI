@@ -11,7 +11,7 @@ use serde::Serialize;
 use url::Url;
 
 use super::Transport;
-use crate::error::{Phase, Refusal, SignInError, TransportError};
+use crate::error::{Phase, Refusal, SignInError, TransportError, retry_after};
 
 /// Cap for an error body read only for its `error` code.
 pub(crate) const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
@@ -371,16 +371,4 @@ async fn read_capped_within(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
-}
-
-/// A `Retry-After` header in its seconds form, at most an hour.
-fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    let secs: u64 = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Duration::from_secs(secs.min(3600)))
 }

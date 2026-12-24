@@ -164,7 +164,9 @@ impl ConnectView {
             .sensitive(window, cx);
         let username = TextField::new(Text::new(Key::UsernameLabel), false, window, cx);
         let password = TextField::new(Text::new(Key::PasswordLabel), true, window, cx);
-        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx);
+        // A recovery code is typed here too.
+        let code = TextField::new(Text::new(Key::TotpPlaceholder), false, window, cx)
+            .sensitive(window, cx);
         let on_form = |this: &mut Self, ev, window: &mut Window, cx: &mut Context<Self>| match ev {
             FieldEvent::Submit => this.submit(window, cx),
             FieldEvent::Changed => this.question.typing = true,
@@ -558,7 +560,6 @@ impl ConnectView {
             OnConnect::SignIn(to) => self.sign_in_to(&to, window, cx),
             OnConnect::AddServer => self.open_add_server(window, cx),
             OnConnect::Invite(invite) => {
-                self.backend.vouch(&invite);
                 let host = invite.host.as_ref().map_or("", |h| h.as_str());
                 let key = server_key_of(host);
                 let saved = self
@@ -570,6 +571,7 @@ impl ConnectView {
                 if let Some(key) = saved.map(|s| s.key.clone()) {
                     self.pick_server(&key, window, cx);
                 } else {
+                    self.backend.vouch(&invite);
                     self.show_register(host, invite.code.as_str(), window, cx);
                 }
             }
@@ -811,7 +813,7 @@ impl ConnectView {
         let Some(server) = self.servers.iter().find(|s| s.key == key) else {
             return;
         };
-        let name = streamer::server_name(server.shown_name(), key, cx);
+        let name = streamer::server_text(key, server.shown_name(), cx);
         let open = self.models.read(cx).session_of(key, cx).is_some();
         self.in_use(cx);
         let (me, key) = (cx.entity().downgrade(), key.to_owned());
@@ -1034,6 +1036,11 @@ impl ConnectView {
             let task = self.backend.recover(form, cx);
             self.run(task, window, cx);
         }
+    }
+
+    /// The field for the sign-in code (tests).
+    pub fn code_field_for_test(&self) -> TextField {
+        self.code.clone()
     }
 
     /// Replaces the code field's text (tests).
@@ -1487,14 +1494,6 @@ impl ConnectView {
             .iter()
             .enumerate()
             .map(|(i, n)| {
-                let (key, path) = match n {
-                    SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
-                    SavedFileNotice::FolderUnusable(p) => (Key::SavedFolderUnusable, p),
-                    SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
-                    SavedFileNotice::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
-                    SavedFileNotice::SettingsUnreadable(p) => (Key::SavedSettingsUnreadable, p),
-                    SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
-                };
                 let colour = if n.blocks_sign_in() {
                     t.colors.red
                 } else {
@@ -1511,7 +1510,7 @@ impl ConnectView {
                     .border_color(colour)
                     .text_size(t.text.sm)
                     .text_color(t.colors.text_normal)
-                    .child(Text::new(key).arg("path", path.clone()).resolve())
+                    .child(n.text().resolve())
                     .into_any_element()
             })
             .collect()
@@ -1564,13 +1563,8 @@ impl ConnectView {
 
     /// The name of a saved server; one without a name goes by its address.
     fn row_name(server: &SavedServer, cx: &App) -> AnyElement {
-        let name = server.shown_name();
-        let shown = UserText::new(name.to_owned()).0;
-        if name == server.key {
-            streamer::cover(shown, cx)
-        } else {
-            shown.into_any_element()
-        }
+        let name = UserText::new(server.shown_name().to_owned()).0;
+        streamer::server_name(&server.key, name, cx)
     }
 
     /// The menu button of a saved server.
@@ -2308,7 +2302,7 @@ pub(crate) fn put_in_tab(
     });
     models.update(cx, |m, cx| m.signed_in(info.session, cx));
     // After the switch: leaving a server clears the messages about it.
-    let (notes, name) = (info.notes, streamer::server_name(name, &info.server, cx));
+    let (notes, name) = (info.notes, streamer::server_text(&info.server, name, cx));
     cx.defer(move |cx| {
         for note in notes {
             note.toast(&name).show(cx);

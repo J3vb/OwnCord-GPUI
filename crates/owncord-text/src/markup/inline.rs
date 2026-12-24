@@ -39,6 +39,8 @@ pub(crate) enum Inline<'a> {
         style: InlineStyle,
         children: Vec<Inline<'a>>,
     },
+    /// Of a cut text: a `||` that does not close here, but may in the whole.
+    Open,
 }
 
 enum Token<'a> {
@@ -49,20 +51,23 @@ enum Token<'a> {
 struct Ctx<'a> {
     src: &'a str,
     depth: usize,
+    /// `src` is, or stands in, a text that was cut and may go on.
+    cut: bool,
     brackets: std::collections::HashMap<usize, usize>,
     parens: std::collections::HashMap<usize, usize>,
     memo: CloseMemo,
 }
 
 /// Tokenizes one run of inline text (no block constructs).
-pub(crate) fn parse_inline(src: &str) -> Vec<Inline<'_>> {
-    parse_at(src, 0)
+pub(crate) fn parse_inline(src: &str, cut: bool) -> Vec<Inline<'_>> {
+    parse_at(src, 0, cut)
 }
 
-fn parse_at(src: &str, depth: usize) -> Vec<Inline<'_>> {
+fn parse_at(src: &str, depth: usize, cut: bool) -> Vec<Inline<'_>> {
     let mut ctx = Ctx {
         src,
         depth,
+        cut,
         brackets: if src.contains('[') {
             scan::build_matches(src, b'[', b']')
         } else {
@@ -84,7 +89,8 @@ fn parse_at(src: &str, depth: usize) -> Vec<Inline<'_>> {
             .or_else(|| angle_token(&ctx, i))
             .or_else(|| url_token(&ctx, i))
             .or_else(|| link_token(&ctx, i))
-            .or_else(|| styled_token(&mut ctx, i));
+            .or_else(|| styled_token(&mut ctx, i))
+            .or_else(|| open_token(&ctx, i));
         match token {
             None => {
                 debug_assert!(src.is_char_boundary(i));
@@ -238,7 +244,7 @@ fn link_token<'a>(ctx: &Ctx<'a>, i: usize) -> Option<Token<'a>> {
         Inline::Link {
             url,
             raw: ctx.src.get(i..end)?,
-            children: parse_at(text, ctx.depth.saturating_add(1)),
+            children: parse_at(text, ctx.depth.saturating_add(1), ctx.cut),
         },
         end,
     ))
@@ -257,6 +263,7 @@ fn styled_token<'a>(ctx: &mut Ctx<'a>, i: usize) -> Option<Token<'a>> {
     let children = parse_at(
         ctx.src.get(inner_start..close)?,
         ctx.depth.saturating_add(1),
+        ctx.cut,
     );
     let mut styles = d.styles.iter().rev();
     let innermost = *styles.next()?;
@@ -271,4 +278,10 @@ fn styled_token<'a>(ctx: &mut Ctx<'a>, i: usize) -> Option<Token<'a>> {
         };
     }
     Some(Token::Node(node, close.saturating_add(d.marker.len())))
+}
+
+/// The `||` at `i` of a cut text that opens nothing here.
+fn open_token<'a>(ctx: &Ctx<'a>, i: usize) -> Option<Token<'a>> {
+    (ctx.cut && ctx.src.get(i..)?.starts_with("||"))
+        .then(|| Token::Node(Inline::Open, i.saturating_add(2)))
 }

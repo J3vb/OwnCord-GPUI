@@ -175,27 +175,24 @@ fn a_member_asks_again_when_a_new_key_does_not_come() {
     }
     let now = t0();
     let key = RoomKey::generate().unwrap();
-    let offer = |epoch, key: &RoomKey| {
-        Input::Offer(holder.offer(
-            uid(2),
-            &own,
-            key,
-            epoch,
-            OfferVersion::V3,
-            Placement::LEGACY,
-        ))
+    let offer = |to, epoch, key| {
+        let version = OfferVersion::V3;
+        Input::Offer(holder.offer(uid(2), to, key, epoch, version, Placement::LEGACY))
     };
-    c.m.handle(now, offer(1, &key));
+    c.m.handle(now, offer(&own, 1, &key));
     c.m.handle(now, Input::PeerLeft(uid(3)));
     c.m.handle(now + RESUME_CONFIRM_WAIT / 2, Input::PeerLeft(uid(4)));
     let out = c.m.handle(now + RESUME_CONFIRM_WAIT, Input::Tick);
     assert_eq!(announces(&out).len(), 1, "no key after a leave");
+    let own = as_peer_announce(uid(2), announces(&out)[0]);
 
+    let now = now + RESUME_CONFIRM_WAIT;
+    c.m.handle(now, offer(&own, 1, &key));
     let out = c.m.handle(now + KEY_STALE_AFTER, Input::Tick);
     assert_eq!(announces(&out).len(), 1, "no periodic key");
     assert_eq!(c.m.next_deadline(), Some(now + KEY_STALE_AFTER * 2));
     let later = now + KEY_STALE_AFTER + RESUME_CONFIRM_WAIT;
-    c.m.handle(later, offer(2, &RoomKey::generate().unwrap()));
+    c.m.handle(later, offer(&own, 2, &RoomKey::generate().unwrap()));
     let out = c.m.handle(now + KEY_STALE_AFTER * 2, Input::Tick);
     assert!(announces(&out).is_empty(), "the new key restarts the wait");
 }

@@ -38,8 +38,9 @@ pub enum ReplySnippet {
         byline: Byline,
         /// The author's picture, as in [`MessageRow::author_avatar`].
         avatar: Option<Arc<str>>,
-        /// Its text, cut by the server to 100 characters (markup).
-        text: Arc<str>,
+        /// The start of its text: the first [`REPLY_SNIPPET_CHARS`]
+        /// characters, parsed.
+        text: Arc<RichText>,
         /// It has attachments (shown when the text is empty).
         has_attachments: bool,
     },
@@ -58,7 +59,7 @@ impl fmt::Debug for ReplySnippet {
             } => f
                 .debug_struct("Live")
                 .field("author", author)
-                .field("text_len", &text.len())
+                .field("text_len", &text.text().len())
                 .field("has_attachments", has_attachments)
                 .finish_non_exhaustive(),
         }
@@ -89,12 +90,7 @@ impl ReplyRef {
                 author_name: Arc::clone(&p.author_name),
                 byline: p.byline.clone(),
                 avatar: p.author_avatar.clone(),
-                text: Arc::from(
-                    p.content
-                        .chars()
-                        .take(REPLY_SNIPPET_CHARS)
-                        .collect::<String>(),
-                ),
+                text: reply_text(&p.content),
                 has_attachments: !p.attachments.is_empty(),
             }),
         })
@@ -123,12 +119,7 @@ impl ReplyRef {
                     author_name: clean_name(name),
                     avatar: member_avatar(&byline, member.and_then(|u| u.avatar.as_deref())),
                     byline,
-                    text: Arc::from(
-                        r.content
-                            .chars()
-                            .take(REPLY_SNIPPET_CHARS)
-                            .collect::<String>(),
-                    ),
+                    text: reply_text(&r.content),
                     has_attachments: r.has_attachments,
                 }
             });

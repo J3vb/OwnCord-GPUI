@@ -18,6 +18,7 @@ use owncord_client::types::SessionId;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::dialog::{buttons, close_later, frame, present};
 use owncord_ui::kit::{IconName, context_menu, icon, mention_pill};
+use owncord_ui::streamer;
 use owncord_ui::theme::folder_color;
 use owncord_ui::{
     Button, FieldEvent, Ground, Key, MenuItem, OverlayHost, ServerIcon, Text, TextField, Theme,
@@ -44,6 +45,12 @@ pub(super) fn tab_slots(models: &ViewModels, cx: &App) -> Vec<TabSlot> {
     let servers = models.servers.read(cx);
     let open: Vec<&str> = servers.entries().iter().map(|e| &*e.key).collect();
     arranged(models.layout.read(cx).tabs(), &open)
+}
+
+/// The mentions of several servers together. Each says its own number, up to
+/// the highest there is.
+pub(super) fn all_mentions(counts: impl Iterator<Item = u32>) -> u32 {
+    counts.fold(0, u32::saturating_add)
 }
 
 /// A folder's name as shown.
@@ -115,7 +122,7 @@ impl Render for DraggedTab {
                 self.name.clone(),
                 px(20.),
             ))
-            .child(self.name.clone())
+            .child(streamer::server_name(&self.key, self.name.clone(), cx))
     }
 }
 
@@ -218,7 +225,7 @@ pub(super) fn folder_tab(
         .filter_map(|i| entries.get(*i))
         .collect();
     let active = look.active.is_some_and(|a| folder.servers.contains(&a));
-    let mentions: u32 = inside.iter().map(|e| e.mentions).sum();
+    let mentions = all_mentions(inside.iter().map(|e| e.mentions));
     let name = folder_name(folder);
     let full = look.mode == TabMode::Full;
     let id = folder.id;
@@ -313,7 +320,7 @@ pub(super) fn server_rows<'a>(
     let row = |e: &ServerEntry| {
         let away = server_away::sign(e, shown);
         let (models, session) = (models.clone(), e.session?);
-        let name = UserText::new(e.name.to_string());
+        let name = UserText::new(streamer::server_text(&e.key, &e.name, cx));
         let row = MenuItem::server(
             e.key.to_string(),
             name,
@@ -359,7 +366,7 @@ fn folder_menu(
     items.push(MenuItem::separator());
     let own = |e: &ServerEntry| {
         let session: SessionId = e.session?;
-        let name = UserText::new(e.name.to_string());
+        let name = UserText::new(streamer::server_text(&e.key, &e.name, cx));
         let rows = tab_items(models, chat, shell, session, cx);
         Some(MenuItem::user_submenu(name, rows))
     };

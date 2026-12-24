@@ -134,7 +134,7 @@ fn server_header(
             div()
                 .debug_selector(|| "server-icon".into())
                 .flex_none()
-                .child(ServerIcon::new(key, server.clone(), px(32.)).radius(t.radius.md)),
+                .child(ServerIcon::new(key.clone(), server.clone(), px(32.)).radius(t.radius.md)),
         )
         .child(
             div()
@@ -151,7 +151,7 @@ fn server_header(
                         .text_size(t.text.lg)
                         .line_height(px(20.))
                         .text_color(c.header_primary)
-                        .child(server),
+                        .child(owncord_ui::streamer::server_name(&key, server, cx)),
                 )
                 .children(online.map(|n| {
                     div()

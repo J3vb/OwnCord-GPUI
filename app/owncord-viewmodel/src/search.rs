@@ -16,6 +16,7 @@ use owncord_client::types::{
     SearchSort,
 };
 pub use owncord_text::search::Preview;
+use owncord_text::{RichText, replace_invites};
 
 /// Fewest characters (trimmed) a query needs before it is sent.
 pub const MIN_QUERY_CHARS: usize = 2;
@@ -281,11 +282,33 @@ pub fn hit_preview(line: &str, terms: &[String]) -> Preview {
     owncord_text::search::preview(line, terms)
 }
 
-/// `content` (markup) as one line of words: no markup, a space for a line
-/// break, and the word `spoiler` for each spoiler. Mentions stay tokens.
-pub fn plain_line(content: &str, spoiler: &str) -> String {
+/// What stands in a line of words for a part of a message that it does not
+/// show.
+#[derive(Debug, Clone, Copy)]
+pub struct StandIns<'a> {
+    /// For each spoiler.
+    pub spoiler: &'a str,
+    /// For a pasted invite; `None` shows it as it was sent.
+    pub invite: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for StandIns<'a> {
+    fn from(spoiler: &'a str) -> Self {
+        let invite = None;
+        Self { spoiler, invite }
+    }
+}
+
+/// `content` (markup) as one line of words ([`one_plain_line`]).
+pub fn plain_line(content: &str, words: StandIns<'_>) -> String {
+    one_plain_line(&owncord_text::parse(content), words)
+}
+
+/// `rich` as one line of words: no markup, a space for a line break, and
+/// `words` for what does not show. Mentions stay tokens.
+pub fn one_plain_line(rich: &RichText, words: StandIns<'_>) -> String {
     // One line of words: a line break reads as a space.
-    plain_lines(content, spoiler)
+    shown_words(rich, words)
         .chars()
         .map(|c| if breaks_line(c) { ' ' } else { c })
         .collect()
@@ -301,8 +324,11 @@ pub fn breaks_line(c: char) -> bool {
 
 /// [`plain_line`] with the line breaks kept, and one between a heading, a
 /// list item, a quote and what follows it.
-pub fn plain_lines(content: &str, spoiler: &str) -> String {
-    let rich = owncord_text::parse(content);
+pub fn plain_lines(content: &str, words: StandIns<'_>) -> String {
+    shown_words(&owncord_text::parse(content), words)
+}
+
+fn shown_words(rich: &RichText, words: StandIns<'_>) -> String {
     let mut shown = String::new();
     let mut last = None;
     for block in rich.blocks() {
@@ -313,12 +339,15 @@ pub fn plain_lines(content: &str, spoiler: &str) -> String {
             match run.spoiler {
                 None => shown.push_str(rich.run_text(run)),
                 Some(_) if last == run.spoiler => {}
-                Some(_) => shown.push_str(spoiler),
+                Some(_) => shown.push_str(words.spoiler),
             }
             last = run.spoiler.or(last);
         }
     }
-    shown
+    match words.invite {
+        Some(word) => replace_invites(&shown, word).into_owned(),
+        None => shown,
+    }
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not
@@ -555,7 +584,7 @@ mod tests {
     }
 
     fn preview(content: &str, terms: &[String]) -> Preview {
-        hit_preview(&plain_line(content, "Spoiler"), terms)
+        hit_preview(&plain_line(content, "Spoiler".into()), terms)
     }
 
     #[test]
@@ -576,6 +605,20 @@ mod tests {
     }
 
     #[test]
+    fn an_invite_reads_as_the_words_that_stand_for_it() {
+        let text = "at owncord://invite/ab?host=chat.example ||x owncord://invite/cd|| **now**";
+        let words = StandIns {
+            spoiler: "Spoiler",
+            invite: Some("Join"),
+        };
+        assert_eq!(plain_line(text, words), "at Join Spoiler now");
+        let shown = "at owncord://invite/ab?host=chat.example Spoiler now";
+        assert_eq!(plain_line(text, "Spoiler".into()), shown);
+        let two = "owncord://invite/ab owncord://invite/cd";
+        assert_eq!(plain_line(two, words), "Join Join");
+    }
+
+    #[test]
     fn line_breaks_in_a_preview_become_spaces() {
         let p = preview("one\ntwo\r\nlobby\u{2028}end", &["lobby".to_owned()]);
         assert_eq!(p.text, "one two  lobby end");
@@ -586,11 +629,11 @@ mod tests {
     fn a_heading_and_a_list_do_not_run_into_what_follows() {
         let text = "# Release plan\n**Bold** and _more_\n- one\n- ||two||\nend";
         assert_eq!(
-            plain_line(text, "Spoiler"),
+            plain_line(text, "Spoiler".into()),
             "Release plan Bold and more one Spoiler end"
         );
         assert_eq!(
-            plain_lines("# Plan\nToday", "").lines().next(),
+            plain_lines("# Plan\nToday", "".into()).lines().next(),
             Some("Plan")
         );
     }

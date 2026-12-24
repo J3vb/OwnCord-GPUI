@@ -6,7 +6,6 @@ use std::process::{Command, Stdio};
 
 use super::{Registration, SchemeSpec};
 use crate::desktop_file as file;
-use crate::install::{InstallKind, kind_of};
 
 pub(super) fn register(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<Registration> {
     let apps = file::xdg_dir("XDG_DATA_HOME", &[".local", "share"])?.join("applications");
@@ -17,9 +16,21 @@ pub(super) fn register(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<Registrat
         file::remove(&apps.join(link_file(spec)))?;
         return Ok(Registration::Unchanged);
     }
-    let written = write_link_entry(&apps, spec, &program)?;
-    if needs_default(written, || default_handler(spec)) {
-        set_default_handler(spec)?;
+    register_in(&apps, spec, &program, Path::new("xdg-mime"))
+}
+
+/// Writes the link entry in `apps` and makes it the default with
+/// `mime_tool`. An entry from an earlier start is looked at again: the
+/// tool may have been missing then, or another program took the links.
+pub(super) fn register_in(
+    apps: &Path,
+    spec: SchemeSpec<'_>,
+    program: &Path,
+    mime_tool: &Path,
+) -> io::Result<Registration> {
+    let written = write_link_entry(apps, spec, program)?;
+    if written == Registration::Written || !is_default_handler(spec, mime_tool) {
+        set_default_handler(spec, mime_tool)?;
     }
     Ok(written)
 }
@@ -87,15 +98,7 @@ pub(super) fn installed_entry_links(
 /// The AppImage file when running from one (its mount path changes per
 /// run), else the binary.
 pub(crate) fn launcher(exe: &Path) -> PathBuf {
-    started_by(kind_of(exe), exe)
-}
-
-/// What starts `exe`, which was installed as `kind`.
-pub(super) fn started_by(kind: InstallKind, exe: &Path) -> PathBuf {
-    match kind {
-        InstallKind::AppImage(image) => image,
-        _ => exe.to_path_buf(),
-    }
+    crate::install::own_appimage(exe).unwrap_or_else(|| exe.to_path_buf())
 }
 
 pub(super) fn link_entry(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<String> {
@@ -122,31 +125,21 @@ pub(super) fn write_link_entry(
     Ok(Registration::Written)
 }
 
-/// Whether the links still need our entry named as what opens them: once
-/// it is new, and as long as nothing opens them. What the user picked
-/// instead stays.
-pub(super) fn needs_default(written: Registration, now: impl FnOnce() -> Option<String>) -> bool {
-    written == Registration::Written || now().is_some_and(|entry| entry.trim().is_empty())
-}
-
-/// The entry that opens the links now, empty when there is none; `None`
-/// when that could not be asked.
-fn default_handler(spec: SchemeSpec<'_>) -> Option<String> {
-    let answer = Command::new("xdg-mime")
+/// Whether the desktop names our entry for the scheme's links.
+fn is_default_handler(spec: SchemeSpec<'_>, mime_tool: &Path) -> bool {
+    Command::new(mime_tool)
         .args(["query", "default"])
         .arg(mime_type(spec))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .ok()?;
-    let entry = String::from_utf8_lossy(&answer.stdout).into_owned();
-    answer.status.success().then_some(entry)
+        .is_ok_and(|o| o.stdout.trim_ascii() == link_file(spec).as_bytes())
 }
 
 /// `xdg-mime default <file> x-scheme-handler/<scheme>`, run directly (no
 /// shell, OPN-2).
-fn set_default_handler(spec: SchemeSpec<'_>) -> io::Result<()> {
-    let status = Command::new("xdg-mime")
+fn set_default_handler(spec: SchemeSpec<'_>, mime_tool: &Path) -> io::Result<()> {
+    let status = Command::new(mime_tool)
         .arg("default")
         .arg(link_file(spec))
         .arg(mime_type(spec))
@@ -164,7 +157,6 @@ fn set_default_handler(spec: SchemeSpec<'_>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::linux_kind;
 
     const SPEC: SchemeSpec<'static> = SchemeSpec {
         scheme: "owncord-next",
@@ -197,44 +189,6 @@ mod tests {
             "it would hide the installed app from the menu"
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A terminal that is an AppImage hands its own variables to what is
-    /// started in it: the links, the start at login and a restart still
-    /// start this app.
-    #[test]
-    fn another_appimage_is_not_what_starts_this_app() {
-        let dir = std::env::temp_dir().join(format!("oc-launcher-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let image = dir.join("Some.AppImage");
-        std::fs::write(&image, "x").unwrap();
-        let mount = Path::new("/tmp/.mount_SomeAb12");
-        let started_by = |exe: &str| {
-            let (exe, image) = (Path::new(exe), Some(image.clone()));
-            started_by(linux_kind(exe, image, Some(mount.to_path_buf())), exe)
-        };
-        let ours = "/usr/bin/owncord-native";
-        assert_eq!(started_by(ours), Path::new(ours));
-        assert_eq!(
-            started_by("/tmp/.mount_SomeAb12/usr/bin/owncord-native"),
-            image
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Naming our entry can fail at the start that writes it: it is tried
-    /// again while nothing opens the links, and never over another app.
-    #[test]
-    fn links_nothing_opens_get_our_entry_at_a_later_start() {
-        let now = |entry: Option<&str>| {
-            let entry = entry.map(str::to_owned);
-            needs_default(Registration::Unchanged, || entry)
-        };
-        assert!(needs_default(Registration::Written, || None));
-        assert!(now(Some("\n")));
-        assert!(!now(Some("com.owncord.native.link.desktop\n")));
-        assert!(!now(Some("another.desktop\n")));
-        assert!(!now(None), "could not be asked");
     }
 
     /// The hidden entry of earlier builds goes; a menu entry stays.
@@ -271,6 +225,50 @@ mod tests {
         std::fs::write(&path, entry).unwrap();
         assert!(installed("/usr/bin/owncord-native"));
         assert!(!installed("/home/u/OwnCord.AppImage"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stand-in for `xdg-mime` that notes what it is asked in `asked` and
+    /// names `default` as the program that opens the links.
+    fn mime_tool(dir: &Path, default: &str, works: bool) -> std::io::Result<std::path::PathBuf> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tool = dir.join("xdg-mime");
+        let text = format!(
+            "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/asked\"\n\
+             [ \"$1\" = query ] && echo {default}\nexit {}\n",
+            i32::from(!works),
+        );
+        std::fs::write(&tool, text)?;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+        Ok(tool)
+    }
+
+    /// An entry from an earlier start is made the default once that works,
+    /// and left alone after that.
+    #[test]
+    fn a_later_start_makes_the_entry_the_default_while_it_is_not() {
+        let dir = std::env::temp_dir().join(format!("oc-scheme-mime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = |default: &str, works| {
+            let tool = mime_tool(&dir, default, works).unwrap();
+            let done = register_in(&dir, SPEC, Path::new("/opt/oc"), &tool);
+            let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+            std::fs::remove_file(dir.join("asked")).unwrap();
+            let set = asked.contains(
+                "default com.owncord.native.link.desktop x-scheme-handler/owncord-next\n",
+            );
+            (done.ok(), set)
+        };
+        assert_eq!(start("", false), (None, true));
+        assert_eq!(start("", true), (Some(Registration::Unchanged), true));
+        assert_eq!(
+            start("other.desktop", true),
+            (Some(Registration::Unchanged), true)
+        );
+        let ours = "com.owncord.native.link.desktop";
+        assert_eq!(start(ours, true), (Some(Registration::Unchanged), false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

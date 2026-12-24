@@ -13,7 +13,7 @@ mod common;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::{Fake, bounds, click, open_now, open_tab, session};
+use common::{Fake, bounds, click, double_click, open_now, open_tab, session};
 use feat_settings::account::Hold;
 use feat_settings::{KeptSecret, SettingsWindow};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
@@ -223,6 +223,20 @@ fn a_new_password_is_checked_before_it_is_sent(cx: &mut TestAppContext) {
     p.vcx.executor().advance_clock(Duration::from_secs(10));
     p.vcx.run_until_parked();
     assert!(p.drawn("account-others-stay"));
+}
+
+/// Edge case: a revoked token does not come back, and the next one stands
+/// under the pointer by the second press.
+#[gpui::test]
+fn a_double_click_revokes_one_token(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |f| {
+        f.account.device(1, "owncord-native/0.1.0", true);
+        f.account.token(9, "old");
+        f.account.token(10, "bot");
+    });
+    p.click("account-devices");
+    double_click(&mut p.vcx, "account-token-9");
+    assert_eq!(p.calls(), ["revoke 9"]);
 }
 
 #[gpui::test]

@@ -2,6 +2,7 @@
 //! state handling runs in tests without a LiveKit server (section 12).
 
 mod livekit;
+mod newest;
 mod receive_sound;
 mod receive_video;
 mod stats;
@@ -50,8 +51,8 @@ pub(crate) type PcmStream = Pin<Box<dyn Stream<Item = Vec<i16>> + Send + 'static
 pub(crate) struct RemoteAudio {
     /// The track's id in the room.
     pub(crate) sid: Arc<str>,
-    /// Its participant's user, when the identity names one.
-    pub(crate) user: Option<UserId>,
+    /// Its participant's user: nobody else is played.
+    pub(crate) user: UserId,
     pub(crate) sound: Sound,
     /// Its decoded audio; ends when the track does.
     pub(crate) pcm: PcmStream,
@@ -257,6 +258,10 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// Sends with the key in `slot` from now on, also for tracks published
     /// later.
     fn send_with(&self, slot: KeySlot);
+
+    /// Sends none of this client's media while `hold` is set, also of tracks
+    /// published later. The publications stay.
+    fn hold(&self, hold: bool);
 
     /// Publishes a microphone track, sent with `bitrate` bit/s when the
     /// server gave one. The future sets the send key slot on

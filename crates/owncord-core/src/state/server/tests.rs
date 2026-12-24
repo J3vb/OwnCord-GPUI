@@ -7,7 +7,7 @@ use owncord_proto::payloads::{
 use owncord_proto::{CategoryId, ChannelId};
 use serde_json::json;
 
-use super::{DEFAULT_MAX_UPLOAD_BYTES, ServerState, emoji_by_shortcode};
+use super::{DEFAULT_MAX_UPLOAD_BYTES, MAX_PINS, ServerState, emoji_by_shortcode};
 use crate::delta::DeltaKind;
 
 fn ch(id: i64) -> ChannelId {
@@ -253,4 +253,21 @@ fn a_list_read_older_than_a_frame_or_a_newer_read_does_not_land() {
     assert!(s.apply_emoji_list(first, &[e(4, "stale")]).is_empty());
     assert!(s.apply_sticker_list(first, &[]).is_empty());
     assert_eq!(&*s.emoji()[0].shortcode, "fresh");
+}
+
+/// The server holds 50 pins, each once. Another list than that must not make
+/// the sidebar slow.
+#[test]
+fn a_list_of_pins_holds_each_once_and_no_more_than_fit() {
+    let mut s = ServerState::default();
+    let shown = |d: Vec<DeltaKind>| match d.as_slice() {
+        [DeltaKind::SidebarPinsChanged { channels }] => channels.len(),
+        _ => 0,
+    };
+    let mut ids = vec![7; 1_000];
+    ids.push(8);
+    assert_eq!(shown(s.apply_pins(&pins(&ids, 1))), 2);
+    assert_eq!(shown(s.apply_pins(&pins(&ids, 2))), 0, "the same list");
+    let many: Vec<i64> = (1..10_000).collect();
+    assert_eq!(shown(s.apply_pins(&pins(&many, 3))), MAX_PINS);
 }

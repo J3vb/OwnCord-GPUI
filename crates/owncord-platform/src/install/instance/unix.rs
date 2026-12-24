@@ -20,8 +20,6 @@ const MAX_SOCKET_PATH: usize = 107;
 pub(super) struct Paths {
     lock: PathBuf,
     socket: PathBuf,
-    /// The second lock, in the data folder.
-    data: Option<PathBuf>,
 }
 
 impl Paths {
@@ -38,7 +36,6 @@ impl Paths {
         Ok(Self {
             lock: dir.join("instance.lock"),
             socket,
-            data: options.data.clone(),
         })
     }
 }
@@ -90,59 +87,30 @@ fn effective_uid() -> u32 {
 #[derive(Debug)]
 pub(super) struct Lock {
     _file: File,
-    _data: Option<File>,
 }
 
 impl Lock {
     pub(super) fn try_acquire(paths: &Paths) -> Result<Option<Self>, InstanceError> {
-        let Some(file) = lock_file(&paths.lock)? else {
-            return Ok(None);
-        };
-        let data = match paths.data.as_deref().map(lock_data) {
-            None => None,
-            Some(Ok(Some(data))) => Some(data),
-            // An instance that was started with another runtime directory.
-            Some(Ok(None)) => return Ok(None),
-            // A folder that takes no lock keeps nobody from starting.
-            Some(Err(e)) => {
-                tracing::debug!(error = %e, "the data folder is not locked");
-                None
-            }
-        };
-        Ok(Some(Self {
-            _file: file,
-            _data: data,
-        }))
-    }
-}
-
-/// The lock in the data folder `dir`, which is made when missing.
-fn lock_data(dir: &Path) -> io::Result<Option<File>> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    lock_file(&dir.join("data.lock"))
-}
-
-/// Opens and locks `path`; `None` while another process has it locked.
-fn lock_file(path: &Path) -> io::Result<Option<File>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
-    // SAFETY: the descriptor is valid for the lifetime of `file`, which
-    // outlives this call; flock only reads it.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        return Ok(Some(file));
-    }
-    let err = io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
-        Ok(None)
-    } else {
-        Err(err)
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&paths.lock)?;
+        // SAFETY: the descriptor is valid for the lifetime of `file`, which
+        // outlives this call; flock only reads it.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            return Ok(Some(Self { _file: file }));
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            Ok(None)
+        } else {
+            Err(err.into())
+        }
     }
 }
 

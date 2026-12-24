@@ -97,6 +97,7 @@ pub mod reaction_picker;
 pub(crate) mod reactors;
 mod refused;
 pub(crate) mod rename_thread;
+mod revealed;
 pub(crate) mod rich;
 mod role_color;
 pub mod room_info;

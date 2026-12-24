@@ -3,6 +3,7 @@
 
 pub mod atomic;
 pub mod blobs;
+pub(crate) mod clean_up;
 pub mod document;
 pub mod logs;
 pub mod part_file;

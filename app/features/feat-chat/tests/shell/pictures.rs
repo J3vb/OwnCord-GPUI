@@ -73,6 +73,24 @@ fn a_spoiler_picture_is_covered_and_opens_alone(cx: &mut TestAppContext) {
     assert_eq!(viewer(&shell, &mut vcx), Some((0, 1)));
 }
 
+/// Edge case: a moderator removes the picture the reader uncovered. The next
+/// one takes its place and keeps its own cover.
+#[gpui::test]
+fn a_removed_picture_leaves_the_next_one_covered(cx: &mut TestAppContext) {
+    let ids = ["SPOILER_p0", "SPOILER_p1"];
+    let (_, mut vcx, models, _, row) = with_pictures(cx, "trip", &ids, 0);
+    click(&mut vcx, "picture-spoiler-12-0");
+    assert!(vcx.debug_bounds("picture-spoiler-12-0").is_none());
+    let mut row = (*row).clone();
+    row.attachments = row.attachments.iter().skip(1).cloned().collect();
+    let kind = owncord_client::types::DeltaKind::MessageReplaced {
+        window: WindowKey(ch(fixtures::GENERAL)),
+        row: Arc::new(row),
+    };
+    apply(&models, &mut vcx, 10, kind);
+    assert!(vcx.debug_bounds("picture-spoiler-12-0").is_some());
+}
+
 /// A right click on a picture opens the picture's menu, in the message and
 /// in the viewer; next to it, the message's.
 #[expect(clippy::disallowed_methods, reason = "the decode runs in real time")]

@@ -11,7 +11,7 @@ impl ConnectView {
     /// The server the user came from: the active one of those signed in to.
     fn way_back(&self, cx: &App) -> Option<(SessionId, SharedString)> {
         let entry = self.models.read(cx).servers.read(cx).active()?;
-        let name = streamer::server_name(&entry.name, &entry.key, cx);
+        let name = streamer::server_text(&entry.key, &entry.name, cx);
         Some((entry.session?, name))
     }
 

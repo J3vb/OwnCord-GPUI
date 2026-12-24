@@ -198,6 +198,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         consent.set_profiles(Arc::clone(&persistence.profiles));
         owncord_services::init_external_content(consent, cx);
         owncord_services::init_trusted_sites(Arc::clone(&persistence.trusted_sites), cx);
+        crate::certificates::init(&persistence, handle.clone(), cx);
         owncord_services::init_clips(
             handle.clip_fetch(),
             std::sync::Arc::new(crate::voice::ClipDevice),
@@ -250,6 +251,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
         watchers.push(ViewModels::follow_layout(&models, cx));
+        crate::server_choices::follow(&models, cx);
         watch_call(&handle, &models, cx);
         crate::voice_notices::follow(&handle, &models, cx);
         // Before any call: the first join starts with them.
@@ -690,9 +692,12 @@ fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) 
     .detach();
 }
 
+/// How long after the start the link handler is looked at.
+const REGISTER_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Serves later launches (design note section 2) and, in release builds,
-/// registers this binary as the `owncord-next://` handler. Runs inside the
-/// runtime's context.
+/// registers this binary as the `owncord-next://` handler a little later.
+/// Runs inside the runtime's context.
 fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx: &mut App) {
     match lock.serve(os::instance_handler(events)) {
         Ok(server) => {
@@ -711,6 +716,9 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
         tokio::task::spawn_blocking(os::repair_login_entry);
         // detached: ends by itself; without it the next start registers the handler.
         tokio::spawn(async move {
+            // The desktop's tool for it is a slow script: not beside the
+            // first window.
+            tokio::time::sleep(REGISTER_AFTER).await;
             match os::register_link_handler(&exe).await {
                 Ok(r) => tracing::debug!(?r, "link handler registration"),
                 Err(e) => tracing::warn!(error = %e, "could not register the link handler"),

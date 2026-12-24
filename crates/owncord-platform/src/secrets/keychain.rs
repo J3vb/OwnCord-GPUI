@@ -9,7 +9,9 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::future::poll_fn;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use keyring_core::{CredentialStore, Entry};
@@ -367,14 +369,28 @@ impl Keychain {
         .await
     }
 
-    /// Removes the entry for `account`; absent is success (KEY-6).
+    /// Removes the entry for `account`; absent is success (KEY-6). Once asked
+    /// for it runs, also when the caller waits no longer: behind the calls
+    /// made before it for that account, before those made after it.
     ///
     /// # Errors
     ///
-    /// Any [`PlatformError`]; [`PlatformError::Timeout`] past the deadline.
+    /// Any [`PlatformError`]; [`PlatformError::Timeout`] past the deadline,
+    /// and the entry then goes once the keychain answers again.
     pub async fn delete(&self, account: &KeychainAccount) -> Result<(), PlatformError> {
         let name = account.0.clone();
-        self.run(&account.0, move |b| b.delete(&name)).await
+        let work = self.work(&account.0, move |b| b.delete(&name));
+        let mut work = Box::pin(tokio::task::unconstrained(work));
+        // This poll takes the place in the queue: a write asked for next
+        // cannot overtake the task.
+        let first = poll_fn(|cx| Poll::Ready(work.as_mut().poll(cx))).await;
+        if let Poll::Ready(done) = first {
+            return done;
+        }
+        match tokio::time::timeout(self.timeout, tokio::spawn(work)).await {
+            Ok(done) => done.map_err(|_| PlatformError::Backend)?,
+            Err(_) => Err(PlatformError::Timeout),
+        }
     }
 
     /// The lock for `account`, created on first use.
@@ -390,11 +406,27 @@ impl Keychain {
         lock
     }
 
+    /// [`Self::work`] within the timeout. A call still waiting for its turn
+    /// then is dropped.
+    async fn run<T, F>(&self, account: &str, call: F) -> Result<T, PlatformError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&dyn SecretBackend) -> Result<T, PlatformError> + Send + 'static,
+    {
+        tokio::time::timeout(self.timeout, self.work(account, call))
+            .await
+            .map_err(|_| PlatformError::Timeout)?
+    }
+
     /// Runs `call` on the blocking pool. Calls for one account run one at a
     /// time and in order: the account lock and a pool slot are held until
     /// the OS call really returns, even after the caller timed out, so a
     /// later delete never runs before an earlier write has finished.
-    async fn run<T, F>(&self, account: &str, call: F) -> Result<T, PlatformError>
+    fn work<T, F>(
+        &self,
+        account: &str,
+        call: F,
+    ) -> impl Future<Output = Result<T, PlatformError>> + Send + 'static + use<T, F>
     where
         T: Send + 'static,
         F: FnOnce(&dyn SecretBackend) -> Result<T, PlatformError> + Send + 'static,
@@ -402,7 +434,7 @@ impl Keychain {
         let backend = Arc::clone(&self.backend);
         let permits = Arc::clone(&self.permits);
         let lock = self.account_lock(account);
-        let work = async move {
+        async move {
             let turn = lock.lock_owned().await;
             let permit = permits
                 .acquire_owned()
@@ -415,10 +447,7 @@ impl Keychain {
             })
             .await
             .map_err(|_| PlatformError::Backend)?
-        };
-        tokio::time::timeout(self.timeout, work)
-            .await
-            .map_err(|_| PlatformError::Timeout)?
+        }
     }
 }
 

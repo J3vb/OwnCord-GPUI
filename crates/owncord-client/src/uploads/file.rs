@@ -192,28 +192,6 @@ impl UploadFile {
     }
 }
 
-/// The local files `text` names when it is a list of `file://` addresses, one
-/// per line: what some Linux file managers copy as text. `None` for any
-/// other text, plain paths included, which a user may well mean as text.
-pub fn files_of_uri_list(text: &str) -> Option<Vec<PathBuf>> {
-    let files: Vec<PathBuf> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let url = url::Url::parse(l).ok().filter(|u| u.scheme() == "file")?;
-            url.to_file_path().ok()
-        })
-        .collect::<Option<_>>()?;
-    (!files.is_empty()).then_some(files)
-}
-
-/// Whether every one of `paths` is a file here. Asks the disk: call it off
-/// the UI thread.
-pub fn are_files(paths: &[PathBuf]) -> bool {
-    paths.iter().all(|p| p.is_file())
-}
-
 /// Whether a file named `name` may have an [`UploadData::preview`]; its
 /// bytes decide.
 pub fn has_preview(name: &str) -> bool {
@@ -394,27 +372,9 @@ mod tests {
         std::fs::write(&path, &large).unwrap();
         assert!(UploadData::Path(path.clone()).preview(fit).is_none());
         assert!(UploadData::Bytes(large.into()).preview(fit).is_none());
-        assert!(are_files(std::slice::from_ref(&path)));
         std::fs::remove_file(&path).unwrap();
-        assert!(!are_files(std::slice::from_ref(&path)));
         assert!(UploadData::Path(path).preview(fit).is_none());
         assert!(has_preview("a.PNG") && !has_preview("a.svg") && !has_preview("png"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn only_a_list_of_file_addresses_names_files() {
-        let files = files_of_uri_list("file:///tmp/a%20b.png\r\nfile:///tmp/c.txt\n");
-        let want = ["/tmp/a b.png", "/tmp/c.txt"].map(PathBuf::from);
-        assert_eq!(files.as_deref(), Some(want.as_slice()));
-        for text in [
-            "",
-            "/tmp/a.png",
-            "file:///tmp/a\nhello",
-            "https://e.example",
-        ] {
-            assert_eq!(files_of_uri_list(text), None, "{text}");
-        }
     }
 
     #[test]

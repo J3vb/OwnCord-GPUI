@@ -9,12 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use owncord_platform::{
     AccountKind, Keychain, KeychainAccount, KeyringBackend, PlatformError, SecretBackend,
 };
+use owncord_proto::SessionId;
 use owncord_transport::{AddrPolicy, PinStore, TransportError};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::ExposeSecret as _;
 
 use super::*;
+use crate::flow::sign_ins::Live;
 use crate::flow::{FailureKind, FlowError, SignInFlow};
+use crate::test_support::saved_profiles;
 use crate::{Client, ClientTimings, ProfileStore};
 
 /// An address where nothing answers.
@@ -50,7 +53,7 @@ impl SecretBackend for Lockable {
 }
 
 struct Pc {
-    _client: Client,
+    client: Client,
     lock: Arc<Lockable>,
     keychain: Keychain,
     flow: Arc<SignInFlow>,
@@ -79,11 +82,11 @@ impl Pc {
         let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
         let pins = Arc::new(PinStore::new(None));
         let flow = Arc::new(SignInFlow::new(pins, opened, AddrPolicy::default()));
-        let profiles = Arc::new(ProfileStore::new(None));
+        let profiles = Arc::new(saved_profiles());
         let steps = Arc::clone(&flow) as Arc<dyn SignInSteps>;
         let sign_ins = SignIns::with_steps(client.handle(), steps, Arc::clone(&profiles));
         Self {
-            _client: client,
+            client,
             lock,
             keychain,
             flow,
@@ -104,8 +107,17 @@ impl Pc {
     }
 
     fn signed_in(&self, user: UserId, name: &str) {
-        let saved = self.profiles.remember(KEY, KEY, name, Some(user), 1);
-        assert!(saved.unwrap().is_empty());
+        (self.profiles.remember(KEY, KEY, name, Some(user), 1)).unwrap();
+    }
+
+    /// `user` has a session open.
+    fn is_open(&self, user: UserId) {
+        let account = Live {
+            key: KEY.to_owned(),
+            user: Some(user),
+        };
+        let session = SessionId::new(1).unwrap();
+        self.client.handle().note_sign_in(session, account);
     }
 
     async fn in_keychain(&self, user: UserId) -> bool {
@@ -119,8 +131,10 @@ impl Pc {
             .is_some_and(|t| !t.expose_secret().is_empty())
     }
 
+    /// The accounts whose sign-in is still to be removed.
     fn unremoved(&self) -> Vec<UserId> {
-        self.profiles.list()[0].unremoved.clone()
+        let left = self.profiles.leftovers().into_iter();
+        left.filter(|l| l.parts.login).map(|l| l.user).collect()
     }
 
     async fn launch(&self) -> FailureKind {
@@ -160,8 +174,8 @@ async fn a_launch_waits_for_a_keychain_that_does_not_answer() {
     assert_eq!(empty.launch().await, FailureKind::SignInAgain);
 }
 
-/// A server keeps one account: the session kept for the one before ends with
-/// this run, also when the new one is not kept.
+/// A server keeps one account: the session kept for the one before is removed
+/// after the sign-in, also when the new one is not kept.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_that_is_replaced_is_kept_no_longer() {
     let (alice, bob) = (id(1), id(2));
@@ -170,12 +184,13 @@ async fn an_account_that_is_replaced_is_kept_no_longer() {
     pc.signed_in(bob, "bob");
     let kept = pc
         .sign_ins
-        .keep_login(&*pc.flow, KEY, Some(bob), Keep::Nothing, false);
+        .keep_login(&*pc.flow, KEY, Some(bob), Keep::Nothing, (false, false));
     assert!(kept.await);
-    assert!(!pc.in_keychain(alice).await);
-    assert!(pc.ends_at_quit(alice));
-    assert_eq!(pc.unremoved(), []);
     assert_eq!(pc.profiles.list()[0].remembered, None);
+    assert_eq!(pc.unremoved(), [alice]);
+    pc.sign_ins.retry_removals().expect("one is left").await;
+    assert!(!pc.in_keychain(alice).await && !pc.ends_at_quit(alice));
+    assert_eq!(pc.unremoved(), []);
 }
 
 /// Edge case: the keychain fails while Auto connect is turned off.
@@ -200,12 +215,14 @@ async fn auto_connect_turned_off_and_on_leaves_no_removal_behind() {
     let alice = id(1);
     let pc = Pc::new();
     pc.keeps_the_session_of(alice, "alice").await;
+    pc.is_open(alice);
     assert!(!pc.sign_ins.set_auto_login(KEY, false).await);
     assert!(!pc.in_keychain(alice).await && pc.ends_at_quit(alice));
     assert_eq!(pc.unremoved(), []);
 
     // One that could not be removed, and is wanted again.
-    pc.profiles.set_unremoved(KEY, alice, true).unwrap();
+    pc.profiles.leave(KEY, alice, Parts::LOGIN);
+    assert_eq!(pc.unremoved(), [alice]);
     pc.profiles.set_session_login(KEY, alice).unwrap();
     assert_eq!(pc.unremoved(), []);
 }

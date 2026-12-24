@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI: a received track brings its cryptor. See patches/README.md.
 // Copyright 2025 LiveKit, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,7 +21,7 @@ use livekit_protocol::{self as proto};
 use parking_lot::{Mutex, RwLock};
 use thiserror::Error;
 
-use crate::prelude::*;
+use crate::{e2ee::manager::ReceiverCryptor, prelude::*};
 
 mod audio_track;
 mod local_audio_track;
@@ -175,6 +176,9 @@ struct TrackInfo {
     pub stream_state: StreamState,
     pub muted: bool,
     pub transceiver: Option<RtpTransceiver>,
+    // OWNCORD-PATCH: not in upstream (patches/README.md, D-501).
+    /// What decrypts a received track.
+    pub cryptor: Option<ReceiverCryptor>,
     pub audio_features: Vec<proto::AudioTrackFeature>,
 }
 
@@ -199,6 +203,7 @@ pub(super) fn new_inner(
             stream_state: StreamState::Active,
             muted: false,
             transceiver: None,
+            cryptor: None,
             audio_features: Vec::new(),
         }),
         rtc_track,
