@@ -8,41 +8,18 @@
 //! Never: Does not know what the data means; no network.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
-//!
-//! Among its parts are [`paths`], [`atomic`] writes, versioned [`document`]s, the
-//! [`writer`] task, the [`pins`] file document (section 11, TLS-12), the
-//! voice [`identity_pins`] document, the saved-server [`profiles`]
-//! document (section 4.9), the [`settings`] document (section 10.6), the
-//! [`notify_choices`] document, the saved call volumes ([`peer_volumes`]),
-//! the sites whose links open without asking ([`trusted_sites`]),
-//! the warm-start [`snapshot`] (O-08) and the [`unsent`] text document
-//! (section 11.3).
 
-pub mod atomic;
-pub mod blobs;
-pub mod document;
+mod documents;
 mod error;
-pub mod games;
-pub mod identity_pins;
-pub mod import_state;
-pub mod layout;
-pub mod logs;
+mod files;
 mod notices;
-pub mod notify_choices;
-pub mod part_file;
-pub mod paths;
-pub mod peer_volumes;
-pub mod pins;
-pub mod profiles;
-pub mod settings;
-pub mod snapshot;
-pub mod theme_pictures;
-pub mod themes;
-pub mod trusted_sites;
-pub mod unsent;
-pub mod update_state;
 pub mod web_storage;
-pub mod writer;
+
+pub use documents::{
+    games, identity_pins, import_state, layout, notify_choices, peer_volumes, pins, profiles,
+    settings, snapshot, themes, trusted_sites, unsent, update_state,
+};
+pub use files::{atomic, blobs, document, logs, part_file, paths, theme_pictures, writer};
 
 pub use atomic::{
     MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_account_dirs, remove_dir_if_present,
