@@ -262,7 +262,9 @@ the engine's, as it needs state.
 - Receiving (D-257): automatic subscribing is off. The room asks for each
   microphone when it is published (and for those already there when it is
   joined), and only when it is published encrypted; cameras and screens
-  only while a view wants them (see "Video"). Music is not received.
+  only while a view wants them (see "Video"). Music is not received. When
+  the SDK made the connection anew, everything asked for that does not
+  arrive is asked for once more (G-861).
 - libwebrtc starts with the first call, which asks it for its video formats
   before it joins; building the engine and `devices` never touch it.
 

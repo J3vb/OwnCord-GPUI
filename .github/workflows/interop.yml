@@ -133,6 +133,12 @@ jobs:
           peer=target/release/interop_peer
           if [ -f "$peer.exe" ]; then peer="$peer.exe"; fi
           tests/interop/harness/run.sh owncord "$peer"
+      # With the livekit-server that the run above installed.
+      - name: Run the room against a real media server
+        if: runner.os == 'Linux'
+        run: |
+          export OWNCORD_LIVEKIT_BIN="$PWD/owncord/Client/tests/e2e/.bin/livekit-server"
+          cargo test --locked --release -p owncord-voice --lib real_server -- --ignored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
