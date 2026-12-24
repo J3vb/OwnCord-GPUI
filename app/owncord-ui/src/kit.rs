@@ -12,7 +12,7 @@ use gpui::{
     SharedString, Styled as _, Subscription, Task, Window, WindowOptions, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::button::{Button as KitButton, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -1171,6 +1171,19 @@ impl Button {
     #[must_use]
     pub fn label_color(mut self, color: gpui::Hsla) -> Self {
         self.inner = self.inner.text_color(color);
+        self
+    }
+
+    /// White in every theme, for a quiet button on a dark square over a
+    /// picture.
+    #[must_use]
+    pub fn on_dark(mut self, cx: &App) -> Self {
+        let white = gpui::white();
+        let look = ButtonCustomVariant::new(cx)
+            .foreground(white)
+            .hover(white.opacity(0.2))
+            .active(white.opacity(0.3));
+        self.inner = self.inner.custom(look);
         self
     }
 
