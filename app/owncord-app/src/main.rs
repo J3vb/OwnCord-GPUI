@@ -12,9 +12,7 @@ use owncord_app::{RunConfig, failure, metrics, panics, restart};
 use owncord_client::PersistRoot;
 use owncord_client::last_run::RunWatch;
 use owncord_client::logs::{ensure_log_dir, logs_dir};
-use owncord_client::platform::{
-    self as os, ErrorFile, InstanceError, InstanceOptions, Reply, Startup,
-};
+use owncord_client::platform::{self as os, ErrorFile, InstanceError, Reply, Startup};
 use owncord_ui::text::{Key, Text};
 
 fn main() -> ExitCode {
@@ -24,7 +22,7 @@ fn main() -> ExitCode {
     // request and exits (design note docs/architecture-notes/platform.md
     // section 2), so it says what went wrong itself.
     let request = os::launch_request();
-    let lock = match os::instance::start(InstanceOptions::default(), &request) {
+    let lock = match os::instance::start(os::instance_options(), &request) {
         Ok(Startup::Primary(lock)) => Arc::new(lock),
         Ok(Startup::Forwarded(reply)) => {
             if reply == Reply::Busy {
