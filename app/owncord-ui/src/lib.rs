@@ -11,6 +11,7 @@
 
 pub mod avatar;
 pub mod backdrop;
+mod capped_rows;
 pub mod certificate;
 pub mod chrome;
 mod clean;
@@ -48,6 +49,7 @@ pub mod virtual_rows;
 pub mod voice;
 
 pub use avatar::{Avatar, AvatarImages, AvatarPicture, Banner, play_on_hover};
+pub use capped_rows::CappedRows;
 pub use certificate::{CertPrompt, CertificateCard};
 pub use components::{OnPerson, file_icon, opens_person};
 pub use confirm::{ConfirmDialog, OnChoice};
@@ -85,6 +87,3 @@ pub fn init(cx: &mut gpui::App) {
     overlay::bind_keys(cx);
     toast::init(cx);
 }
-
-// Imported so that the declared layer edge counts as used.
-use owncord_bridge as _;

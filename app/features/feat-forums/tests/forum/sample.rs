@@ -309,7 +309,12 @@ impl Forum {
         self.settle();
     }
 
-    fn apply(&mut self, kind: DeltaKind) {
+    /// Times the view looked the members' names up.
+    pub fn names_made(&mut self) -> u32 {
+        self.vcx.read_entity(&self.view, |v, _| v.names_made())
+    }
+
+    pub fn apply(&mut self, kind: DeltaKind) {
         self.rev += 1;
         let group = DeltaGroup::new(session(), Rev(self.rev), vec![kind]);
         let models = self.models.clone();

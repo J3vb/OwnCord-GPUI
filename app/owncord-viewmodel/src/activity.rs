@@ -9,6 +9,8 @@ use std::time::Instant;
 
 use owncord_client::types::{ChannelId, Delta, DeltaKind, SessionId, UnreadRow, UserId};
 
+use crate::revision::Revision;
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct SessionActivity {
     unread: HashMap<ChannelId, UnreadRow>,
@@ -20,6 +22,8 @@ struct SessionActivity {
     dms: HashSet<ChannelId>,
     /// The threads known, with their parent, `None` for an archived one.
     threads: HashMap<ChannelId, Option<ChannelId>>,
+    /// Moves with the counters.
+    counts: Revision,
 }
 
 /// What the user's choices keep out of the badges for one conversation.
@@ -124,9 +128,16 @@ impl Activity {
         out
     }
 
-    /// Changes with every unread counter change, never with typing.
+    /// Changes with every unread counter change, never with typing or a read
+    /// pointer.
     pub fn unread_rev(&self) -> u64 {
         self.unread_rev
+    }
+
+    /// [`Self::unread_rev`] of `session` alone.
+    pub(crate) fn counts_rev(&self, session: SessionId) -> Revision {
+        let s = self.sessions.get(&session);
+        s.map_or_else(Revision::default, |s| s.counts)
     }
 
     /// Who is typing in `channel` of `session`.
@@ -152,11 +163,15 @@ impl Activity {
         match &delta.kind {
             DeltaKind::UnreadChanged { channel, unread } => {
                 let s = self.sessions.entry(session).or_default();
-                let changed = s.unread.insert(*channel, *unread) != Some(*unread);
-                if changed {
+                let before = s.unread.insert(*channel, *unread);
+                // Each message moves the read pointers of a channel that is
+                // being read, and nobody draws those.
+                let counts = |r: UnreadRow| (r.unread, r.mentions);
+                if before.map_or((0, 0), counts) != counts(*unread) {
+                    s.counts.bump();
                     self.unread_rev += 1;
                 }
-                changed
+                before != Some(*unread)
             }
             DeltaKind::TypingChanged { channel, users } => {
                 let s = self.sessions.entry(session).or_default();
@@ -180,6 +195,7 @@ impl Activity {
                     return false;
                 }
                 s.dms = next;
+                s.counts.bump();
                 self.unread_rev += 1;
                 true
             }
@@ -196,6 +212,7 @@ impl Activity {
                 s.unread
                     .retain(|c, _| next.contains_key(c) || !s.threads.contains_key(c));
                 s.threads = next;
+                s.counts.bump();
                 self.unread_rev += 1;
                 true
             }
@@ -208,6 +225,7 @@ impl Activity {
                 let a = s.unread.remove(channel).is_some();
                 let b = s.typing.remove(channel).is_some();
                 if a {
+                    s.counts.bump();
                     self.unread_rev += 1;
                 }
                 a || b
@@ -293,6 +311,27 @@ mod tests {
             },
         ));
         assert_eq!(a.unread_rev(), rev);
+    }
+
+    /// A channel being read moves its pointers with each message.
+    #[test]
+    fn a_read_pointer_counts_nothing() {
+        let (s1, s2) = (SessionId::new(1).unwrap(), SessionId::new(2).unwrap());
+        let mut a = Activity::new();
+        let unread = |a: &mut Activity, count, last| {
+            let mut unread = row(count, 0);
+            unread.last_read = owncord_client::types::MessageId::new(last);
+            let channel = ChannelId::new(1).unwrap();
+            a.apply(&delta(1, DeltaKind::UnreadChanged { channel, unread }))
+        };
+        assert!(unread(&mut a, 1, 5));
+        let (all, one, other) = (a.unread_rev(), a.counts_rev(s1), a.counts_rev(s2));
+        assert!(unread(&mut a, 1, 6), "the pointer is kept");
+        assert_eq!((a.unread_rev(), a.counts_rev(s1)), (all, one));
+        assert!(unread(&mut a, 0, 7));
+        assert_ne!(a.unread_rev(), all);
+        assert_ne!(a.counts_rev(s1), one);
+        assert_eq!(a.counts_rev(s2), other);
     }
 
     #[test]

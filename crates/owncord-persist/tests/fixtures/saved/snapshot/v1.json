@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "channels": [
+    {
+      "id": 12,
+      "name": "general",
+      "kind": "text",
+      "category_id": 3,
+      "category": "Text",
+      "category_position": 1,
+      "position": 2,
+      "nsfw": true,
+      "private": true,
+      "nsfw_acknowledged": true
+    }
+  ],
+  "unread": [
+    { "channel": 12, "unread": 5, "mentions": 1, "last_read": 100, "last_message": 105 }
+  ],
+  "last_channel": 12,
+  "idle_chosen": true,
+  "status_timer": { "status": "dnd", "until_ms": 1766563200000 }
+}

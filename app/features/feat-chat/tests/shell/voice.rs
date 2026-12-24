@@ -276,6 +276,8 @@ fn a_voice_channel_with_a_password_asks_for_it(cx: &mut TestAppContext) {
 fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
     use VoiceControl::{Deafen, Mute};
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let start = std::time::Instant::now();
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.set_clock(move || start)));
     let controls = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let c = models.read(cx).voice.read(cx).controls();

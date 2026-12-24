@@ -121,7 +121,3 @@ pub mod threads {
     pub use crate::rows::{ThreadRights, ThreadRow};
     pub use crate::session::{ThreadAction, auto_archive_is_valid, thread_name_is_valid};
 }
-
-// Imported so that the declared layer edges count as used.
-use owncord_crypto as _;
-use owncord_text as _;

@@ -235,8 +235,7 @@ fn peer_member<'a>(
 ) -> Option<&'a Member> {
     let members = m.shown_members().read(cx);
     let first = entry.row.peers.first()?;
-    (members.session() == Some(session))
-        .then(|| members.members().iter().find(|x| x.user == first.id))?
+    (members.session() == Some(session)).then(|| members.member(first.id))?
 }
 
 /// The presence of the DM's first person.

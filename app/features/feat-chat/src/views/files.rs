@@ -27,7 +27,7 @@ use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 use super::pictures::{Reveal, spoiler_cover};
 use super::press_bar::press_bar;
 use super::voice_message;
-use owncord_services::clips::{ClipPlace, ClipView, Clips};
+use owncord_services::clips::{ClipPlace, ClipView, Clips, Rest};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
@@ -298,13 +298,13 @@ fn player(
     let muted = Clips::muted(cx);
     let id = |part: &str| ElementId::NamedInteger(format!("clip-{part}-{ix}").into(), row as u64);
     let (playing, fraction, time): (bool, f32, SharedString) = match &state {
-        ClipView::Active { head, length } => (
+        ClipView::Active { head, length } | ClipView::Loading(Some(Rest { head, length })) => (
             head.is_playing(),
             head.fraction(),
             format!("{} / {}", clip_time(head.position()), clip_time(*length)).into(),
         ),
         ClipView::Failed => (false, 0., Text::new(Key::ClipFailed).resolve()),
-        ClipView::Idle | ClipView::Loading => (false, 0., "0:00".into()),
+        ClipView::Idle | ClipView::Loading(None) => (false, 0., "0:00".into()),
     };
     let (play_icon, play_label) = if playing {
         (IconName::Pause, Key::ClipPause)
@@ -330,7 +330,7 @@ fn player(
         .rounded(t.radius.sm)
         .child(
             Button::icon(id("play"), play_icon, Text::new(play_label))
-                .loading(matches!(state, ClipView::Loading))
+                .loading(matches!(state, ClipView::Loading(_)))
                 .on_click(move |_, cx| Clips::toggle(session, &on_play, place, cx)),
         )
         .child(

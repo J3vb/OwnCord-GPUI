@@ -52,6 +52,7 @@ mod posting;
 pub mod profile;
 pub mod rank;
 pub mod requests;
+pub mod revision;
 pub mod rights;
 pub mod room_info;
 pub mod router;
@@ -109,9 +110,12 @@ pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
+pub use revision::Revision;
 pub use rights::{Right, Rights};
 pub use room_info::{RoomInfo, StreamKind};
-pub use router::{Applied, ENDED_COVER, InviteOutcome, OnSessionEnded, ViewModels, start_pump};
+pub use router::{
+    Applied, Audience, ENDED_COVER, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
+};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, StandIns, filter_chips, hit_preview, hit_time,

@@ -1,4 +1,4 @@
-//! Which game is running, for "Playing <game>" (UI-128, UI-166).
+//! Which game is running, for `Playing <game>` (UI-128, UI-166).
 //!
 //! Takes the user's running programs ([`owncord_platform::programs`]) and
 //! matches them against the games installed through Steam, Epic, Heroic (Epic
@@ -15,7 +15,7 @@
 //! 0. A program whose path equals one the user added by hand, named as the
 //!    user named it.
 //! 1. A program whose path is inside an installed game's folder, unless its
-//!    name is a launcher, crash reporter or other helper ([`is_helper`]).
+//!    name is a launcher, crash reporter or other helper (`is_helper`).
 //! 2. A program matching an entry of the own list: the path tails of the
 //!    program (`cs2.exe`, `win64/cs2.exe`, ...), also with `64`, `x64` and
 //!    `_64` removed, equal one of the entry's `exe` strings, and the entry's

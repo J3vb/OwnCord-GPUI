@@ -1059,6 +1059,48 @@ pub fn find(key: &str) -> Option<&'static SettingDef> {
 mod tests {
     use super::*;
 
+    /// Every value a setting may have been saved with; of a range, the ends.
+    fn values(def: &SettingDef) -> Vec<serde_json::Value> {
+        match &def.kind {
+            SettingKind::Bool => vec![true.into(), false.into()],
+            SettingKind::Int { min, max } => vec![(*min).into(), (*max).into()],
+            SettingKind::Level(levels) => levels.iter().map(|l| (*l).into()).collect(),
+            SettingKind::Choice(ids) => ids.iter().map(|id| (*id).into()).collect(),
+            SettingKind::Device => vec!["usb-1".into(), "".into()],
+            SettingKind::Color => vec!["#7c5cff".into(), "".into()],
+            SettingKind::Version => vec!["1.2.3".into(), "".into()],
+        }
+    }
+
+    // `saved_values.json` holds every key and value a settings.json may have
+    // (D-553). A setting that is new is added there. One that is renamed or
+    // loses a value keeps its old line and needs a migration, or the choice
+    // of everyone who made it is gone. Until the first release a line may
+    // simply go.
+    #[test]
+    fn a_saved_setting_is_still_understood() {
+        let saved: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+            serde_json::from_str(include_str!("saved_values.json")).unwrap();
+        for (key, values) in &saved {
+            let def = find(key).unwrap_or_else(|| panic!("no setting `{key}` any more"));
+            for value in values {
+                assert!(def.from_json(value).is_some(), "`{key}` refuses {value}");
+            }
+        }
+        for def in all() {
+            let known = saved.get(def.key).map(Vec::as_slice).unwrap_or_default();
+            let new: Vec<_> = values(def)
+                .into_iter()
+                .filter(|v| !known.contains(v))
+                .collect();
+            assert!(
+                new.is_empty(),
+                "add to saved_values.json: `{}` {new:?}",
+                def.key
+            );
+        }
+    }
+
     #[test]
     fn keys_are_unique_named_by_group_and_defaults_are_valid() {
         let mut seen = std::collections::BTreeSet::new();

@@ -1,5 +1,6 @@
 //! The pins of blocked people: left out, with a line that says so (UI-190).
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -12,15 +13,25 @@ use owncord_viewmodel::Blocks;
 use super::super::shell::ServerShell;
 use super::{PinsList, Slot};
 
+/// What a list shows.
+pub(super) struct Shown {
+    pub(super) rows: Rc<[Arc<MessageRow>]>,
+    /// How many messages of blocked people are left out.
+    pub(super) left_out: usize,
+}
+
 impl PinsList {
-    /// The messages shown, and how many of blocked people are left out.
-    pub(super) fn shown(&self, blocks: &Blocks) -> (Vec<Arc<MessageRow>>, usize) {
+    pub(super) fn shown(&self, blocks: &Blocks) -> Shown {
         let without = self.shown_again.left_out(blocks, self.session);
-        let mut rows = self.rows.clone().unwrap_or_default();
-        let all = rows.len();
-        rows.retain(|r| !without.contains(&r.author));
-        let left_out = all - rows.len();
-        (rows, left_out)
+        let all = self.rows.clone().unwrap_or_default();
+        let blocked = |r: &&Arc<MessageRow>| without.contains(&r.author);
+        let left_out = all.iter().filter(blocked).count();
+        let rows = if left_out == 0 {
+            all
+        } else {
+            all.iter().filter(|r| !blocked(r)).cloned().collect()
+        };
+        Shown { rows, left_out }
     }
 }
 

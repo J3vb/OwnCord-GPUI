@@ -9,7 +9,6 @@ repository.workspace = true
 [dependencies]
 owncord-text.workspace = true
 owncord-client.workspace = true
-owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
@@ -34,6 +33,10 @@ name = "overlay"
 required-features = ["test-support"]
 
 [[test]]
+name = "folded_rows"
+required-features = ["test-support"]
+
+[[test]]
 name = "message_list"
 required-features = ["test-support"]
 
@@ -55,4 +58,8 @@ required-features = ["test-support"]
 
 [[test]]
 name = "menu"
+required-features = ["test-support"]
+
+[[test]]
+name = "virtual_rows"
 required-features = ["test-support"]

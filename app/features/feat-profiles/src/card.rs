@@ -26,7 +26,7 @@ use owncord_ui::kit::{FocusTrapElement as _, IconName, tooltip};
 use owncord_ui::streamer;
 use owncord_ui::theme::{ThemeTokens, parse_hex};
 use owncord_ui::{Avatar, Banner, Button, Key, OverlayHost, Text, Theme, UserText};
-use owncord_viewmodel::{Member, ViewModels};
+use owncord_viewmodel::{Audience, Member, ViewModels};
 
 use self::place::{EDGE, arrow, beside};
 use self::rows::{eyebrow, status_line};
@@ -79,7 +79,8 @@ impl ProfileCard {
     ) -> Self {
         let note = (!is_me(models.read(cx), person, cx))
             .then(|| cx.new(|cx| NoteField::new(Rc::clone(&actions), person, window, cx)));
-        let _subscriptions = ViewModels::observe_all(&models, cx, |_, cx| cx.notify());
+        let view = cx.entity_id();
+        let _subscriptions = ViewModels::follow(&models, Audience::Everything, view, cx);
         Self {
             models,
             actions,

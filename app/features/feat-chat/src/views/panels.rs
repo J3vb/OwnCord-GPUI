@@ -2,27 +2,23 @@
 //! voice panel slot) and the right member list.
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ChannelId, ChannelKind, ChannelRow, SessionId};
-use owncord_services::{Person, Spot, member_picture, opens_profile};
-use owncord_ui::components::{
-    CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
-};
+use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
+use owncord_ui::components::{CategoryHeader, ChannelGlyph, ParticipantMark};
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, Key, ServerIcon, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
-use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Right, Silence};
+use owncord_viewmodel::{ChannelGroup, GroupKey, ModeratorAct, Silence};
 
+use super::channel_list::Plan;
 use super::channel_moves;
 use super::server_buttons;
 use super::server_menu::server_items;
 use super::shell::ServerShell;
-use super::voice_person;
-use super::voice_rooms;
 
 pub(super) fn glyph(row: &ChannelRow) -> ChannelGlyph {
     match row.kind {
@@ -47,188 +43,22 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .map(|e| (e.key.to_string(), SharedString::from(e.name.to_string())))
         .unwrap_or_default();
     let tree = m.shown_tree().read(cx);
-    let activity = m.activity.read(cx);
     let session = tree.session();
     // The Moderation Center stands for no channel.
     let open = (shell.shown_channel(cx)).filter(|_| !m.navigator.read(cx).moderation_open());
     let members = m.shown_members().read(cx);
     // Unknown until the member list came.
-    let online = (members.session() == session && !members.members().is_empty())
-        .then(|| online_count(members.groups()));
-    let me = cx.entity().downgrade();
-    let server_key = session.and_then(|s| m.server_key(s, cx));
-    let call = m.voice.read(cx).place();
-    let shell_weak = me.clone();
-    let viewer = shell.own_presence(cx).user;
-
-    let mut rows = Vec::new();
-    let keys = &shell.channel_rows;
-    keys.begin();
-    let pins = m.sidebar_pins.read(cx);
-    let may_pin = session.is_some_and(|s| pins.supported(s));
-    let manages = session.is_some_and(|s| m.rights(s, cx).has(Right::MANAGE_CHANNELS));
-    let groups = session.map_or_else(Vec::new, |s| m.sidebar_groups(s, cx));
-    for group in &groups {
-        let folded = server_key.is_some_and(|s| m.layout.read(cx).folded(s, &group.key));
-        // Its channels may all be pinned: then it is not empty.
-        let empty = !folded
-            && tree.groups().iter().all(|g| g.key != group.key)
-            && group.key != GroupKey::Pinned;
-        let below = empty.then(|| empty_category(group, cx));
-        rows.push(category_row(shell, session, group, folded, below, &me, cx));
-        for ch in &group.channels {
-            let id = ch.id;
-            let me = me.clone();
-            let is_text = ch.kind != ChannelKind::Voice;
-            let (unread, mentions) = session.map_or((0, 0), |s| activity.unread(s, id));
-            let muted = is_text && session.is_some_and(|s| m.muted(s, id, cx).is_some());
-            // A voice row draws mentions only, a muted one too.
-            let unread = is_text && !muted && unread > 0;
-            let shown = FoldedRow {
-                kind: ch.kind,
-                open: open == Some(id),
-                unread,
-                mentions,
-                muted,
-                occupied: !tree.voice_participants(id).is_empty()
-                    || (call.is_some() && call == session.map(|s| (s, id))),
-            };
-            let left_out = session.is_some_and(|s| m.left_out(s, id, shown.open, cx));
-            if left_out || (folded && !shown.shows()) {
-                continue;
-            }
-            let mut row = ChannelRowView::new(
-                ("channel", id.get().unsigned_abs()),
-                UserText::new(ch.name.to_string()),
-                glyph(ch),
-            )
-            .active(open == Some(id))
-            .unread(unread, mentions)
-            .muted(muted)
-            .focus(keys.row(row_key(id), cx));
-            if ch.nsfw {
-                row = row.trailing(super::age_gate::mark(id, cx));
-            }
-            let join = me.clone();
-            row = if is_text {
-                row.on_click(move |_, cx| {
-                    join.update(cx, |s, cx| s.select_channel(id, cx)).ok();
-                })
-            } else {
-                // A voice channel's row joins it (D-27).
-                voice_rooms::row_marks(shell, session, ch, row, cx).on_click(move |_, cx| {
-                    join.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
-                })
-            };
-            let el = div()
-                .id(("channel-menu", id.get().unsigned_abs()))
-                .debug_selector(move || format!("channel-{id}"))
-                .child(row);
-            // Without pins and that right, a voice row that shows no mention
-            // offers nothing.
-            let offers = is_text || may_pin || mentions > 0 || manages;
-            let row = match session.filter(|_| offers) {
-                Some(s) => {
-                    let menu = shell.menu_source(s);
-                    context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
-                }
-                None => el.into_any_element(),
-            };
-            let row =
-                channel_moves::drag_channel(shell, session, &group.key, ch, row, &shell_weak, cx);
-            let place = |all, cx: &App| {
-                channel_moves::drop_on_channel(shell, session, &group.key, id, all, &shell_weak, cx)
-            };
-            if is_text {
-                let threads = session
-                    .filter(|_| !folded)
-                    .map(|s| super::followed_threads::rows(shell, s, id, muted, cx));
-                let all = match threads {
-                    Some(threads) if !threads.is_empty() => {
-                        div().child(row).children(threads).into_any_element()
-                    }
-                    _ => row,
-                };
-                rows.push(place(all, cx));
-                continue;
-            }
-            let mut parts = vec![row];
-            parts.extend(voice_rooms::status_line(shell, session, ch, &me, cx));
-            for p in tree.voice_participants(id) {
-                let name = if p.name.is_empty() {
-                    Text::new(Key::VoiceUnknownMember).resolve()
-                } else {
-                    SharedString::from(p.name.to_string())
-                };
-                let mut row = VoiceParticipantRow::new(
-                    ("participant", p.user.get().unsigned_abs()),
-                    UserText::new(name.clone()),
-                    p.speaking,
-                )
-                .video(p.camera, p.live)
-                .picture(session.and_then(|s| {
-                    let spot = Spot("participant", p.user.get());
-                    member_picture(shell.models.read(cx), s, p.user, spot, cx)
-                }));
-                if session.is_some() {
-                    let key = ("participant", p.user.get().unsigned_abs());
-                    row = row.focus(keys.row(key, cx));
-                }
-                if p.camera || p.live || p.music {
-                    let (me, user) = (shell_weak.clone(), p.user);
-                    row = row.on_click(move |_, cx| {
-                        me.update(cx, |s, cx| s.click_participant(id, user, cx))
-                            .ok();
-                    });
-                } else if let Some(session) = session {
-                    row = row.on_person(opens_profile(Person {
-                        session,
-                        user: p.user,
-                    }));
-                }
-                let own = viewer == Some(p.user);
-                row = voice_person::doing_and_music(row, shell, p, own, &name, cx);
-                if let Some(silence) = p.silence {
-                    row = row.mark(silence_mark(silence));
-                }
-                if let Some(session) = session.filter(|_| !own) {
-                    if shell.chat.peer_sound(session, p.user, cx).heard().percent() == 0 {
-                        row = row.mark(ParticipantMark {
-                            icon: IconName::VolumeX,
-                            danger: false,
-                            tooltip: Some(Key::ParticipantMutedForYou),
-                        });
-                    }
-                    let (shell, user) = (shell_weak.clone(), p.user);
-                    row = row.on_menu(move |at, window, cx| {
-                        drop(shell.update(cx, |s, cx| {
-                            s.open_volume_menu(session, user, at, window, cx);
-                        }));
-                    });
-                }
-                if let (Some(session), Some(shield)) = (session, &p.shield) {
-                    let (size, shell) = (16., &shell_weak);
-                    row = row.end(super::identity::shield_mark(
-                        shell, session, p.user, shield, size, cx,
-                    ));
-                }
-                let row = row.into_any_element();
-                parts.push(voice_rooms::draggable(
-                    shell, session, id, p.user, name, row, cx,
-                ));
-            }
-            rows.push(place(voice_rooms::room(id, parts, me, cx), cx));
-        }
-    }
-
-    keys.end(open.map(row_key).as_ref());
-
-    let empty = session.filter(|_| groups.is_empty()).map(|s| {
+    let online =
+        (members.session() == session && !members.members().is_empty()).then(|| members.online());
+    let plan = Plan::new(shell, open, cx);
+    let manages = plan.manages;
+    let empty = session.filter(|_| plan.is_empty()).map(|s| {
         let source = manages.then(|| shell.menu_source(s));
         super::create_channel::no_channels(source, cx)
     });
     let header = session.map(|s| server_header(shell, s, icon_key, server, online, cx));
     let buttons = session.and_then(|s| server_buttons::row(shell, s, cx));
+    let list = shell.channel_rows.element(shell, plan, cx);
     div()
         .debug_selector(|| "sidebar".into())
         .w(t.layout.sidebar_width)
@@ -255,16 +85,15 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .id("channel-tree")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(keys.scroll())
                 .on_key_down(cx.listener(|this, ev, window, cx| {
-                    if this.channel_rows.on_key(ev, window, cx) {
+                    if this.channel_rows.keys.on_key(ev, window, cx) {
                         cx.stop_propagation();
                     }
                 }))
-                .pb(t.space.s2)
-                .children(rows)
-                .children(empty),
+                .map(|d| match empty {
+                    Some(empty) => d.child(empty),
+                    None => d.relative().children(list),
+                }),
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
@@ -273,17 +102,6 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             div().relative().flex_none().child(p)
         }))
         .child(shell.voice_panel.clone())
-}
-
-/// Names a channel's row among the rows the keyboard goes through.
-fn row_key(channel: ChannelId) -> ElementId {
-    ("channel", channel.get().unsigned_abs()).into()
-}
-
-/// How many members are not offline.
-fn online_count(groups: &[MemberGroup]) -> usize {
-    let present = groups.iter().filter(|g| g.kind != GroupKind::Offline);
-    present.map(|g| g.entries.len()).sum()
 }
 
 /// The server's icon and name over the channels, with how many are online:
@@ -364,7 +182,7 @@ fn server_header(
 }
 
 /// The line under a category without a channel.
-fn empty_category(group: &ChannelGroup, cx: &App) -> AnyElement {
+pub(super) fn empty_category(group: &ChannelGroup, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     let id = group.key.id().unwrap_or_default();
     div()
@@ -377,11 +195,21 @@ fn empty_category(group: &ChannelGroup, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A group's header: a click folds it, a right click opens its menu. The
-/// group without a name is a gap.
-fn category_row(
+/// Names the header of `group` among the rows the keyboard goes through;
+/// `None` for the gap of the group without a name.
+pub(super) fn category_key(group: &ChannelGroup) -> Option<SharedString> {
+    let id = group.key.id()?;
+    let has_words = matches!(group.key, GroupKey::Pinned | GroupKey::VoiceFallback);
+    (has_words || group.name.is_some()).then(|| format!("category-{id}").into())
+}
+
+/// A group's header, row `ix` of `plan`: a click folds it, a right click
+/// opens its menu. The group without a name is a gap.
+#[allow(clippy::too_many_arguments, reason = "all of it is drawn")]
+pub(super) fn category_row(
     shell: &ServerShell,
-    session: Option<SessionId>,
+    plan: &Plan,
+    ix: usize,
     group: &ChannelGroup,
     folded: bool,
     below: Option<AnyElement>,
@@ -395,21 +223,21 @@ fn category_row(
         (_, None) => return div().h(Theme::of(cx).space.s2).into_any_element(),
     }
     .folded(folded);
-    let (Some(session), Some(id)) = (session, group.key.id()) else {
+    let (Some(session), Some(id), Some(name)) =
+        (plan.session(), group.key.id(), category_key(group))
+    else {
         return header.into_any_element();
     };
     let (menu, key) = (shell.menu_source(session), group.key.clone());
     let (click, on) = (menu.clone(), key.clone());
-    let rights = shell.models.read(cx).rights(session, cx);
-    let header = if rights.has(Right::MANAGE_CHANNELS) && key != GroupKey::Pinned {
+    let header = if plan.manages && key != GroupKey::Pinned {
         header.action(super::create_channel::plus(&menu, &key, &id))
     } else {
         header
     };
     let hover = Theme::of(cx).colors.text_normal;
-    let name = SharedString::from(format!("category-{id}"));
     let selector = name.to_string();
-    let focus = shell.channel_rows.row(name.clone(), cx);
+    let focus = shell.channel_rows.keys.drawn_row(ix, name.clone(), cx);
     let el = (focus.on(div().id(name), cx))
         .debug_selector(move || selector)
         .cursor_pointer()
@@ -417,6 +245,7 @@ fn category_row(
         .child(header)
         .on_click(move |_, _, cx| click.set_folded(std::slice::from_ref(&on), !folded, cx));
     let el = context_menu(el, move |cx| menu.category(&key, cx)).into_any_element();
+    let session = plan.dragging();
     channel_moves::header(shell, session, group, el, below, me, cx)
 }
 
@@ -449,7 +278,7 @@ pub(crate) fn member_line(m: &Member) -> Option<SharedString> {
 
 /// A participant's mute or deafen icon (UI-56). An ordinary mute says
 /// nothing on hover, as in the current client.
-fn silence_mark(silence: Silence) -> ParticipantMark {
+pub(super) fn silence_mark(silence: Silence) -> ParticipantMark {
     ParticipantMark {
         icon: if silence.deafened {
             IconName::HeadphoneOff

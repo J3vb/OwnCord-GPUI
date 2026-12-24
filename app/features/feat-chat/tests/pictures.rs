@@ -38,6 +38,8 @@ struct Server {
     fetches: AtomicUsize,
     /// Fetches from other sites (through the broker).
     external: AtomicUsize,
+    /// How often its files were to leave the memory.
+    trims: AtomicUsize,
 }
 
 impl MediaFetch for Server {
@@ -68,6 +70,11 @@ impl MediaFetch for Server {
     ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
         self.external.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Ok(Arc::new(PNG.to_vec())) })
+    }
+
+    fn trim_site_files(&self, max_bytes: usize) {
+        assert_eq!(max_bytes, 0);
+        self.trims.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -106,6 +113,22 @@ fn settled(cx: &mut TestAppContext) -> ImageState<Arc<gpui::RenderImage>> {
         }
     }
     panic!("the picture never finished loading");
+}
+
+/// Waits, in real time as [`settled`] does, for `done`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the store's loads run on real runtime threads, outside the test clock"
+)]
+fn soon(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if done(cx) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
 }
 
 /// Edge case: the network drops while a picture loads. It shows as failed
@@ -202,6 +225,45 @@ fn a_channel_the_user_left_takes_its_pictures_along(cx: &mut TestAppContext) {
     assert!(!kept("a1", cx));
     assert!(kept("shown", cx));
     let _ = other_window;
+    cx.update(|cx| {
+        Tokio::shutdown(cx, Duration::from_secs(1));
+    });
+}
+
+/// In the tray for half a minute the pictures leave the memory, except those
+/// that another window shows. Edge case: the main window is back before.
+#[gpui::test]
+fn pictures_leave_the_memory_while_the_app_has_no_main_window(cx: &mut TestAppContext) {
+    let server = start(cx);
+    let kept = |id: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let source = ImageSource::attachment(id, false);
+            Pictures::cached(session(), source, (8, 8), cx).is_some()
+        })
+    };
+    let pass = |secs: u64, cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(secs));
+        cx.run_until_parked();
+    };
+    cx.add_window(|_, _| Shows("a1"));
+    assert!(matches!(settled(cx), ImageState::Ready(_)));
+    let load = |cx: &mut TestAppContext| {
+        cx.update(|cx| Pictures::attachment(session(), "b1", false, (8, 8), cx))
+    };
+    assert!(soon(cx, |cx| matches!(load(cx), ImageState::Ready(_))));
+
+    cx.update(owncord_services::main_window_gone);
+    pass(20, cx);
+    cx.update(|cx| owncord_services::set_pictures_in_view(true, cx));
+    pass(20, cx);
+    assert!(kept("b1", cx), "the window came back in time");
+
+    cx.update(owncord_services::main_window_gone);
+    pass(30, cx);
+    pass(1, cx);
+    assert!(!kept("b1", cx));
+    assert!(kept("a1", cx), "the other window shows it");
+    assert_eq!(server.trims.load(Ordering::SeqCst), 1);
     cx.update(|cx| {
         Tokio::shutdown(cx, Duration::from_secs(1));
     });

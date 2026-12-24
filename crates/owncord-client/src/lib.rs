@@ -21,6 +21,7 @@ pub mod client;
 pub mod clips;
 pub mod connection_test;
 pub mod consent;
+pub mod device_codes;
 pub mod diagnostics;
 pub mod downloads;
 pub mod error;

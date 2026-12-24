@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "themes": [
+    {
+      "id": "night-sky",
+      "name": "Night sky",
+      "base": "dark",
+      "colors": { "accent": "#7c5cff" },
+      "picture": { "file": "night-sky-1", "dim": 40, "blur": 8 }
+    }
+  ],
+  "active": "night-sky",
+  "trial": { "previous": "dark" }
+}

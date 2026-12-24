@@ -17,12 +17,16 @@ mod sample;
 #[path = "forum/settings.rs"]
 mod settings;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext, px, size};
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
-use owncord_client::types::{ConnectionState, ForumSort, TagId};
+use owncord_client::types::{
+    ConnectionState, DeltaKind, ForumSort, MemberRow, PresenceRow, TagId, UserId, UserStatus,
+};
+use owncord_viewmodel::fixtures;
 use sample::{Forum, ideas, posts};
 
 fn tag(n: i64) -> TagId {
@@ -202,4 +206,34 @@ fn a_narrow_pane_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let at = f.bounds("forum-post-70").center();
     f.vcx.simulate_click(at, Modifiers::none());
     assert_eq!(f.open_post(), Some(70));
+}
+
+/// The members' names are looked up while a forum shows, once for each
+/// change of them; not for who comes and goes.
+#[gpui::test]
+fn the_names_are_looked_up_only_on_a_change(cx: &mut TestAppContext) {
+    let mut f = Forum::closed(cx, size(px(1000.), px(700.)));
+    let fox = UserId::new(2).unwrap();
+    let name = |name| DeltaKind::MemberChanged {
+        row: Arc::new(MemberRow::new(fox, "fox").with_display_name(Some(name))),
+    };
+    let presence = |status| DeltaKind::PresenceChanged {
+        user: fox,
+        presence: Arc::new(PresenceRow::new(status)),
+    };
+    f.apply(name("Fox"));
+    assert_eq!(f.names_made(), 0, "no forum shows");
+    f.show();
+    assert_eq!(f.names_made(), 1);
+    f.apply(presence(UserStatus::Dnd));
+    f.apply(presence(UserStatus::Idle));
+    assert_eq!(f.names_made(), 1, "who is present");
+    f.apply(name("Fox Cooper"));
+    assert_eq!(f.names_made(), 2, "a name");
+
+    f.go(fixtures::GENERAL);
+    f.apply(name("Cooper"));
+    assert_eq!(f.names_made(), 2, "the forum is left");
+    f.show();
+    assert_eq!(f.names_made(), 3, "and shows the new name again");
 }

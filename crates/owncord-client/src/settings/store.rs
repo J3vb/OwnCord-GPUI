@@ -1,6 +1,6 @@
 //! The authoritative settings store, tokio side (section 10.6).
 //!
-//! Values are checked against the [`registry`](super::registry). One `watch`
+//! Values are checked against the [`super::registry`]. One `watch`
 //! per key group carries the group's effective values (the user's value, or
 //! the default); typed views (voice devices, video) have their own
 //! `watch` for the consumers that predate the registry.

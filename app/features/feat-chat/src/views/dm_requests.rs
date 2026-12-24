@@ -20,18 +20,20 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::DmError;
 use owncord_client::types::{DmRequestId, InboxState, RequestRow, SessionId};
 use owncord_ui::Avatar;
-use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme};
-use owncord_viewmodel::{ConnectionBadge, now_unix};
+use owncord_ui::{Button, ButtonKind, ConfirmDialog, Key, Text, Theme, VirtualRows};
+use owncord_viewmodel::{ConnectionBadge, DirectTab, now_unix};
 
 use super::direct::DirectDock;
 use super::dm_data::ago_text;
 use crate::Dismissal;
+
+mod list;
 
 /// What a row's buttons ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +108,7 @@ pub(super) struct RequestsUi {
     confirm: Option<Confirm>,
     /// What the last decision did, until the next one or the panel closes.
     outcome: Option<Text>,
+    list: VirtualRows<DmRequestId>,
 }
 
 /// One request as the tab draws it.
@@ -157,33 +160,33 @@ impl DirectDock {
 
     /// The request rows of `session`, newest first, with their UI state.
     pub(super) fn request_lines(&self, session: SessionId, now: i64, cx: &App) -> Vec<RequestLine> {
-        let m = self.models.read(cx);
-        let rows = m.requests.read(cx).rows(session);
+        let rows = self.models.read(cx).requests.read(cx).rows(session);
+        let lines = rows.iter().map(|r| self.request_line(session, r, now, cx));
+        lines.collect()
+    }
+
+    /// `r`, one of `session`'s, with its UI state.
+    fn request_line(&self, session: SessionId, r: &RequestRow, now: i64, cx: &App) -> RequestLine {
         let ui = (self.requests_ui.session == Some(session)).then_some(&self.requests_ui);
-        rows.iter()
-            .map(|r| {
-                let state = ui.and_then(|u| u.rows.get(&r.id));
-                let name = sender_name(r);
-                let handle = (!r.sender.username.is_empty()
-                    && r.sender.username.as_ref() != name.as_ref())
-                .then(|| SharedString::from(format!("@{}", r.sender.username)));
-                let at = if r.created_at.is_empty() {
-                    r.preview.as_ref().map(|p| &p.at)
-                } else {
-                    Some(&r.created_at)
-                };
-                RequestLine {
-                    id: r.id,
-                    name,
-                    handle,
-                    time: at.and_then(|at| ago_text(at, now)),
-                    preview: (r.preview.as_ref())
-                        .map(|held| super::dm_data::held_line(m, held, now, cx)),
-                    busy: state.and_then(|s| s.busy),
-                    error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
-                }
-            })
-            .collect()
+        let state = ui.and_then(|u| u.rows.get(&r.id));
+        let name = sender_name(r);
+        let handle = (!r.sender.username.is_empty() && r.sender.username.as_ref() != name.as_ref())
+            .then(|| SharedString::from(format!("@{}", r.sender.username)));
+        let at = if r.created_at.is_empty() {
+            r.preview.as_ref().map(|p| &p.at)
+        } else {
+            Some(&r.created_at)
+        };
+        let m = self.models.read(cx);
+        RequestLine {
+            id: r.id,
+            name,
+            handle,
+            time: at.and_then(|at| ago_text(at, now)),
+            preview: (r.preview.as_ref()).map(|held| super::dm_data::held_line(m, held, now, cx)),
+            busy: state.and_then(|s| s.busy),
+            error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
+        }
     }
 
     /// What the Requests tab shows (tests).
@@ -232,8 +235,13 @@ impl DirectDock {
             .confirm
             .as_ref()
             .is_some_and(|c| !still(c.session, c.request));
-        if !m.navigator.read(cx).direct_open() {
+        let nav = m.navigator.read(cx);
+        if !nav.direct_open() {
             self.requests_ui.outcome = None;
+        }
+        if !nav.direct_open() || nav.direct_tab() != DirectTab::Requests {
+            // The tab opens at its first row.
+            self.requests_ui.list = VirtualRows::new();
         }
         let live: Vec<DmRequestId> = session
             .map(|s| m.requests.read(cx).rows(s).iter().map(|r| r.id).collect())
@@ -532,21 +540,17 @@ impl DirectDock {
     /// The Requests tab: its intro, the rows or the empty line.
     pub(super) fn requests_body(
         &self,
-        lines: &[RequestLine],
+        session: SessionId,
+        now: i64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let session = self.models.read(cx).navigator.read(cx).session();
-        let status = session.and_then(|s| self.requests_status(s, cx));
-        let retry = session
-            .filter(|_| status == Some(Key::RequestsUnavailable))
-            .map(|s| self.requests_retry(s));
-        let rows: Vec<AnyElement> = lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| self.request_row(i, line, cx))
-            .collect();
+        let status = self.requests_status(session, cx);
+        let retry =
+            (status == Some(Key::RequestsUnavailable)).then(|| self.requests_retry(session));
+        let none = self.models.read(cx).requests.read(cx).count(session) == 0;
         div()
             .debug_selector(|| "dm-requests".into())
             .flex_1()
@@ -584,10 +588,10 @@ impl DirectDock {
                     }),
             )
             .map(|d| {
-                if rows.is_empty() && status.is_some() {
+                if none && status.is_some() {
                     // The list is not known to be empty.
                     d
-                } else if rows.is_empty() {
+                } else if none {
                     d.child(
                         div()
                             .debug_selector(|| "requests-empty".into())
@@ -600,19 +604,8 @@ impl DirectDock {
                             .child(Text::new(Key::RequestsEmpty).resolve()),
                     )
                 } else {
-                    d.child(
-                        div()
-                            .id("dm-requests-list")
-                            .flex_1()
-                            .min_h_0()
-                            .px(t.space.s2)
-                            .pb(t.space.s2)
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(t.space.s2)
-                            .children(rows),
-                    )
+                    let list = self.requests_list(session, now, window, cx);
+                    d.child(div().flex_1().min_h_0().child(list))
                 }
             })
             .into_any_element()

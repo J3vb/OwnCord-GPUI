@@ -43,6 +43,7 @@ pub struct ForumView {
     read: Task<()>,
     offline: bool,
     pub(crate) names: Rc<Names>,
+    names_made: u32,
     rows: Rc<VirtualRows<RowKey>>,
     width: Rc<Cell<Pixels>>,
     _tick: Task<()>,
@@ -95,7 +96,8 @@ impl ForumView {
             }
         });
         let mut view = Self {
-            names: Rc::new(Names::of(models.read(cx), cx)),
+            names: Rc::default(),
+            names_made: 0,
             models,
             actions,
             overlay,
@@ -120,9 +122,21 @@ impl ForumView {
         }
     }
 
+    /// Looks the names up again when one may be another. The view is kept
+    /// while no forum shows, and who is present comes several times a second.
     fn sync_names(&mut self, cx: &mut Context<Self>) {
-        self.names = Rc::new(Names::of(self.models.read(cx), cx));
-        self.redraw(cx);
+        let m = self.models.read(cx);
+        if self.place.is_none() || self.names.rev == m.shown_members().read(cx).rows_rev() {
+            return;
+        }
+        self.names = Rc::new(Names::of(m, cx));
+        self.names_made += 1;
+        cx.notify();
+    }
+
+    /// Times the names were looked up (tests).
+    pub fn names_made(&self) -> u32 {
+        self.names_made
     }
 
     /// Follows the navigator, the forum's tags and the connection.
@@ -142,6 +156,7 @@ impl ForumView {
                 d.update(cx, |d, cx| d.close(cx));
             }
             self.place = place;
+            self.sync_names(cx);
             self.pages = ForumPages::new();
             self.shown_again = ShownAgain::default();
             self.rows = Rc::new(VirtualRows::new());

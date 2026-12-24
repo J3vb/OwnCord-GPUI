@@ -1,0 +1,12 @@
+id: text-literal
+valid:
+  - "div().child(t(Key::Retry));"
+  - 'div().child("Ctrl");'
+  - 'div().id("row of tabs");'
+  - 'div().child(format!("{line} · {timer}"));'
+invalid:
+  - 'div().child("Try again");'
+  - 'let x = SharedString::from("No messages yet");'
+  - 'div().child(format!("{n} new messages"));'
+  - 'div().child(if empty { "No messages yet" } else { t(Key::Loading) });'
+  - 'div().child(match n { 0 => "No messages yet", _ => t(Key::Loading) });'

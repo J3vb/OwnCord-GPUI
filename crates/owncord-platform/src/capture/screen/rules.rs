@@ -11,23 +11,26 @@ const LARGEST: Size = Size {
     height: 2160,
 };
 
-/// The size `source` is sent at: made smaller to fit in `max`, never larger,
-/// in the same shape, with even sides.
+/// The size `source` is sent at: made smaller until it has no more pixels
+/// than `max`, never larger, in the same shape, with even sides. Counting
+/// pixels and not sides keeps a very wide or an upright screen sharp (D-295).
 pub(super) fn fit(source: Size, max: Size) -> Size {
-    let (w, h) = (u64::from(source.width), u64::from(source.height));
-    let box_w = u64::from(max.width.min(LARGEST.width));
-    let box_h = u64::from(max.height.min(LARGEST.height));
-    let (width, height) = if w <= box_w && h <= box_h {
-        (w, h)
-    } else if w * box_h >= h * box_w {
-        (box_w, h * box_w / w.max(1))
-    } else {
-        (w * box_h / h.max(1), box_h)
+    let sides = |size: Size| (u64::from(size.width), u64::from(size.height));
+    let (w, h) = sides(source);
+    let (most_w, most_h) = sides(LARGEST);
+    let pixels = most_w.min(max.width.into()) * most_h.min(max.height.into());
+    // One side, from the other one and the most of each.
+    let side = |side: u64, most: u64, other: u64, most_other: u64| {
+        let other = other.max(1);
+        let side = side
+            .min((pixels * side / other).isqrt())
+            .min(most)
+            .min(most_other * side / other);
+        u32::try_from((side & !1).max(2)).unwrap_or(2)
     };
-    let even = |side: u64| u32::try_from((side & !1).max(2)).unwrap_or(2);
     Size {
-        width: even(width),
-        height: even(height),
+        width: side(w, most_w, h, most_h),
+        height: side(h, most_h, w, most_w),
     }
 }
 
@@ -45,8 +48,8 @@ pub(super) fn halvings(from: Size, at_least: Size) -> (u32, Size) {
     (times, part(times))
 }
 
-/// The H.264 level (its number times 10) a stream needs, from the standard's
-/// table A-1: macroblocks a second, macroblocks a picture, and the bit rate
+/// The H.264 level (its number times 10) a stream needs, from annex A of
+/// the standard: macroblocks a second, macroblocks a picture, and the bit rate
 /// for High profile.
 pub(super) fn level(size: Size, fps: u32, bitrate: u32) -> u32 {
     const TABLE: [(u32, u64, u64, u64); 7] = [
@@ -138,9 +141,11 @@ pub(super) fn placed(content: Size, out: Size) -> [i32; 4] {
             u64::from(content.width) * u64::from(out.height) / u64::from(content.height.max(1));
         (u32::try_from(width).unwrap_or(out.width), out.height)
     };
-    // Rounding to even sides leaves up to two pixels: fill them.
+    // Rounding to even sides leaves up to two pixels, and as many times more on
+    // the long side as it is longer: fill them.
+    let short = out.width.min(out.height).max(1);
     let snug = |inner: u32, whole: u32| {
-        if whole - inner.min(whole) <= 2 {
+        if whole - inner.min(whole) <= whole.div_ceil(short).saturating_mul(2) {
             whole
         } else {
             inner
@@ -204,12 +209,17 @@ mod tests {
             (size(1280, 720), FULL_HD, size(1280, 720)),
             (size(2560, 1440), FULL_HD, FULL_HD),
             (size(5120, 1440), size(7680, 4320), size(3840, 1080)),
-            (size(5120, 1440), FULL_HD, size(1920, 540)),
+            (size(5120, 1440), FULL_HD, size(2714, 762)),
+            (size(3440, 1440), FULL_HD, size(2224, 930)),
+            (size(1080, 1920), FULL_HD, size(1080, 1920)),
+            (size(1440, 2560), FULL_HD, size(1080, 1920)),
+            (size(1920, 1200), FULL_HD, size(1820, 1138)),
             (size(1080, 5120), size(3840, 2160), size(454, 2160)),
             (size(1921, 1081), size(3840, 2160), FULL_HD),
             (size(1, 1), FULL_HD, size(2, 2)),
             (size(0, 0), FULL_HD, size(2, 2)),
-            (size(u32::MAX, 2), FULL_HD, size(1920, 2)),
+            (size(u32::MAX, 2), FULL_HD, size(3840, 2)),
+            (size(2, u32::MAX), FULL_HD, size(2, 2160)),
         ] {
             assert_eq!(fit(source, max), want, "{source:?} in {max:?}");
         }
@@ -262,6 +272,16 @@ mod tests {
         assert_eq!(placed(size(1080, 1080), FULL_HD), [420, 0, 1500, 1080]);
         assert_eq!(placed(size(3840, 1080), FULL_HD), [0, 270, 1920, 810]);
         assert_eq!(placed(size(0, 0), size(2, 2)), [0, 0, 2, 2]);
+        // A picture made smaller has none, whatever its shape.
+        for source in [size(5120, 1440), size(3440, 1440), size(1440, 5120)] {
+            let out = fit(source, FULL_HD);
+            let whole = [out.width, out.height].map(|side| i32::try_from(side).unwrap());
+            assert_eq!(
+                placed(source, out),
+                [0, 0, whole[0], whole[1]],
+                "{source:?}"
+            );
+        }
     }
 
     #[test]

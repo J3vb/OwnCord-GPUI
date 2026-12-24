@@ -15,6 +15,7 @@ use crate::pins::PinStore;
 use crate::provider::install_crypto_provider;
 use crate::tls::pinned_config;
 
+mod device_codes;
 pub(crate) mod rest;
 mod sign_in;
 

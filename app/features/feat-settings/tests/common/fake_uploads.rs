@@ -37,7 +37,9 @@ impl FakeUploads {
                 id: id.to_owned(),
                 filename: name.to_owned(),
                 size,
-                mime_type: None,
+                mime_type: (name.rsplit_once('.'))
+                    .filter(|(_, ext)| matches!(*ext, "png" | "gif"))
+                    .map(|(_, ext)| format!("image/{ext}")),
                 url: None,
                 width: None,
                 height: None,

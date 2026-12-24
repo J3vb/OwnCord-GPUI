@@ -2,7 +2,7 @@
 //! the chat and the member list (UI-80), so the channel stays readable. A header with the thread's name, Follow and
 //! close; the starter message and the reply count; the thread's own
 //! message list and composer. The starter message in the channel carries a
-//! chip that opens it: "<name> · N replies · last 5m ago".
+//! chip that opens it: `<name> · N replies · last 5m ago`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,8 +11,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ChannelId, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
@@ -33,11 +33,13 @@ use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::revealed::Opened;
+use super::rich::{SeenNames, relative_lasts};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
+mod rows;
 mod starter;
 
 /// The thread shown.
@@ -69,6 +71,8 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
+    /// The names its messages were last measured with.
+    names_seen: SeenNames,
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -132,6 +136,7 @@ impl ThreadPanel {
             m.times.clone(),
         );
         let blocks = m.blocks.clone();
+        let names_seen = SeenNames::now(m, cx);
         let subs = vec![
             cx.observe(&blocks, |this, blocks, cx| {
                 if let Some(open) = &mut this.open {
@@ -167,7 +172,7 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
             cx.observe_in(&times, window, |this, _, window, cx| {
-                this.names_moved(cx);
+                this.remeasure(cx);
                 this.update_placeholder(window, cx);
             }),
         ];
@@ -191,6 +196,7 @@ impl ThreadPanel {
             open: None,
             today,
             names,
+            names_seen,
             drag: None,
             resize_focus: cx.focus_handle(),
             focus: cx.focus_handle(),
@@ -310,15 +316,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed, or how
-    /// times are written.
-    fn names_moved(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.open {
-            open.list.update(cx, MessageList::remeasure_all);
-        }
-        cx.notify();
-    }
-
     /// Leaves the thread: its text becomes its draft, and an edit in it is
     /// dropped.
     fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -435,6 +432,7 @@ impl ThreadPanel {
         // A new list opens at the live edge.
         self.set_at_bottom(true, cx);
         media.extend(owncord_services::uploads::follow_rows(&list, cx));
+        media.extend(self.follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -466,10 +464,11 @@ impl ThreadPanel {
         });
     }
 
-    /// "Message <thread>".
+    /// `Message <thread>`.
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -478,6 +477,10 @@ impl ThreadPanel {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.open.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);
@@ -743,6 +746,7 @@ impl Render for ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return div().into_any_element();
         };
+        let list = (open.list.clone()).cached(StyleRefinement::default().size_full());
         let row = self.row(cx);
         let name = row.as_ref().map(|r| r.name.to_string()).unwrap_or_default();
         let following = row.as_ref().is_some_and(|r| r.following == Some(true));
@@ -887,7 +891,7 @@ impl Render for ThreadPanel {
                 window.scale_factor(),
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(open.list.clone()))
+            .child(div().flex_1().min_h_0().child(list))
             .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
                 if writable {
                     d.when(archived, |d| {
@@ -924,24 +928,29 @@ impl Render for ThreadPanel {
     }
 }
 
-/// The chip under a starter message: "<name> · N replies · last 5m ago",
+/// The chip under a starter message: `<name> · N replies · last 5m ago`,
 /// which opens the thread. `None` when the row starts no known thread.
 pub(crate) fn thread_chip(
     row: &MessageRow,
     ix: usize,
-    session: SessionId,
-    models: &Entity<ViewModels>,
+    ctx: &RowContext,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let id = row.thread?;
-    let thread = models.read(cx).threads.read(cx).get(session, id)?.clone();
+    let models = &ctx.models;
+    let thread = (models.read(cx).threads.read(cx).get(ctx.session, id))?.clone();
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut detail = format!(" \u{b7} {}", replies(thread.replies()));
     if let Some(unix) = thread.last_message_at.as_deref().and_then(parse_rfc3339) {
-        let when = relative_text(unix, now_unix());
+        let now = now_unix();
+        let when = relative_text(unix, now);
         detail.push_str(" \u{b7} ");
         detail.push_str(&Text::new(Key::ThreadLast).arg("when", when).resolve());
+        if let Some(wait) = relative_lasts(unix, now) {
+            ctx.clock.redraw_in(wait, window.current_view(), cx);
+        }
     }
     let models = models.clone();
     Some(

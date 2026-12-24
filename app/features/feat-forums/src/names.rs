@@ -5,11 +5,13 @@ use std::collections::HashMap;
 use gpui::{App, Entity, Hsla, SharedString};
 use owncord_client::types::{ChannelId, RoleId, UserId};
 use owncord_ui::{Resolve, TimestampStyle, timestamp_text};
-use owncord_viewmodel::{ViewModels, now_unix};
+use owncord_viewmodel::{Revision, ViewModels, now_unix};
 
 /// The members' and roles' names of the server on screen.
 #[derive(Debug, Default)]
 pub(crate) struct Names {
+    /// The members they were taken from.
+    pub(crate) rev: Revision,
     users: HashMap<UserId, SharedString>,
     roles: HashMap<RoleId, SharedString>,
 }
@@ -18,6 +20,7 @@ impl Names {
     pub(crate) fn of(m: &ViewModels, cx: &App) -> Self {
         let members = m.shown_members().read(cx);
         Self {
+            rev: members.rows_rev(),
             users: (members.members().iter())
                 .map(|p| (p.user, p.name.to_string().into()))
                 .collect(),

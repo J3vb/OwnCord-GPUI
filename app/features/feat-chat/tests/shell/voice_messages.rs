@@ -131,7 +131,7 @@ fn a_voice_message_ends_with_its_conversation_and_its_message(cx: &mut TestAppCo
     let (shell, models, _fetches, mut vcx) = with_voice(cx);
     let loads = |vcx: &mut VisualTestContext| {
         vcx.run_until_parked();
-        matches!(voice(vcx).state, ClipView::Loading)
+        matches!(voice(vcx).state, ClipView::Loading(_))
     };
     let go = |vcx: &mut VisualTestContext, to: i64| {
         vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(to), cx)));

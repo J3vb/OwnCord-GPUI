@@ -1,0 +1,44 @@
+name: Build cache
+
+# Compiles what only pull requests and scheduled runs measure, so that they
+# find a build cache of main (D-551). A workflow of its own: a waiting run here
+# is only replaced by one that has newer dependencies.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "patches/**"
+      - "scripts/webrtc-toolchain.sh"
+      - ".github/actions/setup/**"
+      - ".github/workflows/cache.yml"
+      - ".github/workflows/interop.yml"
+      - ".github/workflows/perf.yml"
+
+permissions: {}
+
+concurrency:
+  group: build-cache
+  cancel-in-progress: false
+
+jobs:
+  perf:
+    name: Performance
+    permissions:
+      contents: read
+    uses: ./.github/workflows/perf.yml
+    with:
+      gate: pull-request
+      build_only: true
+
+  interop:
+    name: Voice interop
+    permissions:
+      contents: read
+    uses: ./.github/workflows/interop.yml
+    with:
+      build_only: true

@@ -9,6 +9,11 @@ use owncord_client::types::{
     ConnectionState, PendingCert, SessionId, TerminalReason, Unreached, UserId,
 };
 
+use crate::revision::Revision;
+
+mod lost;
+mod shown;
+
 /// The connection state as the top bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConnectionBadge {
@@ -121,14 +126,6 @@ impl From<TerminalReason> for SessionEnd {
     }
 }
 
-impl Lost {
-    /// Whether nothing reaches the server: not while a restart is only
-    /// announced.
-    pub fn is_offline(self) -> bool {
-        !matches!(self, Self::Restarting { .. })
-    }
-}
-
 /// One server in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerEntry {
@@ -205,6 +202,8 @@ pub struct ServerList {
     active: Option<usize>,
     /// The servers a launch still signs in to, by key.
     launching: Vec<Arc<str>>,
+    /// Moves with what a server lets its users do, which is not kept here.
+    touched: Revision,
 }
 
 impl ServerList {
@@ -415,7 +414,7 @@ impl ServerList {
         e.reached |= badge == ConnectionBadge::Connected
             || matches!(state, ConnectionState::Unreadable { .. });
         e.counts |= e.reached;
-        let lost = if e.counts { lost_of(state) } else { None };
+        let lost = if e.counts { Lost::of(state) } else { None };
         let ended = match state {
             ConnectionState::Terminal(r) => Some(SessionEnd::from(*r)),
             _ => None,
@@ -474,27 +473,6 @@ impl ServerList {
             .map(|a| a.min(self.entries.len().saturating_sub(1)))
             .filter(|_| !self.entries.is_empty());
         true
-    }
-}
-
-fn lost_of(state: &ConnectionState) -> Option<Lost> {
-    match state {
-        ConnectionState::Connecting { .. } => Some(Lost::Dialling),
-        ConnectionState::Reconnecting {
-            retry_at,
-            can_retry_now,
-            ..
-        } => Some(Lost::Waiting {
-            at: *retry_at,
-            can_retry_now: *can_retry_now,
-        }),
-        ConnectionState::Connected {
-            restart_at: Some(at),
-            ..
-        } => Some(Lost::Restarting { at: *at }),
-        ConnectionState::ServerBusy => Some(Lost::Busy),
-        ConnectionState::Unreadable { retry_at } => Some(Lost::Unreadable { at: *retry_at }),
-        _ => None,
     }
 }
 

@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,14 +17,14 @@ use owncord_services::{Spot, avatar_picture, file_picture};
 use owncord_ui::AvatarPicture;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{EmojiPicture, Key, Resolve, Text, TimestampStyle, invite_text, timestamp_text};
-use owncord_viewmodel::{TimeFormats, TimeZone, ViewModels};
+use owncord_viewmodel::{Revision, TimeFormats, TimeZone, ViewModels};
 
 /// What message bodies look up, indexed once per change of the names in
 /// it, so drawing a row does no scans.
 #[derive(Debug, Default)]
 pub(crate) struct NameIndex {
-    /// [`NameIndex::fingerprint`] of the models it was built from.
-    pub(crate) fingerprint: u64,
+    /// The names it was built from.
+    pub(crate) seen: SeenNames,
     me: Option<UserId>,
     my_roles: HashSet<RoleId>,
     /// Display name and handle.
@@ -44,11 +45,52 @@ pub(crate) struct NameIndex {
     servers: HashSet<Arc<str>>,
 }
 
+/// The names an index was built with, or some rows measured.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct SeenNames {
+    /// What moves when a name does, and with less than that too.
+    revs: Cell<Option<Revs>>,
+    hash: Cell<u64>,
+}
+
+/// The viewer, the revisions of the members and of the channels (with the
+/// emoji), and a hash of the servers signed in to.
+type Revs = (Option<UserId>, Revision, Revision, u64);
+
+impl SeenNames {
+    /// The names as they are.
+    pub(crate) fn now(m: &ViewModels, cx: &App) -> Self {
+        let seen = Self::default();
+        seen.moved(m, cx);
+        seen
+    }
+
+    /// Whether a name changed since the last time this was asked. Who is
+    /// present and who speaks come several times a second and move no
+    /// revision, so only what is left has every name looked at.
+    pub(crate) fn moved(&self, m: &ViewModels, cx: &App) -> bool {
+        let mut servers = DefaultHasher::new();
+        signed_in(m, cx).for_each(|key| key.hash(&mut servers));
+        let revs = Some((
+            me(m, cx),
+            m.shown_members().read(cx).rows_rev(),
+            m.shown_tree().read(cx).rows_rev(),
+            servers.finish(),
+        ));
+        if self.revs.replace(revs) == revs {
+            debug_assert_eq!(self.hash.get(), NameIndex::fingerprint(m, cx));
+            return false;
+        }
+        let hash = NameIndex::fingerprint(m, cx);
+        self.hash.replace(hash) != hash
+    }
+}
+
 impl NameIndex {
     /// A hash of every name, picture and name colour a row can show and of who the
     /// reader is.
     /// Presence and voice updates leave it unchanged.
-    pub(crate) fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
+    fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
         let mut h = DefaultHasher::new();
         me(m, cx).hash(&mut h);
         let members = m.shown_members().read(cx);
@@ -209,14 +251,24 @@ impl NameIndex {
         index
     }
 
-    /// Indexes `m`.
-    pub(crate) fn build(m: &ViewModels, cx: &App) -> Self {
+    /// Puts an index of the names as they are in `names`, unless they are
+    /// those it has. Returns whether it did.
+    pub(crate) fn renew(names: &RefCell<Rc<Self>>, m: &ViewModels, cx: &App) -> bool {
+        let index = Rc::clone(&names.borrow());
+        let moved = index.seen.moved(m, cx);
+        if moved {
+            names.replace(Rc::new(Self::build(index.seen.clone(), m, cx)));
+        }
+        moved
+    }
+
+    fn build(seen: SeenNames, m: &ViewModels, cx: &App) -> Self {
         let me = me(m, cx);
         let members = m.shown_members().read(cx);
         let session = m.shown_tree().read(cx).session();
         let emoji = session.map(|s| m.emoji(s)).unwrap_or_default();
         let mut index = Self {
-            fingerprint: Self::fingerprint(m, cx),
+            seen,
             me,
             session,
             emoji: (emoji.iter())
@@ -301,7 +353,7 @@ pub(crate) struct ChatResolve<'a> {
 /// How long the relative text of `unix` may stay as it is: seconds count
 /// by the second and minutes are at most a third of one behind. Hours and
 /// longer follow with any other redraw.
-fn relative_lasts(unix: i64, now: i64) -> Option<Duration> {
+pub(crate) fn relative_lasts(unix: i64, now: i64) -> Option<Duration> {
     match unix.abs_diff(now) {
         0..60 => Some(Duration::from_secs(1)),
         60..3_600 => Some(Duration::from_secs(20)),
@@ -458,6 +510,62 @@ mod tests {
             timestamp_text(i64::MAX, TimestampStyle::ShortTime, &tz, &times, t),
             i64::MAX.to_string()
         );
+    }
+
+    /// Who is present and who speaks have no name looked at again; a new
+    /// name, a role, a channel and another server do.
+    #[gpui::test]
+    fn names_are_seen_again_only_when_one_may_have_changed(cx: &mut gpui::TestAppContext) {
+        use owncord_client::types::{
+            DeltaGroup, DeltaKind, MemberRow, PresenceRow, Rev, RoleRow, UserStatus,
+        };
+        use owncord_viewmodel::fixtures;
+        let [here, other] = [1, 2].map(|n| SessionId::new(n).unwrap());
+        let models = cx.update(|cx| {
+            let m =
+                gpui::AppContext::new(cx, |cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            fixtures::load(&m, here, 3, cx);
+            m
+        });
+        let names = RefCell::default();
+        assert!(cx.update(|cx| NameIndex::renew(&names, models.read(cx), cx)));
+        let revs = |cx: &mut gpui::TestAppContext| {
+            let moved = cx.update(|cx| NameIndex::renew(&names, models.read(cx), cx));
+            (moved, names.borrow().seen.revs.get())
+        };
+        let apply = |cx: &mut gpui::TestAppContext, kind| {
+            let group = DeltaGroup::new(here, Rev(9), vec![kind]);
+            cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        };
+        let before = revs(cx);
+        assert!(!before.0);
+
+        let fox = UserId::new(2).unwrap();
+        let presence = Arc::new(PresenceRow::new(UserStatus::Dnd));
+        apply(
+            cx,
+            DeltaKind::PresenceChanged {
+                user: fox,
+                presence,
+            },
+        );
+        cx.update(|cx| fixtures::call(&models, here, Duration::ZERO, cx));
+        assert_eq!(revs(cx), before, "nothing to look at");
+
+        let row = MemberRow::new(fox, "fox").with_display_name(Some("Cooper"));
+        apply(cx, DeltaKind::MemberChanged { row: Arc::new(row) });
+        assert!(revs(cx).0, "a name");
+        let role = RoleRow::new(RoleId::new(1).unwrap(), "Harbour master", 9);
+        let roles = Arc::from([Arc::new(role)]);
+        apply(cx, DeltaKind::RolesChanged { roles });
+        assert!(revs(cx).0, "a role");
+        let mut channels = fixtures::channels().to_vec();
+        channels.pop();
+        let channels = channels.into();
+        apply(cx, DeltaKind::ChannelTreeChanged { channels });
+        assert!(revs(cx).0, "a channel");
+        cx.update(|cx| fixtures::load(&models, other, 3, cx));
+        assert!(revs(cx).0, "another server");
     }
 
     /// A near time counts on by itself: the view is drawn again when it
