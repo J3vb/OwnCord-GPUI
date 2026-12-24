@@ -10,10 +10,8 @@
 
 use std::sync::Arc;
 
-use owncord_core::connection::BoxFuture;
 use owncord_core::{ApiError, DmSource};
-use owncord_proto::payloads::{DmList, DmSummary, OpenDmReply};
-use owncord_proto::{ChannelId, UserId};
+use owncord_proto::payloads::DmSummary;
 use serde_json::{Value, json};
 
 use super::{FakeServer, State, frame, rows};
@@ -34,9 +32,9 @@ pub(super) struct Group {
 }
 
 /// A refusal: the HTTP status and the API code.
-type Refusal = (u16, Option<&'static str>);
+pub(super) type Refusal = (u16, Option<&'static str>);
 
-fn refusal(status: u16, code: Option<&'static str>) -> ApiError {
+pub(super) fn refusal(status: u16, code: Option<&'static str>) -> ApiError {
     let api_code = code.and_then(owncord_proto::RestErrorCode::from_wire);
     ApiError::Transport(owncord_transport::TransportError::Http { status, api_code })
 }
@@ -163,7 +161,7 @@ impl State {
         }
     }
 
-    fn create_group(
+    pub(super) fn create_group(
         &mut self,
         viewer: i64,
         recipients: &[i64],
@@ -198,7 +196,12 @@ impl State {
             .ok_or((404, Some("NOT_FOUND")))
     }
 
-    fn rename_group(&mut self, viewer: i64, channel: i64, name: &str) -> Result<Value, Refusal> {
+    pub(super) fn rename_group(
+        &mut self,
+        viewer: i64,
+        channel: i64,
+        name: &str,
+    ) -> Result<Value, Refusal> {
         let g = self.member_group(channel, viewer)?;
         if name.chars().count() > 100 {
             return Err((400, Some("BAD_REQUEST")));
@@ -223,7 +226,7 @@ impl State {
             .ok_or((404, Some("NOT_FOUND")))
     }
 
-    fn add_group_members(
+    pub(super) fn add_group_members(
         &mut self,
         viewer: i64,
         channel: i64,
@@ -268,7 +271,7 @@ impl State {
             .ok_or((404, Some("NOT_FOUND")))
     }
 
-    fn remove_group_member(
+    pub(super) fn remove_group_member(
         &mut self,
         viewer: i64,
         channel: i64,
@@ -309,7 +312,7 @@ impl State {
         Ok(())
     }
 
-    fn transfer_group_owner(
+    pub(super) fn transfer_group_owner(
         &mut self,
         viewer: i64,
         channel: i64,
@@ -332,7 +335,11 @@ impl State {
             .ok_or((404, Some("NOT_FOUND")))
     }
 
-    fn remove_group_icon(&mut self, viewer: i64, channel: i64) -> Result<Value, Refusal> {
+    pub(super) fn remove_group_icon(
+        &mut self,
+        viewer: i64,
+        channel: i64,
+    ) -> Result<Value, Refusal> {
         let g = self.member_group(channel, viewer)?;
         if !g.icon.is_empty() {
             let members = g.members.clone();
@@ -356,7 +363,7 @@ impl State {
 
     /// `DELETE /dms/{id}` on a group: a leave. Ownership passes to the
     /// lowest remaining id; the last leaver deletes the group.
-    fn leave_group(&mut self, viewer: i64, channel: i64) -> Result<(), Refusal> {
+    pub(super) fn leave_group(&mut self, viewer: i64, channel: i64) -> Result<(), Refusal> {
         self.member_group(channel, viewer)?;
         let rest = {
             let g = self.groups.get_mut(&channel).ok_or((404, None))?;
@@ -470,7 +477,7 @@ impl FakeServer {
 
     /// The reply of a route that answers with a summary: `None` for a
     /// scripted `204`, after the hold (if any) is released.
-    async fn settle(&self, summary: Value) -> Result<Option<DmSummary>, ApiError> {
+    pub(super) async fn settle(&self, summary: Value) -> Result<Option<DmSummary>, ApiError> {
         let mut gate = self.inner.gate.subscribe();
         self.lock().group_waiting += 1;
         let _ = gate.wait_for(|held| !*held).await;
@@ -483,192 +490,5 @@ impl FakeServer {
             }
         }
         self.reply("PATCH dms", summary).map(Some)
-    }
-}
-
-impl super::FakeDms {
-    fn viewer(&self) -> Result<i64, ApiError> {
-        self.viewer.ok_or(ApiError::Unavailable)
-    }
-
-    fn run<T>(&self, f: impl FnOnce(&mut State, i64) -> Result<T, Refusal>) -> Result<T, ApiError> {
-        let viewer = self.viewer()?;
-        let out = f(&mut self.server.lock(), viewer);
-        self.server.touched();
-        out.map_err(|(status, code)| refusal(status, code))
-    }
-}
-
-impl DmSource for super::FakeDms {
-    fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
-        let server = self.server.clone();
-        let viewer = self.viewer;
-        Box::pin(async move {
-            let list: Vec<Value> = {
-                let mut st = server.lock();
-                if st.dm_list_failures > 0 {
-                    st.dm_list_failures -= 1;
-                    return Err(ApiError::Transport(
-                        owncord_transport::TransportError::Http {
-                            status: 503,
-                            api_code: None,
-                        },
-                    ));
-                }
-                let mut all: Vec<Value> = st
-                    .dms
-                    .values()
-                    .rev()
-                    .cloned()
-                    .map(rows::listed_dm)
-                    .collect();
-                if let Some(v) = viewer {
-                    all.extend(st.group_summaries(v));
-                }
-                all
-            };
-            server.reply("GET dms", json!({ "dm_channels": list }))
-        })
-    }
-
-    /// Reopens the DM with `user`, or creates one; like the server, the
-    /// caller gets no frame either way.
-    fn open(&self, user: UserId) -> BoxFuture<'static, Result<OpenDmReply, ApiError>> {
-        let server = self.server.clone();
-        Box::pin(async move {
-            let mut st = server.lock();
-            let held = st
-                .dms
-                .iter()
-                .find(|(_, v)| v["recipient"]["id"] == json!(user.get()))
-                .map(|(c, _)| *c);
-            let (channel, created) = match held {
-                Some(c) => (c, false),
-                None => {
-                    let c = st.next_dm;
-                    st.next_dm += 1;
-                    st.dms.insert(c, super::dm_summary(c, user.get(), 0));
-                    (c, true)
-                }
-            };
-            drop(st);
-            let recipient = rows::dm_user(user.get());
-            server.reply(
-                "POST dms",
-                json!({"channel_id": channel, "created": created, "recipient": recipient}),
-            )
-        })
-    }
-
-    /// Closes a 1:1 DM and confirms with `dm_channel_close`; leaves a
-    /// group the viewer is in.
-    fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let in_group = this
-                .viewer
-                .is_some_and(|_| this.server.lock().groups.contains_key(&channel.get()));
-            if in_group {
-                return this.run(|st, v| st.leave_group(v, channel.get()));
-            }
-            let had = this.server.lock().dms.remove(&channel.get()).is_some();
-            if !had {
-                return Err(ApiError::BadReply);
-            }
-            this.server.inject(&frame(
-                "dm_channel_close",
-                json!({ "channel_id": channel.get() }),
-                None,
-                None,
-                None,
-            ));
-            Ok(())
-        })
-    }
-
-    fn create_group(
-        &self,
-        recipients: Vec<UserId>,
-        name: String,
-    ) -> BoxFuture<'static, Result<DmSummary, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let ids: Vec<i64> = recipients.iter().map(|u| u.get()).collect();
-            let s = this.run(|st, v| st.create_group(v, &ids, &name))?;
-            this.server.reply("POST dms/group", s)
-        })
-    }
-
-    fn rename_group(
-        &self,
-        channel: ChannelId,
-        name: String,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let s = this.run(|st, v| st.rename_group(v, channel.get(), &name))?;
-            this.server.settle(s).await
-        })
-    }
-
-    fn add_members(
-        &self,
-        channel: ChannelId,
-        users: Vec<UserId>,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let ids: Vec<i64> = users.iter().map(|u| u.get()).collect();
-            let s = this.run(|st, v| st.add_group_members(v, channel.get(), &ids))?;
-            this.server.settle(s).await
-        })
-    }
-
-    fn remove_member(
-        &self,
-        channel: ChannelId,
-        user: UserId,
-    ) -> BoxFuture<'static, Result<(), ApiError>> {
-        let this = self.clone();
-        Box::pin(
-            async move { this.run(|st, v| st.remove_group_member(v, channel.get(), user.get())) },
-        )
-    }
-
-    fn transfer_owner(
-        &self,
-        channel: ChannelId,
-        user: UserId,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let s = this.run(|st, v| st.transfer_group_owner(v, channel.get(), user.get()))?;
-            this.server.settle(s).await
-        })
-    }
-
-    fn list_requests(
-        &self,
-    ) -> BoxFuture<'static, Result<owncord_proto::payloads::DmRequestList, ApiError>> {
-        self.list_requests_impl()
-    }
-
-    fn decide_request(
-        &self,
-        id: owncord_proto::DmRequestId,
-        decision: owncord_core::RequestDecision,
-    ) -> BoxFuture<'static, Result<(), ApiError>> {
-        self.decide_request_impl(id, decision)
-    }
-
-    fn remove_icon(
-        &self,
-        channel: ChannelId,
-    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let s = this.run(|st, v| st.remove_group_icon(v, channel.get()))?;
-            this.server.settle(s).await
-        })
     }
 }

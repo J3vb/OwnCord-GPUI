@@ -1576,7 +1576,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the fake server accepts only tokens it has an account for; `FakeServer::new()` has none, so the sign-in is refused and the state never reaches `Connected`.
 - Fix: call `server.add_account(token, id, name)` before connecting, as `tests/profile.rs` does.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
-- Refs: `crates/owncord-client/tests/privacy.rs`, `crates/owncord-testserver/src/server.rs`.
+- Refs: `crates/owncord-client/tests/privacy.rs`, `crates/owncord-testserver/src/server/auth.rs`.
 
 
 ### G-427 A voice capture test timed out once in a full local workspace run
