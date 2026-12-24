@@ -39,6 +39,9 @@ use tokio::time::Instant;
 
 use crate::chosen_status::ChosenStatus;
 
+mod choice;
+mod timer;
+
 /// The server's window plus a second of slack (it measures from receipt).
 pub const PRESENCE_GAP: Duration = Duration::from_secs(11);
 
@@ -194,77 +197,10 @@ impl PresenceOut {
         }
     }
 
-    /// The last run left the server with the choice `told`.
-    #[must_use]
-    pub fn told_before(self, told: Option<i64>) -> Self {
-        Self {
-            chosen: ChosenStatus::after(told),
-            ..self
-        }
-    }
-
-    /// The last choice of this computer the server took (kept over a
-    /// restart).
-    #[must_use]
-    pub fn told(&self, now: Instant) -> Option<i64> {
-        let sent = self.sent.as_ref().is_some_and(|s| {
-            let silent = s.status == UserStatus::Idle && now >= s.at + PRESENCE_GAP;
-            !s.answered && !silent && brings_choice(&s.waiting)
-        });
-        let waits = sent || self.pending.as_ref().is_some_and(brings_choice);
-        self.chosen.told(waits)
-    }
-
-    /// Whether nothing may pop up, chime or ring for this server.
-    #[must_use]
-    pub fn dnd(&self) -> bool {
-        self.own() == Some(UserStatus::Dnd) || self.chosen.quiet()
-    }
-
-    /// Whether to tell the user that the server refused what they chose.
-    pub fn take_refusal(&mut self) -> bool {
-        self.chosen.take_refusal()
-    }
-
     /// The end of the status in force (kept over a restart).
     #[must_use]
     pub fn timer(&self) -> Option<StatusTimer> {
         self.timer
-    }
-
-    /// When the custom status `text` clears, Unix ms.
-    #[must_use]
-    pub fn clears_at(&self, text: Option<&str>) -> Option<i64> {
-        let (known, at) = self.clears.as_ref()?;
-        (text == Some(known)).then_some(*at)
-    }
-
-    /// `auth_ok` said when the custom status `text` clears.
-    pub fn clears(&mut self, text: Option<String>, at_ms: Option<i64>) {
-        self.clears = text.zip(at_ms);
-    }
-
-    /// When to call [`Self::end_timer`]: now, or at the latest in
-    /// [`TIMER_LOOK`].
-    #[must_use]
-    pub fn timer_at(&self, now: Instant, now_ms: i64) -> Option<Instant> {
-        self.server?;
-        let ends = self.timer.map(|t| t.until_ms).into_iter();
-        let until_ms = ends.chain(self.chosen.quiet_until()).min()?;
-        let left = until_ms.saturating_sub(now_ms).max(0);
-        let left = Duration::from_millis(left.unsigned_abs());
-        Some(now + left.min(TIMER_LOOK))
-    }
-
-    /// Goes back to Online when the time of the status in force is up.
-    pub fn end_timer(&mut self, now_ms: i64) {
-        self.chosen.end_quiet(now_ms);
-        if self.server.is_some() && self.timer.is_some_and(|t| t.until_ms <= now_ms) {
-            self.set(PresenceChange {
-                status: Some(UserStatus::Online),
-                ..PresenceChange::default()
-            });
-        }
     }
 
     /// The status this device shows for the viewer, `None` until the
