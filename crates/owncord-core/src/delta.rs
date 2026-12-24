@@ -47,6 +47,13 @@ pub enum HistoryEdge {
     End,
 }
 
+impl HistoryEdge {
+    /// The end past which a page says there are `more` rows.
+    pub(crate) fn past(more: bool) -> Self {
+        if more { Self::More } else { Self::End }
+    }
+}
+
 /// How a jump to a message ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpLanding {

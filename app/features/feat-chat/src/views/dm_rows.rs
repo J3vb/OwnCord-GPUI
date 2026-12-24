@@ -189,7 +189,8 @@ impl DirectDock {
                     .flex_col()
                     .child(self.chat_row_title(ix, line, &hovered, cx))
                     .child(match &line.activity {
-                        Some(activity) if !line.typing => div()
+                        // A call and typing come before what they play.
+                        Some(activity) if line.call.is_none() && !line.typing => div()
                             .debug_selector(move || format!("direct-row-activity-{ix}"))
                             .truncate()
                             .text_size(t.text.xs)

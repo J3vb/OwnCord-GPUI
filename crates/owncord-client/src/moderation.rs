@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_core::search::query_encode;
+use owncord_core::history::path_encode;
 use owncord_proto::payloads::Entries;
 use owncord_proto::{ChannelId, RestErrorCode, UserId, decode_json};
 use owncord_transport::{Transport, TransportError};
@@ -379,7 +379,7 @@ impl Moderation {
 }
 
 fn one(base: &str, id: &str) -> String {
-    format!("{base}/{}", query_encode(id))
+    format!("{base}/{}", path_encode(id))
 }
 
 impl ModerationApi for Moderation {

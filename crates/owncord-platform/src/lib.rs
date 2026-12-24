@@ -3,7 +3,7 @@
 //! Owns: Thin OS adapters: the keychain, owner-only file permissions, the
 //! single instance, deep-link registration, autostart entries, the tray,
 //! global keys, idle time, cameras, screen and app sound capture, the
-//! graphics card list, notifications, the taskbar, window requests, the
+//! graphics card list, network changes, notifications, the taskbar, window requests, the
 //! region format, the mark on downloaded files, YouTube's player in a web
 //! view, facts about this process and where the app is installed.
 //! The only crate allowed `unsafe` and OS API crates; every `unsafe` block
@@ -35,6 +35,7 @@ pub mod keychain;
 pub mod launchers;
 #[cfg(windows)]
 mod media_foundation;
+pub mod network;
 pub mod notify;
 pub mod perms;
 pub mod player;

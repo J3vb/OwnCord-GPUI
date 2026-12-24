@@ -179,3 +179,48 @@ fn the_dialog_keeps_the_keyboard_when_the_channel_changes(cx: &mut TestAppContex
     assert!(!shown(&mut vcx, "channel-preview-new"), "closed");
     assert!(in_box(&mut vcx));
 }
+
+/// A DM or a thread that opens under the dialog waits for the keyboard too.
+#[gpui::test]
+fn the_dialog_keeps_the_keyboard_when_a_dm_or_a_thread_opens(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    categories(&models, &mut vcx, 70, LIST);
+    hold(&models, &mut vcx, 71, &[Right::MANAGE_CHANNELS]);
+    thread_delta(&models, &mut vcx, 72, vec![map_vote(true)]);
+    vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(100, "ann", 2, "hello")];
+        fixtures::set_dms(&models, session(), dms, cx);
+    });
+    for thread in [false, true] {
+        let header = bounds(&mut vcx, "category-cat:1").center();
+        vcx.simulate_mouse_move(header, None, gpui::Modifiers::none());
+        click(&mut vcx, "create-channel-cat:1");
+        vcx.update(|_, cx| {
+            let navigator = models.read(cx).navigator.clone();
+            navigator.update(cx, |n, cx| {
+                if thread {
+                    n.open_thread(ch(50));
+                } else {
+                    n.open_dm_popup(ch(100));
+                }
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+        let in_box = |vcx: &mut VisualTestContext| {
+            vcx.update(|w, cx| {
+                let s = shell.read(cx);
+                if thread {
+                    s.thread_panel().read(cx).composer().is_focused(w, cx)
+                } else {
+                    s.dock().read(cx).composer().is_focused(w, cx)
+                }
+            })
+        };
+        assert!(!in_box(&mut vcx), "thread: {thread}");
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert!(!shown(&mut vcx, "channel-preview-new"), "closed");
+        assert!(in_box(&mut vcx), "thread: {thread}");
+    }
+}

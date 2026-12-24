@@ -11,6 +11,7 @@ mod common;
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::members::FakeMembers;
 use common::user;
@@ -20,7 +21,9 @@ use owncord_client::account::BoxFuture;
 use owncord_client::member_actions::MemberApi;
 use owncord_client::moderation::ModerationError;
 use owncord_client::standing::StandingApi;
-use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow, SessionId};
+use owncord_client::types::{
+    AttemptId, ConnectionState, DeltaGroup, DeltaKind, MemberRow, Rev, RoleId, RoleRow, SessionId,
+};
 use owncord_viewmodel::{Right, TimeZone, ViewModels, fixtures};
 
 struct Around(Arc<FakeMembers>);
@@ -109,6 +112,24 @@ impl Screen {
         ]);
     }
 
+    /// The connection is lost and comes back, with the same members.
+    fn reconnect(&mut self) {
+        let back = ConnectionState::Connected {
+            attempt: AttemptId(2),
+            restart_at: None,
+        };
+        for state in [ConnectionState::Closed, back] {
+            self.vcx.update(|_, cx| {
+                let servers = self.models.read(cx).servers.clone();
+                servers.update(cx, |s, cx| {
+                    assert!(s.set_state(session(), &state));
+                    cx.notify();
+                });
+            });
+            self.vcx.run_until_parked();
+        }
+    }
+
     fn joins(&mut self, id: i64) {
         let row = Arc::new(MemberRow::new(user(id), "somebody"));
         self.tell(vec![DeltaKind::MemberChanged { row }]);
@@ -164,4 +185,45 @@ fn a_refused_unban_stays_and_a_change_reads_again(cx: &mut TestAppContext) {
     assert!(!s.shows("banned-members"));
     s.joins(71);
     assert!(s.api.calls().is_empty(), "a change of a member is no ban");
+}
+
+/// A list that could not be read is read again once the connection is back;
+/// one that was read is not.
+#[gpui::test]
+fn a_failed_read_is_made_up_after_a_reconnect(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.api.refuse(Some(ModerationError::Failed));
+    s.hold(Right::BAN_MEMBERS);
+    assert_eq!(s.api.calls(), ["banned"]);
+    assert!(!s.shows("banned-members"));
+
+    s.api.refuse(None);
+    s.reconnect();
+    assert_eq!(s.api.calls(), ["banned"]);
+    assert!(s.shows("banned-70"));
+
+    s.reconnect();
+    assert!(s.api.calls().is_empty());
+}
+
+/// A server that was busy is asked again half a minute later, once.
+#[gpui::test]
+fn a_failed_read_is_made_up_without_a_reconnect(cx: &mut TestAppContext) {
+    let mut s = screen(cx);
+    s.reconnect();
+    s.api.refuse(Some(ModerationError::RateLimited));
+    s.hold(Right::BAN_MEMBERS);
+    assert_eq!(s.api.calls(), ["banned"]);
+    s.api.refuse(None);
+    let wait = |s: &mut Screen, seconds| {
+        s.vcx.executor().advance_clock(Duration::from_secs(seconds));
+        s.vcx.run_until_parked();
+    };
+    wait(&mut s, 29);
+    assert!(s.api.calls().is_empty());
+    wait(&mut s, 1);
+    assert_eq!(s.api.calls(), ["banned"]);
+    assert!(s.shows("banned-70"));
+    wait(&mut s, 60);
+    assert!(s.api.calls().is_empty());
 }

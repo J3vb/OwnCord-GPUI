@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -19,9 +19,9 @@ use owncord_ui::Avatar;
 use owncord_ui::components::AuthorTag;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
-use owncord_viewmodel::{ConnectionBadge, Popout, local_time, now_unix, parse_rfc3339};
+use owncord_viewmodel::{ConnectionBadge, Popout, ViewModels, local_time, now_unix, parse_rfc3339};
 
-use super::messages::EMOJI_DECODE;
+use super::messages::{EMOJI_DECODE, author_names};
 use super::popout::{Frame, popout};
 use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
@@ -330,6 +330,13 @@ pub(crate) fn thread_pins(
     )
 }
 
+fn written_at(row: &MessageRow, m: &ViewModels, cx: &App) -> String {
+    parse_rfc3339(&row.timestamp)
+        .and_then(|unix| local_time(unix, m.tz()))
+        .map(|local| m.times.read(cx).full_date_time(local))
+        .unwrap_or_default()
+}
+
 fn card(
     shell: &ServerShell,
     row: &Arc<MessageRow>,
@@ -340,11 +347,7 @@ fn card(
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let (tz, times) = (m.tz().clone(), m.times.read(cx));
-    let date = parse_rfc3339(&row.timestamp)
-        .and_then(|unix| local_time(unix, &tz))
-        .map(|local| times.full_date_time(local))
-        .unwrap_or_default();
+    let (tz, date) = (m.tz().clone(), written_at(row, m, cx));
     let can_unpin = shell.affordances_for(row, cx).pin;
     let index = Rc::clone(&shell.names.borrow());
     let resolve = ChatResolve {
@@ -355,6 +358,7 @@ fn card(
         emoji: Some((cx, physical(EMOJI_DECODE, scale))),
         soonest: std::cell::Cell::default(),
     };
+    let author = author_names(row, &index).0;
     let text = RichTextView::new(
         ElementId::NamedInteger("pin-text".into(), ix as u64),
         &row.rich,
@@ -413,7 +417,7 @@ fn card(
                 .items_center()
                 .gap(t.space.s2)
                 .min_w_0()
-                .child(Avatar::new(row.author_name.to_string(), px(24.)).picture(
+                .child(Avatar::new(author.clone(), px(24.)).picture(
                     index.author_picture(row, Spot("pin", i64::try_from(ix).unwrap_or(0))),
                 ))
                 .child(
@@ -429,10 +433,11 @@ fn card(
                                 .gap(t.space.s1)
                                 .child(
                                     div()
+                                        .debug_selector(move || format!("pin-author-{ix}"))
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c.header_primary)
-                                        .child(UserText::new(row.author_name.to_string()).0),
+                                        .child(UserText::new(author).0),
                                 )
                                 .children(AuthorTag::of(&row.byline, ("pin-author-tag", ix))),
                         )

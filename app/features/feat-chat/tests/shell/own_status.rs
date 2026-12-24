@@ -119,6 +119,41 @@ fn a_typed_custom_status_is_sent_once_however_the_card_closes(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("status-menu").is_none());
 }
 
+/// Edge case: the sign-in ends under the open card and the app goes on with
+/// another server. What was typed is not for that one.
+#[gpui::test]
+fn the_card_goes_with_its_server_and_sends_nothing(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    let other = SessionId::new(9).unwrap();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let me = UserId::new(1).unwrap();
+            m.servers.update(cx, |s, cx| {
+                s.signed_in_behind("other.example", "Other", other, &[]);
+                s.set_user(other, me);
+                cx.notify();
+            });
+        });
+    });
+    vcx.run_until_parked();
+    click(&mut vcx, "user-identity");
+    click(&mut vcx, "custom-status");
+    vcx.simulate_input("lunch");
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let ended = vec![DeltaKind::SessionEnded];
+            m.apply_group(DeltaGroup::new(session(), Rev(9), ended), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| models.read(cx).navigator.read(cx).session());
+    assert_eq!(shown, Some(other));
+    assert!(vcx.debug_bounds("status-menu").is_none());
+    vcx.simulate_click(point(px(700.), px(300.)), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(sent.statuses.borrow().is_empty());
+}
+
 /// The line counts near its limit; past it Enter sends nothing and the card
 /// stays, so the text can be shortened.
 #[gpui::test]

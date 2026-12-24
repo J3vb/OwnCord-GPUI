@@ -12,6 +12,8 @@
 //! changed in place is a [`ListChange::Changed`], never a one-row splice:
 //! a splice over the list's scroll anchor would move the reader (G-220).
 
+mod grouping;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -20,8 +22,8 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Byline, ClientMessageId, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageId, MessageKey,
-    MessageRow, Rev, SessionId, UserId, WindowKey,
+    ClientMessageId, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageId, MessageKey, MessageRow,
+    Rev, SessionId, UserId, WindowKey,
 };
 
 use crate::blocked_runs::Folds;
@@ -105,38 +107,6 @@ pub struct MessageWindow {
 
 pub(crate) fn parse_ms(ts: &str) -> Option<i64> {
     ts.parse::<Timestamp>().ok().map(Timestamp::as_millisecond)
-}
-
-/// `row` falls on another local day than `prev` (both times known).
-fn new_day(prev: &WindowRow, row: &WindowRow) -> bool {
-    match (prev.local_time, row.local_time) {
-        (Some(a), Some(b)) => a.date() != b.date(),
-        _ => false,
-    }
-}
-
-fn groups_with(prev: &WindowRow, row: &WindowRow) -> bool {
-    // A reply carries its quote above the head, so it starts a group.
-    if row.row.reply.is_some() {
-        return false;
-    }
-    // A row the server wrote from a kind (a group DM event, a pin) is a
-    // line of its own: it never joins a group, and the next message does
-    // not join it.
-    if row.row.kind.is_some() || prev.row.kind.is_some() {
-        return false;
-    }
-    match (prev.ms, row.ms) {
-        (Some(a), Some(b)) => {
-            // Webhook posts and imported messages of different names can
-            // share an account.
-            prev.row.author == row.row.author
-                && prev.row.byline == row.row.byline
-                && (row.row.byline == Byline::Member || prev.row.author_name == row.row.author_name)
-                && b.saturating_sub(a) < GROUP_THRESHOLD_MS
-        }
-        _ => false,
-    }
 }
 
 impl MessageWindow {
@@ -269,13 +239,10 @@ impl MessageWindow {
 
     fn entry(&self, row: Arc<MessageRow>) -> WindowRow {
         let ms = parse_ms(&row.timestamp);
-        let local_time = ms
-            .and_then(|m| Timestamp::from_millisecond(m).ok())
-            .map(|t| self.tz.to_datetime(t));
         WindowRow {
             blocked: self.folds.takes(&row),
             row,
-            local_time,
+            local_time: local(ms, &self.tz),
             starts_group: true,
             starts_day: true,
             starts_run: false,
@@ -287,32 +254,13 @@ impl MessageWindow {
         self.rows.iter().rposition(|r| r.row.key == *key)
     }
 
-    /// Recomputes `starts_group` and `starts_day` for row `i`; records a
-    /// one-row change when either flipped on a row that was not already part
-    /// of a recorded change.
-    fn regroup(&mut self, i: usize, record: bool) {
-        let (day, starts) = match (
-            i.checked_sub(1).and_then(|p| self.rows.get(p)),
-            self.rows.get(i),
-        ) {
-            (Some(prev), Some(row)) => {
-                let day = new_day(prev, row);
-                (day, day || !groups_with(prev, row))
-            }
-            (None, Some(row)) => (row.local_time.is_some(), true),
-            _ => return,
-        };
-        let run = self.opens_run(i, day);
-        if let Some(r) = self.rows.get_mut(i)
-            && (r.starts_group != starts || r.starts_day != day || r.starts_run != run)
-        {
-            r.starts_group = starts;
-            r.starts_day = day;
-            r.starts_run = run;
-            if record {
-                self.changes.push(ListChange::Changed { range: i..i + 1 });
-            }
+    /// Places every row on its day in `tz`.
+    pub(crate) fn set_tz(&mut self, tz: &TimeZone) {
+        self.tz = tz.clone();
+        for row in &mut self.rows {
+            row.local_time = local(row.ms, tz);
         }
+        self.regroup_all();
     }
 
     /// Recomputes the presentation data of every row, all in place.
@@ -351,7 +299,7 @@ impl MessageWindow {
                 range: i..end,
                 count: 0,
             });
-            self.regroup(i, true);
+            self.regroup_below(i);
             changed = true;
         }
         changed
@@ -375,7 +323,18 @@ impl MessageWindow {
         }
         self.regroup(i, false);
         self.changes.push(ListChange::Changed { range: i..i + 1 });
-        self.regroup(i + 1, true);
+        self.regroup_below(i + 1);
+    }
+
+    /// Also notes one that is not loaded: a thread's first message, a reply
+    /// being written and the Media window ask for it.
+    fn removed(&mut self, key: &MessageKey) -> bool {
+        let noted = matches!(key, MessageKey::Server(id) if self.deleted.insert(*id));
+        let shown = self.position(key);
+        if let Some(i) = shown {
+            self.remove_at(i);
+        }
+        noted || shown.is_some()
     }
 
     fn remove_at(&mut self, i: usize) {
@@ -384,7 +343,7 @@ impl MessageWindow {
             range: i..i + 1,
             count: 0,
         });
-        self.regroup(i, true);
+        self.regroup_below(i);
     }
 
     /// An echo became `row`. A message history already brought in is not
@@ -421,7 +380,7 @@ impl MessageWindow {
                     count: 1,
                 });
                 self.regroup(after, false);
-                self.regroup(after + 1, true);
+                self.regroup_below(after + 1);
             }
             _ => self.replace_at(echo, Arc::clone(row)),
         }
@@ -513,7 +472,7 @@ impl MessageWindow {
                     count: n,
                 });
                 // The old first row may now join the last prepended group.
-                self.regroup(n, true);
+                self.regroup_below(n);
                 true
             }
             DeltaKind::MessagesUnloaded { keys, .. } => self.unload(keys),
@@ -531,16 +490,7 @@ impl MessageWindow {
                 None => false,
             },
             DeltaKind::EchoReconciled { local, row, .. } => self.reconcile(*local, row),
-            DeltaKind::MessageRemoved { key, .. } => match self.position(key) {
-                Some(i) => {
-                    if let MessageKey::Server(id) = key {
-                        self.deleted.insert(*id);
-                    }
-                    self.remove_at(i);
-                    true
-                }
-                None => false,
-            },
+            DeltaKind::MessageRemoved { key, .. } => self.removed(key),
             DeltaKind::WindowSnapshot { rows, stale, .. } => {
                 self.reset(rows);
                 self.stale = *stale;
@@ -575,6 +525,12 @@ pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
         .enumerate()
         .map(|(i, r)| (r.row.key, i))
         .collect()
+}
+
+/// `ms` as the clocks in `tz` show it.
+fn local(ms: Option<i64>, tz: &TimeZone) -> Option<DateTime> {
+    let at = Timestamp::from_millisecond(ms?).ok()?;
+    Some(tz.to_datetime(at))
 }
 
 #[cfg(test)]
@@ -694,6 +650,27 @@ mod tests {
     }
 
     #[test]
+    fn another_time_zone_moves_the_days() {
+        let mut w = MessageWindow::new(W, TimeZone::fixed(jiff::tz::offset(1)));
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![
+                at(12, 7, "2026-12-16T22:58:00Z"),
+                at(13, 7, "2026-12-16T23:01:00Z"),
+            ],
+        }));
+        let days = |w: &MessageWindow| -> Vec<_> {
+            let day = |r: &WindowRow| (r.starts_day, r.local_time.unwrap().day());
+            w.rows().iter().map(day).collect()
+        };
+        assert_eq!(days(&w), [(true, 16), (true, 17)]);
+        w.take_changes();
+        w.set_tz(&TimeZone::UTC);
+        assert_eq!(days(&w), [(true, 16), (false, 16)]);
+        assert_eq!(w.take_changes(), [ListChange::Changed { range: 0..2 }]);
+    }
+
+    #[test]
     fn a_new_local_day_gets_a_divider_and_a_new_group() {
         let tz = TimeZone::fixed(jiff::tz::offset(1));
         let mut w = MessageWindow::new(W, tz);
@@ -727,6 +704,56 @@ mod tests {
             ],
             "the old first row loses its divider in place"
         );
+    }
+
+    /// A message that failed yesterday stands under today's. Edge case:
+    /// today's rows above it go, and it heads the list.
+    #[test]
+    fn an_unsent_message_of_an_earlier_day_gets_no_divider() {
+        let mut w = win();
+        let days =
+            |w: &MessageWindow| -> Vec<bool> { w.rows().iter().map(|r| r.starts_day).collect() };
+        let (_, failed) = echo(9, 0);
+        let mut failed = (*failed).clone();
+        failed.timestamp = Arc::from("2026-12-15T10:00:00Z");
+        w.apply(&d(DeltaKind::WindowSnapshot {
+            window: W,
+            rev: Rev(1),
+            rows: Arc::from(vec![at(1, 7, "2026-12-16T10:00:00Z"), Arc::new(failed)]),
+            stale: false,
+        }));
+        let mut model = Vec::new();
+        replay(&mut model, &mut w);
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![at(2, 7, "2026-12-16T11:00:00Z")],
+        }));
+        assert_eq!(days(&w), [true, false, false]);
+        w.apply(&d(DeltaKind::MessageRemoved {
+            window: W,
+            key: MessageKey::Server(MessageId::new(1).unwrap()),
+        }));
+        assert_eq!(days(&w), [true, true]);
+        replay(&mut model, &mut w);
+    }
+
+    /// Edge case: the message is not among the loaded rows.
+    #[test]
+    fn a_deleted_message_is_known_as_deleted_without_its_row() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(5, 7, 0)],
+        }));
+        w.take_changes();
+        let old = MessageId::new(1).unwrap();
+        let gone = d(DeltaKind::MessageRemoved {
+            window: W,
+            key: MessageKey::Server(old),
+        });
+        assert!(w.apply(&gone), "a view that shows it hears of it");
+        assert!(w.was_deleted(old) && w.take_changes().is_empty());
+        assert!(!w.apply(&gone));
     }
 
     #[test]

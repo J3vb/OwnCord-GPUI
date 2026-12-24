@@ -133,3 +133,27 @@ fn a_reader_further_up_picks_what_shows(cx: &mut TestAppContext) {
     let at = picked(&shell, &mut vcx).unwrap();
     assert!((2..40).contains(&at), "{at}");
 }
+
+/// P unpins a message that was pinned since it was picked.
+#[gpui::test]
+fn a_key_acts_on_the_message_as_it_is_now(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, MessageAction};
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads::moderate(&models, &mut vcx, 2, true);
+    press(&mut vcx, "shift-tab p");
+    let last = |sent: &Rc<Sent>| sent.actions.borrow().last().map(|a| a.2.clone());
+    assert_eq!(last(&sent), Some(MessageAction::Pin { pinned: true }));
+
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    row.pinned = true;
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let row = Arc::new(row);
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        DeltaKind::MessageReplaced { window, row },
+    );
+    press(&mut vcx, "p");
+    assert_eq!(last(&sent), Some(MessageAction::Pin { pinned: false }));
+}

@@ -35,6 +35,9 @@ const SLOT_WAIT: Duration = Duration::from_secs(10);
 pub(super) const MAX_RECHECK_CALLS: usize = 2;
 /// A recheck read that failed waits this long per earlier attempt.
 const RECHECK_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// The frame of a reaction that a read already showed comes at most this
+/// much later.
+const FRAME_BEHIND_READ: Duration = Duration::from_secs(2);
 
 /// A slot among `calls`, waited for; `None` after [`SLOT_WAIT`].
 pub(super) async fn slot(calls: Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
@@ -249,6 +252,7 @@ impl Task {
         channel: ChannelId,
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, ApiError>>,
     ) {
+        let offset = self.domain.clock_offset_ms();
         let calls = Arc::clone(&self.read_calls);
         let history = Arc::clone(&self.history);
         self.aux.spawn(async move {
@@ -262,7 +266,7 @@ impl Task {
                 page.messages
                     .iter()
                     .filter(|m| m.channel_id == channel)
-                    .map(|m| Arc::new(MessageRow::from_wire(m)))
+                    .map(|m| Arc::new(MessageRow::on_our_clock(m, offset)))
                     .collect()
             });
             let _ = reply.send(rows);
@@ -275,6 +279,7 @@ impl Task {
         message: MessageId,
         reply: oneshot::Sender<Result<Option<Arc<MessageRow>>, ApiError>>,
     ) {
+        let offset = self.domain.clock_offset_ms();
         let calls = Arc::clone(&self.read_calls);
         let query = HistoryQuery::Message(message);
         let read = self.history.fetch(channel, query);
@@ -288,7 +293,7 @@ impl Task {
             let row = result.map(|page| {
                 (page.messages.iter())
                     .find(|m| m.channel_id == channel && m.id == message)
-                    .map(|m| Arc::new(MessageRow::from_wire(m)))
+                    .map(|m| Arc::new(MessageRow::on_our_clock(m, offset)))
             });
             let _ = reply.send(row);
         });
@@ -341,6 +346,7 @@ impl Task {
                 let _ = reply.send(outcome);
             }
             ActResult::Recheck { ticket, result } => {
+                self.note_landed(ticket.window, Some(ticket.message));
                 let (d, next) = self
                     .domain
                     .finish_recheck(ticket, result.as_ref().map_err(|_| ()));
@@ -378,13 +384,30 @@ impl Task {
         self.emit(d);
         if self.domain.me().is_some_and(|me| me.id == r.user_id) {
             self.actions.reacted(r.message_id, &r.emoji, action);
-        } else if self.replay.resuming(self.clock.now_ms()) {
-            // A replayed change may already be in a page read during the
-            // gap: the row's totals are read again.
+        } else if self.replay.resuming(self.clock.now_ms()) || self.just_read(r) {
+            // The change may already be in a page read during the gap, or
+            // just before its frame: the row's totals are read again.
             self.domain
                 .queue_recheck(WindowKey(r.channel_id), r.message_id);
             self.start_rechecks();
         }
+    }
+
+    /// `window`, or one `message` of it, was read just now.
+    pub(super) fn note_landed(&mut self, window: WindowKey, message: Option<MessageId>) {
+        let now = Instant::now();
+        self.landed
+            .retain(|(_, _, at)| now.saturating_duration_since(*at) < FRAME_BEHIND_READ);
+        self.landed.push((window, message, now));
+    }
+
+    fn just_read(&self, r: &ReactionUpdate) -> bool {
+        let now = Instant::now();
+        self.landed.iter().any(|(w, m, at)| {
+            *w == WindowKey(r.channel_id)
+                && m.is_none_or(|m| m == r.message_id)
+                && now.saturating_duration_since(*at) < FRAME_BEHIND_READ
+        })
     }
 
     /// The server refused an action. An optimistic reaction is forgotten,

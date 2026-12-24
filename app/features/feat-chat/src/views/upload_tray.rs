@@ -22,7 +22,7 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
-use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
+use owncord_client::types::{MAX_MESSAGE_CHARS, PostingLock, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
     LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
     UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
@@ -30,7 +30,7 @@ use owncord_client::uploads::{
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
-use owncord_viewmodel::{DraftKey, ViewModels};
+use owncord_viewmodel::{DraftKey, ViewModels, now_unix_ms};
 
 use super::chat_bar::{ChatBar, Place, note_place};
 use super::composer_ring::ComposerRing;
@@ -42,6 +42,8 @@ use owncord_services::attach::{
     Pasted, add_files, failure_text, megabytes, pasted, picture_file, too_many,
 };
 use owncord_services::uploads::{UploadBoard, UploadDesk, files_at};
+
+use crate::{SendAnswer, SendRejected};
 
 /// A tile's side, and its picture's.
 const TILE: f32 = 96.;
@@ -106,7 +108,13 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
     let refused = if policy.max_upload_bytes == 0 {
         Some(Key::AttachServerDisabled)
     } else if can_attach == Some(false) {
-        Some(Key::AttachNotAllowed)
+        let lock = m.posting_lock(at.session, channel, now_unix_ms(), cx);
+        let waits = matches!(lock, Some(PostingLock::NewMember { .. }));
+        Some(if waits {
+            Key::AttachNewMember
+        } else {
+            Key::AttachNotAllowed
+        })
     } else {
         None
     };
@@ -118,14 +126,16 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
 }
 
 /// What became of the files when a message was sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileSend {
     /// There are none: send the text as an ordinary message.
     NoFiles,
     /// They cannot go out now; the tray says why. Keep the text.
     Kept,
-    /// The text went with them.
-    Sent,
+    /// The client did not take the message. Keep the text.
+    Refused(SendRejected),
+    /// The text went with them. A message the outbox does not take after all
+    /// leaves its files in the draft again.
+    Sent(SendAnswer),
 }
 
 /// Percent done; `None` before the first byte could go.
@@ -397,7 +407,6 @@ impl UploadTray {
         &mut self,
         text: &str,
         reply: Option<ReplyTo>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FileSend {
         let Some((at, desk)) = self.at.zip(UploadDesk::get(cx)) else {
@@ -420,16 +429,10 @@ impl UploadTray {
         match desk.actions.send(at, text.to_owned(), reply) {
             Ok(taken) => {
                 desk.clear_notice(at, cx);
-                let text = text.to_owned();
-                cx.spawn_in(window, async move |this, cx| {
-                    if !taken.await {
-                        drop(this.update_in(cx, |t, window, cx| {
-                            t.put_back(at, &text, window, cx);
-                        }));
-                    }
-                })
-                .detach();
-                FileSend::Sent
+                FileSend::Sent(cx.background_spawn(async move {
+                    let taken = taken.await;
+                    taken.then_some(()).ok_or(SendRejected::Refused)
+                }))
             }
             Err(SendRefusal::NoFiles) => FileSend::NoFiles,
             Err(SendRefusal::FailedFile) => {
@@ -445,37 +448,9 @@ impl UploadTray {
                 desk.refuse(at, too_many(), cx);
                 FileSend::Kept
             }
-            Err(SendRefusal::NoSession | SendRefusal::TooLong | SendRefusal::Busy) => {
-                FileSend::Kept
-            }
-        }
-    }
-
-    /// A message that was not taken after all: its text goes back in front
-    /// of what was typed since.
-    fn put_back(&mut self, at: DraftKey, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if text.is_empty() {
-            return;
-        }
-        let joined = |typed: &str| {
-            if typed.trim().is_empty() {
-                text.to_owned()
-            } else {
-                format!("{text}\n{typed}")
-            }
-        };
-        if self.at == Some(at) {
-            let all = joined(&self.composer.value(cx));
-            // An insert leaves the caret at the end (G-466).
-            self.composer.set_value("", window, cx);
-            self.composer.insert(&all, window, cx);
-        } else {
-            let drafts = self.models.read(cx).drafts.clone();
-            drafts.update(cx, |d, _| {
-                let mut draft = d.take(at);
-                draft.text = joined(&draft.text);
-                d.set(at, draft);
-            });
+            Err(SendRefusal::NoSession) => FileSend::Refused(SendRejected::NoSession),
+            Err(SendRefusal::Busy) => FileSend::Refused(SendRejected::Busy),
+            Err(SendRefusal::TooLong) => FileSend::Refused(SendRejected::Refused),
         }
     }
 
@@ -542,7 +517,9 @@ impl UploadTray {
             Some(Pasted::Addresses(paths, text)) => {
                 self.paste_addresses(at, paths, text, window, cx);
             }
-            Some(Pasted::Picture(image)) => self.paste_image(at, image, cx),
+            Some(Pasted::Picture(image)) => {
+                take(&self.models, at, vec![picture_file(image)], cx);
+            }
         }
         true
     }
@@ -614,17 +591,6 @@ impl UploadTray {
                     });
                 }
             }));
-        })
-        .detach();
-    }
-
-    /// Attaches a pasted picture.
-    fn paste_image(&self, at: DraftKey, image: gpui::Image, cx: &mut Context<Self>) {
-        let file = (cx.background_executor()).spawn(async move { picture_file(image) });
-        let models = self.models.clone();
-        cx.spawn(async move |_, cx| {
-            let file = file.await;
-            cx.update(|cx| take(&models, at, vec![file], cx));
         })
         .detach();
     }

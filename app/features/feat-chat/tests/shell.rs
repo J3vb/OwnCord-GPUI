@@ -55,8 +55,9 @@ struct Sent {
     voice: RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     log_outs: RefCell<Vec<SessionId>>,
-    /// Message actions, in order.
+    /// Message actions, in order, and how long each takes.
     actions: RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
+    action_wait: Cell<Duration>,
     /// "Message" asks: (session, user).
     message_asks: RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
     /// Stickers sent, in order.
@@ -421,15 +422,20 @@ impl ChatActions for Chat {
         channel: ChannelId,
         message: MessageId,
         action: MessageAction,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.actions.borrow_mut().push((channel, message, action));
-        gpui::Task::ready(Some(
-            self.0
-                .thread_outcome
-                .get()
-                .unwrap_or(owncord_client::types::ActionOutcome::Done),
-        ))
+        let outcome =
+            (self.0.thread_outcome.get()).unwrap_or(owncord_client::types::ActionOutcome::Done);
+        let wait = self.0.action_wait.get();
+        if wait.is_zero() {
+            return gpui::Task::ready(Some(outcome));
+        }
+        let timer = cx.background_executor().timer(wait);
+        cx.spawn(async move |_| {
+            timer.await;
+            Some(outcome)
+        })
     }
     fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.paging.borrow_mut().push(("older", w.0));

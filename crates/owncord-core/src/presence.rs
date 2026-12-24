@@ -496,11 +496,15 @@ impl PresenceOut {
 
     /// An error answered `id`. A rate-limited frame of ours waits for the
     /// next window; any other refusal is final, and the status the server
-    /// holds is shown again. Returns whether `id` was ours.
-    pub fn refused(&mut self, id: RequestId, code: Option<WsErrorCode>, now: Instant) -> bool {
-        let Some(sent) = self.sent.take_if(|s| s.id == id) else {
-            return false;
-        };
+    /// holds is shown again. `None` when `id` was not ours, else whether a
+    /// custom status the viewer typed is lost with it.
+    pub fn refused(
+        &mut self,
+        id: RequestId,
+        code: Option<WsErrorCode>,
+        now: Instant,
+    ) -> Option<bool> {
+        let sent = self.sent.take_if(|s| s.id == id)?;
         self.clears = sent.cleared;
         let status = sent.waiting.change.status;
         let newest = status.is_some() && self.pending_status().is_none();
@@ -512,12 +516,14 @@ impl PresenceOut {
             if status.is_some() || sent.waiting.change.custom_status.is_some() {
                 self.requeue(sent.waiting);
             }
-        } else if newest {
+            return Some(false);
+        }
+        if newest {
             self.mine = None;
             self.idle_chosen &= self.server == Some(UserStatus::Idle);
             self.timer = (self.timer_before.take()).filter(|t| self.server == Some(t.status));
         }
-        true
+        Some(sent.waiting.change.custom_status.is_some())
     }
 
     /// The connection ended: a frame the server has not answered may never
@@ -630,11 +636,13 @@ mod tests {
         p.set(change(Some(Dnd), Some("focus")));
         send(&mut p, 1, t0);
         assert!(
-            !p.refused(id(2), Some(WsErrorCode::RateLimited), t0),
+            p.refused(id(2), Some(WsErrorCode::RateLimited), t0)
+                .is_none(),
             "not ours"
         );
         let later = t0 + Duration::from_secs(1);
-        assert!(p.refused(id(1), Some(WsErrorCode::RateLimited), later));
+        let queued = p.refused(id(1), Some(WsErrorCode::RateLimited), later);
+        assert_eq!(queued, Some(false), "not lost");
         assert_eq!(p.due_at(later), Some(later + PRESENCE_GAP));
         // A newer status waiting wins; the refused frame lends its custom
         // status.
@@ -646,7 +654,10 @@ mod tests {
         // Any other refusal is final: the server's status shows again.
         p.set(change(Some(Invisible), None));
         send(&mut p, 4, later + PRESENCE_GAP * 2);
-        assert!(p.refused(id(4), Some(WsErrorCode::BadRequest), later));
+        assert!(
+            p.refused(id(4), Some(WsErrorCode::BadRequest), later)
+                .is_some()
+        );
         assert_eq!(p.due_at(later), None);
         assert_eq!(p.own(), Some(Online));
     }

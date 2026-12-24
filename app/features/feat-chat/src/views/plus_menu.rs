@@ -29,14 +29,16 @@ impl UploadTray {
             })
             .icon(IconName::Upload)
         });
-        let stickers = (ChatBar::get(cx).stickers && !self.composer.is_locked()).then(|| {
+        let open = !self.composer.is_locked();
+        let stickers = (ChatBar::get(cx).stickers && open).then(|| {
             MenuItem::new(
                 Text::new(Key::PlusSticker),
                 Self::open_tab(PickerTab::Stickers, cx),
             )
             .icon(IconName::Sticker)
         });
-        let poll = self.at.filter(|_| ChatBar::get(cx).polls).map(|at| {
+        let polls = ChatBar::get(cx).polls && open;
+        let poll = self.at.filter(|_| polls).map(|at| {
             let shell = self.shell.clone();
             MenuItem::new(Text::new(Key::PollCreateTitle), move |window, cx| {
                 drop(shell.update(cx, |s, cx| {

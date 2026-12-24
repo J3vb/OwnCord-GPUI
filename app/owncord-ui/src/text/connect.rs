@@ -141,6 +141,14 @@ keys! {
     EndedTryAgain = "Try again";
     /// "Too many requests. Try again later.".
     ErrorRateLimited = "Too many requests. Try again later.";
+    /// Refused: the server's wait for new members runs.
+    ErrorNewMember = "New members wait a few minutes before they can do this.";
+    /// Refused: a moderator's timeout runs.
+    ErrorTimedOut = "You can't do this while you are timed out.";
+    /// Refused: too many mentions.
+    ErrorMentions = "Too many mentions: wait a moment.";
+    /// The server gave up on the request; nothing happened.
+    ErrorTookTooLong = "The server took too long. Try again.";
     /// The server address is empty.
     HostRequired = "Server address is required.";
     /// The server address does not parse.

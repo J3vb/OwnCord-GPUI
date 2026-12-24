@@ -28,7 +28,7 @@ use super::composer_ring::ComposerRing;
 use super::gif_thumb::thumb;
 use super::message_actions::Replying;
 use super::message_pick::PickKeys;
-use super::messages::Names;
+use super::messages::{Names, author_names};
 use super::upload_tray::{FileSend, UploadTray};
 use crate::actions::OpenGifs;
 use crate::{ChatActions, SendAnswer, SendRejected};
@@ -137,13 +137,14 @@ impl MessageBox {
         &self.ring
     }
 
-    /// The composer's text as it goes out: typed shortcodes as their emoji,
+    /// The composer's text as it goes out, without outer spaces (a picked
+    /// mention leaves one behind it): typed shortcodes as their emoji,
     /// picked mentions as id tokens, rewritten by the built-in command it
     /// starts with (UI-103), and the GIF's address on a line of its own; the
     /// command that lacks its text otherwise.
     fn outgoing(&self, session: SessionId, cx: &App) -> Result<String, SlashCommand> {
         let typed = self.composer.value(cx);
-        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
+        let typed = (self.models.read(cx)).with_emoji(session, typed.trim(), cx);
         let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
         let text = match slash::apply(&text) {
             None => text,
@@ -343,7 +344,7 @@ impl MessageBox {
         let mentionable = self.mentionable(session, row, cx);
         self.replying = Some(Replying {
             message,
-            name: row.author_name.to_string().into(),
+            name: author_names(row, &self.names.borrow()).0.into(),
             ping: mentionable,
             mentionable,
         });
@@ -415,26 +416,20 @@ impl MessageBox {
             ping: r.ping,
         });
         let typed = self.draft(cx);
-        let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
+        let files = tray.update(cx, |t, cx| t.send(&text, reply, cx));
         let sent = match (files, reply) {
-            (FileSend::Sent, _) => Ok(None),
+            (FileSend::Sent(answer), _) => Ok(answer),
+            (FileSend::Refused(why), _) => Err(why),
             (FileSend::Kept, _) => return false,
             (FileSend::NoFiles, _) if nothing => return false,
-            (FileSend::NoFiles, Some(to)) => self
-                .chat
-                .send_reply(session, channel, text, to, cx)
-                .map(Some),
-            (FileSend::NoFiles, None) => {
-                self.chat.send_message(session, channel, text, cx).map(Some)
-            }
+            (FileSend::NoFiles, Some(to)) => (self.chat).send_reply(session, channel, text, to, cx),
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
         };
         let answer = match sent {
             Ok(answer) => answer,
             Err(why) => return self.refused(why, cx),
         };
-        if let Some(answer) = answer {
-            self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
-        }
+        self.await_answer(answer, DraftKey { session, channel }, typed, window, cx);
         self.composer.set_value("", window, cx);
         self.ring.update(cx, ComposerRing::cleared);
         self.autocomplete.picks.clear();

@@ -27,7 +27,7 @@ use owncord_ui::{
     RowFocus, Text, TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::{
-    Date, DraftKey, GonePlace, Side, TabItem, TimeZone, ViewModels, today, until_tomorrow,
+    Date, DraftKey, GonePlace, Side, TabItem, ViewModels, today, until_tomorrow,
 };
 
 use super::cached::CachedColumn;
@@ -38,7 +38,7 @@ use super::messages::{Names, Revealed};
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
-use super::search_panel::SearchMode;
+use super::search_panel::{SearchMode, ThreadHit};
 use super::upload_tray::{Pane, UploadTray};
 use super::voice::CallLook;
 use super::voice_password::VoicePasswordDialog;
@@ -163,6 +163,8 @@ pub struct ServerShell {
         gpui::Point<gpui::Pixels>,
         Option<super::expressions::PickerTab>,
     )>,
+    /// The messages whose pin or unpin is on its way.
+    pub(crate) pinning: HashSet<(SessionId, MessageId)>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     /// What the viewer picked in polls (UI-99).
@@ -199,7 +201,7 @@ pub struct ServerShell {
     pub(crate) pending_thread: Option<(SessionId, ChannelId, owncord_client::types::MessageId)>,
     /// A search hit in a thread being read: it opens once the thread is
     /// known.
-    pub(crate) pending_hit: Option<super::search_panel::ThreadHit>,
+    pub(crate) pending_hit: Option<ThreadHit>,
     /// The thread panel (UI-31), its own view like the DM popup.
     pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
@@ -218,7 +220,6 @@ pub struct ServerShell {
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
     /// Where the reader left each conversation.
-    places: super::conversation::Places,
     /// The call's parts, drawn by another feature.
     pub(crate) call: Option<super::call::CallSlots>,
     /// The views that take the chat's place, drawn by other features.
@@ -278,8 +279,7 @@ impl ServerShell {
         let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
         let sidebar_pins = m.sidebar_pins.clone();
         let forum_choices = m.forum_choices.clone();
-        let tz = m.tz().clone();
-        let today = today(&tz);
+        let today = today(m.tz());
         let overlay = cx.new(OverlayHost::new);
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
@@ -323,6 +323,7 @@ impl ServerShell {
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
+                this.remeasure_on_new_places(cx);
                 this.open_pending_thread(cx);
                 this.open_pending_hit(cx);
             }),
@@ -410,6 +411,7 @@ impl ServerShell {
             // A group that closed, or whose owner changed, under an open
             // dialog closes the dialog.
             this.drop_stale_group_dialog(cx);
+            this.remeasure_on_new_places(cx);
             if this.open_dm_title(cx).is_some() {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -417,6 +419,7 @@ impl ServerShell {
         }));
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.drop_stale_confirm(cx);
+            this.drop_stale_status_menu(cx);
             this.drop_stale_group_dialog(cx);
             this.sync_rooms(cx);
             this.update_placeholder(window, cx);
@@ -453,18 +456,16 @@ impl ServerShell {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         subs.push(cx.observe(&message_box, |_, _, cx| cx.notify()));
+        let shared = super::conversation::PaneShared {
+            names: Rc::clone(&names),
+            today: Rc::clone(&today_cell),
+            overlay: overlay.clone(),
+        };
         let dock = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let (shell, today_cell, names) = (
-                cx.entity().downgrade(),
-                Rc::clone(&today_cell),
-                Rc::clone(&names),
-            );
-            cx.new(|cx| {
-                super::direct::DirectDock::new(models, chat, shell, today_cell, names, window, cx)
-            })
+            let (shell, shared) = (cx.entity().downgrade(), shared.clone());
+            cx.new(|cx| super::direct::DirectDock::new(models, chat, shell, shared, window, cx))
         };
-        let places = Rc::clone(&dock.read(cx).places);
         let waiting_notice = {
             let models = models.clone();
             cx.new(|cx| {
@@ -490,15 +491,9 @@ impl ServerShell {
         };
         let thread_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
-            let (shell, today_cell, names) = (
-                cx.entity().downgrade(),
-                Rc::clone(&today_cell),
-                Rc::clone(&names),
-            );
+            let shell = cx.entity().downgrade();
             cx.new(|cx| {
-                super::thread_panel::ThreadPanel::new(
-                    models, chat, shell, today_cell, names, window, cx,
-                )
+                super::thread_panel::ThreadPanel::new(models, chat, shell, shared, window, cx)
             })
         };
         let [voice_panel, voice_strip] = [CallLook::Panel, CallLook::Strip].map(|look| {
@@ -553,6 +548,10 @@ impl ServerShell {
         }));
         let times = models.read(cx).times.clone();
         subs.push(cx.observe_in(&times, window, |this, _, window, cx| {
+            // In another time zone it may be another day, and midnight comes
+            // at another moment.
+            this.refresh_today(cx);
+            this._new_day = Self::refresh_each_day(cx);
             // A timestamp in a message can wrap differently.
             if let Some(open) = &this.open {
                 open.list.update(cx, MessageList::remeasure_all);
@@ -611,6 +610,7 @@ impl ServerShell {
             popout_buttons: Rc::default(),
             reaction_picker: None,
             picker_shut_at: None,
+            pinning: HashSet::new(),
             reactors: super::reactors::ReactorCache::default(),
             polls: super::poll_card::PollCards::default(),
             member_rows,
@@ -659,7 +659,6 @@ impl ServerShell {
             rooms: super::voice_rooms::Rooms::default(),
             in_air: None,
             voice_buttons,
-            places,
             call: None,
             contents: super::content::ContentSlots::default(),
             voice_password: None,
@@ -673,7 +672,7 @@ impl ServerShell {
             focus,
             halted: super::ended::Halted::new(cx),
             _subscriptions: subs,
-            _new_day: Self::refresh_each_day(tz, cx),
+            _new_day: Self::refresh_each_day(cx),
         };
         let people = super::people::ShellPeople(cx.entity().downgrade());
         owncord_services::set_people_chat(Rc::new(people), cx);
@@ -685,10 +684,11 @@ impl ServerShell {
 
     /// Moves `today` on at each local midnight, so "Today" and "Yesterday"
     /// labels stay right while the window stays open. One wake a day.
-    fn refresh_each_day(tz: TimeZone, cx: &mut Context<Self>) -> Task<()> {
+    fn refresh_each_day(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                let wait = until_tomorrow(&tz);
+                let wait = this.read_with(cx, |s, cx| until_tomorrow(s.models.read(cx).tz()));
+                let Ok(wait) = wait else { return };
                 cx.background_executor().timer(wait).await;
                 if this.update(cx, |s, cx| s.refresh_today(cx)).is_err() {
                     return;
@@ -708,6 +708,15 @@ impl ServerShell {
         *self.names.borrow_mut() = Rc::new(NameIndex::build(m, cx));
         if let Some(open) = &self.open {
             open.list.update(cx, MessageList::remeasure_all);
+        }
+    }
+
+    /// [`Self::remeasure_on_new_names`] for the threads and direct messages,
+    /// which change often: only their own names are looked at.
+    fn remeasure_on_new_places(&mut self, cx: &mut Context<Self>) {
+        let places = NameIndex::places(self.models.read(cx), cx);
+        if places != self.names.borrow().places {
+            self.remeasure_on_new_names(cx);
         }
     }
 
@@ -807,7 +816,7 @@ impl ServerShell {
                 .and_then(|_| tree.read(cx).first_text_channel());
             if let Some(first) = first {
                 navigator.update(cx, |n, cx| {
-                    if n.open_channel(session, first) {
+                    if n.open_behind(session, first) {
                         cx.notify();
                     }
                 });
@@ -873,7 +882,7 @@ impl ServerShell {
         self.own_typing.put("");
         // An edit or a picker belongs to the channel it was started in.
         if let Some(old) = self.open.take() {
-            old.pane.update(cx, Conversation::leave);
+            old.pane.update(cx, |c, cx| c.leave(cx));
             self.drop_edit_in(old.channel, cx);
         }
         self.reaction_picker = None;
@@ -953,7 +962,6 @@ impl ServerShell {
                 channel,
                 list: list.clone(),
                 line,
-                places: Rc::clone(&self.places),
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
                 cached: Some(cx.weak_entity()),
@@ -979,12 +987,7 @@ impl ServerShell {
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
-        // A dialog may stay open over a change of place, which a click on a
-        // notification brings: the keyboard is its own until it closes.
-        let back = self.tray.read(cx).box_handle(cx);
-        if !self.overlay.update(cx, |o, _| o.return_to(back)) {
-            self.tray.update(cx, |t, cx| t.focus_box(window, cx));
-        }
+        super::conversation::focus_box(&self.overlay, &self.tray, window, cx);
         self.message_box
             .update(cx, |b, cx| b.refresh_autocomplete(window, cx));
     }
@@ -1238,7 +1241,8 @@ impl ServerShell {
     /// Shows `message` (a reply's original, a pin, a message link). A
     /// conversation on screen scrolls where it is, a DM popup and a thread
     /// panel included; any other opens first, a thread beside its parent
-    /// channel. A channel the viewer does not see is left alone.
+    /// channel. A thread nobody told this client about is read first; for a
+    /// place the viewer does not see there is only a notice.
     pub fn jump_to(&mut self, channel: ChannelId, message: MessageId, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let navigator = m.navigator.clone();
@@ -1252,7 +1256,18 @@ impl ServerShell {
             let main = parent.unwrap_or(channel);
             let seen = m.shown_tree().read(cx).channel(main).is_some()
                 || m.direct.read(cx).is_dm(session, main);
+            if !seen && parent.is_some() {
+                Toast::new(ToastKind::Info, Text::new(Key::JumpChannelGone)).show(cx);
+                return;
+            }
             if !seen {
+                let hit = ThreadHit {
+                    session,
+                    from: nav.main_channel(),
+                    thread: channel,
+                    message,
+                };
+                self.open_thread_hit(hit, cx);
                 return;
             }
             self.select_channel(main, cx);
@@ -1605,7 +1620,7 @@ impl Render for ServerShell {
 #[cfg(test)]
 mod tests {
     use gpui::{TestAppContext, px, size};
-    use owncord_viewmodel::fixtures;
+    use owncord_viewmodel::{TimeZone, fixtures};
 
     use super::*;
 
@@ -1851,5 +1866,15 @@ mod tests {
         vcx.update(|window, _| window.activate_window());
         vcx.run_until_parked();
         assert_eq!(vcx.read_entity(&shell, |s, _| s.today), now);
+
+        // So does another time zone, at once. One of these two is on
+        // another day than UTC at any moment.
+        for zone in ["<+14>-14", "<-12>12"] {
+            let tz = TimeZone::posix(zone).unwrap();
+            let there = today(&tz);
+            vcx.update(|_, cx| models.update(cx, |m, cx| m.set_tz(tz, cx)));
+            vcx.run_until_parked();
+            assert_eq!(vcx.read_entity(&shell, |s, _| s.today), there);
+        }
     }
 }

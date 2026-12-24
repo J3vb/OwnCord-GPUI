@@ -40,6 +40,7 @@ pub mod sounds;
 pub mod streamer;
 pub mod text_images;
 pub mod theme_keep;
+pub mod thread_links;
 pub mod time_format;
 pub mod tray;
 pub mod updates;

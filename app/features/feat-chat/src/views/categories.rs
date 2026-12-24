@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelOp, SessionId};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, present, tell_if_closed};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ConfirmDialog, FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind,
@@ -91,18 +91,19 @@ impl MenuSource {
             self.create_channel_item(Some(key)),
             create_item(&self.overlay, &self.chat, session),
         ];
-        // Only a category of the server's list: the voice group is none.
+        // Only a category: the voice group is none.
         let tree = m.shown_tree().read(cx);
         let GroupKey::Category(category) = *key else {
             return items;
         };
-        let Some(row) = tree.categories().iter().find(|c| c.id == category) else {
+        let known = tree.known_categories();
+        let Some((_, name)) = known.iter().find(|(id, _)| *id == category) else {
             return items;
         };
         let (host, chat, name) = (
             self.overlay.clone(),
             Rc::clone(&self.chat),
-            row.name.to_string(),
+            name.to_string(),
         );
         let rename = {
             let (host, chat, name) = (host.clone(), Rc::clone(&chat), name.clone());
@@ -244,16 +245,16 @@ impl CategoryDialog {
         cx.notify();
         let answer = (self.chat).manage_channels(self.session, op.clone(), cx);
         cx.spawn(async move |me, cx| {
-            let result = answer.await;
-            me.update(cx, |d, cx| {
+            let why = answer.await.err().map(|e| Text::new(refusal(&op, e)));
+            let told = me.update(cx, |d, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some((Text::new(refusal(&op, e)), typed)),
+                match why.clone() {
+                    None => d.close(cx),
+                    Some(why) => d.error = Some((why, typed)),
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
     }

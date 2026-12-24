@@ -1223,3 +1223,8 @@ fn a_call_on_another_server_keeps_its_names(cx: &mut TestAppContext) {
     );
     assert_eq!(name(cx).as_deref(), Some("anna"));
 }
+
+#[path = "router/pump_turns.rs"]
+mod pump_turns;
+#[path = "router/server_dot.rs"]
+mod server_dot;

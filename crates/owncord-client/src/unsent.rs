@@ -219,7 +219,7 @@ impl UnsentStore {
         let drafts = &mut state.file.drafts;
         let had = drafts.len();
         drafts.retain(|d| d.channel != channel.get());
-        let empty = draft.text.trim().is_empty() && draft.gif.is_none();
+        let empty = draft.text.trim().is_empty() && draft.gif.is_none() && draft.reply.is_none();
         if empty || draft.text.len() > MAX_DRAFT_BYTES {
             if drafts.len() == had {
                 return;

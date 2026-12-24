@@ -155,7 +155,7 @@ impl ServerShell {
         };
         // The dialog hands the focus back on close. The menu that had it
         // is closed now, so the composer takes it.
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         self.confirm_log_out_of(session, window, cx);
     }
 

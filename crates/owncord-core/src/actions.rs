@@ -189,7 +189,8 @@ pub struct Affordances {
     pub create_thread: bool,
     /// Copy its id: developer mode, which is the caller's to check.
     pub copy_id: bool,
-    /// Mark it unread. Not in a thread, which shows no unread count yet.
+    /// Mark it unread. In a thread only while the viewer follows it, or it
+    /// has no unread count, which is the caller's to check.
     pub mark_unread: bool,
     /// Report it: somebody else's, and not one that was imported, which has
     /// no account behind it.
@@ -235,7 +236,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
                 && c.kind == ChannelKind::Text
                 && row.thread.is_none(),
             copy_id: false,
-            mark_unread: c.id == row.channel,
+            mark_unread: true,
             report,
         },
         None => Affordances {
@@ -672,9 +673,6 @@ mod tests {
             ..Affordances::default()
         };
         assert_eq!(none, the_rest);
-        let mut parent = channel(None);
-        parent.id = ChannelId::new(99).unwrap();
-        assert!(!affordances(&theirs, Some(&parent), me).mark_unread);
         let all = affordances(&theirs, Some(&channel(None)), me);
         assert!(all.reply && all.react && all.delete && all.pin && !all.edit);
         assert!(all.create_thread);

@@ -250,6 +250,19 @@ fn escape_elsewhere_keeps_the_recording(cx: &mut TestAppContext) {
     assert!(!r.drawn("voice-bar") && !mic.is_open());
 }
 
+/// The search gives the keyboard back to the recording, not to the box it
+/// took the place of.
+#[gpui::test]
+fn the_search_gives_the_keyboard_back_to_the_recording(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    r.vcx.simulate_keystrokes("ctrl-k escape");
+    let shell = r.shell.clone();
+    let in_box = (r.vcx).update(|w, cx| shell.read(cx).composer().is_focused(w, cx));
+    assert!(!in_box);
+    assert!(r.drawn("voice-bar") && mic.is_open());
+}
+
 /// The system gives silence instead of the microphone: the bar says so until
 /// something is heard.
 #[gpui::test]

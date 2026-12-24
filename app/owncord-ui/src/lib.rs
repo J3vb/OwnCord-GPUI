@@ -58,7 +58,7 @@ pub use kit::{
 };
 pub use logo::{KlipyMark, OcLogo};
 pub use message_list::{
-    Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
+    EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle, parse as parse_markup};

@@ -45,8 +45,12 @@ keys! {
     ReactionChannelLocked = "You can't add reactions in this channel";
     /// "You can't add reactions until {time}".
     ReactionTimedOut = "You can't add reactions until {time}";
+    /// While the server's wait for new members runs.
+    ReactionNewMember = "New members can add reactions at {time}";
     /// "Too many Mark Unread requests. Slow down."
     MarkUnreadSlowDown = "Too many Mark Unread requests. Slow down.";
+    /// A delete, pin or unpin without an answer.
+    ToastUnconfirmed = "The server did not confirm. Look at the message before you try again.";
     /// "Couldn't mark it unread."
     MarkUnreadFailed = "Couldn't mark it unread.";
     /// "Couldn't mark it unread. Check your connection."
@@ -103,8 +107,10 @@ keys! {
     RelYear = "1 year";
     /// "{n} years" (`<t:..:R>`).
     RelYears = "{n} years";
-    /// A reply whose original is gone or not loaded (UI-26).
+    /// A reply whose original is gone (UI-26).
     ReplyDeleted = "Original message was deleted";
+    /// The quote of a reply whose original is not loaded.
+    ReplyUnknown = "Reply to unknown message";
     /// The line of one blocked person's message (UI-85).
     BlockedRunOne = "1 blocked message";
     /// The line of several in a row: "{count} blocked messages".

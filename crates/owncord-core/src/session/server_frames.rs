@@ -182,7 +182,7 @@ impl Task {
             }
             ServerMsgType::StickerUpdate => {
                 let s: StickerUpdate = decode(env)?;
-                self.domain.server_mut().apply_stickers(&s.stickers)
+                self.domain.apply_sticker_update(&s.stickers)
             }
             ServerMsgType::UploadPolicy => {
                 let u: UploadPolicyUpdate = decode(env)?;

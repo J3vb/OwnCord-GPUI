@@ -22,7 +22,7 @@ use owncord_core::{
     ConnectionState, Connector, DeltaView, FailReason, HistoryEdge, HistorySource, MessageKey,
     RowState, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
     SharedAccumulator, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
-    WindowKey,
+    WallClock as _, WindowKey,
 };
 use owncord_proto::payloads::{UserStatus, VoiceSpeak, VoiceWatching};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
@@ -2716,8 +2716,6 @@ async fn a_reconnect_keeps_the_status_another_device_chose() {
 /// itself. One another device chose meanwhile stays.
 #[tokio::test(start_paused = true)]
 async fn a_status_for_an_hour_ends_unless_another_device_chose_one() {
-    use owncord_core::WallClock as _;
-
     const HOUR: i64 = 3_600_000;
     let fake = server();
     fake.script(|s| {
@@ -3059,3 +3057,6 @@ async fn a_full_outbox_gives_up_failed_messages_of_a_channel_that_is_gone() {
     assert!(room.result.await.unwrap().is_ok());
     h.finish().await;
 }
+
+#[path = "session/again.rs"]
+mod again;

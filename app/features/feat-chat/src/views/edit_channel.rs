@@ -19,7 +19,7 @@ use owncord_client::types::{
     CategoryId, ChannelCategory, ChannelChanges, ChannelId, ChannelKind, ChannelOp,
     ChannelPassword, ChannelRow,
 };
-use owncord_ui::dialog::{buttons, close_later, error_line};
+use owncord_ui::dialog::{buttons, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem, Toggle, icon};
 use owncord_ui::overlay::OnDismiss;
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
@@ -417,16 +417,16 @@ impl EditChannel {
         };
         let answer = (self.source.chat).manage_channels(self.source.session, op, cx);
         cx.spawn_in(window, async move |me, cx| {
-            let result = answer.await;
-            me.update_in(cx, |d, window, cx| {
+            let why = answer.await.err().map(|e| Text::new(refusal(e)));
+            let told = me.update_in(cx, |d, window, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.leave(window, cx),
-                    Err(e) => d.error = Some(Text::new(refusal(e))),
+                d.error.clone_from(&why);
+                if d.error.is_none() {
+                    d.leave(window, cx);
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|_, cx| tell_if_closed(&told, why, cx)).ok();
         })
         .detach();
     }

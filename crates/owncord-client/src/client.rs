@@ -1431,27 +1431,25 @@ impl ClientHandle {
     /// every idle poll; a session not ready yet or with a full command
     /// queue takes the next report.
     pub fn set_away(&self, away: bool) {
-        let handles: Vec<SessionHandle> = lock(&self.inner.registry)
-            .sessions
-            .values()
-            .map(|e| e.session.handle())
-            .collect();
-        for h in handles {
-            let _ = h.command(SessionCommand::Away(away));
-        }
+        self.tell_every_session(|| SessionCommand::Away(away));
     }
 
     /// Tells every server which game runs here, `None` for none. Idempotent
     /// like [`Self::set_away`]: each session sends only what its server does
     /// not know yet, and only where the server shows games.
     pub fn share_game(&self, game: Option<&PlayedGame>) {
+        self.tell_every_session(|| SessionCommand::Playing(game.cloned()));
+    }
+
+    /// Gives `command` to every session; one with a full queue misses it.
+    pub(crate) fn tell_every_session(&self, command: impl Fn() -> SessionCommand) {
         let handles: Vec<SessionHandle> = lock(&self.inner.registry)
             .sessions
             .values()
             .map(|e| e.session.handle())
             .collect();
         for h in handles {
-            let _ = h.command(SessionCommand::Playing(game.cloned()));
+            let _ = h.command(command());
         }
     }
 

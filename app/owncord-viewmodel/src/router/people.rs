@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use gpui::App;
-use owncord_client::types::{Delta, SessionId};
+use owncord_client::types::{ChannelId, Delta, SessionId};
 
 use super::ViewModels;
+use crate::rights::Rights;
 
 /// What a change of a server's members means for the screens.
 pub(super) struct MembersShown {
@@ -58,5 +59,34 @@ impl ViewModels {
         let session = self.session_of(key, cx)?;
         let ended = self.servers.read(cx).entry(session)?.ended.is_some();
         (!ended).then_some(session)
+    }
+
+    /// Conversations of `session` were listed again: their drafts count.
+    pub(super) fn take_drafts_in(
+        &self,
+        session: SessionId,
+        listed: impl Iterator<Item = ChannelId> + Clone,
+        cx: &mut App,
+    ) {
+        self.drafts.update(cx, |d, _| {
+            d.channels_listed(session, |c| listed.clone().any(|id| id == c));
+        });
+    }
+
+    /// What the signed-in user's roles allow on `session`'s server; nothing
+    /// until its members and roles came.
+    pub fn rights(&self, session: SessionId, cx: &App) -> Rights {
+        self.known_rights(session, cx).unwrap_or_default()
+    }
+
+    /// [`Self::rights`], or `None` while they are not known: the user's own
+    /// member row is still to come, or none of its roles is. On the server
+    /// every member holds a role.
+    pub fn known_rights(&self, session: SessionId, cx: &App) -> Option<Rights> {
+        let me = self.servers.read(cx).user(session)?;
+        let list = self.members_of(session, cx)?;
+        let held = &list.members().iter().find(|m| m.user == me)?.row.role_ids;
+        let known = list.roles().iter().any(|r| held.contains(&r.id));
+        known.then(|| Rights::of(list.roles(), held))
     }
 }

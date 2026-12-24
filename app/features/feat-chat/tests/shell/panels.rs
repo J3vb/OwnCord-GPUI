@@ -224,9 +224,9 @@ fn a_pin_card_jumps_to_its_message(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("pins-panel").is_none());
 }
 
-/// A message link opens its channel and jumps; one to a channel the viewer
-/// does not see changes nothing; one into a thread opens the thread beside
-/// its parent channel.
+/// A message link opens its channel and jumps; one to a place no list names
+/// asks for a thread and changes nothing when there is none; one into a
+/// thread opens the thread beside its parent channel.
 #[gpui::test]
 fn a_message_link_opens_the_conversation_it_names(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
@@ -243,6 +243,7 @@ fn a_message_link_opens_the_conversation_it_names(cx: &mut TestAppContext) {
     jump(&mut vcx, 9_999);
     assert_eq!(place(&mut vcx), (Some(ch(fixtures::GENERAL)), None));
     assert!(jumps(&sent).is_empty(), "nothing to show");
+    assert_eq!(sent.thread_reads.borrow().as_slice(), [ch(9_999)]);
 
     jump(&mut vcx, 2);
     assert_eq!(place(&mut vcx), (Some(ch(2)), None));

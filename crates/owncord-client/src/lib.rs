@@ -40,6 +40,7 @@ pub mod logs;
 pub mod member_actions;
 pub mod moderation;
 pub mod my_uploads;
+mod network;
 pub mod notify;
 pub mod notify_choices;
 pub mod peer_volumes;

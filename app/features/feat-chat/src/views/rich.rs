@@ -24,6 +24,8 @@ use owncord_viewmodel::{TimeFormats, TimeZone, ViewModels};
 pub(crate) struct NameIndex {
     /// [`NameIndex::fingerprint`] of the models it was built from.
     pub(crate) fingerprint: u64,
+    /// [`NameIndex::places`] of the models it was built from.
+    pub(crate) places: u64,
     me: Option<UserId>,
     my_roles: HashSet<RoleId>,
     /// Display name and handle.
@@ -71,11 +73,22 @@ impl NameIndex {
         }
         let session = m.shown_tree().read(cx).session();
         session.hash(&mut h);
+        Self::places(m, cx).hash(&mut h);
         for e in session.map(|s| m.emoji(s)).unwrap_or_default() {
             (e.id, &*e.shortcode).hash(&mut h);
         }
         for key in signed_in(m, cx) {
             key.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// A hash of the places a link can name outside the channel tree: the
+    /// known threads and the direct messages.
+    pub(crate) fn places(m: &ViewModels, cx: &App) -> u64 {
+        let mut h = DefaultHasher::new();
+        for (id, sign, name) in other_places(m, cx) {
+            (id, sign, name).hash(&mut h);
         }
         h.finish()
     }
@@ -217,6 +230,7 @@ impl NameIndex {
         let emoji = session.map(|s| m.emoji(s)).unwrap_or_default();
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
+            places: Self::places(m, cx),
             me,
             session,
             emoji: (emoji.iter())
@@ -266,8 +280,26 @@ impl NameIndex {
                 .channel_labels
                 .insert(c.id, format!("#{}", c.name).into());
         }
+        for (id, sign, name) in other_places(m, cx) {
+            let label = || format!("{sign}{name}").into();
+            index.channel_labels.entry(id).or_insert_with(label);
+        }
         index
     }
+}
+
+/// The threads (forum posts too) and direct messages of the shown server,
+/// with the sign a link to them reads with.
+fn other_places<'a>(
+    m: &ViewModels,
+    cx: &'a App,
+) -> impl Iterator<Item = (ChannelId, char, &'a str)> + use<'a> {
+    let session = m.shown_tree().read(cx).session();
+    let threads = session.map(|s| m.threads.read(cx).all(s));
+    let direct = session.map(|s| m.direct.read(cx).entries(s));
+    let threads = threads.unwrap_or_default().iter();
+    let direct = direct.unwrap_or_default().iter();
+    (threads.map(|t| (t.id, '#', &*t.name))).chain(direct.map(|d| (d.id(), '@', &*d.title)))
 }
 
 /// The keys of the servers with a live session.

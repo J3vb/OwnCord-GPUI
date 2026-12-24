@@ -27,6 +27,7 @@ use owncord_proto::payloads::ReactionAction;
 use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use secrecy::SecretString;
+use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -48,7 +49,7 @@ struct Harness {
     handle: SessionHandle,
     acc: Arc<SharedAccumulator>,
     view: DeltaView,
-    _panes: watch::Sender<VisiblePanes>,
+    panes: watch::Sender<VisiblePanes>,
     _voice: mpsc::Receiver<owncord_core::VoiceSignal>,
 }
 
@@ -93,7 +94,7 @@ impl Harness {
             session: Some(session),
             acc,
             view: DeltaView::default(),
-            _panes: panes,
+            panes,
             _voice: voice,
         };
         h.until("connected", |h| {
@@ -333,6 +334,33 @@ async fn refused_toggles_leave_the_row_as_the_server_has_it() {
     h.finish().await;
 }
 
+/// The server stores a reaction before it tells of it: a read in between
+/// has it already, and its frame must not count it again.
+#[tokio::test(start_paused = true)]
+async fn a_reaction_read_just_before_its_frame_counts_once() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let id = server.post(1, OTHER, "hello");
+    for i in 0..100 {
+        server.post(1, OTHER, &format!("m{i}"));
+    }
+    server.react(id, OTHER, "👍", true);
+    let mut h = Harness::connected(&server).await;
+    // Past the second read of a channel just opened.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    h.handle
+        .command(SessionCommand::LoadOlder { window: w() })
+        .unwrap();
+    let once = vec![("👍".to_owned(), 1, false)];
+    h.until("the older page", |h| h.chips(id) == once).await;
+    let late = json!({"message_id": id, "channel_id": 1, "emoji": "👍",
+                      "user_id": OTHER, "action": "add"});
+    server.broadcast("reaction_update", late);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.chips(id), once);
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pin_shows_on_the_row_and_in_the_pins_list() {
     let server = FakeServer::new();
@@ -468,6 +496,37 @@ fn known_thread(h: &mut Harness, id: i64) -> Option<Arc<ThreadRow>> {
     let groups = h.acc.take_all();
     h.view.apply_all(groups.iter());
     h.view.threads.iter().find(|t| t.id.get() == id).cloned()
+}
+
+/// The thread beside the channel was deleted while the connection was away
+/// too long for a replay: the server refuses to follow it, and it goes.
+#[tokio::test(start_paused = true)]
+async fn a_thread_deleted_during_a_long_drop_goes_when_its_focus_is_refused() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let starter = server.post(1, OTHER, "plan this");
+    let thread = server.add_thread(starter, OTHER, "plan");
+    let mut h = Harness::connected(&server).await;
+    h.until("thread", |h| known_thread(h, thread).is_some())
+        .await;
+    h.panes
+        .send_modify(|p| p.thread = Some(ChannelId::new(thread).unwrap()));
+    h.until("focus", |_| {
+        !server.client_frames("thread_focus").is_empty()
+    })
+    .await;
+    let refuse = |code: &str| {
+        let sent = server.client_frames("thread_focus");
+        let error = serde_json::json!({"type": "error", "id": sent[0]["id"],
+            "payload": {"code": code, "message": "no"}});
+        server.inject(&error.to_string());
+    };
+    refuse("INTERNAL_ERROR");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(known_thread(&mut h, thread).is_some());
+    server.forget_thread(thread);
+    refuse("NOT_FOUND");
+    h.until("gone", |h| known_thread(h, thread).is_none()).await;
 }
 
 #[tokio::test(start_paused = true)]

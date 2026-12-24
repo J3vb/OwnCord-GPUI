@@ -5,35 +5,52 @@
 //! It is its own view, so what a scroll changes (the button, its count)
 //! redraws the conversation and not the shell.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+mod bars;
+
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    App, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
     StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, MessageId, MessageKey, SessionId, WindowKey};
-use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Anchor, Key, MessageList, MessageListEvent, Text, Theme, time_text};
-use owncord_viewmodel::{Date, OpenAt, UnreadBar, ViewModels, Visit};
+use owncord_ui::{MessageList, MessageListEvent, OverlayHost};
+use owncord_viewmodel::{Date, OpenAt, ViewModels, Visit};
 
 use super::messages::Names;
 use super::shell::ServerShell;
+use super::upload_tray::UploadTray;
 use crate::ChatActions;
 
 /// How long the reader's place in unread messages gathers before the client
 /// marks it: at most one mark in this time while scrolling.
 const SEEN_AFTER: Duration = Duration::from_secs(1);
 
-/// The server caps an unread count here; it shows as "99+".
-const COUNT_CAP: u32 = 100;
+/// What the shell shares with the panes that show a conversation.
+#[derive(Clone)]
+pub(crate) struct PaneShared {
+    pub(crate) names: Names,
+    pub(crate) today: Rc<Cell<Date>>,
+    /// The window's dialogs.
+    pub(crate) overlay: Entity<OverlayHost>,
+}
 
-/// Where the reader left each conversation this run, by message.
-pub(crate) type Places = Rc<RefCell<HashMap<(SessionId, ChannelId), Anchor>>>;
+/// Gives the keyboard to the message box of a pane that opened, or to a
+/// dialog that is open over it until that closes: a dialog may stay open over
+/// a change of place, which a click on a notification brings.
+pub(crate) fn focus_box(
+    overlay: &Entity<OverlayHost>,
+    tray: &Entity<UploadTray>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let back = tray.read(cx).box_handle(cx);
+    if !overlay.update(cx, |o, _| o.return_to(back)) {
+        tray.update(cx, |t, cx| t.focus_box(window, cx));
+    }
+}
 
 /// The message the NEW line sits above, shared with the row renderer.
 pub(crate) type NewLine = Rc<Cell<Option<MessageId>>>;
@@ -54,13 +71,25 @@ pub(crate) struct ConversationParts {
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     pub(crate) line: NewLine,
-    pub(crate) places: Places,
     pub(crate) names: Names,
     pub(crate) today: Rc<Cell<Date>>,
     /// The shell, where the list is drawn again only when something its
     /// rows show changed (the main pane's). Weak: the shell holds the
     /// conversation, and a strong handle would keep a closed window's alive.
     pub(crate) cached: Option<WeakEntity<ServerShell>>,
+}
+
+/// Whether the viewer marked a message unread on this visit. Scrolling reads
+/// nothing until the conversation is read again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marked {
+    No,
+    /// The server was asked.
+    Asked,
+    /// It agreed; the counters follow.
+    Done,
+    /// The counters say so too.
+    Unread,
 }
 
 /// One open conversation.
@@ -71,18 +100,13 @@ pub(crate) struct Conversation {
     /// The newest message seen short of the end, not marked yet.
     seen: Option<MessageId>,
     seen_timer: Option<Task<()>>,
+    /// [`Self::leave`] ran.
+    left: bool,
+    marked: Marked,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ConversationEvent> for Conversation {}
-
-fn count_text(count: u32) -> String {
-    if count >= COUNT_CAP {
-        "99+".into()
-    } else {
-        count.to_string()
-    }
-}
 
 impl Conversation {
     pub(crate) fn new(parts: ConversationParts, cx: &mut Context<Self>) -> Self {
@@ -94,7 +118,9 @@ impl Conversation {
         let mut subscriptions = vec![
             cx.observe(&rows, |this, _, cx| this.follow(cx)),
             cx.observe(&activity, |this, _, cx| {
-                if !this.visit.placed() {
+                if this.visit.placed() {
+                    this.counters_moved(cx);
+                } else {
                     this.follow(cx);
                 }
             }),
@@ -112,12 +138,15 @@ impl Conversation {
             subscriptions.push(cx.observe(&shell, move |this, _, cx| stale(this, cx)));
             subscriptions.push(cx.observe_self(stale));
         }
+        cx.on_release(Self::leave).detach();
         let mut this = Self {
             parts,
             visit: Visit::new(),
             reading: false,
             seen: None,
             seen_timer: None,
+            left: false,
+            marked: Marked::No,
             _subscriptions: subscriptions,
         };
         this.follow(cx);
@@ -177,7 +206,10 @@ impl Conversation {
         // Taken either way: a place from before new messages arrived is not
         // used later.
         let place = open
-            .and_then(|_| p.places.borrow_mut().remove(&(p.session, p.channel)))
+            .and_then(|_| {
+                let places = p.models.read(cx).places.clone();
+                places.update(cx, |all, _| all.take(p.session, p.channel))
+            })
             .filter(|_| self.visit.attached());
         match open {
             Some(OpenAt::Line(key)) => p.list.update(cx, |l, cx| l.open_at(key, cx)),
@@ -249,8 +281,8 @@ impl Conversation {
 
     /// Marks the conversation read as far as it was seen, when that is
     /// further than the read pointer.
-    fn mark_seen(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.seen.take() else {
+    fn mark_seen(&mut self, cx: &mut App) {
+        let Some(id) = self.seen.take().filter(|_| self.marked == Marked::No) else {
             return;
         };
         let p = &self.parts;
@@ -269,23 +301,24 @@ impl Conversation {
 
     /// The conversation closes: what was seen is marked, and the reader's
     /// place is kept unless it is the end.
-    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+    /// It closes with its window (to the tray) as well.
+    pub(crate) fn leave(&mut self, cx: &mut App) {
+        if std::mem::replace(&mut self.left, true) {
+            return;
+        }
         if self.looked_at(cx) {
             self.mark_seen(cx);
         }
         let p = &self.parts;
-        let at = (p.session, p.channel);
         let list = p.list.read(cx);
         let place = list
             .anchor()
             .filter(|_| self.visit.placed() && self.visit.attached() && list.away());
         let m = p.models.read(cx);
-        let mut places = p.places.borrow_mut();
-        places.retain(|(session, _), _| m.servers.read(cx).entry(*session).is_some());
-        match place {
-            Some(place) => places.insert(at, place),
-            None => places.remove(&at),
-        };
+        if m.servers.read(cx).entry(p.session).is_some() {
+            let places = m.places.clone();
+            places.update(cx, |all, _| all.set(p.session, p.channel, place));
+        }
     }
 
     /// Goes to the newest message and follows it (the button, Mark as read,
@@ -305,10 +338,37 @@ impl Conversation {
         self.parts.list.update(cx, MessageList::scroll_to_end);
     }
 
-    /// The viewer marks a message unread: nothing seen before counts any
-    /// more.
-    pub(crate) fn forget_seen(&mut self) {
+    /// The viewer marks `message` unread: nothing seen on this visit counts
+    /// any more, before the mark or after it, and the NEW line and the bar go
+    /// to it.
+    pub(crate) fn mark_unread(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.seen = None;
+        self.marked = Marked::Asked;
+        self.visit.mark_unread(message);
+        self.follow(cx);
+    }
+
+    /// The answer to [`Self::mark_unread`].
+    pub(crate) fn marked_unread(&mut self, message: MessageId, done: bool, cx: &mut Context<Self>) {
+        if self.marked == Marked::Asked {
+            self.marked = if done { Marked::Done } else { Marked::No };
+        }
+        self.visit.marked_unread(message, done);
+        self.follow(cx);
+    }
+
+    /// What was marked unread counts as read again (the viewer wrote here,
+    /// or read it on another device): the bar goes.
+    fn counters_moved(&mut self, cx: &mut Context<Self>) {
+        match (self.marked, self.unread(cx)) {
+            (Marked::Done, true) => self.marked = Marked::Unread,
+            (Marked::Unread, false) => {
+                self.marked = Marked::No;
+                self.visit.dismiss();
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 
     /// Whether the counters name anything unread here.
@@ -322,9 +382,10 @@ impl Conversation {
     /// asked for too: showing it reads nothing in a conversation the viewer
     /// marked unread.
     pub(crate) fn mark_read(&mut self, cx: &mut Context<Self>) {
+        let marked = std::mem::replace(&mut self.marked, Marked::No);
         self.visit.dismiss();
         self.show_newest(cx);
-        if self.unread(cx) {
+        if marked != Marked::No || self.unread(cx) {
             let (chat, session, channel) = {
                 let p = &self.parts;
                 (Rc::clone(&p.chat), p.session, p.channel)
@@ -344,142 +405,6 @@ impl Conversation {
         }
         self.mark_read(cx);
         true
-    }
-
-    fn bar_label(&self, bar: UnreadBar, cx: &App) -> SharedString {
-        let count = count_text(bar.count);
-        let Some(since) = bar.since else {
-            return Text::new(Key::UnreadMany).arg("count", count).resolve();
-        };
-        let today = self.parts.today.get();
-        let times = self.parts.models.read(cx).times.read(cx);
-        // The clock alone reads best for today.
-        let time = if since.date() == today {
-            times.clock(since).into()
-        } else {
-            time_text(times.time_label(since, today))
-        };
-        let key = if bar.count == 1 {
-            Key::UnreadSinceOne
-        } else {
-            Key::UnreadSince
-        };
-        Text::new(key)
-            .arg("count", count)
-            .arg("time", time)
-            .resolve()
-    }
-
-    fn unread_bar(&self, bar: UnreadBar, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        div()
-            .debug_selector(|| "unread-bar".into())
-            .flex_none()
-            .px(t.space.s4)
-            .py(t.space.s1)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(t.space.s2)
-            .bg(t.colors.accent)
-            .text_color(t.colors.on_accent)
-            .text_size(t.text.sm)
-            .child(div().min_w_0().truncate().child(self.bar_label(bar, cx)))
-            .child(
-                owncord_ui::pressable(div().id("unread-mark-read"), cx)
-                    .debug_selector(|| "unread-mark-read".into())
-                    .flex_none()
-                    .cursor_pointer()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(Text::new(Key::UnreadMarkRead).resolve())
-                    .on_click(cx.listener(|this, _, _, cx| this.mark_read(cx))),
-            )
-            .into_any_element()
-    }
-
-    fn newest_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let below = self.visit.below();
-        // Red when one of them mentions the viewer.
-        let (fill, text, name) = if self.mentioned_below(cx) {
-            (c.danger_fill, c.on_fill, "to-newest-mentions")
-        } else {
-            (c.accent, c.on_accent, "to-newest-count")
-        };
-        owncord_ui::pressable(div().id("to-newest"), cx)
-            .debug_selector(|| "to-newest".into())
-            .absolute()
-            .bottom(t.space.s2)
-            .right(t.space.s4)
-            .size(px(40.))
-            .rounded_full()
-            .bg(c.bg_tertiary)
-            .text_color(c.text_muted)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .occlude()
-            .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
-            .tooltip(tooltip(Text::new(Key::ToNewest).resolve()))
-            .on_click(cx.listener(|this, _, _, cx| this.show_newest(cx)))
-            .child(owncord_ui::edge(c.border, px(20.)))
-            .child(icon(IconName::ArrowDown).size(px(18.)))
-            .when(below > 0, |d| {
-                d.child(
-                    div()
-                        .debug_selector(move || name.into())
-                        .absolute()
-                        .top(px(-6.))
-                        .right(px(-6.))
-                        .min_w(px(18.))
-                        .h(px(18.))
-                        .px(px(5.))
-                        .rounded_full()
-                        .bg(fill)
-                        .text_color(text)
-                        .text_size(t.text.xxs)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(count_text(below)),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn present_pill(cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        div()
-            .absolute()
-            .bottom(t.space.s2)
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(
-                owncord_ui::pressable(div().id("jump-present"), cx)
-                    .debug_selector(|| "jump-present".into())
-                    .px(px(14.))
-                    .py(px(6.))
-                    .rounded_full()
-                    .bg(c.accent)
-                    .hover(move |s| s.bg(c.accent_hover))
-                    .text_color(c.on_accent)
-                    .text_size(t.text.sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s1)
-                    .cursor_pointer()
-                    .occlude()
-                    .child(Text::new(Key::JumpToPresent).resolve())
-                    .child(icon(IconName::ArrowDown).size(px(14.)))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_newest(cx))),
-            )
-            .into_any_element()
     }
 }
 

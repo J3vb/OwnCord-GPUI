@@ -375,6 +375,7 @@ impl Task {
                         .map(|now| t.saturating_sub(now))
                 });
                 if let Some(offset) = offset {
+                    self.clock_measured(ctx);
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
@@ -520,9 +521,7 @@ impl Task {
                     let w = WindowKey(e.channel_id);
                     if self.subs.is_live(w) && !self.domain.is_dm(w) {
                         self.domain.hint_activity(w, e.message_id);
-                        if self.domain.take_behind(w) {
-                            self.start_fetch(w);
-                        }
+                        self.read_if_behind(w);
                     }
                 }
                 if !fresh.is_empty() {
@@ -551,16 +550,16 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.read_if_behind(WindowKey(e.channel_id));
                 self.reread_dms();
                 self.actions.deleted(e.message_id);
             }),
             ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
                 let d = self.domain.apply_chat_bulk_deleted(&b);
                 self.emit(d);
+                self.read_if_behind(WindowKey(b.channel_id));
                 self.reread_dms();
-                for id in &b.ids {
-                    self.actions.deleted(*id);
-                }
+                b.ids.iter().for_each(|id| self.actions.deleted(*id));
             }),
             ServerMsgType::ChatPinned => decode(env).map(|p: ChatPinned| {
                 let d = self.domain.apply_chat_pinned(&p);
@@ -652,6 +651,8 @@ impl Task {
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
                 self.emit(d);
+                // At once: it may be back with the next frame.
+                self.follow_access(Some(live));
             }),
             ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
                 if self
@@ -789,6 +790,7 @@ impl Task {
                 self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Pong => {
+                self.follow_clock_step(ctx);
                 for reply in self.pings.drain(..) {
                     let _ = reply.send(());
                 }
@@ -869,8 +871,11 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
-            if self.presence.refused(req, code, Instant::now()) {
+            if let Some(text_lost) = self.presence.refused(req, code, Instant::now()) {
                 self.show_own_status();
+                if text_lost {
+                    self.alert(LiveAlert::StatusRefused(code));
+                }
                 return None;
             }
             if self.game.refused(req, code) {
@@ -882,6 +887,13 @@ impl Task {
                 if code == Some(WsErrorCode::RateLimited) {
                     let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
                     self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
+                }
+                // Deleted while the connection was away: the read says so,
+                // and the panel closes.
+                if code == Some(WsErrorCode::NotFound)
+                    && let Some(thread) = self.subs.panes().thread
+                {
+                    self.read_thread(thread, None);
                 }
                 return None;
             }

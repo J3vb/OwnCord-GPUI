@@ -5,7 +5,6 @@
 //! `ChatActions::search` and its reply comes back through the shell.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, HighlightStyle, Hsla,
@@ -26,25 +25,29 @@ use owncord_ui::toast::{Toast, ToastKind};
 use owncord_ui::{AvatarPicture, play_on_hover};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
-    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter,
+    FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_time,
+    is_searchable, remove_filter,
 };
 
-use super::memo::Memo;
+use super::plain::say_time;
 use super::rich::NameIndex;
+use super::search_hits::{HitWords, group_header};
 use super::shell::ServerShell;
 use owncord_ui::time_text;
 
 /// The results panel's width.
 pub const PANEL_WIDTH: f32 = 380.;
 
-/// A search hit in a thread.
+/// A message in a thread to open, once the thread is known: a search hit or
+/// a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadHit {
-    session: SessionId,
-    parent: ChannelId,
-    thread: ChannelId,
-    message: MessageId,
+    pub(crate) session: SessionId,
+    /// The channel in the main pane when it was asked for: a reader who went
+    /// elsewhere meanwhile is left there.
+    pub(crate) from: Option<ChannelId>,
+    pub(crate) thread: ChannelId,
+    pub(crate) message: MessageId,
 }
 
 /// What the top field does with what is typed.
@@ -68,8 +71,7 @@ pub(crate) struct SearchPanel {
     pick: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// Each hit's preview, by its text and the words searched for.
-    previews: Memo<(String, Vec<String>), Rc<owncord_viewmodel::Preview>>,
+    words: HitWords,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -112,6 +114,31 @@ impl ServerShell {
         self.search_panel.as_ref().map_or_else(Vec::new, |p| {
             p.results.hits().iter().map(|h| h.message_id).collect()
         })
+    }
+
+    /// The server searched.
+    pub(super) fn search_session(&self) -> Option<SessionId> {
+        self.search_panel.as_ref().map(|p| p.session)
+    }
+
+    /// The header over each group of hits and the words of its hits (tests).
+    pub fn search_groups(&self, cx: &App) -> Vec<(SharedString, Vec<String>)> {
+        let Some(p) = &self.search_panel else {
+            return Vec::new();
+        };
+        let time = say_time(self.models.read(cx), cx);
+        let words = |i: usize| {
+            let hit = p.results.hits().get(i)?;
+            let names = self.names.borrow();
+            let shown = (p.words).preview(&hit.content, p.results.terms(), &names, &time);
+            Some(shown.text.clone())
+        };
+        (p.results.groups().into_iter())
+            .map(|g| {
+                let header = group_header(self, &g, cx).resolve();
+                (header, g.hits.filter_map(words).collect())
+            })
+            .collect()
     }
 
     /// The top field's text (tests).
@@ -211,7 +238,7 @@ impl ServerShell {
             pick: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            previews: Memo::default(),
+            words: HitWords::default(),
             task: None,
         });
         let mut request = owncord_client::types::SearchRequest::new(query);
@@ -336,7 +363,7 @@ impl ServerShell {
     pub(crate) fn close_search_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_panel.take().is_some() {
             self.set_search_mode(SearchMode::Jump, window, cx);
-            self.composer.focus(window, cx);
+            self.focus_composer(window, cx);
             cx.notify();
         }
     }
@@ -351,7 +378,7 @@ impl ServerShell {
         self.search.set_value(String::new(), window, cx);
         self.set_search_mode(SearchMode::Jump, window, cx);
         if focused {
-            self.composer.focus(window, cx);
+            self.focus_composer(window, cx);
         }
         cx.notify();
     }
@@ -421,7 +448,7 @@ impl ServerShell {
             self.open_thread_hit(
                 ThreadHit {
                     session,
-                    parent: channel,
+                    from: Some(channel),
                     thread: hit.channel_id,
                     message: hit.message_id,
                 },
@@ -433,7 +460,7 @@ impl ServerShell {
 
     /// Opens the thread of `hit` at its message; a thread that is not known
     /// (an old, archived one) is read first.
-    fn open_thread_hit(&mut self, hit: ThreadHit, cx: &mut Context<Self>) {
+    pub(crate) fn open_thread_hit(&mut self, hit: ThreadHit, cx: &mut Context<Self>) {
         self.pending_hit = Some(hit);
         self.open_pending_hit(cx);
         if self.pending_hit.is_none() {
@@ -464,7 +491,7 @@ impl ServerShell {
         };
         let m = self.models.read(cx);
         let nav = m.navigator.read(cx);
-        if (nav.session(), nav.main_channel()) != (Some(hit.session), Some(hit.parent)) {
+        if (nav.session(), nav.main_channel()) != (Some(hit.session), hit.from) {
             self.pending_hit = None;
             return;
         }
@@ -1010,12 +1037,7 @@ fn hit_list(
                 .text_size(t.text.xs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_faint)
-                .child(
-                    Text::new(Key::SearchGroupHeader)
-                        .arg("name", group.name.clone())
-                        .arg("count", group.hits.len().to_string())
-                        .resolve(),
-                )
+                .child(group_header(shell, &group, cx).resolve())
                 .into_any_element(),
         );
         for i in group.hits.clone() {
@@ -1045,15 +1067,8 @@ fn hit_list(
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let key = (content.to_owned(), terms.to_vec());
-            let preview = panel.previews.get(
-                &key,
-                |_| true,
-                || {
-                    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
-                    Rc::new(hit_preview(content, terms, &spoiler))
-                },
-            );
+            let time = say_time(shell.models.read(cx), cx);
+            let preview = (panel.words).preview(content, terms, &shell.names.borrow(), &time);
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()

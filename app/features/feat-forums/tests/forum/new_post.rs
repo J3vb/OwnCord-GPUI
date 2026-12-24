@@ -218,3 +218,21 @@ fn there_is_no_button_for_who_may_not_post(cx: &mut TestAppContext) {
     f.may_post(true);
     assert!(f.seen("forum-new-post") && f.seen("forum-empty-hint"));
 }
+
+/// Losing the right to attach files while the post is written names the
+/// files, not the forum: without them the post goes.
+#[gpui::test]
+fn a_post_with_files_says_when_none_may_go(cx: &mut TestAppContext) {
+    let mut f = opened(cx);
+    f.vcx.simulate_input("Chairs");
+    f.click("new-post-message");
+    f.vcx.simulate_input("Who brings some?");
+    f.files(PostFiles::Ready(vec!["up-1".into()]));
+    f.may_attach(false);
+    f.click("new-post-submit");
+    assert_eq!(f.error(), "You can't attach files in this channel");
+    assert!(f.sent().is_empty());
+    f.files(PostFiles::Ready(vec![]));
+    f.click("new-post-submit");
+    assert_eq!(f.sent().len(), 1);
+}

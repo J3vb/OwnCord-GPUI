@@ -106,6 +106,9 @@ pub struct Script {
     pub voice_replayed_last: bool,
     /// Refuse every `chat_send` with this error code (nothing is stored).
     pub refuse_sends: Option<&'static str>,
+    /// Refuse every `presence_update` that sets a custom status with this
+    /// error code.
+    pub refuse_status: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
@@ -116,6 +119,8 @@ pub struct Script {
     pub auth_ok_patch: Option<Value>,
     /// Replace these keys of the next `ready`s, one entry each.
     pub ready_patches: VecDeque<Value>,
+    /// Hold each `ready` until [`FakeServer::release_ready`].
+    pub hold_ready: bool,
     /// The patches above are wrong on purpose: patched frames go out without
     /// the check against the real server's shapes.
     pub patches_are_wrong: bool,
@@ -190,6 +195,8 @@ struct State {
     script: Script,
     log: Vec<(Option<String>, Value)>,
     held_tokens: Vec<(u64, String)>,
+    /// `ready` frames held back, and whether they are wrong on purpose.
+    held_ready: Vec<(u64, String, bool)>,
     held_joins: Vec<(u64, Value, Option<String>)>,
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
@@ -366,6 +373,7 @@ impl FakeServer {
                     script: Script::default(),
                     log: Vec::new(),
                     held_tokens: Vec::new(),
+                    held_ready: Vec::new(),
                     held_joins: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
@@ -575,6 +583,18 @@ impl FakeServer {
             .filter(|(t, f)| t.as_deref() == Some(token) && kinds.iter().any(|k| f["type"] == *k))
             .map(|(_, f)| f.clone())
             .collect()
+    }
+
+    /// Sends the `ready` frames held back by [`Script::hold_ready`], and
+    /// stops holding.
+    pub fn release_ready(&self) {
+        let mut st = self.lock();
+        st.script.hold_ready = false;
+        for (conn, text, wrong) in std::mem::take(&mut st.held_ready) {
+            st.push_patched(conn, text, wrong);
+        }
+        drop(st);
+        self.touched();
     }
 
     /// Sends the `voice_token` replies held back by
@@ -1285,6 +1305,12 @@ impl State {
             return;
         }
         self.presence_at.insert(user, now);
+        let sets_text = p["custom_status"].as_str().is_some_and(|t| !t.is_empty());
+        if let Some(code) = self.script.refuse_status.filter(|_| sets_text) {
+            let refusal = json!({"code": code, "message": "refused"});
+            self.push(conn, frame("error", refusal, None, None, id));
+            return;
+        }
         let status = p["status"].as_str().unwrap_or("online");
         self.set_status(user, Some(conn), status, p.get("custom_status"));
     }
@@ -1438,15 +1464,23 @@ impl State {
             }
             self.resumed_pins(conn);
         } else {
-            let patch = self.script.ready_patches.pop_front();
-            let viewer = self.author(conn);
-            let mut ready = self.ready(viewer);
-            if let Some(user) = viewer {
-                self.ready_pins(user, &mut ready);
-            }
-            let wrong = patch.is_some() && self.script.patches_are_wrong;
-            let ready = patched(ready, patch);
-            self.push_patched(conn, frame("ready", ready, None, None, None), wrong);
+            self.send_ready(conn);
+        }
+    }
+
+    fn send_ready(&mut self, conn: u64) {
+        let patch = self.script.ready_patches.pop_front();
+        let viewer = self.author(conn);
+        let mut ready = self.ready(viewer);
+        if let Some(user) = viewer {
+            self.ready_pins(user, &mut ready);
+        }
+        let wrong = patch.is_some() && self.script.patches_are_wrong;
+        let ready = frame("ready", patched(ready, patch), None, None, None);
+        if self.script.hold_ready {
+            self.held_ready.push((conn, ready, wrong));
+        } else {
+            self.push_patched(conn, ready, wrong);
         }
     }
 

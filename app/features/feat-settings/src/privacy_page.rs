@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
+use owncord_client::PrivacyError;
 use owncord_client::types::{SessionId, UserId};
 use owncord_services::{Spot, member_picture};
 use owncord_ui::Avatar;
@@ -155,7 +156,13 @@ impl PrivacyPage {
                 this.state.saving = false;
                 match result {
                     Ok(stored) => this.state.dm = Load::Ready(stored),
-                    Err(e) => this.state.dm_problem = Some(privacy::change_problem(&e)),
+                    Err(e) => {
+                        this.state.dm_problem = Some(privacy::change_problem(&e));
+                        // What the server holds now decides what is shown.
+                        if e == PrivacyError::Unconfirmed {
+                            this.fetch_dm(session, cx);
+                        }
+                    }
                 }
                 cx.notify();
             })
@@ -192,6 +199,9 @@ impl PrivacyPage {
                     }
                     Err(e) => {
                         this.state.blocks_problem = Some(privacy::change_problem(&e));
+                        if e == PrivacyError::Unconfirmed {
+                            this.fetch_blocks(session, cx);
+                        }
                     }
                 }
                 cx.notify();

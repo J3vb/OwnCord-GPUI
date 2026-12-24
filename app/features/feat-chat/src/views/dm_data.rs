@@ -140,7 +140,8 @@ pub(super) struct ChatLine {
     pub(crate) typing: bool,
     /// Its call.
     pub(crate) call: Option<CallMark>,
-    /// Unread plus mentions.
+    /// Its mentions when it has any (each is one of the unread messages too),
+    /// else its unread messages.
     pub(crate) count: u32,
     pub(crate) mentions: u32,
     pub(crate) muted: bool,
@@ -306,7 +307,7 @@ pub(super) fn chat_line(
         preview,
         typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
         call: m.dm_call(session, entry.id(), cx).mark(),
-        count: unread.saturating_add(mentions),
+        count: if mentions > 0 { mentions } else { unread },
         mentions,
         muted: m.muted(session, entry.id(), cx).is_some(),
         time: ago_text(&entry.row.last_at, now),

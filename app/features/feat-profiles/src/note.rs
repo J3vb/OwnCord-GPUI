@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use gpui::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Task, Window, div, px,
+    SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use owncord_client::{MAX_NOTE_CHARS, PrivacyError};
 use owncord_services::Person;
-use owncord_ui::{ComposerEditor, ComposerEvent, Key, Text, Theme};
+use owncord_ui::{ComposerEditor, ComposerEvent, Key, Text, Theme, Toast, ToastKind};
 
 use crate::ProfileActions;
 
@@ -34,12 +34,14 @@ pub struct NoteField {
     saved: String,
     /// What went wrong last: reading or saving.
     problem: Option<Key>,
-    /// The profile is closed: what is too long is cut, not kept back.
-    closed: bool,
+    /// Whose profile closed: what is too long is cut, not kept back, and a
+    /// save that fails is told in a toast.
+    closed: Option<SharedString>,
     /// Saves go out one after the other, the newest text last.
     saving: bool,
     due: Option<Task<()>>,
-    _read: Task<()>,
+    /// The last read; a save or another field's note replaces its answer.
+    reading: Option<Task<()>>,
     _typed: Subscription,
 }
 
@@ -58,23 +60,20 @@ impl NoteField {
         });
         // Typing over a note that was not read yet would replace it.
         editor.set_locked(true, window, cx);
-        let note = actions.note(person, cx);
-        let read = cx.spawn_in(window, async move |this, cx| {
-            let note = note.await;
-            drop(this.update_in(cx, |this, window, cx| this.read(note, window, cx)));
-        });
-        Self {
+        let mut this = Self {
             actions,
             person,
             editor,
             saved: String::new(),
             problem: None,
-            closed: false,
+            closed: None,
             saving: false,
             due: None,
-            _read: read,
+            reading: None,
             _typed: typed,
-        }
+        };
+        this.ask(window, cx);
+        this
     }
 
     /// The field itself.
@@ -82,29 +81,72 @@ impl NoteField {
         &self.editor
     }
 
-    /// The stored note arrived: it can be changed from now on.
+    /// Asks the server for the note, for the first time or once more: it may
+    /// have changed on another device, or the last read failed. Not while a
+    /// save is under way: the answer could be from before it. What the server
+    /// did not take goes out first.
+    pub(crate) fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.problem == Some(Key::PersonNoteNotSaved) {
+            self.save(cx);
+        }
+        if self.saving {
+            return;
+        }
+        let note = self.actions.note(self.person, cx);
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
+            let note = note.await;
+            drop(this.update_in(cx, |this, window, cx| this.read(note, window, cx)));
+        }));
+    }
+
+    /// The stored note arrived: it can be changed from now on. What was
+    /// typed over an earlier one stays.
     fn read(
         &mut self,
         note: Result<String, PrivacyError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.notify();
+        let first = self.editor.is_locked();
         let Ok(note) = note else {
-            self.problem = Some(Key::PersonNoteNotRead);
+            // With an earlier note there the field is as good as before.
+            if first {
+                self.problem = Some(Key::PersonNoteNotRead);
+                cx.notify();
+            }
             return;
         };
+        if !first && self.typed(cx) {
+            return;
+        }
+        cx.notify();
+        self.problem = None;
         self.editor.set_locked(false, window, cx);
+        if note == self.saved {
+            return;
+        }
         self.saved.clone_from(&note);
-        self.editor.insert(&note, window, cx);
+        if first {
+            self.editor.insert(&note, window, cx);
+        } else {
+            self.editor.set_value(note, window, cx);
+        }
+    }
+
+    /// Whether the field holds something the server may not have.
+    fn typed(&self, cx: &gpui::App) -> bool {
+        self.saving
+            || self.editor.is_composing(cx)
+            || self.editor.value(cx).trim() != self.saved.trim()
     }
 
     /// Another field saved `note` about the same person: it shows here too,
     /// unless something else was typed here.
     pub(crate) fn follow(&mut self, note: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.editor.is_locked() || self.unsaved(cx).is_some() {
+        if self.editor.is_locked() || self.typed(cx) {
             return;
         }
+        self.reading = None;
         note.clone_into(&mut self.saved);
         self.editor.set_value(note.to_owned(), window, cx);
     }
@@ -126,7 +168,7 @@ impl NoteField {
 
     /// The text to send, `None` when the server has it.
     fn unsaved(&self, cx: &gpui::App) -> Option<String> {
-        if self.too_long(cx) && !self.closed {
+        if self.too_long(cx) && self.closed.is_none() {
             return None;
         }
         let value = self.editor.value(cx);
@@ -142,6 +184,7 @@ impl NoteField {
             return;
         }
         self.saving = true;
+        self.reading = None;
         let me = cx.entity();
         cx.spawn(async move |_, cx| {
             loop {
@@ -159,6 +202,9 @@ impl NoteField {
                     if !failed {
                         cx.emit(NoteSaved(text.clone()));
                         this.saved = text;
+                    } else if let Some(name) = this.closed.clone() {
+                        let words = Text::new(Key::PersonNoteLost).arg("name", name);
+                        Toast::new(ToastKind::Error, words).show(cx);
                     }
                     cx.notify();
                 });
@@ -172,8 +218,8 @@ impl NoteField {
     }
 
     /// The profile closed: what was typed goes out now.
-    pub(crate) fn closed(&mut self, cx: &mut Context<Self>) {
-        self.closed = true;
+    pub(crate) fn closed(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        self.closed = Some(name);
         self.save(cx);
     }
 }

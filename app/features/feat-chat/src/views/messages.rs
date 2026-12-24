@@ -25,14 +25,14 @@ use owncord_ui::{
     JUMBO, Key, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText, is_jumbo,
     time_text,
 };
-use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
     Date, DayLabel, Fold, MainContent, MemberList, MessageWindow, ViewModels, WindowRow,
-    call_channel, local_time, now_unix, parse_rfc3339, plain_line,
+    call_channel, local_time, now_unix, parse_rfc3339,
 };
 
 use super::blocked_run::blocked_line;
 use super::memo::Memo;
+use super::plain::{SayTime, one_line, say_time, worded};
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
@@ -160,19 +160,6 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
-/// `content` (markup) as one line of words, with mentions by name.
-pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
-    named(&one_line(content), names)
-}
-
-fn one_line(content: &str) -> String {
-    plain_line(content, &Text::new(Key::NoticeSpoiler).resolve())
-}
-
-pub(super) fn named(line: &str, names: &NameIndex) -> String {
-    named_mentions(line, |token| names.token_name(token)).0
-}
-
 /// The colour of the author's name: the member's role colour, an imported
 /// author's own, none for a webhook.
 fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
@@ -188,14 +175,8 @@ fn live_quote(
     author: &str,
     byline: &Byline,
     picture: Option<AvatarPicture>,
-    text: &str,
-    names: &NameIndex,
-    quotes: &Quotes,
+    line: &str,
 ) -> ReplyQuote {
-    let line = super::sticker::quoted(text).map_or_else(
-        || named(&quotes.get(text, |_| true, || one_line(text).into()), names),
-        |s| s.to_string(),
-    );
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
@@ -206,14 +187,15 @@ fn live_quote(
 }
 
 /// The quote above a reply: the original's author (a member's name of now)
-/// and its text on one line, or "deleted" when it is gone or not loaded. A
-/// reply that came without the server's snippet (a local echo, a replayed
-/// frame) quotes the original from the open window when it is loaded there.
+/// and its text on one line, or "deleted" when it is gone. A reply that came
+/// without the server's snippet (a local echo, a replayed frame) quotes the
+/// original from the open window when it is loaded there.
 fn reply_quote(
     row: &MessageRow,
     window: &MessageWindow,
     names: &NameIndex,
     quotes: &Quotes,
+    time: SayTime<'_>,
 ) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     let author = match &reply.snippet {
@@ -225,6 +207,14 @@ fn reply_quote(
         return Some(ReplyQuote::Blocked);
     }
     let spot = Spot("reply", row.server_id().map_or(0, |id| id.get()));
+    let line = |text: &str| match super::sticker::quoted(text) {
+        Some(name) => name.to_string(),
+        None => worded(
+            &quotes.get(text, |_| true, || one_line(text).into()),
+            names,
+            time,
+        ),
+    };
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
             author,
@@ -236,22 +226,17 @@ fn reply_quote(
         }) => {
             let picture = names.byline_picture(*author, byline, avatar.as_deref(), spot);
             match author.and_then(|id| names.member_name(id)) {
-                Some(name) => live_quote(&name, byline, picture, text, names, quotes),
-                None => live_quote(author_name, byline, picture, text, names, quotes),
+                Some(name) => live_quote(&name, byline, picture, &line(text)),
+                None => live_quote(author_name, byline, picture, &line(text)),
             }
         }
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
-        None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
+        None if window.was_deleted(reply.id) => ReplyQuote::Deleted,
+        None => window.row_by_id(reply.id).map_or(ReplyQuote::Unknown, |p| {
             let p = &p.row;
             let picture = names.author_picture(p, spot);
-            live_quote(
-                &p.author_name,
-                &p.byline,
-                picture,
-                &p.content,
-                names,
-                quotes,
-            )
+            let author = author_names(p, names).0;
+            live_quote(&author, &p.byline, picture, &line(&p.content))
         }),
     })
 }
@@ -886,6 +871,7 @@ fn message(
                         ctx.window.read(cx),
                         &ctx.names.borrow(),
                         &ctx.quotes,
+                        &say_time(ctx.models.read(cx), cx),
                     )
                     .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
@@ -915,7 +901,7 @@ fn message(
 
 /// The author's name and username. A member's name is the one they have
 /// now; who is no member any more keeps the one the message came with.
-fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
+pub(super) fn author_names(row: &MessageRow, names: &NameIndex) -> (String, Option<SharedString>) {
     let member = (row.byline == Byline::Member).then_some(row.author);
     (
         member
@@ -1521,11 +1507,14 @@ mod tests {
         });
         let mut reply = (*rows[2]).clone();
         let names = super::NameIndex::default();
-        let quoted = |reply: &_| super::reply_quote(reply, &w, &names, &Default::default());
+        let quoted = |reply: &_| {
+            super::reply_quote(reply, &w, &names, &Default::default(), &|_, _| "".into())
+        };
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Blocked) => Some("blocked".into()),
             Some(ReplyQuote::Deleted) => Some("deleted".into()),
+            Some(ReplyQuote::Unknown) => Some("unknown".into()),
             None => None,
         };
         assert_eq!(quote(&reply), None, "not a reply");
@@ -1534,20 +1523,31 @@ mod tests {
             snippet: None,
         }));
         assert_eq!(quote(&reply).as_deref(), Some(&*rows[0].author_name));
-        // An original that is not loaded reads as deleted.
+        // An original that is not loaded is not called deleted: it can be
+        // there, and a click finds out.
         reply.reply = Some(Arc::new(ReplyRef {
             id: owncord_client::types::MessageId::new(999_999).unwrap(),
             snippet: None,
         }));
-        assert_eq!(quote(&reply).as_deref(), Some("deleted"));
+        assert_eq!(quote(&reply).as_deref(), Some("unknown"));
         // The words of someone the viewer blocked are not quoted.
         reply.reply = Some(Arc::new(ReplyRef {
             id: rows[0].server_id().unwrap(),
             snippet: None,
         }));
         w.set_blocked(&[rows[0].author]);
-        let quoted = super::reply_quote(&reply, &w, &names, &Default::default());
+        let quoted = super::reply_quote(&reply, &w, &names, &Default::default(), &|_, _| "".into());
         assert!(matches!(quoted, Some(ReplyQuote::Blocked)));
+        w.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(2),
+            kind: DeltaKind::MessageRemoved {
+                window: key,
+                key: rows[0].key,
+            },
+        });
+        let quoted = super::reply_quote(&reply, &w, &names, &Default::default(), &|_, _| "".into());
+        assert!(matches!(quoted, Some(ReplyQuote::Deleted)));
     }
 
     #[test]
@@ -1572,7 +1572,7 @@ mod tests {
                     has_attachments: false,
                 }),
             }));
-            match super::reply_quote(&reply, &w, &names, &Default::default()) {
+            match super::reply_quote(&reply, &w, &names, &Default::default(), &|_, _| "".into()) {
                 Some(ReplyQuote::Live { author, text, .. }) => {
                     (author.0.to_string(), text.map(|t| t.0.to_string()))
                 }

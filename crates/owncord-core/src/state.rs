@@ -35,9 +35,12 @@ use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
 mod actions;
+mod gone;
+mod loaded;
 mod polls;
 mod thread_state;
 pub use actions::RecheckTicket;
+use gone::Gone;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
 pub const RESIDENT_ROWS: usize = 500;
@@ -147,6 +150,8 @@ pub struct Window {
     unseen_changes: bool,
     /// Messages activity hints named for this window, not judged yet.
     hinted: BTreeSet<MessageId>,
+    /// Messages were deleted since `take_behind` last looked.
+    thinned: bool,
 }
 
 /// Which end of a window a history page extends.
@@ -360,6 +365,11 @@ impl Window {
         self.rows.keys().next_back().copied()
     }
 
+    /// Whether the rows reach the newest message and miss none.
+    fn vouches(&self) -> bool {
+        !self.stale && !self.detached() && self.coverage == Coverage::Whole
+    }
+
     /// Frames stop arriving: what is complete now ends at the newest row.
     fn interrupt(&mut self) {
         if self.coverage == Coverage::Whole {
@@ -378,6 +388,14 @@ impl Window {
         };
         if known {
             self.coverage = at;
+        }
+    }
+
+    /// Notes a message these rows should hold, judged by `take_behind`.
+    fn hint(&mut self, message: MessageId) {
+        self.hinted.insert(message);
+        while self.hinted.len() > MAX_HINTS {
+            self.hinted.pop_first();
         }
     }
 
@@ -450,6 +468,7 @@ pub struct DomainState {
     server: ServerState,
     moderation: crate::moderation::ModerationChanges,
     threads: crate::threads::Threads,
+    gone: Gone,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,
@@ -641,18 +660,21 @@ impl DomainState {
         let reading: Vec<ChannelId> = self.read.reading().collect();
         let mut out = Vec::new();
         for c in reading {
-            let Some(win) = self
-                .windows
-                .get(&WindowKey(c))
-                .filter(|w| !w.stale && w.newer == HistoryEdge::End)
-                .filter(|w| w.coverage == Coverage::Whole)
-            else {
+            let Some(win) = self.windows.get(&WindowKey(c)).filter(|w| w.vouches()) else {
                 continue;
             };
             let shown = win.rows.keys().next_back().copied();
             out.extend(self.read.sync(c, shown));
         }
         out
+    }
+
+    /// Tells the counters whether the window of `channel` may miss messages,
+    /// before a frame moves them.
+    fn note_behind(&mut self, channel: ChannelId) {
+        let win = self.windows.get(&WindowKey(channel));
+        let whole = win.is_some_and(Window::vouches);
+        self.read.set_behind(channel, !whole);
     }
 
     /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]). Past a
@@ -695,11 +717,13 @@ impl DomainState {
 
     /// `read_state`.
     pub fn apply_read_state(&mut self, r: &owncord_proto::payloads::ReadState) -> Vec<DeltaKind> {
+        self.note_behind(r.channel_id);
         self.read.read_state(r)
     }
 
     /// `mention_count`.
     pub fn apply_mention_count(&mut self, channel: ChannelId, count: u32) -> Vec<DeltaKind> {
+        self.note_behind(channel);
         self.read.mention_count(channel, count)
     }
 
@@ -761,6 +785,12 @@ impl DomainState {
     /// Server clock offset in ms.
     pub fn clock_offset_ms(&self) -> i64 {
         self.clock_offset_ms
+    }
+
+    /// The server's clock minus this device's, for times read from now on.
+    pub fn set_clock_offset(&mut self, ms: i64) {
+        self.clock_offset_ms = ms;
+        self.members.set_clock_offset(ms);
     }
 
     /// The window, if open.
@@ -960,8 +990,11 @@ impl DomainState {
             self.windows.remove(&WindowKey(id));
             self.typing.channel_gone(id);
             self.read.channel_gone(id);
-            out.extend(self.drop_threads_of(id));
+            out.extend(self.take_away(id));
             out.push(DeltaKind::ChannelRemoved { channel: id });
+        }
+        for id in next.keys() {
+            self.gone.named(*id);
         }
         self.channels = next;
         // An empty list is told too: that is how a server without channels
@@ -978,8 +1011,7 @@ impl DomainState {
         self.voice = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
-            self.clock_offset_ms = offset;
-            self.members.set_clock_offset(offset);
+            self.set_clock_offset(offset);
         }
         // Typing is not replayed: whatever was shown before is stale.
         out.extend(self.typing.clear());
@@ -1304,6 +1336,7 @@ impl DomainState {
             ));
             out.extend(self.read_sync());
         }
+        out.extend(self.bring_back(c.id));
         out
     }
 
@@ -1313,7 +1346,7 @@ impl DomainState {
         self.read.channel_gone(id);
         let had = self.channels.remove(&id).is_some();
         let had_window = self.windows.remove(&WindowKey(id)).is_some();
-        let mut out = self.drop_threads_of(id);
+        let mut out = if had { self.take_away(id) } else { Vec::new() };
         if had || had_window {
             out.push(DeltaKind::ChannelRemoved { channel: id });
         } else if had_typing {
@@ -1510,9 +1543,13 @@ impl DomainState {
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent
-    /// cache. Returns the deltas.
+    /// cache. Returns the deltas. Old history a jump brought in goes with the
+    /// visit: the next one starts at the newest messages.
     pub fn mark_stale(&mut self, w: WindowKey, visible: &[WindowKey]) -> Vec<DeltaKind> {
         let mut out = Vec::new();
+        if (self.windows.get(&w)).is_some_and(|win| win.detached() && !win.jump_owed) {
+            out.extend(self.unload(w));
+        }
         if let Some(win) = self.windows.get_mut(&w) {
             // DMs arrive without a subscription.
             if !win.dm {
@@ -1595,21 +1632,27 @@ impl DomainState {
     /// Records an activity hint for an open window.
     pub fn hint_activity(&mut self, w: WindowKey, message: MessageId) {
         if let Some(win) = self.windows.get_mut(&w) {
-            win.hinted.insert(message);
-            while win.hinted.len() > MAX_HINTS {
-                win.hinted.pop_first();
-            }
+            win.hint(message);
         }
     }
 
-    /// Whether a hint named a message `w` should hold and does not, while
-    /// nothing is reading: the window needs a revalidation. Answers once per
-    /// hint.
+    /// Whether a hint named a message `w` should hold and does not, or
+    /// deletes took all its rows and left older ones, while nothing is
+    /// reading: the window needs a revalidation. Answers once per hint and
+    /// delete.
     pub fn take_behind(&mut self, w: WindowKey) -> bool {
         let Some(win) = self.windows.get_mut(&w) else {
             return false;
         };
-        if win.fetching || win.detached() {
+        if win.fetching {
+            return false;
+        }
+        // A page starts at a row: without one only a revalidation reads on.
+        let thinned = std::mem::take(&mut win.thinned);
+        if thinned && win.rows.is_empty() && (win.older != HistoryEdge::End || win.detached()) {
+            return true;
+        }
+        if win.detached() {
             return false;
         }
         let oldest = win.rows.keys().next().copied();
@@ -1743,6 +1786,7 @@ impl DomainState {
         live: bool,
         rev: Rev,
     ) -> Vec<DeltaKind> {
+        let clock_offset_ms = self.clock_offset_ms;
         let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return Vec::new();
@@ -1775,9 +1819,12 @@ impl DomainState {
         let listed: BTreeSet<MessageId> = pages.iter().flat_map(MessagePage::ids).collect();
         if let (Some(&lo), Some(&hi)) = (listed.first(), listed.last()) {
             // A gap: everything up to the newest fetched row is replaced,
-            // and so are older rows when nothing vouches for them. Rows
-            // above the pages stay when they arrived during the read.
-            let keep_below = contiguous && !win.unseen_changes && win.coverage != Coverage::Never;
+            // and so are older rows when nothing vouches for them or the
+            // newest page starts the conversation. Rows above the pages stay
+            // when they arrived during the read.
+            let starts = pages.first().is_some_and(|p| !p.has_more);
+            let keep_below =
+                contiguous && !starts && !win.unseen_changes && win.coverage != Coverage::Never;
             reread = contiguous && !keep_below;
             win.rows.retain(|id, _| {
                 (keep_below && *id < lo)
@@ -1787,11 +1834,12 @@ impl DomainState {
         } else if !contiguous {
             win.rows.clear();
         } else if pages.first().is_some_and(|p| !p.has_more) {
-            // The conversation is empty: only rows that arrived during the
-            // read are left.
+            // The conversation was empty: only rows that arrived during the
+            // read are left. An older one may have come after them and was
+            // not placed, so only a page says where they start.
             win.rows
                 .retain(|id, _| ticket.held_to.is_none_or(|held| *id > held));
-            win.older = HistoryEdge::End;
+            win.older = HistoryEdge::past(!win.rows.is_empty());
         }
         let newest_fetched = listed.last().copied();
         let from = win.fetch_edits_from;
@@ -1800,7 +1848,8 @@ impl DomainState {
             if win.deleted_during_fetch.contains(&m.id) {
                 continue;
             }
-            let mut row = win.with_edits_since(win.fetch_edits_from, MessageRow::from_wire(m));
+            let row = MessageRow::on_our_clock(m, clock_offset_ms);
+            let mut row = win.with_edits_since(win.fetch_edits_from, row);
             row.thread = threads.starter_link(m.id, row.thread);
             // REST rows carry no `client_message_id`: a row the live path
             // already reconciled keeps its own.
@@ -1818,21 +1867,12 @@ impl DomainState {
         }
         if !contiguous {
             // The rows are the pages now; the newest page says what is above.
-            let more = pages.first().is_none_or(|p| p.has_more);
             win.history = false;
-            win.older = if more {
-                HistoryEdge::More
-            } else {
-                HistoryEdge::End
-            };
+            win.older = HistoryEdge::past(pages.first().is_none_or(|p| p.has_more));
         } else if reread {
             // Nothing below the pages is kept, and such a read pages only
             // downwards: its last page says what is above the rows.
-            win.older = if pages.last().is_none_or(|p| p.has_more) {
-                HistoryEdge::More
-            } else {
-                HistoryEdge::End
-            };
+            win.older = HistoryEdge::past(pages.last().is_none_or(|p| p.has_more));
         } else if win.rows.len() <= pages.first().map_or(0, |p| p.messages.len())
             && pages.first().is_some_and(|p| !p.has_more)
         {
@@ -1866,13 +1906,8 @@ impl DomainState {
             (older, newer, stale) == (win.older, win.newer, win.stale) && rows == win.rows
         });
         if live && !pages.is_empty() {
-            Self::note_gone(
-                &mut self.read,
-                ticket.window,
-                win,
-                ticket.heard,
-                newest_fetched,
-            );
+            let read = &mut self.read;
+            Self::note_gone(read, ticket.window, win, ticket.heard, newest_fetched);
         }
         let mut out = Vec::new();
         if !unchanged {
@@ -1967,6 +2002,7 @@ impl DomainState {
         ticket: PageTicket,
         page: Result<&MessagePage, ()>,
     ) -> PageOutcome {
+        let clock_offset_ms = self.clock_offset_ms;
         let w = ticket.window;
         let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&w) else {
@@ -2003,7 +2039,8 @@ impl DomainState {
             })
             .filter(|m| !win.recent_deletes.contains(&m.id))
             .map(|m| {
-                let mut row = win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m));
+                let row = MessageRow::on_our_clock(m, clock_offset_ms);
+                let mut row = win.with_edits_since(win.page_edits_from, row);
                 row.thread = threads.starter_link(m.id, row.thread);
                 Arc::new(row)
             })
@@ -2030,11 +2067,7 @@ impl DomainState {
         match ticket.dir {
             PageDir::Older => {
                 win.history = true;
-                win.older = if page.has_more {
-                    HistoryEdge::More
-                } else {
-                    HistoryEdge::End
-                };
+                win.older = HistoryEdge::past(page.has_more);
                 let mut gone = Vec::new();
                 while win.rows.len() > win.cap() {
                     if let Some((id, _)) = win.rows.pop_last() {
@@ -2200,6 +2233,10 @@ impl DomainState {
         // start under it and leave out everything between.
         if win.older != HistoryEdge::End && win.rows.keys().next().is_some_and(|first| id < *first)
         {
+            // The running read may have been answered before this message.
+            if win.fetching {
+                win.hint(id);
+            }
             return Placed::Unread;
         }
         let at_end = win.rows.keys().next_back().is_none_or(|last| *last < id);
@@ -2255,6 +2292,7 @@ impl DomainState {
         };
         out.extend(self.chat_message_rows(m, rev));
         let me = self.me.as_ref().map(|me| me.id);
+        self.note_behind(m.channel_id);
         out.extend(self.read.message(m, me, mention));
         out.extend(self.read_sync());
         if self.dms.message(m) {
@@ -2268,13 +2306,14 @@ impl DomainState {
     fn chat_message_rows(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
         let w = WindowKey(m.channel_id);
         let mine = self.me.as_ref().is_some_and(|me| me.id == m.user.id);
+        let clock_offset_ms = self.clock_offset_ms;
         let Some(win) = self.windows.get_mut(&w) else {
             if mine {
                 let _ = self.outbox.acknowledge(m.client_message_id, None, m.id);
             }
             return Vec::new();
         };
-        let mut row = MessageRow::from_wire(m);
+        let mut row = MessageRow::on_our_clock(m, clock_offset_ms);
         win.keep_newer_poll(m.id, &mut row);
         let row = Arc::new(row);
         let known = win.rows.get(&m.id).cloned();
@@ -2524,9 +2563,13 @@ impl DomainState {
             win.deleted_during_fetch.push_back(d.message_id);
         }
         let pins_stale = win.maybe_pinned(d.message_id);
+        let told = win.recent_deletes.contains(&d.message_id);
         win.remember_delete(d.message_id);
+        win.thinned = true;
         win.held_live.remove(&d.message_id);
-        if win.rows.remove(&d.message_id).is_some() {
+        // Also for a row that is not loaded: a thread, a reply being written
+        // or the Media window may show the message.
+        if win.rows.remove(&d.message_id).is_some() || !told {
             out.push(DeltaKind::MessageRemoved {
                 window: w,
                 key: MessageKey::Server(d.message_id),

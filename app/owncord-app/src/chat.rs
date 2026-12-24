@@ -13,10 +13,10 @@ use owncord_client::channel_media::{
 use owncord_client::my_uploads::StorageUsage;
 use owncord_client::settings::registry;
 use owncord_client::types::{
-    ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert, PresenceChange,
-    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
-    TrustedKey, UserId, WindowKey, WsErrorCode,
+    ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, JumpLanding,
+    KeyChange, MessageAction, MessageId, MessageRow, MessageSticker, PeerVolume, PendingCert,
+    PresenceChange, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
+    SessionId, TrustedKey, UserId, WindowKey, WsErrorCode,
 };
 use owncord_client::{
     ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
@@ -55,6 +55,24 @@ fn not_queued(what: &str, error: ClientError, cx: &mut App) {
     tracing::warn!(error = %error, "{what} not queued");
     if error == ClientError::Busy {
         failed(Key::ComposerBusy, cx);
+    }
+}
+
+/// Reads `thread` alone.
+pub(crate) fn read_thread(
+    client: &ClientHandle,
+    session: SessionId,
+    thread: ChannelId,
+    cx: &App,
+) -> gpui::Task<JumpLanding> {
+    match client.load_thread(session, thread) {
+        Ok(answer) => cx
+            .background_executor()
+            .spawn(async move { answer.await.unwrap_or(JumpLanding::Failed) }),
+        Err(e) => {
+            tracing::warn!(error = %e, "thread not read");
+            gpui::Task::ready(JumpLanding::Failed)
+        }
     }
 }
 
@@ -168,8 +186,9 @@ impl Place {
 }
 
 impl ClientChat {
-    /// Opens or creates the DM with `user` and shows it, then hands its
-    /// channel to `then`.
+    /// Opens or creates the DM with `user` and shows it, unless the user
+    /// opened another conversation meanwhile, then hands its channel to
+    /// `then`.
     fn open_dm_then(
         &self,
         session: SessionId,
@@ -182,6 +201,9 @@ impl ClientChat {
         let chat = self.clone();
         let client = self.0.clone();
         let models = self.2.clone();
+        let asked_at = models
+            .upgrade()
+            .map(|m| m.read(cx).navigator.read(cx).on_screen());
         cx.spawn(async move |cx| {
             let task =
                 cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
@@ -192,6 +214,8 @@ impl ClientChat {
                     let failed = match e {
                         DmError::RateLimited => Key::ErrorRateLimited,
                         DmError::Refused => Key::DmRefused,
+                        DmError::NewMember => Key::ErrorNewMember,
+                        DmError::TimedOut => Key::ErrorTimedOut,
                         _ => Key::DmCreateFailed,
                     };
                     cx.update(|cx| {
@@ -211,7 +235,8 @@ impl ClientChat {
             models
                 .update(cx, |m, cx| {
                     m.navigator.update(cx, |n, cx| {
-                        if n.session() == Some(session) && n.open_dm_popup(channel) {
+                        let here = n.session() == Some(session);
+                        if here && asked_at.is_some_and(|at| n.show_asked_dm(channel, at)) {
                             cx.notify();
                         }
                     });
@@ -522,16 +547,7 @@ impl ChatActions for ClientChat {
         thread: ChannelId,
         cx: &mut App,
     ) -> gpui::Task<owncord_client::types::JumpLanding> {
-        use owncord_client::types::JumpLanding;
-        let rx = match self.0.load_thread(session, thread) {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!(error = %e, "thread not read");
-                return gpui::Task::ready(JumpLanding::Failed);
-            }
-        };
-        cx.background_executor()
-            .spawn(async move { rx.await.unwrap_or(JumpLanding::Failed) })
+        read_thread(&self.0, session, thread, cx)
     }
 
     fn thread_action(

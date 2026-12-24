@@ -427,34 +427,6 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
 }
 
 #[gpui::test]
-fn a_bad_name_or_a_failed_save_keeps_the_edits_and_says_why(cx: &mut TestAppContext) {
-    let (view, fake, mut vcx, models) = open(cx);
-    own_row_changes(&mut vcx, &models, owl());
-    open_tab(&mut vcx, &models, SettingsTab::Account);
-
-    type_name(&mut vcx, &"x".repeat(33));
-    click(&mut vcx, "settings-profile-save");
-    assert!(fake.profile_saves.borrow().is_empty(), "no request");
-    let problem = vcx.update(|_, cx| view.read(cx).profile(cx).field_problem(cx));
-    assert_eq!(problem, Some(owncord_ui::Key::ProfileNameTooLong));
-
-    type_name(&mut vcx, "Owlet");
-    *fake.profile_fails.borrow_mut() = Some(ProfileEditError::RateLimited);
-    click(&mut vcx, "settings-profile-save");
-    assert_eq!(fake.profile_saves.borrow().len(), 1);
-    let state = vcx.update(|_, cx| view.read(cx).profile(cx).state);
-    assert_eq!(
-        state,
-        feat_settings::profile::SaveState::Failed(owncord_ui::Key::ProfileRateLimited)
-    );
-    assert_eq!(name_value(&mut vcx, &view), "Owlet");
-    assert!(vcx.update(|_, cx| view.read(cx).profile(cx).dirty(cx)));
-    // A server change while editing does not wipe the edits.
-    own_row_changes(&mut vcx, &models, owl().with_display_name(Some("Barn Owl")));
-    assert_eq!(name_value(&mut vcx, &view), "Owlet");
-}
-
-#[gpui::test]
 fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
@@ -720,6 +692,21 @@ fn the_dm_switches_save_through_the_server_and_a_refusal_keeps_its_value(cx: &mu
         })
     );
     assert_eq!(state.dm_problem, Some(owncord_ui::Key::PrivacyRateLimited));
+
+    // No answer came, and the change was made (from this device or another):
+    // the switch shows what the server says now.
+    *fake.privacy_fails.borrow_mut() = Some(PrivacyError::Unconfirmed);
+    fake.dm.set(DmPrivacy {
+        allow_member_dms: true,
+        message_requests: false,
+    });
+    click(&mut vcx, "settings-allow-member-dms-on");
+    let state = vcx.update(|_, cx| view.read(cx).privacy(cx).clone());
+    let feat_settings::privacy::Load::Ready(shown) = state.dm else {
+        panic!("read again");
+    };
+    assert!(shown.allow_member_dms);
+    assert_eq!(state.dm_problem, Some(owncord_ui::Key::AccountUnconfirmed));
 }
 
 #[gpui::test]
@@ -1481,3 +1468,6 @@ fn trusted_sites_can_be_removed(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     bounds(&mut vcx, "trusted-site-new.example");
 }
+
+#[path = "window/profile.rs"]
+mod profile;

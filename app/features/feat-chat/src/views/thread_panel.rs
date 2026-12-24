@@ -4,6 +4,8 @@
 //! message list and composer. The starter message in the channel carries a
 //! chip that opens it: "<name> · N replies · last 5m ago".
 
+mod open;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -23,16 +25,16 @@ use owncord_services::Spot;
 use owncord_ui::Avatar;
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
-use owncord_ui::message_row::RowLook;
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, OverlayHost,
     RichAction, RichTextView, Text, Theme, UserText, relative_text,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, ViewModels, now_unix, parse_rfc3339};
 
+use super::conversation::{Conversation, PaneShared};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
+use super::messages::{EMOJI_DECODE, Names, author_names, follow};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::{ChatResolve, physical};
@@ -49,8 +51,10 @@ struct OpenThread {
     session: SessionId,
     thread: ChannelId,
     list: Entity<MessageList>,
+    pub(super) pane: Entity<Conversation>,
     /// The starter message's revealed spoilers.
     starter_open: StarterOpen,
+    _reading: Subscription,
     _events: Subscription,
     _media: Vec<Subscription>,
 }
@@ -62,6 +66,7 @@ pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
+    overlay: Entity<OverlayHost>,
     composer: ComposerEditor,
     message_box: Entity<MessageBox>,
     own_typing: OwnTyping,
@@ -71,6 +76,7 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
+    /// Where the reader left each conversation, shared with the main pane.
     pub(super) drag: Option<Drag>,
     pub(super) resize_focus: FocusHandle,
     starter: Starter,
@@ -109,11 +115,15 @@ impl ThreadPanel {
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
         shell: WeakEntity<ServerShell>,
-        today: Rc<Cell<Date>>,
-        names: Names,
+        shared: PaneShared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let PaneShared {
+            names,
+            today,
+            overlay,
+        } = shared;
         let composer = ComposerEditor::new(
             Text::new(Key::ThreadPlaceholder).arg("name", ""),
             window,
@@ -125,6 +135,7 @@ impl ThreadPanel {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         let m = models.read(cx);
+        let blocks = m.blocks.clone();
         let (navigator, servers, threads, members, tree, times) = (
             m.navigator.clone(),
             m.servers.clone(),
@@ -153,6 +164,7 @@ impl ThreadPanel {
                 cx.notify();
             }),
             cx.observe(&message_box, |_, _, cx| cx.notify()),
+            cx.observe(&blocks, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
@@ -179,6 +191,7 @@ impl ThreadPanel {
             tray,
             chat,
             shell,
+            overlay,
             composer,
             message_box,
             own_typing: OwnTyping::default(),
@@ -232,6 +245,12 @@ impl ThreadPanel {
             message_box: self.message_box.clone(),
             list: open.list.clone(),
         })
+    }
+
+    /// The conversation, while `channel` is the thread shown.
+    pub(super) fn conversation(&self, channel: ChannelId) -> Option<&Entity<Conversation>> {
+        let open = self.open.as_ref().filter(|o| o.thread == channel)?;
+        Some(&open.pane)
     }
 
     /// The thread's files (tests).
@@ -320,6 +339,7 @@ impl ThreadPanel {
         self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
         if let Some(open) = self.open.take() {
+            open.pane.update(cx, |c, cx| c.leave(cx));
             let shell = self.shell.clone();
             cx.defer(move |cx| {
                 drop(shell.update(cx, |s, cx| s.drop_edit_in(open.thread, cx)));
@@ -344,110 +364,6 @@ impl ThreadPanel {
             }
             self.message_box.update(cx, |b, cx| b.keep_draft(cx));
         }
-    }
-
-    fn show(
-        &mut self,
-        target: Option<(SessionId, ChannelId)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let had_focus = self.composer.is_focused(window, cx);
-        self.park_draft(window, cx);
-        self.drag = None;
-        self.starter = Starter::Unread;
-        let Some((session, thread)) = target else {
-            if had_focus {
-                // Closed with the focus in it: the main composer takes it.
-                let shell = self.shell.clone();
-                window.defer(cx, move |window, cx| {
-                    drop(shell.update(cx, |s, cx| s.focus_composer(window, cx)));
-                });
-            }
-            return;
-        };
-        let entity = self
-            .models
-            .update(cx, |m, cx| m.window(WindowKey(thread), cx));
-        let look: Rc<Cell<RowLook>> = Rc::default();
-        let render_row = row_renderer(RowContext {
-            today: Rc::clone(&self.today),
-            models: self.models.clone(),
-            shell: self.shell.clone(),
-            revealed: Revealed::default(),
-            names: Rc::clone(&self.names),
-            line: super::conversation::NewLine::default(),
-            clock: super::rich::RelativeClock::default(),
-            session,
-            look: Rc::clone(&look),
-            quotes: Default::default(),
-            plans: Default::default(),
-            window: entity.clone(),
-            pressed_link: Rc::default(),
-        });
-        let padding = Theme::of(cx).space.s3;
-        let list = cx.new(|cx| {
-            let mut l = MessageList::new(entity.clone(), render_row, cx);
-            l.follow_density(look, false, cx);
-            l.set_bottom_padding(padding, cx);
-            l
-        });
-        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
-            let w = WindowKey(thread);
-            match *ev {
-                MessageListEvent::NeedOlder => this.chat.load_older(session, w, cx),
-                MessageListEvent::NeedNewer => this.chat.load_newer(session, w, cx),
-                MessageListEvent::AtLiveEdge => this.chat.release_history(session, w, cx),
-                MessageListEvent::Jumped { message, landing } => {
-                    let done = this
-                        .shell
-                        .update(cx, |s, cx| s.jumped(thread, message, landing, cx));
-                    drop(done);
-                }
-                MessageListEvent::AtBottom(at) => this.set_at_bottom(at, cx),
-                _ => {}
-            }
-        });
-        let redraw = list.downgrade();
-        let mut media = Vec::new();
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        media.extend(owncord_services::Clips::follow_rows(
-            &list,
-            (session, thread),
-            cx,
-        ));
-        // A new list opens at the live edge.
-        self.set_at_bottom(true, cx);
-        media.extend(owncord_services::uploads::follow_rows(&list, cx));
-        self.open = Some(OpenThread {
-            session,
-            thread,
-            list,
-            starter_open: StarterOpen::default(),
-            _events: events,
-            _media: media,
-        });
-        let key = DraftKey {
-            session,
-            channel: thread,
-        };
-        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
-        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
-        self.own_typing.put(&draft);
-        self.update_placeholder(window, cx);
-        self.tray.update(cx, |t, cx| t.focus_box(window, cx));
-        self.read_starter(cx);
     }
 
     /// Whether the panel shows the newest replies: they are read then.
@@ -500,6 +416,9 @@ impl ThreadPanel {
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
             self.own_typing.put("");
+            if let Some(open) = &self.open {
+                open.pane.clone().update(cx, Conversation::show_sent);
+            }
         }
     }
 
@@ -765,10 +684,15 @@ fn starter_view(
     });
     let unavailable =
         !forum && !deleted && starter.is_none() && matches!(read, Starter::Read { .. });
-    let note = if deleted {
-        Some(("thread-starter-deleted", Key::ThreadStarterDeleted))
-    } else {
-        unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable))
+    let blocks = m.blocks.read(cx);
+    let session = panel.open.as_ref().map(|o| o.session);
+    let blocked = (session.zip(starter.as_ref()))
+        .is_some_and(|(session, r)| blocks.is_blocked(session, r.author));
+    let starter = starter.filter(|_| !blocked);
+    let note = match () {
+        () if blocked => Some(("thread-starter-blocked", Key::BlockedMessage)),
+        () if deleted => Some(("thread-starter-deleted", Key::ThreadStarterDeleted)),
+        () => unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable)),
     };
     div()
         .debug_selector(|| "thread-start".into())
@@ -824,13 +748,14 @@ fn starter_view(
                     .text_color(c.text_muted)
                     .child(UserText::new(shown_file_name(&a.filename)).0)
             });
+            let author = author_names(&row, &names.borrow()).0;
             d.child(
                 div()
                     .debug_selector(|| "thread-starter".into())
                     .flex()
                     .gap(t.space.s3)
                     .child(
-                        Avatar::new(row.author_name.to_string(), px(40.)).picture(
+                        Avatar::new(author.clone(), px(40.)).picture(
                             names
                                 .borrow()
                                 .author_picture(&row, Spot("thread-starter", 0)),
@@ -844,9 +769,12 @@ fn starter_view(
                             .flex_col()
                             .child(
                                 div()
+                                    .debug_selector(|| "thread-starter-author".into())
+                                    .self_start()
+                                    .max_w_full()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c.header_primary)
-                                    .child(UserText::new(row.author_name.to_string()).0),
+                                    .child(UserText::new(author).0),
                             )
                             .child(
                                 div()
@@ -1023,7 +951,7 @@ impl Render for ThreadPanel {
                 window.scale_factor(),
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(open.list.clone()))
+            .child(div().flex_1().min_h_0().child(open.pane.clone()))
             .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
                 if writable {
                     d.when(archived, |d| {

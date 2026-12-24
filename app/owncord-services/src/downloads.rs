@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, Global, Task};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Task};
 use owncord_bridge::{Tokio, spawn_tokio};
 use owncord_client::downloads::{
     FileSaver, SaveError, downloads_dir, fetch_for_opening, image_file_name, offered_to_open,
-    open_path, save_bytes, shown_file_name,
+    open_path, save_bytes, shown_file_name, with_offered_ending,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
@@ -184,14 +184,17 @@ impl Downloads {
         let (id, size) = (attachment.id.clone(), attachment.size);
         let picture = is_picture(attachment);
         cx.spawn(async move |cx| match chosen.await {
-            Ok(Ok(Some(dest))) => cx.update(|cx| {
-                let after = if picture {
-                    After::Tell(dest.clone())
-                } else {
-                    After::Card(dest.clone())
-                };
-                Self::save_then(session, &id, size, dest, after, cx);
-            }),
+            Ok(Ok(Some(dest))) => {
+                let dest = named(dest, name, cx).await;
+                cx.update(|cx| {
+                    let after = if picture {
+                        After::Tell(dest.clone())
+                    } else {
+                        After::Card(dest.clone())
+                    };
+                    Self::save_then(session, &id, size, dest, after, cx);
+                });
+            }
             Ok(Err(_)) => cx.update(no_dialog),
             Ok(Ok(None)) | Err(_) => {}
         })
@@ -241,13 +244,16 @@ impl Downloads {
             let name = image_file_name(&name, &bytes);
             let chosen = cx.update(|cx| cx.prompt_for_new_path(&downloads_dir(), Some(&name)));
             match chosen.await {
-                Ok(Ok(Some(dest))) => cx.update(|cx| {
-                    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                    let done = Arc::new(AtomicU64::new(0));
-                    let after = After::Tell(dest.clone());
-                    let job = save_bytes(bytes, dest, Arc::clone(&done));
-                    Self::run(&d, session, &url, size, done, job, after, cx);
-                }),
+                Ok(Ok(Some(dest))) => {
+                    let dest = named(dest, name, cx).await;
+                    cx.update(|cx| {
+                        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                        let done = Arc::new(AtomicU64::new(0));
+                        let after = After::Tell(dest.clone());
+                        let job = save_bytes(bytes, dest, Arc::clone(&done));
+                        Self::run(&d, session, &url, size, done, job, after, cx);
+                    });
+                }
                 Ok(Err(_)) => cx.update(no_dialog),
                 Ok(Ok(None)) | Err(_) => {}
             }
@@ -406,6 +412,17 @@ impl Downloads {
         .detach();
         true
     }
+}
+
+/// The file to write for the name picked in a save window that offered
+/// `offered`. The Windows window adds no ending to a name typed without one;
+/// on Linux a name without an ending is a name like any other.
+async fn named(dest: PathBuf, offered: String, cx: &AsyncApp) -> PathBuf {
+    if !cfg!(windows) {
+        return dest;
+    }
+    cx.background_spawn(async move { with_offered_ending(dest, &offered) })
+        .await
 }
 
 /// Writes `bytes` to `dest` on the client's runtime.

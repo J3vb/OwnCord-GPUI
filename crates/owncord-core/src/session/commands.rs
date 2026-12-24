@@ -12,7 +12,7 @@ use super::{
     new_request_id, random_bytes, write,
 };
 use crate::delta::{DeltaKind, WindowKey};
-use crate::outbox::{Delivery, MAX_RETRY_WINDOW};
+use crate::outbox::{Delivery, MAX_RETRY_WINDOW, Reminted};
 use crate::rows::MessageKey;
 use crate::state::{JumpStart, PageDir};
 
@@ -405,7 +405,13 @@ impl Task {
         }
         let floor = self.domain.capabilities().message_retry_floor_ms;
         let millis = self.server_now_ms().max(floor);
-        for (old, new, channel) in self.domain.outbox_mut().remint(millis, random_bytes) {
+        let new = self.domain.outbox_mut().remint(millis, random_bytes);
+        self.show_reminted(new);
+    }
+
+    /// The rows of messages that got another id.
+    pub(super) fn show_reminted(&mut self, reminted: Vec<Reminted>) {
+        for (old, new, channel) in reminted {
             self.emit(vec![DeltaKind::MessageRemoved {
                 window: WindowKey(channel),
                 key: MessageKey::Local(old),

@@ -32,7 +32,7 @@ use owncord_viewmodel::forward::{
 };
 
 use super::autocomplete::kind_label;
-use super::messages::plain_text;
+use super::plain::{plain_text, say_time};
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -106,8 +106,7 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session = self.open.as_ref().map(|o| o.session);
-        if let (Some(session), Some(message)) = (session, row.server_id()) {
+        if let (Some(session), Some(message)) = (self.session(cx), row.server_id()) {
             ForwardDialog::open(self, session, message, row, window, cx);
         }
     }
@@ -133,7 +132,7 @@ impl ForwardDialog {
             files: !row.attachments.is_empty(),
         };
         let watched = (m.shown_tree().clone(), m.direct.clone(), m.blocks.clone());
-        let preview: String = plain_text(&row.content, &shell.names.borrow())
+        let preview: String = plain_text(&row.content, &shell.names.borrow(), &say_time(m, cx))
             .chars()
             .take(PREVIEW_CHARS)
             .collect();

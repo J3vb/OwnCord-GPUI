@@ -90,6 +90,38 @@ fn managing_shows_by_right(cx: &mut TestAppContext) {
     assert_eq!(menu(&shell, &mut vcx, 1).len(), plain);
 }
 
+/// Someone who was just let to manage the channels has no list from the
+/// server yet: a category their channels name can be renamed and deleted, and
+/// moves once its place is known.
+#[gpui::test]
+fn a_category_is_managed_before_the_list_arrives(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    hold(&models, &mut vcx, 70, &[Right::MANAGE_CHANNELS]);
+    let items = menu(&shell, &mut vcx, 1);
+    let entry = |items: &[MenuItem], name: &str| {
+        let at = labels(items).iter().position(|label| label == name);
+        items[at.unwrap_or_else(|| panic!("no {name}"))].is_enabled()
+    };
+    assert!(entry(&items, "Rename Category") && entry(&items, "Delete Category"));
+    assert!(!entry(&items, "Move Category Up") && !entry(&items, "Move Category Down"));
+
+    choose(&mut vcx, &items, &["Rename Category"]);
+    vcx.simulate_input("!");
+    vcx.simulate_keystrokes("enter");
+    choose(&mut vcx, &items, &["Delete Category"]);
+    click(&mut vcx, "delete-category-confirm");
+    let (category, name) = (cat(1), "Text Channels!".to_owned());
+    let asked = [
+        ChannelOp::RenameCategory { category, name },
+        ChannelOp::DeleteCategory { category },
+    ];
+    assert_eq!(sent.managed.take(), asked);
+
+    categories(&models, &mut vcx, 71, LIST);
+    let items = menu(&shell, &mut vcx, 1);
+    assert!(entry(&items, "Move Category Down"));
+}
+
 /// A category is made and renamed in a dialog, which keeps what was typed
 /// when the server refuses it, and asks for nothing when nothing changed.
 #[gpui::test]

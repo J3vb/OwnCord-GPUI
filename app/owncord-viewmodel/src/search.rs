@@ -8,7 +8,6 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
-use std::time::Duration;
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -17,12 +16,6 @@ use owncord_client::types::{
     SearchSort,
 };
 pub use owncord_text::search::Preview;
-
-/// Wait after the last key press before searching.
-pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
-
-/// Least time between two searches sent (the server allows 30 a minute).
-pub const SEARCH_MIN_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Fewest characters (trimmed) a query needs before it is sent.
 pub const MIN_QUERY_CHARS: usize = 2;
@@ -276,11 +269,10 @@ fn regroup(hits: &mut [SearchHit]) {
     hits.sort_by_key(|h| first.iter().position(|c| *c == h.channel_id));
 }
 
-/// The preview a result row shows for a hit's message `content` (markup):
-/// its plain text cut to a window around the first matched word. Each
-/// spoiler reads as the word `spoiler`.
-pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
-    owncord_text::search::preview(&plain_line(content, spoiler), terms)
+/// The preview a result row shows for a hit's words ([`plain_line`]): cut to
+/// a window around the first matched word.
+pub fn hit_preview(line: &str, terms: &[String]) -> Preview {
+    owncord_text::search::preview(line, terms)
 }
 
 /// `content` (markup) as one line of words: no markup, a space for a line
@@ -553,9 +545,13 @@ mod tests {
         assert!(!r.too_broad(), "a short page is all there is");
     }
 
+    fn preview(content: &str, terms: &[String]) -> Preview {
+        hit_preview(&plain_line(content, "Spoiler"), terms)
+    }
+
     #[test]
     fn a_preview_marks_the_words_in_plain_text() {
-        let p = hit_preview("The **lobby** link", &["lobby".to_owned()], "Spoiler");
+        let p = preview("The **lobby** link", &["lobby".to_owned()]);
         assert_eq!(p.text, "The lobby link");
         assert_eq!(p.hits.len(), 1);
         assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
@@ -564,19 +560,15 @@ mod tests {
     #[test]
     fn a_spoiler_stays_hidden_in_a_preview() {
         let terms = ["lobby".to_owned()];
-        let p = hit_preview("a ||the **lobby** code|| b ||x|| lobby", &terms, "Spoiler");
+        let p = preview("a ||the **lobby** code|| b ||x|| lobby", &terms);
         assert_eq!(p.text, "a Spoiler b Spoiler lobby");
         assert_eq!(p.hits.len(), 1, "no mark inside");
-        assert_eq!(hit_preview("||lobby||", &terms, "Spoiler").text, "Spoiler");
+        assert_eq!(preview("||lobby||", &terms).text, "Spoiler");
     }
 
     #[test]
     fn line_breaks_in_a_preview_become_spaces() {
-        let p = hit_preview(
-            "one\ntwo\r\nlobby\u{2028}end",
-            &["lobby".to_owned()],
-            "Spoiler",
-        );
+        let p = preview("one\ntwo\r\nlobby\u{2028}end", &["lobby".to_owned()]);
         assert_eq!(p.text, "one two  lobby end");
         assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
     }

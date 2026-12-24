@@ -313,6 +313,52 @@ fn a_server_without_gifs_says_so(cx: &mut TestAppContext) {
     assert!(r.vcx.debug_bounds("picker-tab-gifs").is_none());
 }
 
+/// A server that offers no GIFs may have started again with them: after a
+/// reconnect the button works again.
+#[gpui::test]
+fn gifs_are_offered_again_after_a_reconnect(cx: &mut TestAppContext) {
+    use owncord_client::types::{AttemptId, ConnectionState};
+
+    let mut r = rig(cx, Some(ExternalChoice::Auto));
+    let models = r.models.clone();
+    let connected = |r: &mut Rig, on: bool| {
+        let attempt = AttemptId(2);
+        let state = if on {
+            let restart_at = None;
+            ConnectionState::Connected {
+                attempt,
+                restart_at,
+            }
+        } else {
+            ConnectionState::Connecting { attempt }
+        };
+        r.vcx.update(|_, cx| {
+            let servers = r.models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                s.set_state(session(), &state);
+                cx.notify();
+            });
+        });
+        r.vcx.run_until_parked();
+    };
+    r.vcx
+        .update(|_, cx| owncord_services::gifs::follow_sessions(&models, cx));
+    connected(&mut r, true);
+    *r.provider.fails.lock().unwrap() = Some(GifError::Disabled);
+    r.keys("ctrl-g");
+    r.keys("escape");
+    r.keys("ctrl-g");
+    assert_eq!(r.tab(), None);
+
+    *r.provider.fails.lock().unwrap() = None;
+    connected(&mut r, false);
+    r.keys("ctrl-g");
+    assert_eq!(r.tab(), None, "still away");
+    connected(&mut r, true);
+    r.keys("ctrl-g");
+    assert!(r.tab().is_some());
+}
+
 /// Each button opens its own tab and closes it again; the arrow keys change
 /// the tab in the tab row; a button switched off is not drawn.
 #[gpui::test]

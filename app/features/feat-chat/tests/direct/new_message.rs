@@ -453,6 +453,22 @@ fn a_server_switch_closes_the_picker_and_a_late_reply_opens_nothing(cx: &mut Tes
     assert_eq!(r.open_dm(), None);
 }
 
+/// The viewer cancels the picker while its create is in flight and opens
+/// another conversation: that one stays, and the group gets its tab.
+#[gpui::test]
+fn a_late_group_does_not_take_over_another_conversation(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_picker();
+    r.click("new-message-pick-0");
+    r.click("new-message-pick-1");
+    r.click("new-message-confirm");
+    r.open_tab(0);
+    r.hold_group();
+    r.answer_create(Ok(ch(GROUP)));
+    assert_eq!(r.open_dm(), Some(ch(DM)));
+    assert_eq!(r.tabs(), [ch(GROUP), ch(DM)]);
+}
+
 /// Enter twice in a row sends one request: the second finds the picker
 /// waiting for the first.
 #[gpui::test]

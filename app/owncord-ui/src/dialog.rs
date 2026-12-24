@@ -15,6 +15,7 @@ use crate::kit::{Button, ButtonKind};
 use crate::overlay::{OVERLAY_CONTEXT, OverlayHost};
 use crate::text::{Key, Text};
 use crate::theme::ThemeTokens;
+use crate::toast::{Toast, ToastKind};
 
 /// Shows `view` on `host` as a dialog that Escape and a click on the scrim
 /// close.
@@ -43,6 +44,14 @@ pub fn close_later(
             drop(host.update(cx, |o, cx| o.close(view, window, cx)));
         }));
     });
+}
+
+/// Says a refusal as a toast when the dialog that asked was closed before the
+/// answer came (`told`, the update of its entity, failed): nothing else does.
+pub fn tell_if_closed<T>(told: &gpui::Result<T>, refusal: Option<Text>, cx: &mut App) {
+    if let (Err(_), Some(why)) = (told, refusal) {
+        Toast::new(ToastKind::Error, why).show(cx);
+    }
 }
 
 /// `body` over the whole window, for what is drawn outside an

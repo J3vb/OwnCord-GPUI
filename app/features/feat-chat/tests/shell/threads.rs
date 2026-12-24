@@ -2,7 +2,12 @@
 
 use super::*;
 
-fn moderate(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, on: bool) {
+pub(super) fn moderate(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    on: bool,
+) {
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
     let channels = fixtures::channels()
         .iter()
@@ -397,6 +402,27 @@ fn the_thread_panel_says_archived_and_deleted_starter(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("thread-starter").is_none());
 }
 
+/// The message a thread began from is hidden while its author is blocked, as
+/// their messages in the chat are.
+#[gpui::test]
+fn a_blocked_persons_starter_is_not_shown_in_the_thread(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    assert!(vcx.debug_bounds("thread-starter").is_some());
+    let author = fixtures::messages(fixtures::GENERAL, 12)[3].author;
+    let mut block = |rev, users| {
+        let kind = owncord_client::types::DeltaKind::BlocksChanged { users };
+        apply(&models, &mut vcx, rev, kind);
+        (
+            vcx.debug_bounds("thread-starter").is_some(),
+            vcx.debug_bounds("thread-starter-blocked").is_some(),
+        )
+    };
+    assert_eq!(block(3, [author].into()), (false, true));
+    assert_eq!(block(4, [].into()), (true, false));
+}
+
 /// Reply, the lists and edit in place work in the thread's own message box.
 /// Closing the thread drops them and keeps picked mentions with its draft;
 /// a thread closed to the viewer offers none of it.
@@ -537,4 +563,69 @@ fn thread_messages_follow_the_parent_channels_rules(cx: &mut TestAppContext) {
     });
     let own = vcx.read_entity(&shell, |s, cx| s.affordances_for(&own, cx));
     assert!(!own.edit && own.delete, "no edit where posting is refused");
+}
+
+/// A thread shows where its new replies begin and leads back to the newest
+/// one, as a channel does. Mark Unread is offered where the viewer follows
+/// the thread: only there anything counts.
+#[gpui::test]
+fn a_thread_shows_what_is_new_in_it(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, HistoryEdge, Rev, UnreadRow};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    let rows = fixtures::messages(50, 40);
+    let mut unread = UnreadRow::default();
+    (unread.unread, unread.last_read) = (30, rows[9].server_id());
+    let window = WindowKey(ch(50));
+    let kinds = vec![DeltaKind::UnreadChanged {
+        channel: ch(50),
+        unread,
+    }];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
+        });
+    });
+    click(&mut vcx, "thread-chip-3");
+    let kinds = vec![
+        DeltaKind::WindowSnapshot {
+            window,
+            rev: Rev(4),
+            rows: Arc::clone(&rows),
+            stale: false,
+        },
+        DeltaKind::HistoryChanged {
+            window,
+            older: HistoryEdge::End,
+            newer: HistoryEdge::End,
+        },
+    ];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(4), kinds), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let panel = bounds(&mut vcx, "thread-panel");
+    for part in ["unread-bar", "to-newest"] {
+        let b = bounds(&mut vcx, part);
+        assert!(panel.contains(&b.center()), "{part}: {b:?} in {panel:?}");
+    }
+    let read = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&models, |m, cx| {
+            m.navigator.read(cx).visible_panes().thread_at_bottom
+        })
+    };
+    assert!(!read(&mut vcx), "the newest reply is not in view");
+    click(&mut vcx, "to-newest");
+    vcx.run_until_parked();
+    assert!(read(&mut vcx));
+    assert!(vcx.debug_bounds("unread-bar").is_none());
+
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.affordances_for(&rows[20], cx).mark_unread)
+    };
+    assert!(marks(&mut vcx));
+    thread_delta(&models, &mut vcx, 5, vec![map_vote(false)]);
+    assert!(!marks(&mut vcx));
 }

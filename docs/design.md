@@ -390,8 +390,10 @@ time, so the current client is also the reference for any state not drawn.
 ![UI-26](design/26A-reply-line.png)
 
 - Above a reply: a curved connector, a 16 px avatar, the author and the first
-  line of the original. A click jumps to it. A deleted or unloaded original
-  reads "Original message was deleted" in italics.
+  line of the original. A click jumps to it. A deleted original reads
+  "Original message was deleted" in italics. One that is not loaded, in a
+  reply that came without its text, reads "Reply to unknown message", and the
+  click still goes there.
 - The message box shows "Replying to <name>" with an @ ping toggle and a cancel
   button (Esc).
 

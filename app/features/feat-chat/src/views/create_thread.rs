@@ -17,9 +17,10 @@ use owncord_client::types::{
     ThreadAction, WsErrorCode, thread_name_is_valid,
 };
 use owncord_ui::errors::refusal;
-use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind};
 use owncord_viewmodel::search::{breaks_line, plain_lines};
 
+use super::messages::author_names;
 use super::shell::ServerShell;
 use crate::ChatActions;
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
@@ -54,7 +55,7 @@ pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
                 (WsErrorCode::Forbidden, Key::ThreadCreateForbidden),
                 (WsErrorCode::NotFound, Key::ThreadCreateGone),
                 (WsErrorCode::RateLimited, Key::ThreadCreateRateLimited),
-                (WsErrorCode::SlowMode, Key::ThreadCreateRateLimited),
+                (WsErrorCode::SlowMode, Key::SendFailSlowMode),
                 (WsErrorCode::BadRequest, Key::ThreadCreateBadRequest),
                 (WsErrorCode::TimedOut, Key::ThreadCreateTimedOut),
             ],
@@ -97,11 +98,14 @@ impl CreateThreadDialog {
         let field = TextField::new(Text::new(Key::ThreadNameLabel), false, window, cx);
         let names = Rc::clone(&shell.names);
         let name = suggest_name(&row.content, |line| {
-            super::messages::named(line, &names.borrow())
+            super::plain::named(line, &names.borrow())
         });
         field.set_value(name, window, cx);
         let handle = window.window_handle();
-        let (channel, author) = (row.channel, SharedString::from(row.author_name.to_string()));
+        let (channel, author) = (
+            row.channel,
+            SharedString::from(author_names(row, &names.borrow()).0),
+        );
         let dialog = cx.new(|cx| {
             let sub = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Submit => this.submit(window, cx),
@@ -173,7 +177,13 @@ impl CreateThreadDialog {
         );
         cx.spawn(async move |me, cx| {
             let outcome = task.await;
-            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
+            // The dialog was closed before the answer came.
+            if told.is_err()
+                && let Some(key) = outcome_error(outcome)
+            {
+                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+            }
         })
         .detach();
     }

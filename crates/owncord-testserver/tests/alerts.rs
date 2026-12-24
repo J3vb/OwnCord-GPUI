@@ -16,11 +16,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    AlertSink, ConnectionState, LiveAlert, ServerSession, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, VisiblePanes, WallClock,
+    AlertSink, ConnectionState, LiveAlert, ServerSession, SessionCommand, SessionConfig,
+    SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, WallClock,
 };
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::payloads::UserStatus;
+use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use secrecy::SecretString;
 use serde_json::json;
@@ -258,5 +260,44 @@ async fn a_mention_total_change_carries_the_previous_total() {
         [(2, 0, 2), (2, 2, 1), (99, 0, 3)],
         "an unchanged total offers nothing; an untracked id (a thread) starts from 0"
     );
+    h.finish().await;
+}
+
+/// A custom status the server refuses is said, with the reason. Edge cases:
+/// a status alone and one that only came too soon say nothing.
+#[tokio::test(start_paused = true)]
+async fn a_refused_custom_status_is_said() {
+    let mut h = Harness::new();
+    h.connected().await;
+    let set = |h: &Harness, text: Option<&str>| {
+        h.handle
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status: Some(UserStatus::Dnd),
+                custom_status: text.map(str::to_owned),
+                ..PresenceChange::default()
+            }))
+            .unwrap();
+    };
+    let refused = |h: &Harness| -> Vec<Option<WsErrorCode>> {
+        (h.alerts.0.lock().unwrap().iter())
+            .filter_map(|a| match a {
+                LiveAlert::StatusRefused(code) => Some(*code),
+                _ => None,
+            })
+            .collect()
+    };
+    let sent = |h: &Harness| h.server.client_frames("presence_update").len();
+    h.server.script(|s| s.refuse_status = Some("TIMED_OUT"));
+    h.server.spend_presence_budget(ME);
+    set(&h, Some("lunch"));
+    h.until("too soon", |h| sent(h) == 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(refused(&h), [], "it waits for the next window");
+    h.until("refused", |h| !refused(h).is_empty()).await;
+    assert_eq!(refused(&h), [Some(WsErrorCode::TimedOut)]);
+    set(&h, None);
+    h.until("status alone", |h| sent(h) == 3).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(refused(&h).len(), 1);
     h.finish().await;
 }

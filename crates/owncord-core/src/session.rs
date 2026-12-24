@@ -9,12 +9,13 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
 use owncord_proto::payloads::{Auth, ClientPayload, MessagePage, ServerPayload, VoiceWatching};
 use owncord_proto::{
-    ChannelId, ClientFrame, ClientMessageId, Envelope, RequestId, SessionId, UserId, WsErrorCode,
+    ChannelId, ClientFrame, ClientMessageId, Envelope, MessageId, RequestId, SessionId, UserId,
+    WsErrorCode,
 };
 use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
@@ -41,6 +42,7 @@ mod age_gate;
 mod attempt;
 mod blocks;
 mod call_frames;
+mod clock_step;
 mod command;
 mod commands;
 mod dispatch;
@@ -48,6 +50,7 @@ mod dm_requests;
 mod forum_posts;
 mod forward_actions;
 mod handle;
+mod heard;
 mod history_fetch;
 mod msg_actions;
 mod poll_actions;
@@ -64,6 +67,7 @@ use handle::random_bytes;
 pub use handle::{
     CommandRoom, HeldFiles, SendTicket, ServerSession, SessionHandle, SessionParams, new_request_id,
 };
+use heard::{Heard, Probe};
 use signals::bump;
 pub use signals::{
     AttemptId, ConnectionState, LeaveOutcome, OwnVideo, SessionCounters, SessionExit, VoiceFrame,
@@ -264,17 +268,19 @@ struct Live {
 struct AttemptCtx {
     phase: Phase,
     cseq: CseqTracker,
-    base: Instant,
-    last_rx: Arc<AtomicU64>,
+    heard: Arc<Heard>,
     overflow: Arc<Notify>,
     overflowed: Arc<AtomicBool>,
     writer_failed: Arc<Notify>,
     auth_deadline: Instant,
     gap_at: Option<Instant>,
-    wake_at: Option<Instant>,
-    wake_deadline: Option<Instant>,
+    /// The last question whether the server is still there.
+    probe: Option<Probe>,
     last_tick: Instant,
     last_tick_wall: u64,
+    /// How far the device's clock stepped, in ms, while no answer says yet
+    /// that it was not a sleep.
+    clock_step: i64,
     expect_ready: bool,
     /// `auth_ok` named a replay source this build does not know: a `ready`
     /// that comes anyway starts a new seq epoch.
@@ -365,6 +371,9 @@ struct Task {
     thread_focus_at: Option<Instant>,
     /// Focused windows still to be read once more, and when.
     late_reads: Vec<(WindowKey, Instant)>,
+    /// The history reads that ended a moment ago: a window, or one of its
+    /// messages.
+    landed: Vec<(WindowKey, Option<MessageId>, Instant)>,
     /// The emoji or sticker list could not be read.
     lists_missing: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
@@ -552,6 +561,7 @@ impl Task {
             thread_focus_sent: None,
             thread_focus_at: None,
             late_reads: Vec::new(),
+            landed: Vec::new(),
             lists_missing: false,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,

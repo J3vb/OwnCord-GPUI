@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use owncord_proto::{ChannelId, UserId};
+use owncord_proto::ChannelId;
 use owncord_text::deep_link::{DeepLink, LinkHost, NOTICE_PARAM};
 use owncord_text::{PlainTextLimits, RichText, RunKind, sanitize_plain};
 
@@ -334,18 +334,15 @@ impl NoticeWords {
 }
 
 /// The visible words of a message for a notice: each spoiler is its label
-/// (once per spoiler), a user mention is `@name` (the run text when the
-/// name is unknown), blocks are joined by a space and whitespace is
+/// (once per spoiler), a mention or a time is what `token` says (the run
+/// text without an answer), blocks are joined by a space and whitespace is
 /// collapsed.
 pub fn plain_body(
     rich: &RichText,
     spoiler_label: &str,
-    user_name: &dyn Fn(UserId) -> Option<String>,
+    token: &dyn Fn(&RunKind) -> Option<String>,
 ) -> String {
-    rich.one_line(spoiler_label, |run| match &run.kind {
-        RunKind::UserMention(Some(id)) => user_name(*id).map(|n| format!("@{n}")),
-        _ => None,
-    })
+    rich.one_line(spoiler_label, |run| token(&run.kind))
 }
 
 impl NoticeTarget {
@@ -712,8 +709,12 @@ mod tests {
     }
 
     fn body_of(text: &str) -> String {
-        let names = |id: UserId| (id.get() == 5).then(|| "Ana".to_owned());
-        plain_body(&owncord_text::parse(text), "Spoiler", &names)
+        let token = |kind: &RunKind| match kind {
+            RunKind::UserMention(Some(id)) if id.get() == 5 => Some("@Ana".to_owned()),
+            RunKind::Timestamp { .. } => Some("noon".to_owned()),
+            _ => None,
+        };
+        plain_body(&owncord_text::parse(text), "Spoiler", &token)
     }
 
     #[test]
@@ -726,6 +727,10 @@ mod tests {
         );
         assert_eq!(body_of("||a **b** c||"), "Spoiler");
         assert_eq!(body_of("hi <@5> and <@6>"), "hi @Ana and <@6>");
+        assert_eq!(
+            body_of("at <t:1700000000:t>, ||<t:5>||"),
+            "at noon, Spoiler"
+        );
         assert_eq!(body_of("# Title\n> quote\n- item"), "Title quote item");
         assert_eq!(body_of(""), "");
     }

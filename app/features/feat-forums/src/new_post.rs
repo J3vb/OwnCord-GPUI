@@ -6,41 +6,30 @@
 //! What it asks for, the checks and the words are those of J3vb/OwnCord
 //! (AGPL-3.0): `Client/src/features/forums/NewPostDialog.ts`.
 
-use std::path::PathBuf;
+mod files;
+mod view;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription, WeakEntity, Window,
 };
 use owncord_client::types::{
-    ChannelId, ChannelRow, ForumTag, MAX_MESSAGE_CHARS, MAX_POST_TAGS, MAX_THREAD_NAME_CHARS,
-    NewPost, PostOutcome, SessionId, TagId, UploadPolicy, WsErrorCode, thread_name_is_valid,
+    ChannelId, ChannelRow, MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, NewPost, PostOutcome,
+    SessionId, TagId, WsErrorCode, thread_name_is_valid,
 };
-use owncord_client::uploads::{
-    PostFiles, UploadFile, UploadItem, UploadState, are_files, plain_name,
-};
-use owncord_services::attach::{Pasted, add_files, failure_text, pasted, picture_file};
-use owncord_services::uploads::{UploadDesk, files_at};
-use owncord_ui::dialog::{close_later, error_line, present};
+use owncord_client::uploads::PostFiles;
+use owncord_services::uploads::UploadDesk;
+use owncord_ui::dialog::{close_later, present};
 use owncord_ui::errors::refusal;
-use owncord_ui::forum_tag::tag_chip;
-use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
-    Button, ButtonKind, ComposerEditor, ComposerEvent, FieldEvent, Key, OverlayHost, Text,
-    TextField, Theme, Toast, ToastKind, UserText,
+    ComposerEditor, ComposerEvent, FieldEvent, Key, OverlayHost, Text, TextField, Toast, ToastKind,
 };
 use owncord_viewmodel::{DraftKey, ViewModels};
 
 use crate::ForumActions;
 use crate::view::ForumView;
-
-const WIDTH: f32 = 540.;
-/// What the window leaves free above and below, with its own head and foot.
-const AROUND: f32 = 200.;
 
 /// What an error is about; changing that takes the error away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +87,8 @@ fn why(code: Option<WsErrorCode>) -> Key {
             (WsErrorCode::Forbidden, Key::ForumPostForbidden),
             (WsErrorCode::NotFound, Key::ForumPostGone),
             (WsErrorCode::RateLimited, Key::ForumPostRateLimited),
+            (WsErrorCode::SlowMode, Key::ForumPostSlowMode),
+            (WsErrorCode::TimedOut, Key::ForumPostTimedOut),
             (WsErrorCode::Conflict, Key::ForumPostConflict),
         ],
         Key::ForumPostFailed,
@@ -270,6 +261,9 @@ impl NewPostDialog {
             PostFiles::Uploading => return err(Part::Files, Key::ForumPostWaitForFiles),
             PostFiles::Failed => return err(Part::Files, Key::ForumPostFailedFile),
         };
+        if let Some(key) = self.attach_refused(cx).filter(|_| !files.is_empty()) {
+            return err(Part::Files, key);
+        }
         let content = self.message.value(cx).trim().to_owned();
         if content.chars().count() > MAX_MESSAGE_CHARS {
             let max = MAX_MESSAGE_CHARS.to_string();
@@ -396,431 +390,5 @@ impl NewPostDialog {
                 }
             })
             .ok();
-    }
-
-    // Files
-
-    fn policy(&self, cx: &App) -> UploadPolicy {
-        self.models.read(cx).policies(self.session).upload.clone()
-    }
-
-    fn can_attach(&self, cx: &App) -> bool {
-        UploadDesk::get(cx).is_some()
-            && self.policy(cx).max_upload_bytes > 0
-            && self.channel(cx).and_then(|c| c.can_attach) != Some(false)
-    }
-
-    fn files(&self, cx: &App) -> Vec<UploadItem> {
-        UploadDesk::get(cx).map_or_else(Vec::new, |desk| desk.actions.draft(self.at()))
-    }
-
-    fn take(&self, files: Vec<UploadFile>, cx: &mut Context<Self>) {
-        let can_attach = self.channel(cx).and_then(|c| c.can_attach);
-        let policy = self.policy(cx);
-        add_files(self.at(), files, &policy, can_attach, cx);
-    }
-
-    fn pick_files(&self, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
-        cx.spawn(async move |this, cx| {
-            let paths = match chosen.await {
-                Ok(Ok(Some(paths))) => paths,
-                // No picker on this system (a desktop without a file portal).
-                Ok(Err(_)) => {
-                    let text = Text::new(Key::AttachUnavailable);
-                    return this.update(cx, |d, cx| {
-                        d.error = Some((Part::Files, text));
-                        cx.notify();
-                    });
-                }
-                Ok(Ok(None)) | Err(_) => return Ok(()),
-            };
-            this.update(cx, |d, cx| d.take(files_at(paths), cx))
-        })
-        .detach();
-    }
-
-    /// Takes pasted files and pictures; `false` leaves the paste to the
-    /// message.
-    fn paste(&self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.sending || !self.can_attach(cx) {
-            return false;
-        }
-        match pasted(item) {
-            None => return false,
-            Some(Pasted::Files(paths)) => self.take(files_at(paths), cx),
-            Some(Pasted::Addresses(paths, text)) => self.paste_addresses(paths, text, window, cx),
-            Some(Pasted::Picture(image)) => {
-                let file = (cx.background_executor()).spawn(async move { picture_file(image) });
-                cx.spawn(async move |this, cx| {
-                    let file = file.await;
-                    this.update(cx, |d, cx| d.take(vec![file], cx))
-                })
-                .detach();
-            }
-        }
-        true
-    }
-
-    fn paste_addresses(
-        &self,
-        paths: Vec<PathBuf>,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let here =
-            (cx.background_executor()).spawn(async move { are_files(&paths).then_some(paths) });
-        cx.spawn_in(window, async move |this, cx| {
-            let here = here.await;
-            this.update_in(cx, |d, window, cx| match here {
-                Some(paths) => d.take(files_at(paths), cx),
-                None => d.message.insert(&text, window, cx),
-            })
-        })
-        .detach();
-    }
-
-    // Drawing
-
-    fn guidelines(&self, cx: &App) -> Option<AnyElement> {
-        let topic = self.channel(cx)?.topic.clone()?;
-        let topic = topic.trim();
-        if topic.is_empty() {
-            return None;
-        }
-        let t = *Theme::of(cx);
-        Some(
-            div()
-                .debug_selector(|| "new-post-guidelines".into())
-                .px(t.space.s3)
-                .py(t.space.s2)
-                .rounded(t.radius.sm)
-                .bg(t.colors.bg_tertiary)
-                .text_size(t.text.sm)
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.colors.header_primary)
-                        .child(Text::new(Key::ForumGuidelines).resolve()),
-                )
-                .child(UserText::new(topic.to_owned()).0)
-                .into_any_element(),
-        )
-    }
-
-    /// The name over a field, with a note on the right.
-    fn head(name: Key, note: Text, over: bool, cx: &App) -> gpui::Div {
-        let t = *Theme::of(cx);
-        div()
-            .mb(t.space.s1)
-            .flex()
-            .items_end()
-            .justify_between()
-            .text_size(t.text.sm)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.colors.header_primary)
-                    .child(Text::new(name).resolve()),
-            )
-            .child(
-                div()
-                    .text_color(if over {
-                        t.colors.text_danger
-                    } else {
-                        t.colors.text_muted
-                    })
-                    .child(note.resolve()),
-            )
-    }
-
-    fn counted(name: Key, count: usize, max: usize, cx: &App) -> gpui::Div {
-        let note = Text::new(Key::ForumPostCount)
-            .arg("count", count.to_string())
-            .arg("max", max.to_string());
-        Self::head(name, note, count > max, cx)
-    }
-
-    fn tag_part(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let board = (self.channel(cx)?.forum.clone()).filter(|b| !b.tags.is_empty())?;
-        let t = *Theme::of(cx);
-        let note = if board.require_tag {
-            Text::new(Key::ForumPostTagsRequired)
-        } else {
-            Text::new(Key::ForumPostTagsOptional).arg("max", MAX_POST_TAGS.to_string())
-        };
-        let picked = self.picked(cx);
-        let full = picked.len() >= MAX_POST_TAGS;
-        let chips: Vec<AnyElement> = (board.tags.iter())
-            .map(|tag: &ForumTag| {
-                let (id, on) = (tag.id, picked.contains(&tag.id));
-                let name = format!("new-post-tag-{}", id.get());
-                let off = full && !on;
-                tag_chip(&t, name, tag, on, off)
-                    .when(!off, |d| {
-                        d.on_click(cx.listener(move |d, _, _, cx| d.toggle(id, cx)))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        Some(
-            div()
-                .child(Self::head(Key::ForumPostTags, note, false, cx))
-                .child(div().flex().flex_wrap().gap(t.space.s2).children(chips))
-                .into_any_element(),
-        )
-    }
-
-    fn file_chip(&self, file: &UploadItem, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let failed = match &file.state {
-            UploadState::Failed(why) => Some(why),
-            _ => None,
-        };
-        let state = match &file.state {
-            UploadState::Done => None,
-            UploadState::Failed(_) => Some(Key::ForumPostUploadFailed),
-            UploadState::Waiting | UploadState::Uploading { .. } => Some(Key::ForumPostUploading),
-        };
-        let name = UserText::new(plain_name(&file.name).to_owned()).0;
-        let (session, id) = (self.session, file.id);
-        let selector = format!("new-post-file-{}", file.name);
-        let retry = failed.filter(|why| why.can_retry()).map(|_| {
-            Button::new(
-                SharedString::from(format!("{selector}-retry")),
-                ButtonKind::Ghost,
-                Text::new(Key::UploadRetry),
-            )
-            .tiny()
-            .on_click(move |_, cx| {
-                if let Some(desk) = UploadDesk::get(cx) {
-                    desk.actions.retry(session, id);
-                }
-            })
-        });
-        let remove = Button::icon(
-            SharedString::from(format!("{selector}-remove")),
-            IconName::X,
-            Text::new(Key::ForumPostRemoveFile).arg("name", name.clone()),
-        )
-        .tiny()
-        .disabled(self.sending)
-        .on_click(move |_, cx| {
-            if let Some(desk) = UploadDesk::get(cx) {
-                desk.actions.remove(session, id);
-            }
-        });
-        let remove_name = format!("{selector}-remove");
-        div()
-            .debug_selector(move || selector)
-            .max_w_full()
-            .min_w_0()
-            .h(px(28.))
-            .px(t.space.s2)
-            .flex()
-            .items_center()
-            .gap(t.space.s1)
-            .rounded(t.radius.sm)
-            .border_1()
-            .border_color(if failed.is_some() {
-                c.text_danger
-            } else {
-                c.border
-            })
-            .text_size(t.text.sm)
-            .child(
-                icon(IconName::Paperclip)
-                    .size(px(13.))
-                    .text_color(c.text_muted),
-            )
-            .child(div().min_w_0().truncate().child(name))
-            .children(state.map(|key| {
-                div()
-                    .flex_none()
-                    .text_color(c.text_muted)
-                    .child(Text::new(key).resolve())
-            }))
-            .children(retry)
-            .child(div().debug_selector(move || remove_name).child(remove))
-            .into_any_element()
-    }
-
-    /// The attach button, the files and why one did not go.
-    fn file_part(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let files = self.files(cx);
-        let can_attach = self.can_attach(cx);
-        if files.is_empty() && !can_attach {
-            return None;
-        }
-        let t = *Theme::of(cx);
-        let me = cx.entity().downgrade();
-        let attach = can_attach.then(|| {
-            div().debug_selector(|| "new-post-attach".into()).child(
-                Button::new(
-                    "new-post-attach",
-                    ButtonKind::Secondary,
-                    Text::new(Key::ForumPostAttach),
-                )
-                .leading_icon(IconName::Paperclip)
-                .small()
-                .disabled(self.sending)
-                .on_click(move |_, cx| drop(me.update(cx, |d, cx| d.pick_files(cx)))),
-            )
-        });
-        let notice = UploadDesk::get(cx).and_then(|d| d.board.read(cx).notice(self.at()).cloned());
-        let policy = self.policy(cx);
-        let failed = || {
-            files.iter().find_map(|f| match &f.state {
-                UploadState::Failed(why) => Some(failure_text(&f.name, why, &policy)),
-                _ => None,
-            })
-        };
-        let line = notice.or_else(failed);
-        let chips: Vec<AnyElement> = files.iter().map(|f| self.file_chip(f, cx)).collect();
-        Some(
-            div()
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(t.space.s2)
-                        .children(attach)
-                        .children(chips),
-                )
-                .children(line.map(|text| error_line(&t, "new-post-file-error", text)))
-                .into_any_element(),
-        )
-    }
-
-    fn foot(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = *Theme::of(cx);
-        let (cancel, post) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let submit = if self.sending {
-            Key::ForumPostSending
-        } else {
-            Key::ForumPostSubmit
-        };
-        div()
-            .flex_none()
-            .px(t.space.s5)
-            .py(t.space.s3)
-            .border_t_1()
-            .border_color(t.colors.border)
-            .children((self.error.clone()).map(|(_, text)| {
-                error_line(&t, "new-post-error", text)
-                    .mt(px(0.))
-                    .mb(t.space.s3)
-            }))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(t.space.s2)
-                    .child(
-                        div().debug_selector(|| "new-post-cancel".into()).child(
-                            Button::new(
-                                "new-post-cancel",
-                                ButtonKind::Secondary,
-                                Text::new(Key::Cancel),
-                            )
-                            .disabled(self.sending)
-                            .on_click(move |_, cx| drop(cancel.update(cx, |d, cx| d.close(cx)))),
-                        ),
-                    )
-                    .child(
-                        div().debug_selector(|| "new-post-submit".into()).child(
-                            Button::new("new-post-submit", ButtonKind::Primary, Text::new(submit))
-                                .disabled(self.sending)
-                                .loading(self.sending)
-                                .on_click(move |window, cx| {
-                                    drop(post.update(cx, |d, cx| d.submit(window, cx)));
-                                }),
-                        ),
-                    ),
-            )
-            .into_any_element()
-    }
-}
-
-impl Render for NewPostDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *Theme::of(cx);
-        let count = |text: SharedString| text.trim().chars().count();
-        let titled = count(self.title.value(cx));
-        let written = count(self.message.value(cx));
-        let me = cx.entity().downgrade();
-        let room = window.viewport_size().height - px(AROUND);
-        let body = div()
-            .id("new-post-body")
-            .max_h(room.max(px(160.)))
-            .overflow_y_scroll()
-            .p(t.space.s5)
-            .flex()
-            .flex_col()
-            .gap(t.space.s4)
-            .children(self.guidelines(cx))
-            .child(
-                div()
-                    .debug_selector(|| "new-post-title".into())
-                    .child(Self::counted(
-                        Key::ForumPostTitle,
-                        titled,
-                        MAX_THREAD_NAME_CHARS,
-                        cx,
-                    ))
-                    .child(self.title.render("new-post-title".into())),
-            )
-            .children(self.tag_part(cx))
-            .child(
-                div()
-                    .debug_selector(|| "new-post-message".into())
-                    .child(Self::counted(
-                        Key::ForumPostMessage,
-                        written,
-                        MAX_MESSAGE_CHARS,
-                        cx,
-                    ))
-                    .child(self.message.render_area_with(
-                        "new-post-message".into(),
-                        move |item, window, cx| {
-                            me.update(cx, |d, cx| d.paste(item, window, cx))
-                                .unwrap_or(false)
-                        },
-                    )),
-            )
-            .children(self.file_part(cx));
-        div()
-            .debug_selector(|| "new-post".into())
-            .w(px(WIDTH))
-            .max_w(window.viewport_size().width - px(24.))
-            .flex()
-            .flex_col()
-            .rounded(t.radius.lg)
-            .bg(t.colors.bg_primary)
-            .border_1()
-            .border_color(t.colors.border)
-            .shadow_lg()
-            .child(
-                div()
-                    .flex_none()
-                    .px(t.space.s5)
-                    .py(t.space.s4)
-                    .border_b_1()
-                    .border_color(t.colors.border)
-                    .text_size(t.text.lg)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.colors.header_primary)
-                    .child(Text::new(Key::ForumNewPost).resolve()),
-            )
-            .child(body)
-            .child(self.foot(cx))
     }
 }

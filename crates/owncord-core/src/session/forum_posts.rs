@@ -1,10 +1,9 @@
 //! The session side of a new forum post (see [`crate::forums`]).
 
+use owncord_proto::RequestId;
 use owncord_proto::payloads::ForumPostCreateOk;
-use owncord_proto::{ClientMessageId, RequestId};
 use tokio::time::Instant;
 
-use super::handle::random_bytes;
 use super::{Live, Task, write};
 use crate::forums::{NewPost, PostOutcome, PostReply};
 
@@ -17,7 +16,7 @@ impl Task {
         reply: PostReply,
     ) {
         let frame = live.filter(|_| post.is_valid()).and_then(|live| {
-            let fresh = ClientMessageId::new(self.server_now_ms(), random_bytes())?;
+            let fresh = self.new_message_id()?;
             let frame = self.posts.frame(&post, fresh)?;
             write(live, Some(request), &frame).then_some(frame)
         });

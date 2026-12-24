@@ -24,8 +24,8 @@ use owncord_client::types::{
 };
 use owncord_ui::message_row::RowLook;
 use owncord_ui::theme::{Adjust, Density};
-use owncord_ui::{Anchor, MessageList, MessageListEvent, Page, RenderRow, Theme, ThemeTokens};
-use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
+use owncord_ui::{MessageList, MessageListEvent, Page, RenderRow, Theme, ThemeTokens};
+use owncord_viewmodel::{Anchor, MessageWindow, TimeZone, fixtures};
 
 const CH: i64 = 1;
 

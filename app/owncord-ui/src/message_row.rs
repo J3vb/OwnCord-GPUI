@@ -623,8 +623,10 @@ pub enum ReplyQuote {
     },
     /// The original's author is blocked: its words are not shown.
     Blocked,
-    /// The original is deleted or not loaded.
+    /// The original is deleted.
     Deleted,
+    /// The original is not loaded and the server said nothing about it.
+    Unknown,
 }
 
 /// The quote above a reply (UI-26): a curved connector from the avatar
@@ -737,6 +739,9 @@ impl RenderOnce for ReplyLine {
             ),
             ReplyQuote::Deleted => {
                 line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
+            }
+            ReplyQuote::Unknown => {
+                line.child(div().italic().child(Text::new(Key::ReplyUnknown).resolve()))
             }
         };
         match self.on_click {

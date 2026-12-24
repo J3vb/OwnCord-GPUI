@@ -242,3 +242,13 @@ fn the_poll_row_can_be_hidden(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
 }
+
+/// A box that takes no messages offers no poll either.
+#[gpui::test]
+fn a_locked_box_offers_no_poll(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    vcx.run_until_parked();
+    bounds(&mut vcx, "plus");
+    posting(&models, &mut vcx, 2, (false, true), None);
+    assert!(vcx.debug_bounds("plus").is_none(), "nothing left in it");
+}

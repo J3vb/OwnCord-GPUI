@@ -56,33 +56,45 @@ impl DomainState {
         out
     }
 
-    /// A page of `parent`'s post list, read from `since` on.
+    /// A page of `parent`'s post list, read from `since` on. Also answers
+    /// whether it should name `open`, the thread on screen, and does not:
+    /// what became of that one has to be read.
     pub fn learn_posts(
         &mut self,
         parent: ChannelId,
         query: &ThreadQuery,
         page: &ThreadPage,
         since: u64,
-    ) -> Vec<DeltaKind> {
-        let mut out = Vec::new();
-        if self
-            .channel_row(parent)
-            .is_some_and(|c| c.kind == ChannelKind::Forum)
-        {
-            out = self.threads.drop_missing(parent, query, page, since);
-        }
+        open: Option<ChannelId>,
+    ) -> (Vec<DeltaKind>, bool) {
+        let forum = (self.channel_row(parent)).is_some_and(|c| c.kind == ChannelKind::Forum);
+        let (mut out, missing) = if forum {
+            (self.threads).drop_missing(parent, query, page, since, open)
+        } else {
+            (Vec::new(), false)
+        };
         out.extend(self.learn_threads(page.threads.iter(), since));
-        out
+        (out, missing)
     }
 
-    /// The threads of a channel that is gone.
-    pub(super) fn drop_threads_of(&mut self, channel: ChannelId) -> Vec<DeltaKind> {
-        let (gone, mut out) = self.threads.remove_parent(channel);
-        for t in gone {
-            out.extend(self.read.unfollow(t));
-            self.windows.remove(&WindowKey(t));
-        }
-        out
+    /// The server does not have thread `id` any more.
+    pub fn thread_not_found(&mut self, id: ChannelId) -> Vec<DeltaKind> {
+        let Some(row) = self.threads.get(id) else {
+            return Vec::new();
+        };
+        self.apply_thread_deleted(&ThreadDeleted {
+            thread_id: id,
+            channel_id: row.parent,
+        })
+    }
+
+    /// Whether `id` is a forum post whose tags and opening message are not
+    /// known: `ready.threads` leaves them out.
+    pub fn lacks_post_data(&self, id: ChannelId) -> bool {
+        (self.threads.get(id)).is_some_and(|t| {
+            t.post.is_none()
+                && (self.channel_row(t.parent)).is_some_and(|c| c.kind == ChannelKind::Forum)
+        })
     }
 
     /// One thread read over REST (started at `since`); its starter row
@@ -120,6 +132,9 @@ impl DomainState {
 
     /// `thread_follow_update`.
     pub fn apply_thread_follow(&mut self, u: &ThreadFollowUpdate) -> Vec<DeltaKind> {
+        if !u.following {
+            self.gone.unfollow(u.thread_id);
+        }
         let mut out = self.threads.apply_follow(u);
         out.extend(self.follow_counts(u.thread_id));
         out
@@ -146,6 +161,7 @@ impl DomainState {
     /// `thread_deleted`: gone, and its starter row loses the link (the
     /// message may start a new one).
     pub fn apply_thread_deleted(&mut self, d: &ThreadDeleted) -> Vec<DeltaKind> {
+        self.gone.unfollow(d.thread_id);
         let dropped = self.threads.delete(d.thread_id);
         self.drop_thread(d, dropped)
     }

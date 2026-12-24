@@ -15,7 +15,7 @@ use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::DraftKey;
 
-use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
+use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine, focus_box};
 use super::direct::DirectDock;
 use super::dm_heading::DmHeading;
 use super::message_box::MessageBox;
@@ -61,7 +61,7 @@ impl DirectDock {
         self.drag = None;
         self.live_size = None;
         if let Some(open) = &self.popup {
-            open.pane.clone().update(cx, Conversation::leave);
+            open.pane.clone().update(cx, |c, cx| c.leave(cx));
         }
         self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
@@ -180,7 +180,6 @@ impl DirectDock {
                 channel,
                 list: list.clone(),
                 line,
-                places: Rc::clone(&self.places),
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
                 cached: None,
@@ -206,7 +205,7 @@ impl DirectDock {
         self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         let draft = (self.message_box).update(cx, |b, cx| b.enter(session, channel, window, cx));
         self.own_typing.put(&draft);
-        self.tray.update(cx, |t, cx| t.focus_box(window, cx));
+        focus_box(&self.overlay, &self.tray, window, cx);
     }
 
     /// Turns the list's paging asks into client commands, and keeps the

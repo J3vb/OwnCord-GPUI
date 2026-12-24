@@ -62,11 +62,12 @@ impl ServerShell {
         if m.shift {
             return false;
         }
-        let row = Arc::clone(&p.row);
-        let to = {
+        let (row, to) = {
             let rows = p.shown.list.read(cx).window().read(cx).rows();
             let last = rows.len().saturating_sub(1);
-            let here = rows.iter().position(|r| r.row.key == row.key);
+            let here = rows.iter().position(|r| r.row.key == p.row.key);
+            // The row as it is now: it may have changed since it was picked.
+            let row = here.and_then(|at| rows.get(at)).map_or(&p.row, |r| &r.row);
             let to = match (k.key.as_str(), here) {
                 ("up", Some(at)) => Some(at.saturating_sub(1)),
                 ("down", Some(at)) => Some((at + 1).min(last)),
@@ -74,7 +75,8 @@ impl ServerShell {
                 ("end", _) => Some(last),
                 _ => None,
             };
-            to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row))
+            let to = to.and_then(|to| rows.get(to)).map(|r| Arc::clone(&r.row));
+            (Arc::clone(row), to)
         };
         if let Some(to) = to {
             self.go_to(to, cx);

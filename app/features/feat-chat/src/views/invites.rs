@@ -317,20 +317,22 @@ impl Invites {
         let answer = self.call(InviteCall::Revoke { id, code }, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            // Somebody else ended it first.
+            let refused = answer.err().filter(|e| *e != ModerationError::Gone);
             this.update(cx, |d, cx| {
                 d.revoking.remove(&id);
-                match answer {
-                    // Somebody else ended it first.
-                    Ok(_) | Err(ModerationError::Gone) => {
-                        if let Links::Known { all, .. } = &mut d.links {
-                            all.retain(|i| i.id != id);
-                        }
-                    }
-                    Err(e) => failed(Key::InviteRevokeFailed, e, cx),
+                if refused.is_none()
+                    && let Links::Known { all, .. } = &mut d.links
+                {
+                    all.retain(|i| i.id != id);
                 }
                 cx.notify();
             })
             .ok();
+            // Told also when the window closed meanwhile.
+            if let Some(e) = refused {
+                cx.update(|cx| failed(Key::InviteRevokeFailed, e, cx));
+            }
         })
         .detach();
     }

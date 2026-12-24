@@ -130,3 +130,45 @@ fn a_hit_in_a_channel_that_is_gone_says_so(cx: &mut TestAppContext) {
     assert_eq!(toast_texts(&mut vcx), ["That channel isn't available"]);
     bounds(&mut vcx, "search-panel");
 }
+
+/// A pasted link into a thread is a way there once the thread is known, and
+/// the text it was typed as until then.
+#[gpui::test]
+fn a_pasted_link_into_a_thread_opens_it(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("owncord://message/50/103");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let added = DeltaKind::MessagesAppended {
+        window: WindowKey(ch(fixtures::GENERAL)),
+        rows: rows[12..].to_vec(),
+    };
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(2), vec![added]), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let follow = |vcx: &mut VisualTestContext| {
+        let body = bounds(vcx, "message-body-12");
+        let start = body.origin + gpui::point(px(12.), body.size.height / 2.);
+        vcx.simulate_click(start, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    follow(&mut vcx);
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    follow(&mut vcx);
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert_eq!(
+        sent.jumps.borrow().as_slice(),
+        [(
+            session(),
+            WindowKey(ch(50)),
+            owncord_client::types::MessageId::new(103).unwrap()
+        )]
+    );
+}

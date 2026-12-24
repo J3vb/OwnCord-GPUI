@@ -66,6 +66,22 @@ fn select(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, channel: i64
     vcx.run_until_parked();
 }
 
+/// A post beside the forum and a direct message over it have rows too, with
+/// no chat in the main pane: their messages are forwarded and reported.
+#[gpui::test]
+fn a_message_beside_a_forum_is_forwarded_and_reported(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(900.)));
+    apply(&models, &mut vcx, 2, with_forum());
+    draw_posts(&shell, &mut vcx);
+    select(&shell, &mut vcx, IDEAS);
+    assert_eq!(open_channel(&shell, &mut vcx), None);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Report");
+    assert_eq!(sent.server_calls.borrow().len(), 1);
+    pick(&mut vcx, &menu, "Forward");
+    assert!(vcx.debug_bounds("forward").is_some());
+}
+
 /// The forum's view stands under the channel's name, without the message
 /// box; what was being written elsewhere waits there, and nothing typed on
 /// the forum lands in it.
