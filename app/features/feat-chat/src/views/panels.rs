@@ -173,7 +173,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     let key = ("participant", p.user.get().unsigned_abs());
                     row = row.focus(keys.row(key, cx));
                 }
-                if p.camera || p.live || p.music {
+                if shell.click_shows(id, p, cx) {
                     let (me, user) = (shell_weak.clone(), p.user);
                     row = row.on_click(move |_, cx| {
                         me.update(cx, |s, cx| s.click_participant(id, user, cx))

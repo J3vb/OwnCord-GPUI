@@ -353,8 +353,6 @@ fn a_click_on_a_person_shows_their_video(cx: &mut TestAppContext) {
             (grid.stage(), grid.watched())
         })
     };
-    assert_eq!(press(&mut o, 11, 2), (None, vec![]), "not in that call");
-    assert_eq!(o.main(), Some(ch(1)));
     let screen = VideoSource {
         user: user(2),
         kind: VideoKind::Screen,
@@ -364,6 +362,83 @@ fn a_click_on_a_person_shows_their_video(cx: &mut TestAppContext) {
         (Some(screen), vec![user(2)])
     );
     assert!(o.shown("the-call"));
+}
+
+/// Out of the call of somebody with a video, a click on them joins it and then
+/// shows them, also when the channel asks for its password first.
+#[gpui::test]
+fn a_click_on_a_person_elsewhere_joins_and_shows_their_video(cx: &mut TestAppContext) {
+    use owncord_client::types::{UserId, VideoKind, VideoSource, WsErrorCode};
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    let user = |n| UserId::new(n).unwrap();
+    let lounge = ch(fixtures::LOUNGE);
+    let end = |o: &mut Open| {
+        o.vcx.update(|_, cx| {
+            let now = std::time::Instant::now();
+            o.models
+                .update(cx, |m, cx| m.set_call_status(CallStatus::Idle, now, cx));
+        });
+    };
+    let join = |o: &mut Open| {
+        o.vcx.update(|_, cx| {
+            fixtures::call(&o.models, session(), Duration::from_secs(1), cx);
+            (o.models.read(cx).call_grid.read(cx)).stage()
+        })
+    };
+    let press = |o: &mut Open, n: i64| {
+        o.vcx.update(|_, cx| {
+            o.shell
+                .update(cx, |s, cx| s.click_participant(lounge, user(n), cx));
+        });
+        o.vcx.run_until_parked();
+    };
+    end(&mut o);
+    o.vcx.update(|_, cx| {
+        fixtures::lounge(&o.models, session(), 3, &[2], &[2, 3], cx);
+    });
+    o.vcx.run_until_parked();
+    let screen = |n| VideoSource {
+        user: user(n),
+        kind: VideoKind::Screen,
+    };
+    // The one clicked last.
+    press(&mut o, 3);
+    press(&mut o, 2);
+    let joins = [
+        VoiceAsk::Join(session(), lounge),
+        VoiceAsk::Join(session(), lounge),
+    ];
+    assert_eq!(*o.sent.voice.borrow(), joins);
+    assert_eq!(join(&mut o), Some(screen(2)));
+    assert!(o.shown("the-call"));
+
+    // The password first.
+    end(&mut o);
+    press(&mut o, 3);
+    let refuse = |o: &mut Open, code| {
+        o.vcx.update(|_, cx| {
+            let voice = o.models.read(cx).voice.clone();
+            voice.update(cx, |v, cx| {
+                cx.notify();
+                v.join_refused(session(), lounge, Some(code))
+            })
+        })
+    };
+    assert!(refuse(&mut o, WsErrorCode::PasswordRequired));
+    assert_eq!(join(&mut o), Some(screen(3)));
+
+    // Not after a refusal, nor after a click on the channel alone.
+    end(&mut o);
+    press(&mut o, 2);
+    assert!(!refuse(&mut o, WsErrorCode::ChannelFull));
+    assert_eq!(join(&mut o), None);
+    end(&mut o);
+    press(&mut o, 2);
+    o.vcx.update(|_, cx| {
+        o.shell
+            .update(cx, |s, cx| s.click_voice_channel(lounge, cx));
+    });
+    assert_eq!(join(&mut o), None);
 }
 
 /// A DM's call has the panel above its messages until somebody shows video:

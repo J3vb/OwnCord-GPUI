@@ -9,6 +9,7 @@
 //! (a click on the channel the user is in does not join again).
 
 mod sharing;
+mod watch_next;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -356,6 +357,8 @@ pub struct VoiceCall {
     talk: Talk,
     /// The password dialog, while it is up.
     password: Option<PasswordAsk>,
+    /// Whose video goes on the stage once the call of their channel is held.
+    watch_next: Option<(SessionId, ChannelId, UserId)>,
     /// The held call's pings.
     pings: Pings,
 }
@@ -600,6 +603,7 @@ impl VoiceCall {
                 if sent {
                     self.password = None;
                 }
+                self.watch_next = None;
                 return false;
             }
         };
@@ -629,7 +633,10 @@ impl VoiceCall {
 
     /// The dialog is gone.
     pub fn password_closed(&mut self) {
-        self.password = None;
+        // Not when the join itself ended the dialog.
+        if self.password.take().is_some() {
+            self.watch_next = None;
+        }
     }
 
     /// The session and channel of the call.

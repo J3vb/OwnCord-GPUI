@@ -1270,6 +1270,9 @@ impl ServerShell {
     /// `voiceChannelClick`).
     pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.sidebar_overlay = false;
+        // Nobody is waited for with an ordinary click.
+        let voice = self.models.read(cx).voice.clone();
+        voice.update(cx, |v, _| v.watch_next(None));
         let m = self.models.read(cx);
         let Some(session) = m.navigator.read(cx).session() else {
             return;

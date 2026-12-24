@@ -3,6 +3,7 @@
 //! never wakes the message list).
 
 mod ended;
+mod show_person;
 
 pub use ended::ENDED_COVER;
 
@@ -1392,6 +1393,7 @@ impl ViewModels {
             self.follow_call(was, place, cx);
         }
         self.refresh_chat_shown(cx);
+        self.show_next(cx);
     }
 
     /// Whether the main pane shows a chat now: always, but beside a call
