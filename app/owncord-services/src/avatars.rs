@@ -139,7 +139,9 @@ impl AvatarImages for Face {
                 return Some(frame);
             }
             if self.always && Pictures::moves(&still, cx) {
-                Moving::start(self.spot, moving, cx);
+                Moving::start(self.spot, moving.clone(), cx);
+                // Notes that `view` waits for the first frame.
+                let _ = Moving::frame(self.spot, &moving, view, cx);
             }
         }
         match Pictures::get(Some(still), cx) {
