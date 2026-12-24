@@ -159,10 +159,11 @@ pub fn chime(sound: AppSound, models: &ViewModels, cx: &App) {
     }
 }
 
-/// The user is deafened in a call.
+/// The user is deafened in a call, by themselves or by a moderator.
 pub(crate) fn deafened(models: &ViewModels, cx: &App) -> bool {
     let voice = models.voice.read(cx);
-    voice.controls().deafened() && *voice.status() != CallStatus::Idle
+    let on = voice.controls().deafened() || voice.moderation().deafened;
+    on && *voice.status() != CallStatus::Idle
 }
 
 /// Whether the user left `switch` on; off without [`install`].

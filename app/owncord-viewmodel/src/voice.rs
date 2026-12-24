@@ -472,6 +472,7 @@ impl VoiceCall {
             viewers: self.viewers(),
             muted: self.controls.muted(),
             deafened: self.controls.deafened(),
+            moderation: self.moderation,
             talk: self.talk,
             can_talk: self.own_mic().is_users(),
         }

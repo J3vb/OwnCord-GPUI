@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use owncord_client::sounds::{AppSound, SoundSwitch};
 use owncord_client::types::{ChannelId, SessionId, UserId};
 
-use crate::voice::Talk;
+use crate::voice::{Moderation, Talk};
 
 /// How long the user's own leave waits before it sounds: a moderator's move
 /// arrives as a leave and, right behind it, the move.
@@ -52,10 +52,19 @@ pub struct CallView {
     pub muted: bool,
     /// The user's own deafen.
     pub deafened: bool,
+    /// A moderator's mute and deafen of the user.
+    pub moderation: Moderation,
     /// Push-to-talk.
     pub talk: Talk,
     /// The microphone is the user's to speak with.
     pub can_talk: bool,
+}
+
+impl CallView {
+    /// The user hears nothing.
+    fn deaf(&self) -> bool {
+        self.deafened || self.moderation.deafened
+    }
 }
 
 /// Tracks the call and says what each change sounds like. `play` tries one
@@ -118,15 +127,18 @@ impl VoiceSounds {
         }
         let settled = self.settling.is_none_or(|until| until <= now);
         let mut say = |sound: AppSound| play(sound, sound.switch());
-        if next.deafened != prev.deafened {
-            say(if next.deafened {
+        let live = prev.connected && next.connected && prev.place == next.place;
+        let deafens = |v: &CallView| (v.deafened, v.moderation.deafened);
+        let mutes = |v: &CallView| (v.muted, v.moderation.muted);
+        if let Some(on) = switched(deafens(&prev), deafens(&next), live) {
+            say(if on {
                 AppSound::Deafen
             } else {
                 AppSound::Undeafen
             });
             return;
         }
-        if next.deafened {
+        if next.deaf() {
             return;
         }
         if back {
@@ -145,7 +157,8 @@ impl VoiceSounds {
             (others_edge(&prev, &next).or_else(share).or_else(viewers))
                 .or(tick)
                 .or_else(|| {
-                    (next.muted != prev.muted).then_some(if next.muted {
+                    let muted = switched(mutes(&prev), mutes(&next), live)?;
+                    Some(if muted {
                         AppSound::Mute
                     } else {
                         AppSound::Unmute
@@ -170,13 +183,13 @@ impl VoiceSounds {
             && at <= now
         {
             self.leave = None;
-            if signed_in(session) && !self.last.deafened {
+            if signed_in(session) && !self.last.deaf() {
                 say(AppSound::Leave);
             }
         }
         if self.lost.is_some_and(|at| at <= now) {
             self.lost = None;
-            self.lost_heard = !self.last.deafened && say(AppSound::ConnectionLost);
+            self.lost_heard = !self.last.deaf() && say(AppSound::ConnectionLost);
         }
     }
 
@@ -250,6 +263,14 @@ impl VoiceSounds {
         self.lost = None;
         std::mem::take(&mut self.lost_heard)
     }
+}
+
+/// Whether a mute or a deafen is on now, if that changed: the user's own at
+/// any time, a moderator's while the call goes on. The end of a call, a drop
+/// and a move take that one along, which does not lift it.
+fn switched(before: (bool, bool), now: (bool, bool), live: bool) -> Option<bool> {
+    let on = |(own, moderators): (bool, bool)| own || live && moderators;
+    (on(before) != on(now)).then_some(on(now))
 }
 
 /// Someone else joined or left the channel the user stayed in.
@@ -549,6 +570,48 @@ mod tests {
         assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
         assert!(c.to(set(true, true, &[2])).is_empty());
         assert_eq!(c.to(set(false, false, &[2])), [AppSound::Undeafen]);
+    }
+
+    #[test]
+    fn a_moderators_mute_and_deafen_sound_as_the_users_own() {
+        let set = |muted, deafened, others: &[i64]| CallView {
+            moderation: Moderation { muted, deafened },
+            ..within(7, others)
+        };
+        let mut c = Call::new(within(7, &[]));
+        assert_eq!(c.to(set(true, false, &[])), [AppSound::Mute]);
+        assert!(c.to(set(true, false, &[])).is_empty(), "once");
+        // The user's own mute under it changes nothing to hear.
+        let both = CallView {
+            muted: true,
+            ..set(true, false, &[])
+        };
+        assert!(c.to(both).is_empty());
+        assert!(c.to(set(true, false, &[])).is_empty());
+        assert_eq!(c.to(set(false, false, &[])), [AppSound::Unmute]);
+        assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
+        assert!(c.to(set(true, true, &[2])).is_empty(), "nothing else");
+        assert_eq!(c.to(set(true, false, &[2])), [AppSound::Undeafen]);
+    }
+
+    /// Edge case: a drop and the end of the call take a moderator's deafen
+    /// along, and a join finds it there.
+    #[test]
+    fn a_moderators_deafen_is_not_lifted_by_the_end_of_the_call() {
+        let deafened = CallView {
+            moderation: Moderation {
+                muted: true,
+                deafened: true,
+            },
+            ..within(7, &[])
+        };
+        let mut c = Call::new(deafened.clone());
+        assert!(c.to(joining(7)).is_empty(), "a drop");
+        assert!(c.to(deafened.clone()).is_empty(), "and back");
+        assert!(c.to(CallView::default()).is_empty());
+        assert_eq!(c.wait(LEAVE_GRACE), [AppSound::Leave]);
+        assert!(c.to(joining(7)).is_empty());
+        assert!(c.to(deafened).is_empty(), "a join that is not heard");
     }
 
     /// Edge case: a short drop, a long one, and one nobody heard.
