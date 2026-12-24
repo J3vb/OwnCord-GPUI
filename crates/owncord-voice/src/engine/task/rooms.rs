@@ -34,7 +34,7 @@ pub(crate) const REJOIN_FOR: Duration = Duration::from_secs(5 * 60);
 const FAST_REJOINS: u32 = 5;
 
 /// Wait before the n-th rejoin in a row (n from 1): 3 s, 6 s up to the
-/// fifth, then 15 s.
+/// fifth, then 15 s. Each a little longer (`RoomConnector::spread`).
 pub(crate) fn rejoin_delay(n: u32) -> Duration {
     Duration::from_secs(match n {
         0 | 1 => 3,
@@ -92,6 +92,7 @@ impl EngineTask {
                 token: call.token.clone(),
                 keys,
                 send: call.send,
+                rejoin: call.was_live,
             },
             cancel,
             self.stop.clone(),
@@ -128,31 +129,34 @@ impl EngineTask {
         }
     }
 
-    /// Ends the current call: machine first (keys wiped), then its room is
-    /// closed in the background. Returns the call's owner.
+    /// Ends the current call: its keys are wiped and its room is closed in the
+    /// background. Returns the call's owner.
     pub(super) fn end(&mut self) -> Option<VoiceOwner> {
         let mut call = self.call.take()?;
+        let place = place(&call.owner);
+        // The room comes first: whatever else fails here, the next call of
+        // this channel waits until it is gone, and nobody is heard or seen.
+        match std::mem::replace(&mut call.media, Media::Idle) {
+            Media::Live {
+                room, audio, video, ..
+            } => {
+                self.close_room(place, room);
+                audio.release(&*self.audio);
+                self.video.release(*video);
+            }
+            Media::Joining { cancel, .. } => {
+                // Counted until the join returns; cancelled, it returns at
+                // once (after the room it may have made is closed).
+                self.closing.push(place);
+                cancel.cancel();
+            }
+            Media::Idle | Media::Backoff(_) => {}
+        }
         drop(call.machine.handle(now(), Input::Ended));
         call.keys = [None, None];
         // At once, not when the room is closed.
         self.camera.stop_sending();
         self.screen.stop();
-        match std::mem::replace(&mut call.media, Media::Idle) {
-            Media::Live {
-                room, audio, video, ..
-            } => {
-                audio.release(&*self.audio);
-                self.video.release(*video);
-                self.close_room(place(&call.owner), room);
-            }
-            Media::Joining { cancel, .. } => {
-                // Counted until the join returns; cancelled, it returns at
-                // once (after the room it may have made is closed).
-                cancel.cancel();
-                self.closing.push(place(&call.owner));
-            }
-            Media::Idle | Media::Backoff(_) => {}
-        }
         self.audio.end_call();
         Some(call.owner)
     }
@@ -291,7 +295,8 @@ impl EngineTask {
         let at = Instant::now();
         let (retry_at, over) = if call.was_live {
             let lost_at = *call.lost_at.get_or_insert(at);
-            let retry_at = at + rejoin_delay(call.failures);
+            let wait = rejoin_delay(call.failures);
+            let retry_at = at + wait + self.connector.spread(wait);
             (retry_at, retry_at > lost_at + REJOIN_FOR)
         } else {
             let over = call.failures >= MAX_JOIN_TRIES;
@@ -366,6 +371,7 @@ impl EngineTask {
                 self.state(owner, EngineState::Connected { secured }).await;
                 self.speaking().await;
                 self.check_microphone(id);
+                self.publish_if_due(true);
                 self.restore_videos(id);
                 self.check_videos(id);
                 self.check_shares(id);

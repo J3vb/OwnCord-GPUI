@@ -8,12 +8,14 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
+mod awake;
 mod camera_key;
 mod ended;
 mod full;
 mod keyboard;
 mod mini;
 mod music;
+mod own_screen;
 mod people;
 mod popout;
 mod sending;
@@ -25,7 +27,7 @@ mod volumes;
 mod watching;
 mod why_off;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,6 +81,9 @@ struct Fake {
     screens: share::Screens,
     music: music::Apps,
     voices: volumes::Voices,
+    display: awake::Display,
+    /// The call's window is on the shared screen.
+    on_shared: Rc<Cell<bool>>,
 }
 
 impl CallActions for Fake {
@@ -189,6 +194,12 @@ impl CallActions for Fake {
         self.asked.borrow_mut().push(Asked::KeepAbove(on));
         true
     }
+    fn window_is_on(&self, _: &Window, _: ScreenSource, _: &mut App) -> Task<bool> {
+        Task::ready(self.on_shared.get())
+    }
+    fn keep_display_on(&self, cx: &mut App) -> Task<()> {
+        self.display.keep_on(cx)
+    }
     fn start_move(&self, _: &Window) {
         self.asked.borrow_mut().push(Asked::Move);
     }
@@ -208,10 +219,13 @@ struct Host {
     away: bool,
     /// Something else has the whole window, as the settings do.
     covered: bool,
+    /// How often the window was drawn.
+    draws: usize,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
         div()
             .relative()
             .size_full()
@@ -245,6 +259,8 @@ struct Call {
     screens: share::Screens,
     music: music::Apps,
     voices: volumes::Voices,
+    display: awake::Display,
+    on_shared: Rc<Cell<bool>>,
     pictures: FakePictures,
     vcx: VisualTestContext,
 }
@@ -290,6 +306,8 @@ impl Call {
         let asked = Rc::new(RefCell::new(Vec::new()));
         let (screens, music) = (share::Screens::default(), music::Apps::default());
         let voices = volumes::Voices::default();
+        let display = awake::Display::default();
+        let on_shared = Rc::new(Cell::new(false));
         let fake = Fake {
             views,
             store: Arc::clone(&store),
@@ -297,6 +315,8 @@ impl Call {
             screens: screens.clone(),
             music: music.clone(),
             voices: voices.clone(),
+            display: display.clone(),
+            on_shared: Rc::clone(&on_shared),
         };
         let ui = cx.update(|cx| feat_voice_ui::init(&models, Rc::new(fake), cx));
         cx.update(|cx| {
@@ -319,6 +339,7 @@ impl Call {
                 volumes: None,
                 away: false,
                 covered: false,
+                draws: 0,
             })
         });
         let mut call = Self {
@@ -330,6 +351,8 @@ impl Call {
             screens,
             music,
             voices,
+            display,
+            on_shared,
             pictures,
             vcx,
         };
@@ -354,6 +377,10 @@ impl Call {
             },
             moved: false,
         };
+        self.set_status(status);
+    }
+
+    fn set_status(&mut self, status: CallStatus) {
         self.vcx.update(|_, cx| {
             self.models.update(cx, |m, cx| {
                 m.set_call_status(status, std::time::Instant::now(), cx);
@@ -383,12 +410,7 @@ impl Call {
             },
             moved: false,
         };
-        self.vcx.update(|_, cx| {
-            self.models.update(cx, |m, cx| {
-                m.set_call_status(status, std::time::Instant::now(), cx);
-            });
-        });
-        self.vcx.run_until_parked();
+        self.set_status(status);
     }
 
     /// Lets `n` frames of every source through.
@@ -860,12 +882,22 @@ fn the_view_choices_are_kept_in_the_settings(cx: &mut TestAppContext) {
             .wanted(session())
             .contains_key(&camera(2))
     );
-    let keep = Rc::clone(&c.ui.keep_width);
-    c.vcx.update(|_, cx| keep(400, cx));
+    let (keep, dm) = (&c.ui.keep_width, &c.ui.keep_dm_height);
+    c.vcx.update(|_, cx| {
+        keep(400, cx);
+        dm(311, cx);
+    });
     assert_eq!(
         kept(&c, registry::CALL_CHAT_WIDTH),
         Some(SettingValue::Int(400))
     );
+    assert_eq!(
+        kept(&c, registry::DM_CALL_HEIGHT),
+        Some(SettingValue::Int(311))
+    );
+    c.vcx.run_until_parked();
+    let choices = (c.models).read_with(&c.vcx, |m, cx| m.call_grid.read(cx).choices());
+    assert_eq!((choices.chat_width, choices.dm_height), (400, 311));
 }
 
 #[gpui::test]

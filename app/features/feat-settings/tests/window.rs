@@ -1146,6 +1146,7 @@ fn the_advanced_switches_save_at_once(cx: &mut TestAppContext) {
 fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppContext) {
     let (_, fake, mut vcx, models) = open(cx);
     let watchers = || Rc::strong_count(&fake.level) - 1;
+    let key_watched = || fake.keys.get().is_some_and(|k| k.levels.get() == 1);
     let tick = |vcx: &mut VisualTestContext, ms| {
         vcx.executor()
             .advance_clock(std::time::Duration::from_millis(ms));
@@ -1155,6 +1156,7 @@ fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppCon
     assert_eq!(watchers(), 0);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     assert_eq!(watchers(), 1);
+    assert!(key_watched());
 
     let level = |level_db, open| {
         Some(MicLevel {
@@ -1181,10 +1183,12 @@ fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppCon
 
     open_tab(&mut vcx, &models, SettingsTab::About);
     assert_eq!(watchers(), 0, "the page is gone");
+    assert!(!key_watched());
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert_eq!(watchers(), 0, "the window is closed");
+    assert!(!key_watched());
 }
 
 /// Push-to-talk takes the place of the sensitivity once its key works; till

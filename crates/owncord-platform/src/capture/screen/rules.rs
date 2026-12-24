@@ -158,6 +158,11 @@ pub(super) fn placed(content: Size, out: Size) -> [i32; 4] {
     [left, top, left + width, top + height].map(|v| i32::try_from(v).unwrap_or(i32::MAX))
 }
 
+/// Whether two areas have a part in common: left, top, right, bottom.
+pub(super) fn meet(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
 /// Failures count for this long.
 const REMEMBERED: Duration = Duration::from_secs(60);
 

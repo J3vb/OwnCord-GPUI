@@ -8,8 +8,9 @@ use gpui::{
 };
 use owncord_ui::chrome::{request_client_decorations, window_frame};
 use owncord_ui::toast::Toasts;
+use owncord_ui::voice::call_name;
 use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{ViewModels, VoiceCall};
 
 use super::keys::{let_keys_go, voice_keys};
 use crate::actions::CallActions;
@@ -41,7 +42,7 @@ impl CallWindow {
         let voice = models.read(cx).voice.clone();
         let at = PreviewPlace::CallWindow;
         let named = cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
-            this.name_window(voice.read(cx).channel_name().as_deref(), window);
+            this.name_window(voice.read(cx), window);
         });
         let keys = let_keys_go(&actions, window, cx);
         let pickers = Pickers::new(&own, window, cx);
@@ -60,16 +61,16 @@ impl CallWindow {
             toasts: Toasts::of_call(px(DOCK), cx),
             title: Default::default(),
         };
-        let name = voice.read(cx).channel_name();
-        this.name_window(name.as_deref(), window);
+        this.name_window(voice.read(cx), window);
         this
     }
 
-    fn name_window(&mut self, channel: Option<&str>, window: &mut Window) {
+    fn name_window(&mut self, voice: &VoiceCall, window: &mut Window) {
         let title = Text::new(Key::CallWindowTitle)
-            .arg("name", channel.unwrap_or_default().to_owned())
+            .arg("name", call_name(voice))
             .resolve();
-        if channel.is_some() && title != self.title {
+        // Once the call is over the window is about to close.
+        if voice.place().is_some() && title != self.title {
             window.set_window_title(&title);
             self.title = title;
         }

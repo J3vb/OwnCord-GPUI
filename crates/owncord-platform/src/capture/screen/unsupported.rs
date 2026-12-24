@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use super::{Link, Preview, Request, ScreenProblem, Sink, Size, Source, SourceId};
+use crate::taskbar::NativeWindow;
 
 pub(super) fn desktop_picks() -> Option<SourceId> {
     None
@@ -11,6 +12,10 @@ pub(super) fn desktop_picks() -> Option<SourceId> {
 
 pub(super) fn sources() -> Result<Vec<Source>, ScreenProblem> {
     Err(ScreenProblem::Unsupported)
+}
+
+pub(super) fn window_is_on(_window: NativeWindow, _monitor: u64) -> bool {
+    false
 }
 
 pub(super) fn previews(

@@ -253,6 +253,36 @@ async fn the_camera_is_back_after_a_lost_call_only() {
     h.shutdown().await;
 }
 
+/// Edge case: the user turns the camera off while a lost call is joined
+/// again. The status says that it would be back, and it is not.
+#[tokio::test(start_paused = true)]
+async fn a_camera_stopped_while_the_call_is_lost_stays_off() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let (sid, call) = held_call(&server, &h).await;
+    h.set_voice_camera(true);
+    camera(&engine, call, CameraState::On).await;
+    server.script(|s| s.hold_voice_joins = true);
+    server.restart_notice(2, 1_000);
+    settle().await;
+    server.restart_process(0);
+    let resumes = || match &*h.call_status().borrow() {
+        CallStatus::Joining { resumes, .. } => Some(resumes.camera),
+        _ => None,
+    };
+    until("joining again", || resumes().is_some()).await;
+    assert_eq!(resumes(), Some(true));
+    h.set_voice_camera(false);
+    assert_eq!(resumes(), Some(false));
+    server.release_voice_joins();
+    until("rejoined", || owner(&h, sid).is_some_and(|o| o != call)).await;
+    let again = owner(&h, sid).unwrap();
+    settle().await;
+    assert!(asked(&engine, again).is_empty());
+    h.shutdown().await;
+}
+
 /// The server's video limit reaches each call from its start, and every
 /// change of it the call held.
 #[tokio::test(start_paused = true)]

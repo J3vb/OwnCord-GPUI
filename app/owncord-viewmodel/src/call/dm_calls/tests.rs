@@ -2,7 +2,10 @@
 
 use std::time::Instant;
 
-use owncord_client::types::{AnsweredCall, DmPeer, Rev, UserStatus, VoiceStateRow};
+use owncord_client::types::{
+    AnsweredCall, CallMedia, DmPeer, JoinAttempt, RequestId, Rev, UserStatus, VoiceOwner,
+    VoiceStateRow,
+};
 
 use super::*;
 
@@ -284,6 +287,41 @@ fn ringing_again_is_offered_when_it_reaches_somebody() {
     assert_eq!(view(&[2], &[1]), (true, true));
     assert_eq!(view(&[2, 3], &[1, 2]), (false, true), "3 is not there");
     assert_eq!(view(&[2, 3], &[1, 2, 3]), (false, false));
+}
+
+/// The connection dropped while it rang, or the caller hung up while the
+/// user answered: no ring is left, and the call is up.
+#[test]
+fn who_is_alone_without_a_ring_can_ring_again() {
+    let up = |state| CallStatus::Held {
+        owner: VoiceOwner {
+            session_id: sid(1),
+            channel: ch(DM),
+            join_attempt: JoinAttempt(1),
+            request_id: RequestId::from_random_bytes([1; 16]),
+        },
+        media: CallMedia {
+            state: Some(state),
+            ..CallMedia::default()
+        },
+        moved: false,
+    };
+    let connected = up(EngineState::Connected { secured: true });
+    let mut c = DmCalls::new();
+    let again = |c: &DmCalls, users: &[i64], held: &CallStatus| {
+        let r = roster(users);
+        let v = c.view(sid(1), &dm(&[2]), Some(uid(1)), Some(&r), held);
+        matches!(v, DmCallView::Connected { can_ring_again, .. } if can_ring_again)
+    };
+    assert!(again(&c, &[1], &connected));
+    assert!(!again(&c, &[1, 2], &connected), "they are there");
+    assert!(!again(&c, &[1], &here(1, DM)), "not in it yet");
+    assert!(!again(&c, &[1], &up(EngineState::Connecting)));
+    // The first ring waits for the call: there is nothing to repeat.
+    let first = c.try_ring();
+    assert!(!again(&c, &[1], &connected));
+    c.end_try(first);
+    assert!(again(&c, &[1], &connected));
 }
 
 #[test]

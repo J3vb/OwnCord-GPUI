@@ -49,6 +49,7 @@ async fn a_refused_join_is_told_with_its_reason() {
                 request,
                 code: Some(WsErrorCode::ChannelFull),
                 sent: true,
+                retry_after: None,
             },
         );
     }

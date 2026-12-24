@@ -15,6 +15,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::Stream;
 use owncord_crypto::KeySlot;
@@ -35,7 +36,7 @@ pub(crate) use self::stream_stats::{Allowed, StreamCounters, StreamMeter};
 #[cfg(test)]
 pub(crate) use self::stream_stats::{Layer, Sending};
 pub(crate) use self::url::signal_url;
-pub(crate) use self::video_track::VideoSpec;
+pub(crate) use self::video_track::{Copies, VideoSpec};
 
 /// A boxed future the engine can hold in its task set.
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -207,6 +208,9 @@ pub(crate) struct RoomRequest {
     pub(crate) token: VoiceToken,
     pub(crate) keys: Vec<SlotKey>,
     pub(crate) send: KeySlot,
+    /// The call had a room before. The engine asks again by itself then, so
+    /// this is one request: the server only takes so many in a minute.
+    pub(crate) rejoin: bool,
 }
 
 /// A joined room and its events. The receiver ends when the room is gone.
@@ -229,6 +233,10 @@ pub(crate) trait RoomConnector: Send + Sync + 'static {
     /// (`owncord_transport::livekit_clients_ready`). Checked before every
     /// join; a join is refused without them.
     fn clients_ready(&self) -> bool;
+
+    /// By how much longer than `wait` this client waits before it joins
+    /// again, so that all who lost a room together do not come back at once.
+    fn spread(&self, wait: Duration) -> Duration;
 
     /// The video formats this client can show, for the call to announce.
     fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>>;

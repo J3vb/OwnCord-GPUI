@@ -28,6 +28,10 @@ use crate::media_foundation::{self, Address, NotStarted, Started, address, bytes
 
 use super::{CameraDevice, CameraError, CameraFrame, CameraRequest, Chroma, Mode, pick_mode};
 
+mod range;
+
+use range::{given, is_full, note, number};
+
 /// The one stream read.
 #[expect(clippy::cast_sign_loss, reason = "the constant is a bit pattern")]
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -242,18 +246,20 @@ struct Layout {
     size: (u32, u32),
     /// Bytes per row as the format says, when it does.
     stride: Option<usize>,
+    /// Brightness from 0 to 255, as a JPEG has it.
+    full_range: bool,
 }
 
 impl Layout {
     fn of(reader: &IMFSourceReader) -> Option<Self> {
-        // SAFETY: a plain call on a live reader.
-        let media = unsafe { reader.GetCurrentMediaType(VIDEO) }.ok()?;
-        let key = MF_MT_DEFAULT_STRIDE;
-        // SAFETY: the id lives through the call.
-        let stride = unsafe { media.GetUINT32(&raw const key) }.ok();
+        Self::of_type(&given(reader)?)
+    }
+
+    fn of_type(media: &IMFMediaType) -> Option<Self> {
         Some(Self {
-            size: pair(&media, MF_MT_FRAME_SIZE)?,
-            stride: stride.and_then(|s| usize::try_from(s).ok()),
+            size: pair(media, MF_MT_FRAME_SIZE)?,
+            stride: number(media, MF_MT_DEFAULT_STRIDE).and_then(|s| usize::try_from(s).ok()),
+            full_range: is_full(media),
         })
     }
 
@@ -275,15 +281,12 @@ impl Layout {
             nv12.len().checked_mul(2)? / stride.checked_mul(3)?.max(1)
         };
         let (y, uv) = nv12.split_at_checked(stride.checked_mul(rows)?)?;
-        CameraFrame::new(
-            self.size,
-            y,
-            stride,
-            Chroma::Interleaved {
-                uv,
-                uv_stride: stride,
-            },
-        )
+        let uv_stride = stride;
+        let frame = CameraFrame::new(self.size, y, stride, Chroma::Interleaved { uv, uv_stride })?;
+        Some(CameraFrame {
+            full_range: self.full_range,
+            ..frame
+        })
     }
 }
 
@@ -328,6 +331,7 @@ fn read(
     let size = set_mode(&reader, request);
     set_nv12(&reader, size)?;
     let layout = Layout::of(&reader).ok_or(CameraError::Failed)?;
+    note(&reader, layout.size);
     Ok((reader, events, layout))
 }
 
@@ -480,12 +484,18 @@ fn set_nv12(reader: &IMFSourceReader, size: Option<(u32, u32)>) -> Result<(), Ca
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Media::MediaFoundation::MFCreateSourceReaderFromURL;
+    use windows::Win32::Media::MediaFoundation::{
+        MF_MT_VIDEO_NOMINAL_RANGE, MFCreateSourceReaderFromURL,
+    };
     use windows::core::HSTRING;
 
     #[test]
     fn a_padded_picture_finds_its_colour() {
-        let layout = |size, stride| Layout { size, stride };
+        let layout = |size, stride| Layout {
+            size,
+            stride,
+            full_range: false,
+        };
         let at = |layout: Layout, len: usize| {
             let nv12 = vec![0; len];
             layout.frame(&nv12).map(|f| match f.chroma {
@@ -507,6 +517,23 @@ mod tests {
         );
         assert_eq!(at(layout((1920, 1080), None), full - 1920), None);
         assert_eq!(at(layout((0, 0), None), 0), None);
+    }
+
+    #[test]
+    fn the_range_of_the_type_goes_with_the_picture() {
+        let _started = started().unwrap();
+        for (said, full) in [(None, false), (Some(2), false), (Some(1), true)] {
+            let media = media_foundation::media_type().unwrap();
+            let (size, range) = (MF_MT_FRAME_SIZE, MF_MT_VIDEO_NOMINAL_RANGE);
+            // SAFETY: the id lives through the call.
+            unsafe { media.SetUINT64(&raw const size, (4 << 32) | 2) }.unwrap();
+            if let Some(said) = said {
+                // SAFETY: as above.
+                unsafe { media.SetUINT32(&raw const range, said) }.unwrap();
+            }
+            let layout = Layout::of_type(&media).unwrap();
+            assert_eq!(layout.frame(&[0; 12]).unwrap().full_range, full);
+        }
     }
 
     /// An uncompressed AVI of `pictures` white pictures.

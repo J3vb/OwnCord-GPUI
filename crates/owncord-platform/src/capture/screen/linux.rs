@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::rules::halvings;
 use super::{Link, Preview, Request, ScreenProblem, Sink, Size, Source, SourceId};
+use crate::taskbar::NativeWindow;
 
 mod portal;
 mod run;
@@ -63,6 +64,12 @@ pub(super) fn sources() -> Result<Vec<Source>, ScreenProblem> {
     } else {
         x11::sources()
     }
+}
+
+/// Not known on Wayland, where no window knows its place.
+pub(super) fn window_is_on(window: NativeWindow, monitor: u64) -> bool {
+    let NativeWindow::X11(window) = window;
+    x11::window_is_on(window, monitor).unwrap_or(false)
 }
 
 /// Notes an error of the capture, for `map_err`.

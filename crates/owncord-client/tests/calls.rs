@@ -29,6 +29,7 @@ use owncord_voice_api::{
 };
 use serde_json::json;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 const TOKEN: &str = "device-a";
 const ME: i64 = 7;
@@ -158,6 +159,64 @@ async fn a_call_left_or_refused_before_its_media_never_rings() {
     assert_eq!(h.server.call_of_token(TOKEN), Some(10));
     assert_eq!(h.rings(), 0);
     h.handle.shutdown().await;
+}
+
+/// The connection drops for longer than the server keeps the call, before
+/// its media is up: the call comes back, and the one who called learns that
+/// it never rang.
+#[tokio::test(start_paused = true)]
+async fn a_call_lost_before_its_media_comes_back_without_a_ring() {
+    let h = Harness::connected().await;
+    let call = h.call();
+    h.held().await;
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_token(TOKEN);
+    assert_eq!(call.await.unwrap(), DmCallOutcome::NotJoined);
+    let there = |s: &CallStatus| match s {
+        CallStatus::Idle => None,
+        CallStatus::Joining { channel, .. } => Some(*channel),
+        CallStatus::Held { owner, .. } => Some(owner.channel),
+    };
+    let status = h.handle.call_status();
+    assert_eq!(there(&status.borrow()), Some(ch(h.dm)), "still in it");
+    until("back", || h.server.client_frames("voice_join").len() == 2).await;
+    h.held().await;
+    assert_eq!(there(&status.borrow()), Some(ch(h.dm)));
+    h.media_connects().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.rings(), 0);
+    let again = h.handle.ring_dm_call(h.session, ch(h.dm)).await;
+    assert_eq!(again.unwrap(), DmCallOutcome::Rang);
+    h.handle.shutdown().await;
+}
+
+/// Out of a call that goes on, a DM call is refused, or the user joins
+/// another channel before it is answered: it can be started again at once.
+#[tokio::test(start_paused = true)]
+async fn a_refused_or_replaced_call_can_be_started_again_at_once() {
+    for replaced in [false, true] {
+        let h = Harness::connected().await;
+        h.handle.join_voice(h.session, ch(10)).unwrap();
+        h.held().await;
+        let joins = || h.server.client_frames_of(TOKEN, "voice_join").len();
+        if replaced {
+            h.server.script(|s| s.swallow_joins = true);
+        } else {
+            let refused = vec![(h.dm, "RATE_LIMITED")];
+            h.server.script(|s| s.refuse_joins = refused);
+        }
+        let from = Instant::now();
+        let call = h.call();
+        until("asked", || joins() == 2).await;
+        if replaced {
+            h.handle.join_voice(h.session, ch(11)).unwrap();
+        }
+        assert_eq!(call.await.unwrap(), DmCallOutcome::NotJoined);
+        let _again = h.call();
+        until("asked again", || joins() == 3 + usize::from(replaced)).await;
+        assert!(from.elapsed() < Duration::from_secs(1));
+        h.handle.shutdown().await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

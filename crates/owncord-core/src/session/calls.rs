@@ -9,7 +9,7 @@ use crate::session::{ActionOutcome, CallAction, LiveAlert, Waits};
 use crate::state::DomainState;
 use owncord_proto::payloads::{
     CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, UserStatus,
-    VoiceChannelSession, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
+    VoiceChannelSession, VoiceJoin, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute,
     VoiceRoomWarning, VoiceStatusSet,
 };
 use owncord_proto::{
@@ -22,10 +22,12 @@ use tokio::time::Instant;
 
 mod ring;
 mod rooms;
+mod self_state;
 mod signals_out;
 
 pub use ring::{CallEvent, Calls, RING_SPACING, RING_WINDOW, Rooms};
 pub use rooms::VoiceRooms;
+pub use self_state::SelfState;
 
 /// A ring held back until the server takes the next one.
 #[derive(Debug)]
@@ -45,6 +47,7 @@ pub(super) struct CallDesk {
     shown: CallsView,
     last_ring: Option<Instant>,
     queued: Option<QueuedRing>,
+    self_frames: self_state::SelfFrames,
     pub(super) roster_due: Option<RosterDue>,
 }
 
@@ -203,12 +206,26 @@ impl Task {
         }
     }
 
+    /// Sends `join`, or says that it could not go out.
+    pub(super) fn join_call(&mut self, live: Option<&Live>, request: RequestId, join: &VoiceJoin) {
+        // One the user did not ask for depends on where the server has them,
+        // which `ready` tells first.
+        let live = live.filter(|_| join.user_initiated || !self.marks_held);
+        if live.is_some_and(|l| write(l, Some(request), join)) {
+            self.outstanding_join = Some((request, join.channel_id));
+            self.last_join = Some(request);
+        } else {
+            self.join_not_sent(request);
+        }
+    }
+
     /// The socket was down when the user joined a call.
     pub(super) fn join_not_sent(&mut self, request: RequestId) {
         self.voice(VoiceSignal::JoinFailed {
             request,
             code: None,
             sent: false,
+            retry_after: None,
         });
     }
 
@@ -221,6 +238,13 @@ impl Task {
     /// The user leaves their call.
     pub(super) fn call_left(&mut self) {
         self.desk.calls.hung_up();
+        self.calls_changed(Vec::new(), Vec::new());
+    }
+
+    /// The server took the call in `channel` (`None`: it did not say which)
+    /// off this device.
+    pub(super) fn call_taken(&mut self, channel: Option<ChannelId>) {
+        self.desk.calls.taken(channel);
         self.calls_changed(Vec::new(), Vec::new());
     }
 
@@ -260,6 +284,13 @@ impl Task {
         if let Some(q) = self.desk.queued.take() {
             let _ = q.reply.send(ActionOutcome::NotSent);
         }
+    }
+
+    /// The session ended for good: no call rings here any more, and none was
+    /// missed.
+    pub(super) fn calls_over(&mut self) {
+        self.desk.calls = Calls::default();
+        self.calls_changed(Vec::new(), Vec::new());
     }
 
     /// The server refused a ring.

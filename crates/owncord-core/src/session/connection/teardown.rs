@@ -14,12 +14,14 @@ impl Task {
     /// Teardown and terminal path: answers final commands until `Close`.
     /// When `kill` fires it stops waiting, aborts every task it owns and
     /// joins them.
-    pub(in crate::session) async fn drain(mut self, live: Option<Live>) -> SessionExit {
-        let mut live = live;
+    pub(in crate::session) async fn drain(mut self, mut live: Option<Live>) -> SessionExit {
         let kill = self.kill.clone();
         while self.close_reply.is_none() {
-            // Cancel safety: `cancelled` and `mpsc::Receiver::recv` are
-            // cancel-safe.
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
+            // Cancel safety: `cancelled` and `recv` are cancel-safe;
+            // `reserve` only loses its place in the queue.
             let cmd = tokio::select! {
                 biased;
                 () = kill.cancelled() => break,
@@ -31,6 +33,10 @@ impl Task {
                 }
                 Some(r) = self.act_rx.recv() => {
                     self.on_act_result(r);
+                    continue;
+                }
+                permit = voice_room.reserve(), if backlog => {
+                    self.on_voice_room(permit);
                     continue;
                 }
             };

@@ -89,6 +89,9 @@ struct VoiceKeys {
     down: Option<String>,
     /// The keys page shows: the keys are watched outside a call too.
     testing: bool,
+    /// How many places show the microphone's level: the push-to-talk key is
+    /// watched outside a call too.
+    levels: usize,
     /// A key is being picked there: no press toggles anything.
     picking: bool,
     /// What the page shows of the keys.
@@ -124,22 +127,17 @@ impl VoiceKeys {
         }
     }
 
-    /// Watches the picked keys during a call and on the keys page, and
-    /// nothing otherwise.
+    /// Watches the picked keys during a call and on the keys page, the
+    /// push-to-talk key also where the microphone's level shows, and nothing
+    /// otherwise.
     fn follow(&mut self, in_call: bool) {
         let picked = self.picked();
-        let keys = if in_call || self.testing {
-            Watched {
-                push_to_talk: if self.testing {
-                    picked.talk_key
-                } else {
-                    picked.talk
-                },
-                mute: picked.mute,
-                deafen: picked.deafen,
-            }
-        } else {
-            Watched::default()
+        let all = in_call || self.testing;
+        let talk = picked.talk.filter(|_| all || self.levels > 0);
+        let keys = Watched {
+            push_to_talk: if self.testing { picked.talk_key } else { talk },
+            mute: picked.mute.filter(|_| all),
+            deafen: picked.deafen.filter(|_| all),
         };
         if keys != self.watched {
             self.watched = keys;
@@ -164,10 +162,14 @@ impl VoiceKeys {
         Some(u16::try_from(voice.int(registry::PUSH_TO_TALK_RELEASE_MS)).unwrap_or(0))
     }
 
-    /// Whether the operating system's side sees the same Ctrl+Shift presses
-    /// as our window does.
-    fn seen_twice(&self) -> bool {
-        self.watched != Watched::default()
+    /// Whether the operating system's side watches Ctrl+Shift with `key`.
+    fn watches(&self, key: KeyCode) -> bool {
+        [self.watched.mute, self.watched.deafen].contains(&Some(key))
+    }
+
+    /// Whether it sees the same presses of `key` as our window does.
+    fn seen_twice(&self, key: KeyCode) -> bool {
+        self.watches(key)
             && self
                 .global
                 .as_ref()
@@ -221,7 +223,8 @@ fn arm(cx: &mut App) {
     let told = std::mem::replace(&mut keys.failing, failing);
     show_talk(cx);
     if failing && !told {
-        Toast::new(ToastKind::Warning, Text::new(Key::TalkNotWorking)).show(cx);
+        let toast = Toast::new(ToastKind::Warning, Text::new(Key::TalkNotWorking));
+        crate::voice::notices::show_at_call(toast, cx);
     }
 }
 
@@ -316,6 +319,7 @@ pub(crate) fn start_with(
         watched: Watched::default(),
         down: None,
         testing: false,
+        levels: 0,
         picking: false,
         now,
         seen: Held::default(),

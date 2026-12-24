@@ -16,15 +16,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Entity, Subscription, TestAppContext};
+use owncord_app::actions::chat;
 use owncord_app::alerts::{self, sounds};
 use owncord_app::follow::notifications;
 use owncord_app::voice::dm_alerts;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, IncomingCall,
-    LiveAlert, MemberRow, OutgoingCall, Rev, RingPhase, SessionId, UserId, UserStatus,
-    VoiceRoomWarning,
+    AlertSink as _, CallEvent, CallsView, ChannelId, DeltaGroup, DeltaKind, DmCallOutcome,
+    IncomingCall, LiveAlert, MemberRow, OutgoingCall, Rev, RingPhase, SessionId, UserId,
+    UserStatus, VoiceRoomWarning,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_ui::ToastKind;
@@ -32,9 +33,10 @@ use owncord_ui::toast::{clear, shown};
 use owncord_viewmodel::{ViewModels, fixtures};
 use recorder::Recorder;
 
-/// `ann` (user 5) in a 1:1, and a group.
+/// `ann` (user 5, whose handle is [`HANDLE`]) in a 1:1, and a group.
 const DM: i64 = 50;
 const GROUP: i64 = 51;
+const HANDLE: &str = "ab_1987";
 
 struct Rig {
     models: Entity<ViewModels>,
@@ -57,7 +59,7 @@ fn incoming(dm: i64) -> IncomingCall {
     IncomingCall {
         channel: channel(dm),
         from: UserId::new(5).unwrap(),
-        username: "ann".into(),
+        username: HANDLE.into(),
         until: Instant::now() + Duration::from_secs(30),
     }
 }
@@ -100,6 +102,12 @@ fn rig(cx: &mut TestAppContext) -> Rig {
             fixtures::group(GROUP, "Raid", None, &[2, 5], "hi"),
         ];
         fixtures::set_dms(&m, session(), dms, cx);
+        let mut ann = MemberRow::new(UserId::new(5).unwrap(), "ann");
+        ann.username = HANDLE.into();
+        let row = DeltaKind::MemberChanged { row: Arc::new(ann) };
+        m.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(101), vec![row]), cx);
+        });
         m.update(cx, |m, cx| {
             m.servers
                 .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));
@@ -255,6 +263,19 @@ fn a_missed_call_is_said_and_a_replaced_one_only_here(cx: &mut TestAppContext) {
     assert_eq!(said(cx), ["Missed call from ann"]);
 }
 
+/// Somebody the member list does not know is named by their handle.
+#[gpui::test]
+fn a_caller_nobody_knows_is_named_by_the_handle(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let stranger = IncomingCall {
+        from: UserId::new(99).unwrap(),
+        ..incoming(DM)
+    };
+    let missed = vec![CallEvent::Missed(stranger)];
+    rig.turn(CallsView::default(), missed, cx);
+    assert_eq!(said(cx), ["Missed call from ab_1987"]);
+}
+
 /// With more servers the toast says which one, but not its address while
 /// streaming.
 #[gpui::test]
@@ -394,6 +415,34 @@ fn a_ring_that_never_went_out_is_said_away_from_its_panel(cx: &mut TestAppContex
     assert!(kept(cx));
     people(DM, &[1], cx);
     assert!(!kept(cx), "another call");
+}
+
+/// Edge cases: the call was lost and joined again before it could ring, and
+/// a call that the server refused.
+#[gpui::test]
+fn a_call_that_came_back_without_its_ring_says_so(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look(true, None, cx);
+    let calls = rig.models.read_with(cx, |m, _| m.calls.clone());
+    let not_joined = |number, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let models = rig.models.downgrade();
+            let dm = (session(), channel(DM));
+            chat::rang(&models, dm, number, DmCallOutcome::NotJoined, cx);
+        });
+        said(cx)
+    };
+    let refused = calls.update(cx, |c, _| c.try_ring());
+    assert!(not_joined(refused, cx).is_empty(), "in no call");
+
+    cx.update(|cx| {
+        fixtures::set_voice(&rig.models, session(), DM, &[1], cx);
+        fixtures::call_in(&rig.models, session(), DM, Duration::ZERO, cx);
+    });
+    let [older, newer] = [(); 2].map(|()| calls.update(cx, |c, _| c.try_ring()));
+    assert!(not_joined(older, cx).is_empty(), "the newer one goes on");
+    assert_eq!(not_joined(newer, cx), ["Your call did not go out"]);
+    assert!(calls.read_with(cx, |c, _| c.failed().is_some()));
 }
 
 #[gpui::test]

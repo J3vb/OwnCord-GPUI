@@ -27,6 +27,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "take_voice_notices",
     // A join with a password takes the path of a join without one.
     "join_voice_with_password",
+    "cancel_voice_join",
     // Shared sounds go through the media server; the interop tests hear them
     // there.
     "share_sound",

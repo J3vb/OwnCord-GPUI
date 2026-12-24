@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_voice_api::{
-    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareQuality,
-    SharedSound, VideoFormat, VoiceError, VoiceOutputKind,
+    PictureSize, ScreenShare, ScreenShareProblem, ScreenShareState, ShareQuality, SharedSound,
+    VideoFormat, VoiceError, VoiceOutputKind,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -20,8 +20,8 @@ use super::super::video::Own;
 use super::super::video_format::FormatPick;
 use super::publish_video::{CallVideo, budget, budgeted};
 use super::{Call, EngineTask};
-use crate::room::VideoSpec;
-use crate::screen::{CaptureState, ScreenCapture, Screens, bitrate, problem, rate};
+use crate::room::{Copies, VideoSpec};
+use crate::screen::{CaptureState, ScreenCapture, ScreenProblem, Screens, bitrate, problem, rate};
 use crate::video::TrackFrames;
 
 /// How often black goes out in place of the source before.
@@ -33,15 +33,16 @@ const BLACK_EVERY: Duration = Duration::from_millis(500);
 const REST_AFTER: Duration = Duration::from_secs(20);
 
 /// How long the source before comes back when another one does not work.
-/// Later nobody expects it on the air any more.
-const KEEP_FOR: Duration = Duration::from_secs(5);
+/// Later nobody expects it on the air any more. Longer than a desktop's own
+/// capture waits for its first picture.
+const KEEP_FOR: Duration = Duration::from_secs(8);
 
 /// Another source, which starts beside the one before.
 struct Next {
     capture: ScreenCapture,
     /// Until when the one before is kept, which nobody sees any more. `None`
-    /// while the desktop asks the user what to share: then it goes on until
-    /// they picked, and also when they do not.
+    /// while the desktop asks the user what to share: it goes on until they
+    /// picked, and also when they do not.
     until: Option<Instant>,
 }
 
@@ -100,12 +101,11 @@ impl LocalScreen {
             && let Some(before) = &mut self.capture
             && !before.follow(share, rests)
         {
-            let asks = matches!(share.source, ScreenSource::Desktop { .. });
             let another = self.shares.is_some_and(|s| s.source != share.source);
-            if (asks || another) && matches!(before.state(), CaptureState::Running(_)) {
+            if another && matches!(before.state(), CaptureState::Running(_)) {
                 self.next = Some(Next {
                     capture: start(),
-                    until: (!asks).then_some(now + KEEP_FOR),
+                    until: None,
                 });
             } else {
                 self.capture = None;
@@ -113,6 +113,9 @@ impl LocalScreen {
         }
         if let Some(mut next) = self.next.take() {
             next.capture.look(now);
+            if next.until.is_none() && !next.capture.asks() {
+                next.until = Some(now + KEEP_FOR);
+            }
             let hidden = next.until.is_some();
             if let Some(before) = &mut self.capture {
                 // The one before goes on as it is wanted now.
@@ -128,19 +131,23 @@ impl LocalScreen {
                         && next.until.is_none_or(|until| until > now) =>
                 {
                     before.look(now);
+                    let before = before.state();
                     self.next = Some(next);
-                    if hidden {
-                        return Some(CaptureState::Starting);
-                    }
+                    return Some(if hidden {
+                        CaptureState::Starting
+                    } else {
+                        before
+                    });
                 }
                 Some(before) if let CaptureState::Ended(why) = next.capture.state() => {
                     tracing::info!(target: "owncord_voice", ?why, "the share before goes on");
-                    match self.shares.filter(|_| hidden) {
+                    match self.shares.filter(|_| why != ScreenProblem::Declined) {
                         Some(kept) => {
                             before.follow(&kept, rests);
                             self.kept = Some(kept);
                             return Some(before.state());
                         }
+                        // The user wants no other one after all.
                         None => before.stay_for(&next.capture),
                     }
                 }
@@ -238,9 +245,13 @@ impl CallScreen {
         now: Instant,
     ) -> VideoSpec {
         let (format, hardware) = video.format(&mut self.pick, chosen, now);
-        let copy = share.copy
-            && !matches!(share.quality, ShareQuality::Low | ShareQuality::Source)
+        let room = !matches!(share.quality, ShareQuality::Low | ShareQuality::Source)
             && VideoSpec::share_copy_fits(budget);
+        let copies = match (share.copy, room) {
+            (false, _) => Copies::Off,
+            (true, false) => Copies::NoRoom,
+            (true, true) => Copies::On,
+        };
         VideoSpec {
             screen: Some(share.mode),
             format,
@@ -248,7 +259,7 @@ impl CallScreen {
             size,
             fps: rate(share),
             bitrate: budgeted(bitrate(share), budget),
-            copies: copy,
+            copies,
         }
     }
 }

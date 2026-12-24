@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px, relative,
+    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    fill, point, prelude::FluentBuilder as _, px, size,
 };
-use owncord_client::clips::{Speed, VoiceClip};
+use owncord_client::clips::{Speed, VoiceClip, loudest};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_services::clips::{ClipPlace, ClipView, Clips, VoiceView};
 use owncord_services::downloads::{Download, Downloads, failure_text};
@@ -161,6 +161,19 @@ pub(crate) fn card(
         .into_any_element()
 }
 
+/// A bar and the gap after it.
+const BAR_STEP: f32 = 4.;
+const BAR_GAP: f32 = 2.;
+
+/// As many bars of `levels` as fit in `width`, each the loudest of the ones
+/// it stands for, and how wide one is.
+fn fitting(levels: &[f32], width: f32) -> (Vec<f32>, f32) {
+    let room = ((width + BAR_GAP) / BAR_STEP).max(0.) as usize;
+    let count = levels.len().min(room);
+    let bar = (width + BAR_GAP) / count.max(1) as f32 - BAR_GAP;
+    (loudest(levels, count), bar)
+}
+
 /// The bars, filled up to `at`.
 fn wave(
     session: SessionId,
@@ -172,14 +185,24 @@ fn wave(
 ) -> AnyElement {
     let t = Theme::of(cx);
     let (played, rest) = (t.colors.accent, t.colors.text_muted);
-    let filled = (at * clip.bars.len() as f32).round() as usize;
-    let bars = clip.bars.iter().enumerate().map(move |(i, level)| {
-        div()
-            .flex_1()
-            .h(relative(0.12 + level.clamp(0., 1.) * 0.88))
-            .rounded(px(1.))
-            .bg(if i < filled { played } else { rest })
-    });
+    let levels = clip.bars.clone();
+    let bars = canvas(
+        |_, _, _| (),
+        move |area, (), window, _| {
+            let (bars, wide) = fitting(&levels, area.size.width.as_f32());
+            let filled = (at * bars.len() as f32).round() as usize;
+            for (i, level) in bars.into_iter().enumerate() {
+                let high = WAVE_H * (0.12 + level.clamp(0., 1.) * 0.88);
+                let at = point(
+                    area.left() + px(i as f32 * (wide + BAR_GAP)),
+                    area.top() + px((WAVE_H - high) / 2.),
+                );
+                let color = if i < filled { played } else { rest };
+                let bar = Bounds::new(at, size(px(wide), px(high)));
+                window.paint_quad(fill(bar, color).corner_radii(px(1.)));
+            }
+        },
+    );
     div()
         .id(ElementId::NamedInteger(
             format!("voice-wave-{ix}").into(),
@@ -189,11 +212,8 @@ fn wave(
         .relative()
         .h(px(WAVE_H))
         .w_full()
-        .flex()
-        .items_center()
-        .gap(px(2.))
         .cursor_pointer()
-        .children(bars)
+        .child(bars.absolute().size_full())
         // A drag here moves through the message.
         .child(press_bar(move |at, cx| {
             Clips::seek_voice(session, &id, at, cx);
@@ -211,5 +231,16 @@ mod tests {
         assert_eq!(time_left(length, 0.), "1:02");
         assert_eq!(time_left(length, 0.5), "0:31");
         assert_eq!(time_left(length, 1.), "0:00");
+    }
+
+    #[test]
+    fn a_narrow_chat_shows_as_many_bars_as_fit() {
+        let mut levels = vec![0.2; 64];
+        levels[10] = 0.9;
+        let (bars, wide) = fitting(&levels, 84.);
+        assert!(bars.len() >= 15 && wide >= 1., "{} of {wide}", bars.len());
+        assert_eq!(bars.iter().filter(|b| **b == 0.9).count(), 1, "the loudest");
+        assert_eq!(fitting(&levels, 300.).0, levels, "all in a wide one");
+        assert!(fitting(&levels, 0.).0.is_empty() && fitting(&[], 84.).0.is_empty());
     }
 }

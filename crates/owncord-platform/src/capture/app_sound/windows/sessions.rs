@@ -1,20 +1,19 @@
-//! The apps that have the default output open, with the name and the icon in
-//! the file they run.
+//! The apps that have an output open, with the name and the icon in the file
+//! they run.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
-    eMultimedia, eRender,
+    AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, IAudioSessionControl2,
+    IAudioSessionEnumerator, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, eRender,
 };
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
-use windows::core::{HRESULT, HSTRING, Interface, Result};
+use windows::core::{HSTRING, Interface, Result};
 
 use super::super::rules::{Session, file_name, file_stem, grouped, part};
 use super::super::{App, AppId, SoundProblem};
@@ -34,20 +33,9 @@ fn session(all: &IAudioSessionEnumerator, index: i32) -> Result<Option<Session>>
     }))
 }
 
-fn sessions() -> Result<Vec<Session>> {
-    // SAFETY: a plain call on a thread with COM.
-    let devices: IMMDeviceEnumerator =
-        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
-    // SAFETY: a live object.
-    let device = match unsafe { devices.GetDefaultAudioEndpoint(eRender, eMultimedia) } {
-        // A PC without an output.
-        Err(error) if error.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => {
-            return Ok(Vec::new());
-        }
-        device => device?,
-    };
+fn sessions_of(output: &IMMDevice) -> Result<Vec<Session>> {
     // SAFETY: a live device; this interface takes no parameters.
-    let manager: IAudioSessionManager2 = unsafe { device.Activate(CLSCTX_ALL, None) }?;
+    let manager: IAudioSessionManager2 = unsafe { output.Activate(CLSCTX_ALL, None) }?;
     // SAFETY: a live object.
     let all = unsafe { manager.GetSessionEnumerator() }?;
     // SAFETY: a live list.
@@ -56,6 +44,35 @@ fn sessions() -> Result<Vec<Session>> {
     Ok((0..count)
         .filter_map(|index| session(&all, index).ok().flatten())
         .collect())
+}
+
+/// The sessions of every output: an app can be set to play on another one
+/// than the default.
+fn sessions() -> Result<Vec<Session>> {
+    // SAFETY: a plain call on a thread with COM.
+    let devices: IMMDeviceEnumerator =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
+    // SAFETY: a live object. A PC without an output gives an empty list.
+    let outputs = unsafe { devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }?;
+    // SAFETY: a live list.
+    let count = unsafe { outputs.GetCount() }?;
+    let (mut all, mut failed) = (None, None);
+    for index in 0..count {
+        // SAFETY: a live list; an index past its end is an error.
+        let output = unsafe { outputs.Item(index) };
+        match output.and_then(|output| sessions_of(&output)) {
+            Ok(sessions) => all.get_or_insert_with(Vec::new).extend(sessions),
+            // Such as one that was just unplugged: the others count.
+            Err(error) => {
+                tracing::info!(target: "owncord_platform", %error, "an output gives no apps");
+                failed = Some(error);
+            }
+        }
+    }
+    match (all, failed) {
+        (None, Some(error)) => Err(error),
+        (all, _) => Ok(all.unwrap_or_default()),
+    }
 }
 
 /// What is at `name` in the version part of a file, which counts in `unit`

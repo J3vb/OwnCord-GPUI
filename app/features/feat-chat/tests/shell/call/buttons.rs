@@ -99,15 +99,7 @@ fn the_voice_panels_buttons_need_the_call_and_the_right(cx: &mut TestAppContext)
 fn the_dm_panels_buttons_need_the_call_and_the_right(cx: &mut TestAppContext) {
     const NAMES: [&str; 3] = ["call-camera", "call-screen", "call-music"];
     let mut o = in_call(cx, size(px(1440.), px(800.)));
-    o.vcx.update(|_, cx| {
-        let dms = vec![fixtures::dm(DM, "ann", 2, "hello")];
-        fixtures::set_dms(&o.models, session(), dms, cx);
-        let navigator = o.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.open_channel(session(), ch(DM));
-            cx.notify();
-        });
-    });
+    o.shows_dm(DM);
     status(&mut o, |s| *s = joining(session(), DM));
     assert_eq!(pressed(&mut o, NAMES), [0, 0, 0]);
     o.vcx.update(|_, cx| {

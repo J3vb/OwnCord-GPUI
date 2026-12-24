@@ -1,10 +1,50 @@
 //! Whose shared screens the user muted, per server, for the next time those
 //! people share.
 
-use owncord_persist::{MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER};
+use std::collections::BTreeMap;
+
+use owncord_persist::MAX_VOLUMES_PER_SERVER;
 use owncord_proto::UserId;
 
-use super::ServerVolumes;
+use super::{ServerVolumes, about, has_room};
+
+/// Server key to the people whose streams are muted; the one muted longest
+/// ago comes first.
+type MutedStreams = BTreeMap<String, Vec<i64>>;
+
+/// The streams the current client keeps muted, under our server keys.
+pub(super) fn from_current_client(
+    prefs: &BTreeMap<String, serde_json::Value>,
+    key_of: &impl Fn(&str) -> Option<String>,
+) -> MutedStreams {
+    let mut found = MutedStreams::new();
+    for (name, _) in prefs.iter().filter(|(_, v)| v.as_bool() == Some(true)) {
+        if let Some(("userStreamMute", user, key)) = about(name, key_of) {
+            found.entry(key).or_default().push(user.get());
+        }
+    }
+    found
+}
+
+/// Adds to `ours` who of `from` is not in it, as muted before everyone who
+/// is; returns how many were.
+pub(super) fn add(ours: &mut MutedStreams, from: &MutedStreams) -> usize {
+    let mut taken = 0;
+    for (key, theirs) in from {
+        if theirs.is_empty() || !has_room(ours, key) {
+            continue;
+        }
+        let ours = ours.entry(key.clone()).or_default();
+        let room = MAX_VOLUMES_PER_SERVER.saturating_sub(ours.len());
+        let new: Vec<i64> = (theirs.iter().copied())
+            .filter(|user| !ours.contains(user))
+            .take(room)
+            .collect();
+        taken += new.len();
+        ours.splice(0..0, new);
+    }
+    taken
+}
 
 impl ServerVolumes {
     /// Whether the screen `user` shares was muted.
@@ -22,10 +62,7 @@ impl ServerVolumes {
         }
         let mut file = self.store.lock();
         let servers = &mut file.muted_streams;
-        let room = servers.contains_key(&*self.server)
-            || (servers.len() < MAX_VOLUME_SERVERS
-                && self.server.len() <= MAX_VOLUME_SERVER_KEY_BYTES);
-        if !room {
+        if !has_room(servers, &self.server) {
             tracing::warn!("no room to save a mute for another server");
             return;
         }
@@ -66,6 +103,47 @@ mod tests {
         a.set_stream_muted(uid(7), false);
         assert!(!a.stream_muted(uid(7)));
         assert!(store.lock().muted_streams.is_empty(), "nothing left behind");
+    }
+
+    /// Edge case: what was muted here stays, also when the list is full.
+    #[test]
+    fn the_current_clients_muted_streams_come_over() {
+        use serde_json::json;
+
+        let uid = |n: i64| UserId::new(n).unwrap();
+        let prefs = [
+            ("userStreamMute_7:a.example:8443", json!(true)),
+            ("userStreamMute_8:a.example:8443", json!(false)),
+            ("userStreamMute_9:b.example", json!(true)),
+            // No server, and no such person.
+            ("userStreamMute_7", json!(true)),
+            ("userStreamMute_0:b.example", json!(true)),
+        ];
+        let prefs = (prefs.into_iter())
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+        let found = super::super::from_current_client(&prefs, |h| Some(h.to_owned()));
+        let muted = BTreeMap::from([
+            ("a.example:8443".to_owned(), vec![7]),
+            ("b.example".to_owned(), vec![9]),
+        ]);
+        assert_eq!(found.muted_streams, muted);
+        assert!(found.servers.is_empty() && found.music.is_empty());
+
+        let store = Arc::new(PeerVolumeStore::default());
+        let (a, b) = (store.server("a.example:8443"), store.server("b.example"));
+        a.set_stream_muted(uid(3), true);
+        assert_eq!(store.import(&found), 2);
+        assert!(a.stream_muted(uid(3)) && a.stream_muted(uid(7)));
+        assert!(b.stream_muted(uid(9)));
+        assert_eq!(store.import(&found), 0, "once");
+
+        let max = MAX_VOLUMES_PER_SERVER as i64;
+        (10..max + 8).for_each(|user| b.set_stream_muted(uid(user), true));
+        let more = MutedStreams::from([("b.example".to_owned(), vec![1, 2, 4])]);
+        assert_eq!(add(&mut store.lock().muted_streams, &more), 1);
+        assert!(b.stream_muted(uid(9)) && !b.stream_muted(uid(2)));
+        assert!(store.lock().within_bounds());
     }
 
     #[test]

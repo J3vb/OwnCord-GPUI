@@ -166,6 +166,14 @@ impl Calls {
         self.outgoing = None;
     }
 
+    /// The call in `channel` (`None`: any) is not held here any more: the
+    /// user's own ring there is over, also while they are in it on another
+    /// device.
+    pub fn taken(&mut self, channel: Option<ChannelId>) {
+        self.outgoing
+            .take_if(|o| channel.is_none_or(|c| o.channel == c));
+    }
+
     /// `channel` is gone (a closed DM, a group left): nothing about it is
     /// kept, and its ring was not missed.
     pub fn forget(&mut self, channel: ChannelId) {

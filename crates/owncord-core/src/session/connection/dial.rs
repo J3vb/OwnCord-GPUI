@@ -124,6 +124,7 @@ impl Task {
     pub(in crate::session) fn terminate(&mut self, r: TerminalReason) {
         self.terminal = Some(r);
         self.set_state(ConnectionState::Terminal(r));
+        self.calls_over();
         self.voice(VoiceSignal::SessionOver);
     }
 

@@ -43,6 +43,8 @@ fn uid(id: i64) -> UserId {
 /// A connected session of one of the two sides of a call.
 trait CallsHarness {
     async fn connected(server: &FakeServer) -> Self;
+    /// `voice_room`: how many voice signals can wait for the orchestrator.
+    async fn with_voice_room(server: &FakeServer, voice_room: usize) -> Self;
     async fn online(&mut self);
     fn look(&mut self) -> &DeltaView;
     fn calls(&mut self) -> Arc<CallsView>;
@@ -55,10 +57,14 @@ trait CallsHarness {
 
 impl CallsHarness for Harness {
     async fn connected(server: &FakeServer) -> Self {
+        Self::with_voice_room(server, 64).await
+    }
+
+    async fn with_voice_room(server: &FakeServer, voice_room: usize) -> Self {
         server.add_account(TOKEN, ME, "me");
         let conn = MemConnector::new(server.clone());
         let alerts = Arc::new(Collect::default());
-        let mut h = Harness::spawn(server.clone(), panes(), 64, |p| {
+        let mut h = Harness::spawn(server.clone(), panes(), voice_room, |p| {
             p.connector = Arc::new(conn.clone());
             p.dms = server.dms_for(ME);
             p.alerts = Some(alerts.clone() as Arc<dyn AlertSink>);
@@ -581,5 +587,109 @@ async fn a_voice_channel_keeps_its_start_and_status_until_it_empties() {
         .unwrap();
     alice.send("voice_leave", json!({}));
     h.until("gone", |h| h.look().voice_rooms.is_empty()).await;
+    h.finish().await;
+}
+
+/// A session that ended for good hears nothing more of its calls: neither the
+/// one that rings here nor the user's own ring goes on.
+#[tokio::test(start_paused = true)]
+async fn a_ring_ends_with_its_session() {
+    for own in [false, true] {
+        let server = FakeServer::new();
+        let alice = device(&server, "alice", ALICE, "alice");
+        let dm = server.add_dm(ALICE, 0);
+        let mut h = Harness::connected(&server).await;
+        member(&server, ALICE, "online");
+        let mut ring = None;
+        if own {
+            h.sit(dm).await;
+            ring = Some(h.act(CallAction::Ring { channel: ch(dm) }));
+            h.until("calling", |h| h.phase().is_some()).await;
+        } else {
+            alice.send("voice_join", json!({"channel_id": dm}));
+            alice.send("call_ring", json!({"channel_id": dm}));
+            h.until("ringing", |h| h.calls().incoming.is_some()).await;
+        }
+        let banned = json!({"type": "error", "payload": {"code": "BANNED", "message": "banned"}});
+        server.inject_to(TOKEN, &banned.to_string());
+        h.until("over", |h| {
+            matches!(*h.handle.state().borrow(), ConnectionState::Terminal(_))
+        })
+        .await;
+        h.until("quiet", |h| *h.calls() == CallsView::default())
+            .await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let rang: &[_] = if own { &[] } else { &[(true, dm)] };
+        assert_eq!(h.alerts.calls(), rang, "not missed");
+        drop(ring);
+        h.finish().await;
+    }
+}
+
+/// The end of a session reaches the call held on it, also when the voice
+/// signals before it still fill the queue then.
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_session_reaches_a_busy_call() {
+    let server = FakeServer::new();
+    let mut h = Harness::with_voice_room(&server, 1).await;
+    let banned = json!({"type": "error", "payload": {"code": "BANNED", "message": "banned"}});
+    server.inject_to(TOKEN, &banned.to_string());
+    h.until("over", |h| {
+        matches!(*h.handle.state().borrow(), ConnectionState::Terminal(_))
+    })
+    .await;
+    let end = async {
+        while let Some(signal) = h.voice.recv().await {
+            if matches!(signal, owncord_core::VoiceSignal::SessionOver) {
+                return true;
+            }
+        }
+        false
+    };
+    let told = tokio::time::timeout(Duration::from_secs(5), end).await;
+    assert_eq!(told, Ok(true));
+    h.finish().await;
+}
+
+/// The user goes on with their call on another device: the room still has
+/// them, alone, and the calling tone ends here.
+#[tokio::test(start_paused = true)]
+async fn a_ring_ends_when_another_device_takes_the_call() {
+    let server = FakeServer::new();
+    let _alice = device(&server, "alice", ALICE, "alice");
+    let dm = server.add_dm(ALICE, 0);
+    let mut h = Harness::connected(&server).await;
+    member(&server, ALICE, "online");
+    h.sit(dm).await;
+    let ring = h.act(CallAction::Ring { channel: ch(dm) });
+    h.until("calling", |h| h.phase().is_some()).await;
+    for (channel, over) in [(VOICE, false), (dm, true)] {
+        let moved = json!({"channel_id": channel, "reason": "moved_to_other_device"});
+        let frame = json!({"type": "voice_disconnected", "payload": moved});
+        server.inject_to(TOKEN, &frame.to_string());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(h.phase().is_none(), over, "{channel}");
+    }
+    assert!(h.voice_row(ME).is_some_and(|v| v.channel_id == ch(dm)));
+    drop(ring);
+    h.finish().await;
+}
+
+/// The user is taken out of a group while its call rings: the ring ends, and
+/// the call was not missed.
+#[tokio::test(start_paused = true)]
+async fn a_group_that_is_gone_was_not_missed() {
+    let server = FakeServer::new();
+    let alice = device(&server, "alice", ALICE, "alice");
+    let group = server.add_group(ALICE, &[ALICE, ME, BOB], "trio");
+    let mut h = Harness::connected(&server).await;
+    alice.send("voice_join", json!({"channel_id": group}));
+    alice.send("call_ring", json!({"channel_id": group}));
+    h.until("ringing", |h| h.calls().incoming.is_some()).await;
+    let gone = json!({"type": "dm_channel_close", "payload": {"channel_id": group}});
+    server.inject_to(TOKEN, &gone.to_string());
+    h.until("quiet", |h| h.calls().incoming.is_none()).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(h.alerts.calls(), [(true, group)]);
     h.finish().await;
 }

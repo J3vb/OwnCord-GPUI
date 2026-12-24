@@ -2,6 +2,7 @@
 //! and self-mute.
 
 use std::panic::AssertUnwindSafe;
+use std::time::Duration;
 
 use futures_util::FutureExt;
 use owncord_voice_api::{VoiceError, VoiceOutputKind};
@@ -23,26 +24,29 @@ pub(super) enum Mic {
     Live(Box<dyn LocalMic>),
     /// Its publication is being ended (the media server withdrew it).
     Withdrawing,
-    /// The last `tries` publishes failed. Retried at `retry_at` (after
-    /// [`retry_delay`]), up to [`MAX_PUBLISH_TRIES`] in a row; after that
-    /// on the next unmute.
+    /// The last `tries` publishes failed. Retried at `retry_at`, or on an
+    /// unmute and after a reconnect if that is sooner. `None`: the room has
+    /// no way to publish.
     Failed {
         tries: u32,
         retry_at: Option<Instant>,
     },
 }
 
-/// Publishes of one room's microphone that may fail in a row before the
-/// engine waits for the next unmute.
+/// Quick tries at a publish, [`retry_delay`] apart. After so many failures in
+/// a row the client is told that the microphone is not sent.
 pub(crate) const MAX_PUBLISH_TRIES: u32 = 4;
+
+/// Between the tries after those.
+const SLOW_RETRY: Duration = Duration::from_secs(30);
 
 impl EngineTask {
     /// Publishes the microphone when the room is live, keyed and secured,
     /// the media server takes a microphone from this user, it is not muted,
-    /// and a capture path exists. After a
-    /// failure it waits for its retry time unless `now` (an unmute). The
-    /// publish runs in the task set; its result comes back as
-    /// `Done::Published`.
+    /// and a capture path exists. After a failure it waits for its retry time
+    /// unless `now` (an unmute, a restored connection), and while the SDK
+    /// restores the connection it waits for that. The publish runs in the task
+    /// set; its result comes back as `Done::Published`.
     pub(super) fn publish_if_due(&mut self, now: bool) {
         if !self.audio.captures() {
             return;
@@ -54,7 +58,11 @@ impl EngineTask {
             return;
         }
         let Media::Live {
-            id, room, audio, ..
+            id,
+            room,
+            audio,
+            restoring: None,
+            ..
         } = &mut call.media
         else {
             return;
@@ -69,7 +77,8 @@ impl EngineTask {
         }
         let tries = match audio.mic {
             Mic::Failed { tries, .. } => tries,
-            _ => 0,
+            // In a new room the run of failures goes on, with quick tries.
+            _ => call.publish_tries.min(1),
         };
         let Some(publish) = room.publish_microphone(call.mic_bitrate) else {
             // No publish path in this room: no timed retry either.
@@ -132,22 +141,63 @@ impl EngineTask {
                 self.audio.attach_microphone(Some(mic.sink()));
                 audio.mic = Mic::Live(mic);
                 call.publish_tries = 0;
+                self.mic_not_sent(false).await;
             }
             Err(PublishFailed) => {
-                let tries = call.publish_tries + 1;
+                let tries = call.publish_tries.saturating_add(1);
                 call.publish_tries = tries;
-                let retry_at =
-                    (tries < MAX_PUBLISH_TRIES).then(|| Instant::now() + retry_delay(tries));
+                let quick = tries < MAX_PUBLISH_TRIES;
+                let wait = if quick {
+                    retry_delay(tries)
+                } else {
+                    SLOW_RETRY
+                };
                 tracing::info!(target: "owncord_voice", tries, "microphone not published");
-                audio.mic = Mic::Failed { tries, retry_at };
-                // Told once per run of failures.
-                if tries == 1 {
+                audio.mic = Mic::Failed {
+                    tries,
+                    retry_at: Some(Instant::now() + wait),
+                };
+                // Told once per run of failures, and only who wants to be
+                // heard.
+                if muted {
+                    return;
+                }
+                if tries == 1 && !call.mic_not_sent {
                     let owner = call.owner;
                     self.emit(owner, VoiceOutputKind::Error(VoiceError::Microphone))
                         .await;
                 }
+                if !quick {
+                    self.mic_not_sent(true).await;
+                }
             }
         }
+    }
+
+    /// Tells the client whether the microphone cannot be sent for now.
+    async fn mic_not_sent(&mut self, not_sent: bool) {
+        if let Some(call) = self.call.as_mut()
+            && call.mic_not_sent != not_sent
+        {
+            call.mic_not_sent = not_sent;
+            let owner = call.owner;
+            self.emit(owner, VoiceOutputKind::MicrophoneNotSent(not_sent))
+                .await;
+        }
+    }
+
+    /// The failures so far no longer count: the next one is told again.
+    async fn forget_mic_tries(&mut self) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.publish_tries = 0;
+        if let Media::Live { audio, .. } = &mut call.media
+            && let Mic::Failed { tries, .. } = &mut audio.mic
+        {
+            *tries = 0;
+        }
+        self.mic_not_sent(false).await;
     }
 
     /// Ends the publication of room `id`'s live microphone; captured frames
@@ -209,6 +259,7 @@ impl EngineTask {
         let owner = call.owner;
         self.emit(owner, VoiceOutputKind::ListenOnly(!allowed))
             .await;
+        self.forget_mic_tries().await;
         if allowed {
             self.publish_if_due(true);
         } else {
@@ -233,7 +284,7 @@ impl EngineTask {
     /// Applies the call's mute (self-mute or deafen) to the capture and the
     /// track, publishes on an unmute, and reports the ring.
     pub(super) async fn apply_mute(&mut self) {
-        let Some(call) = self.call.as_ref() else {
+        let Some(call) = self.call.as_mut() else {
             return;
         };
         let muted = call.mic_muted();
@@ -243,11 +294,16 @@ impl EngineTask {
                 mic: Mic::Live(mic),
                 ..
             },
+            stats,
             ..
-        } = &call.media
+        } = &mut call.media
         {
             mic.set_muted(muted);
+            if muted {
+                stats.meter.muted();
+            }
         }
+        self.forget_mic_tries().await;
         if !muted {
             self.publish_if_due(true);
         }

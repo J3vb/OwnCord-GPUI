@@ -6,6 +6,11 @@ use owncord_client::types::ScreenSource;
 use super::{ScreenShares, ShareChoice, Shared};
 
 impl ScreenShares {
+    /// What is shared, as the call was asked last.
+    pub(crate) fn source(&self) -> Option<ScreenSource> {
+        self.shared.as_ref().map(|s| s.share.source)
+    }
+
     /// Shares `source` from now on, also in place of another one.
     pub(super) fn share(
         &mut self,
@@ -45,6 +50,8 @@ impl ScreenShares {
             && let Some(at) = self.earlier.iter().position(|s| s.share.source == kept)
         {
             self.shared = Some(self.earlier.remove(at));
+            // They may have changed while the other one was tried.
+            self.follow_settings(cx);
             cx.notify();
         }
     }

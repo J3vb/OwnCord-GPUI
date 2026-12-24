@@ -109,6 +109,40 @@ fn the_share_picker_fits_a_small_window(cx: &mut TestAppContext) {
     }
 }
 
+/// So can every app with sound: the words above them scroll away.
+#[gpui::test]
+fn the_music_picker_fits_a_small_window(cx: &mut TestAppContext) {
+    // Beside the column of the test window the button has no room there.
+    let mut c = Call::open(cx, CameraState::Off, size(px(900.), LEAST.height));
+    c.many_apps(12);
+    c.click("call-music");
+    c.vcx.simulate_resize(LEAST);
+    c.vcx.run_until_parked();
+    let all = Bounds::from_corners(Point::default(), point(LEAST.width, LEAST.height));
+    let picker = c.bounds("music-picker");
+    assert!(picker.is_contained_within(&all), "{picker:?} in {all:?}");
+    for button in ["music-close", "music-refresh", "music-cancel", "music-go"] {
+        let at = c.bounds(button);
+        assert!(at.is_contained_within(&picker), "{button}: {at:?}");
+    }
+    let view = c.scroll_down("music-apps");
+    assert!(view.is_contained_within(&picker), "{view:?}");
+    let seen = |c: &mut Call, row: &'static str| {
+        // One above the window is not drawn at all.
+        let at = c.vcx.debug_bounds(row);
+        at.is_some_and(|at| at.is_contained_within(&view.dilate(px(0.5))))
+    };
+    for row in ["music-app-9", "music-app-10", "music-app-11"] {
+        assert!(seen(&mut c, row), "{row}: room for more than the words");
+    }
+    // The arrows bring the picked one into view.
+    assert!(!seen(&mut c, "music-picked"));
+    for key in ["home", "end"] {
+        c.press(key);
+        assert!(seen(&mut c, "music-picked"), "{key}");
+    }
+}
+
 /// The card stays in the window with its title and its buttons: what does not
 /// fit between them is a scroll away.
 #[gpui::test]

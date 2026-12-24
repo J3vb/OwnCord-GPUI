@@ -19,8 +19,9 @@ use gpui::{
 };
 use owncord_client::platform::global_keys::KeyCode;
 use owncord_client::settings::registry;
-use owncord_client::types::{CallStatus, MicLevel};
+use owncord_client::types::MicLevel;
 use owncord_client::{MicWatch, SettingValue};
+use owncord_ui::voice::mic_closed;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -175,7 +176,13 @@ impl MicrophoneSettings {
         fn stops<const N: usize>(cx: &App) -> [FocusHandle; N] {
             std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
         }
-        let keys = actions.voice_keys(cx).map(|k| k.now());
+        let keys = actions.voice_keys(cx).map(|keys| {
+            keys.show_level(true, cx);
+            let now = keys.now();
+            cx.on_release(move |_, cx| keys.show_level(false, cx))
+                .detach();
+            now
+        });
         Self {
             _keys: (keys.as_ref()).map(|k| cx.observe(k, |_, _, cx| cx.notify())),
             keys,
@@ -296,14 +303,6 @@ impl MicrophoneSettings {
         };
         self.set_manual(to, cx);
         cx.stop_propagation();
-    }
-
-    /// Whether the user's microphone is muted in a call, so it is closed.
-    fn muted_in_call(&self, cx: &App) -> bool {
-        let voice = self.models.read(cx).voice.read(cx);
-        let m = voice.moderation();
-        !matches!(voice.status(), CallStatus::Idle)
-            && (voice.controls().muted() || m.muted || m.deafened)
     }
 
     /// The bar: yellow up to the handle and green past it, all yellow while
@@ -429,12 +428,8 @@ impl MicrophoneSettings {
                     .on_key_down(cx.listener(|this, ev, _, cx| this.handle_key(ev, cx)))
             });
         let hint = self.bar.quiet.then(|| {
-            Text::new(if self.muted_in_call(cx) {
-                Key::MicLevelMuted
-            } else {
-                Key::MicLevelNone
-            })
-            .resolve()
+            let closed = mic_closed(self.models.read(cx).voice.read(cx));
+            Text::new(closed.unwrap_or(Key::MicLevelNone)).resolve()
         });
         div()
             .py(px(10.))

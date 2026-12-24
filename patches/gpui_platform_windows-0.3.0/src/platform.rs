@@ -1,5 +1,5 @@
-// Modified for OwnCord-GPUI (see patches/README.md): links and paths that do
-// not open are not logged.
+// Modified for OwnCord-GPUI (see patches/README.md): links and files open
+// through Explorer, and those that do not open are not logged.
 
 use std::{
     cell::{Cell, RefCell},
@@ -1576,6 +1576,12 @@ fn has_package_identity() -> bool {
 
 fn open_target(target: impl AsRef<OsStr>) -> Result<()> {
     let target = target.as_ref();
+    if !names_a_user(target) {
+        match open_by_explorer(target) {
+            Ok(()) => return Ok(()),
+            Err(error) => log::info!("Explorer opens nothing, so this process does: {error}"),
+        }
+    }
     let ret = unsafe {
         ShellExecuteW(
             None,

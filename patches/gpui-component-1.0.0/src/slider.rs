@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): a press on the thumb focuses the slider.
 use std::sync::Arc;
 
 use crate::{ActiveTheme, AxisExt, StyledExt, ThemeStyled as _};
@@ -243,6 +244,7 @@ impl RenderOnce for Slider {
         // The keys move the end thumb, so it carries the focus ring.
         let end_ring = ThumbRing::new(entity_id, false, is_focused, ring_color, window, cx);
 
+        let on_thumb = focus_handle.clone();
         let thumb = |position: DefiniteLength, start: bool, ring: ThumbRing| {
             SliderThumb::new(&self.state)
                 .axis(axis)
@@ -288,6 +290,15 @@ impl RenderOnce for Slider {
                     // The base thumb stops propagation on mouse down to own
                     // the drag, so the press is read in the capture phase.
                     .capture_any_mouse_down(ring.press_listener(true))
+                    // For the same reason the slider takes the focus here.
+                    .capture_any_mouse_down({
+                        let focus_handle = on_thumb.clone();
+                        move |event, window, cx| {
+                            if event.button == MouseButton::Left {
+                                focus_handle.focus(window, cx);
+                            }
+                        }
+                    })
                     .capture_any_mouse_up(ring.press_listener(false))
                     .on_mouse_up_out(MouseButton::Left, ring.press_listener(false))
                 })

@@ -116,10 +116,24 @@ impl ShareChoice {
 
 #[cfg(test)]
 mod tests {
-    use owncord_client::types::ScreenShareState;
+    use owncord_client::types::{ScreenShareProblem, ScreenShareState};
 
-    use super::super::waits_for;
+    use super::super::{problem_text, waits_for};
     use super::*;
+
+    #[test]
+    fn a_missing_package_is_named_and_a_system_without_sharing_has_none() {
+        let text = |p| problem_text(p).resolve().to_string();
+        let missing = text(ScreenShareProblem::NoPipeWirePart);
+        for package in [
+            "gstreamer1.0-pipewire",
+            "pipewire-gstreamer",
+            "gst-plugin-pipewire",
+        ] {
+            assert!(missing.contains(package), "{missing}");
+        }
+        assert!(!text(ScreenShareProblem::Unsupported).contains("nstall"));
+    }
 
     #[test]
     fn the_settings_choose_what_the_picker_starts_with() {

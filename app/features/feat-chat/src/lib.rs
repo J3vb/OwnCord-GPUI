@@ -445,6 +445,10 @@ pub trait ChatActions: 'static {
         false
     }
 
+    /// Takes back such a join before it is answered; a call held meanwhile
+    /// goes on.
+    fn cancel_voice_join(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}
+
     /// The user said yes to `VoiceCall::identity_ask`: their key is kept in
     /// a file from now on, and the join that waits goes on. The answer
     /// reaches `VoiceCall::identity_answered`.

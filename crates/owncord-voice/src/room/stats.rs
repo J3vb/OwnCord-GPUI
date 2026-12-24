@@ -12,6 +12,10 @@ use livekit::webrtc::stats::RtcStats;
 use owncord_voice_api::{Traffic, VoiceStats};
 use tokio::time::Instant;
 
+mod pauses;
+
+use pauses::Pauses;
+
 /// Fewest audio packets a loss is judged over, so that one lost packet of a
 /// nearly silent stream does not read as a bad connection.
 const LOSS_SAMPLE_FLOOR: u64 = 200;
@@ -26,6 +30,13 @@ pub(crate) struct Packets {
     pub(crate) arrived: u64,
     /// The latest estimate; it stays when the stream goes silent.
     pub(crate) jitter_ms: u16,
+}
+
+impl Packets {
+    /// All that were sent.
+    fn total(self) -> u64 {
+        self.lost + self.arrived
+    }
 }
 
 /// One direction of the room's media since it was joined.
@@ -80,7 +91,9 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
         match report {
             RtcStats::CandidatePair(pair) => {
                 let ms = pair.candidate_pair.current_round_trip_time * 1000.0;
-                if ms > 0.0 && rtt.is_none_or(|best| ms < best) {
+                // 0 is a measurement too, once an answer came.
+                let measured = ms > 0.0 || pair.candidate_pair.responses_received > 0;
+                if measured && rtt.is_none_or(|best| ms < best) {
                     rtt = Some(ms);
                 }
                 let wire = &mut out.sent.wire_bytes;
@@ -173,6 +186,7 @@ pub(crate) struct StatsMeter {
     history: VecDeque<(Streams, Streams)>,
     /// What was decoded up to the last poll, sound and pictures.
     decoded: HashMap<String, Decoded>,
+    pauses: Pauses,
     pictures: HashMap<String, u32>,
 }
 
@@ -184,8 +198,14 @@ impl StatsMeter {
             bytes: [0; 3],
             history: VecDeque::from([Default::default()]),
             decoded: HashMap::new(),
+            pauses: Pauses::default(),
             pictures: HashMap::new(),
         }
+    }
+
+    /// The microphone is muted: what comes after it is judged anew.
+    pub(crate) fn muted(&mut self) {
+        self.pauses.muted();
     }
 
     /// The statistics at `now`.
@@ -209,9 +229,11 @@ impl StatsMeter {
             traffic(counters.sent, sent),
             traffic(counters.received, received),
         );
+        let sent_before = self.history.back().map(|last| &last.1);
+        let settled =
+            (self.pauses).settled(sent_before.unwrap_or(&Streams::new()), &counters.outbound);
         let jitter_ms = self.history.back().map_or(0, |last| {
-            active_jitter(&last.0, &counters.inbound)
-                .max(active_jitter(&last.1, &counters.outbound))
+            active_jitter(&last.0, &counters.inbound).max(active_jitter(&last.1, &settled))
         });
         let loss = recent_loss(self.history.iter().map(|h| &h.0), &counters.inbound).max(
             recent_loss(self.history.iter().map(|h| &h.1), &counters.outbound),
@@ -252,7 +274,7 @@ fn active_jitter(before: &Streams, now: &Streams) -> u16 {
     now.iter()
         .filter(|(id, p)| {
             let then = before.get(*id).copied().unwrap_or_default();
-            p.lost + p.arrived > then.lost + then.arrived
+            p.total() > then.total()
         })
         .map(|(_, p)| p.jitter_ms)
         .max()
@@ -360,6 +382,10 @@ mod tests {
         assert_eq!(got.decoded["in"].samples, 400, "without the filled gaps");
         assert_eq!(got.pictures, HashMap::from([("camera".to_owned(), 30)]));
         assert_eq!(read(&[pair(0.0)]).rtt_ms, None, "not measured yet");
+        let mut quick = CandidatePairStats::default();
+        quick.candidate_pair.responses_received = 3;
+        let quick = RtcStats::CandidatePair(quick);
+        assert_eq!(read(&[quick]).rtt_ms, Some(1), "less than 1 ms");
     }
 
     #[test]

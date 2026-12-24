@@ -21,6 +21,7 @@ fn choices(values: &GroupValues) -> CallViewChoices {
         strip: values.bool(registry::CALL_STRIP),
         chat: values.bool(registry::CALL_CHAT),
         chat_width: u32::try_from(values.int(registry::CALL_CHAT_WIDTH)).unwrap_or(0),
+        dm_height: u32::try_from(values.int(registry::DM_CALL_HEIGHT)).unwrap_or(0),
         auto_play: values.bool(registry::AUTO_PLAY_CAMERAS),
         mirror: values.bool(registry::MIRROR_CAMERA),
     }

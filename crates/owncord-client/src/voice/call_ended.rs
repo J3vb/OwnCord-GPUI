@@ -5,7 +5,7 @@ use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_voice_api::{CallOwnership, DisconnectReason, VoiceOwner};
 use tokio::time::Instant;
 
-use super::{JoinWhy, SAME_EVICTION, SessionVoice, State, VoiceNotice, VoiceOrchestrator};
+use super::{SAME_EVICTION, SessionVoice, State, VoiceNotice, VoiceOrchestrator};
 
 impl VoiceOrchestrator {
     /// `voice_disconnected`.
@@ -23,20 +23,20 @@ impl VoiceOrchestrator {
             .sessions
             .get_mut(&session)
             .and_then(SessionVoice::take_server_left);
-        let Some(of) = held_here.map(|o| o.channel).or(left) else {
+        let lost = st.lost_call_of(session).map(|l| l.channel);
+        let Some(of) = held_here.map(|o| o.channel).or(left).or(lost) else {
             return;
         };
         if channel.is_some_and(|c| c != of) {
             // Late: about a call left before this one.
             return;
         }
-        if let Some(s) = st.sessions.get_mut(&session) {
-            // Not a call lost with the connection after all.
-            s.outstanding.take_if(|o| o.why == JoinWhy::Lost);
-            if held_here.is_none() && s.outstanding.is_some() {
-                // The user is on the way to another channel.
-                return;
-            }
+        // Not a call lost with the connection after all.
+        st.forget_lost_call(session);
+        let on_the_way = (st.sessions.get(&session)).is_some_and(|s| s.outstanding.is_some());
+        if held_here.is_none() && on_the_way {
+            // The user is on the way to another channel.
+            return;
         }
         self.notify_user(VoiceNotice::Disconnected {
             session,
@@ -74,6 +74,7 @@ impl VoiceOrchestrator {
         let left =
             (s.server_left).take_if(|(_, at)| now.saturating_duration_since(*at) < SAME_EVICTION);
         if let Some((channel, _)) = left {
+            st.forget_lost_call(session);
             self.notify_user(VoiceNotice::Disconnected {
                 session,
                 channel,

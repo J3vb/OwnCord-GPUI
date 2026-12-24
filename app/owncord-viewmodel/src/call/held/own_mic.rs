@@ -8,7 +8,7 @@ use super::{Talk, VoiceCall, call_channel};
 /// applies, as the current client's `micControlState` orders them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnMic {
-    /// Muted by a moderator.
+    /// Muted by a moderator, or deafened, which closes the microphone too.
     MutedByModerator,
     /// In the AFK channel, where nobody speaks.
     AfkLocked,
@@ -18,6 +18,8 @@ pub enum OwnMic {
     NoMicrophone,
     /// Muted by the user.
     Muted,
+    /// It could not be sent to the call, and is tried again.
+    NotSent,
     /// Closed until the push-to-talk key goes down.
     WaitsForKey,
     /// The user's to speak with.
@@ -58,7 +60,7 @@ impl VoiceCall {
 
     /// The user's own microphone.
     pub fn own_mic(&self) -> OwnMic {
-        if self.moderation.muted {
+        if self.moderation.muted || self.moderation.deafened {
             OwnMic::MutedByModerator
         } else if self.in_afk() {
             OwnMic::AfkLocked
@@ -68,6 +70,8 @@ impl VoiceCall {
             OwnMic::NoMicrophone
         } else if self.controls.muted() {
             OwnMic::Muted
+        } else if self.media().is_some_and(|m| m.mic_not_sent) {
+            OwnMic::NotSent
         } else if self.talk == Talk::Closed && self.status != CallStatus::Idle {
             OwnMic::WaitsForKey
         } else {

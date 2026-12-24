@@ -31,10 +31,12 @@ fn share(request: &mut Request, link: &Arc<Link>, sink: &mut Sink) -> Result<(),
     // The user is asked once: another try goes on with what they picked.
     let mut cast = None;
     if matches!(request.source, SourceId::Portal { .. }) {
-        cast = portal::ask(request.cursor, link)?;
-        if cast.is_none() {
+        let Some(picked) = portal::ask(request.cursor, link)? else {
             return Ok(()); // The owner ended it before the user answered.
-        }
+        };
+        let window = picked.window;
+        sink(Event::Picked { window });
+        cast = Some(picked);
     }
     let mut tries = Tries::default();
     loop {

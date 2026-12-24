@@ -22,16 +22,15 @@ pub mod view;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, AppContext as _, Entity, Window};
-use owncord_client::SettingValue;
 use owncord_client::settings::registry;
-use owncord_ui::kit::Paste;
 use owncord_viewmodel::ViewModels;
 
 pub use actions::{CallActions, EachPreview};
-pub use call_ui::{Build, BuildVolumes, CallUi, KeepWidth, OnPress, Piece};
-pub(crate) use call_ui::{Own, Pickers, above_buttons};
-use follow::{follow_choices, follow_watching};
+pub use call_ui::{Build, BuildVolumes, CallUi, KeepLength, OnPress, Piece};
+pub(crate) use call_ui::{Own, Pickers, above_buttons, keep_length};
+use follow::{camera_on, follow_choices, follow_watching};
 pub use key_bindings::{CALL_CONTEXT, ToggleCamera, ToggleFullScreen, bind_keys};
+use key_bindings::{CameraOffOrPaste, paste};
 pub use music::Music;
 use people::shared_volumes::PersonVolumes;
 pub use preview::{CameraCheck, CameraPreview, PreviewPlace};
@@ -44,6 +43,7 @@ pub use view::surface::Surface;
 /// learns whose screens are watched.
 pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut App) -> CallUi {
     bind_keys(cx);
+    view::surface::awake::init(Rc::clone(&actions), cx);
     follow_choices(&actions.store(), models, cx);
     follow_watching(models, Rc::clone(&actions), cx);
     let store = actions.store();
@@ -63,9 +63,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
             let m = models.read(cx);
             if !m.voice.read(cx).held() {
                 // Outside a call the keys paste, which here is plain text.
-                // Later: the window is busy with this key press.
-                cx.defer(|cx| cx.dispatch_action(&Paste));
-                return;
+                return paste(cx);
             }
             let place = if m.call_grid.read(cx).out() {
                 PreviewPlace::CallWindow
@@ -75,6 +73,16 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
                 PreviewPlace::Panel
             };
             preview.update(cx, |p, cx| p.press(place, cx));
+        });
+    }
+    {
+        let (models, actions) = (models.clone(), Rc::clone(&actions));
+        cx.on_action(move |_: &CameraOffOrPaste, cx| {
+            if camera_on(&models, cx) {
+                actions.set_camera(false, cx);
+            } else {
+                paste(cx);
+            }
         });
     }
     let view =
@@ -120,14 +128,7 @@ pub fn init(models: &Entity<ViewModels>, actions: Rc<dyn CallActions>, cx: &mut 
         volumes: Rc::new(move |session, user, window, cx| {
             PersonVolumes::new(&shared.0, &shared.1, (session, user), window, cx).into()
         }),
-        keep_width: Rc::new(move |width, _| {
-            // The registry holds it to what it takes.
-            store
-                .set(
-                    registry::CALL_CHAT_WIDTH,
-                    SettingValue::Int(i64::from(width)),
-                )
-                .ok();
-        }),
+        keep_width: keep_length(&store, registry::CALL_CHAT_WIDTH),
+        keep_dm_height: keep_length(&store, registry::DM_CALL_HEIGHT),
     }
 }

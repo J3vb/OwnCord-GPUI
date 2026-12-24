@@ -70,7 +70,7 @@ pub fn install(
 fn drive(
     models: &Entity<ViewModels>,
     cx: &mut App,
-    step: impl FnOnce(&mut VoiceSounds, &mut dyn FnMut(AppSound) -> bool),
+    step: impl FnOnce(&mut VoiceSounds, &mut dyn FnMut(AppSound, SoundSwitch) -> bool),
 ) {
     let held = models.read(cx).voice.read(cx).place().map(|p| p.0);
     let call = cx.update_global::<Sounds, _>(|s, _| {
@@ -81,8 +81,8 @@ fn drive(
     let dnd = call.is_some_and(|session| models.read(cx).dnd(session, cx));
     cx.update_global::<Sounds, _>(|s, cx| {
         let (out, store) = (Arc::clone(&s.out), Arc::clone(&s.store));
-        step(&mut s.call, &mut |sound| {
-            !dnd && start_switched(out.as_ref(), &store, sound, switch_of(sound))
+        step(&mut s.call, &mut |sound, switch| {
+            !dnd && start_switched(out.as_ref(), &store, sound, switch)
         });
         s.rearm(models, cx);
     });
@@ -122,26 +122,6 @@ fn came_due(models: &Entity<ViewModels>, cx: &mut App) {
     });
     // The task that runs this: dropped last.
     drop(spent);
-}
-
-/// The switch a call sound answers to.
-fn switch_of(sound: AppSound) -> SoundSwitch {
-    match sound {
-        AppSound::Message => SoundSwitch::Message,
-        AppSound::Mention => SoundSwitch::Mention,
-        AppSound::Join | AppSound::Leave | AppSound::Moved => SoundSwitch::JoinLeave,
-        AppSound::Mute | AppSound::Unmute | AppSound::Deafen | AppSound::Undeafen => {
-            SoundSwitch::MuteDeafen
-        }
-        AppSound::TalkOn | AppSound::TalkOff => SoundSwitch::Talk,
-        AppSound::StreamStart
-        | AppSound::StreamEnd
-        | AppSound::ViewerJoin
-        | AppSound::ViewerLeave => SoundSwitch::Stream,
-        AppSound::ConnectionLost => SoundSwitch::Connection,
-        AppSound::Ring => SoundSwitch::Ring,
-        AppSound::Ringback | AppSound::CallEnded => SoundSwitch::Ringback,
-    }
 }
 
 fn start_switched(

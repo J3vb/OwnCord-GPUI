@@ -23,8 +23,9 @@ use owncord_app::follow::notifications;
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{
-    AlertSink as _, CallStatus, CallsView, DeltaGroup, DeltaKind, LiveAlert, PresenceRow, Rev,
-    SessionId, SoundShareState, UserId, UserStatus, VoiceWatching,
+    AlertSink as _, CallStatus, CallsView, ChannelId, DeltaGroup, DeltaKind, LiveAlert,
+    PresenceRow, Rev, RosterCounts, SessionId, SoundShareState, UserId, UserStatus, VoiceStateRow,
+    VoiceWatching,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
@@ -274,6 +275,44 @@ fn do_not_disturb_and_a_deafen_are_quiet(cx: &mut TestAppContext) {
         [AppSound::Mention],
         "no call to be deafened in"
     );
+}
+
+/// A moderator's deafen is heard and then silences the app, as the user's own
+/// does.
+#[gpui::test]
+fn a_moderators_deafen_is_quiet_too(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let own_row = |deafened| VoiceStateRow {
+        channel_id: ChannelId::new(fixtures::LOUNGE).unwrap(),
+        user_id: UserId::new(1).unwrap(),
+        muted: false,
+        deafened: false,
+        server_muted: deafened,
+        server_deafened: deafened,
+        camera: false,
+        screenshare: false,
+    };
+    let moderate = |deafened, rev, cx: &mut TestAppContext| {
+        let roster = [own_row(deafened)].into();
+        let row = DeltaKind::VoiceRosterChanged {
+            roster,
+            counts: RosterCounts::default(),
+        };
+        rig.models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![row]), cx);
+        });
+        cx.run_until_parked();
+    };
+    moderate(false, 91, cx);
+    rig.join(cx);
+    rig.heard();
+    moderate(true, 92, cx);
+    assert_eq!(rig.heard(), [AppSound::Deafen]);
+    rig.message(11, true, cx);
+    assert!(rig.heard().is_empty());
+    moderate(false, 93, cx);
+    rig.message(12, true, cx);
+    assert_eq!(rig.heard(), [AppSound::Undeafen, AppSound::Mention]);
 }
 
 /// Edge case: a sign-out ends the call first, and the server list hears of

@@ -14,6 +14,7 @@ mod queue;
 mod rejoining;
 mod rights;
 mod share_change;
+mod share_copy;
 mod share_minimised;
 mod share_pointer;
 mod share_screen;
@@ -56,9 +57,9 @@ use crate::camera::fake::FakeCameras;
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::outlets::PictureSink;
 use crate::room::{
-    BoxFuture, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed,
-    ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters, RoomRequest, RoomSignal,
-    StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
+    BoxFuture, Copies, JoinFailed, Joined, LocalMic, LocalSound, LocalVideo, MediaRoom,
+    PublishFailed, ROOM_EVENT_CAPACITY, RemoteAudio, Rights, RoomConnector, RoomCounters,
+    RoomRequest, RoomSignal, StreamCounters, VideoSignal, VideoSpec, WantedSounds, WantedVideo,
 };
 use crate::video::Encoders;
 

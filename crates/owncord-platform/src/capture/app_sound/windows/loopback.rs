@@ -27,8 +27,9 @@ use windows::core::{HRESULT, IUnknown, Interface, Ref, Result, implement};
 
 use crate::com::{Owned, size};
 
+use super::super::again::Tell;
 use super::super::rules::Blocks;
-use super::super::{Event, RATE, Sink, SoundProblem, Stop};
+use super::super::{Event, RATE, SoundProblem, Stop};
 use super::{Of, failed};
 
 /// How long Windows may take to open the client, in milliseconds.
@@ -201,7 +202,7 @@ impl Client {
     }
 
     /// Everything that is there now.
-    fn take(&self, blocks: &mut Blocks, sink: &mut Sink) -> Result<()> {
+    fn take(&self, blocks: &mut Blocks, tell: &mut Tell<'_>) -> Result<()> {
         // SAFETY: a started client, used on one thread.
         while unsafe { self.capture.GetNextPacketSize() }? != 0 {
             let (mut data, mut count, mut flags) = (std::ptr::null_mut::<u8>(), 0, 0);
@@ -211,7 +212,7 @@ impl Client {
                     .GetBuffer(&raw mut data, &raw mut count, &raw mut flags, None, None)
             }?;
             let samples = count as usize * 2;
-            let mut give = |block: &super::super::Block| sink(Event::Sound(block));
+            let mut give = |block: &super::super::Block| tell(Event::Sound(block));
             if flags & AUDCLNT_BUFFERFLAGS_SILENT.0.cast_unsigned() != 0 || data.is_null() {
                 blocks.push(std::iter::repeat_n(0.0, samples), &mut give);
             } else {
@@ -235,15 +236,19 @@ impl Drop for Client {
     }
 }
 
-pub(super) fn run(of: &Of, stop: &Stop, sink: &mut Sink) -> core::result::Result<(), SoundProblem> {
+pub(super) fn run(
+    of: &Of,
+    stop: &Stop,
+    tell: &mut Tell<'_>,
+) -> core::result::Result<(), SoundProblem> {
     let client = Client::open(of)?;
-    sink(Event::Started);
+    tell(Event::Started);
     let mut blocks = Blocks::default();
     while !stop.stopped() {
         // SAFETY: a live event.
         let waited = unsafe { WaitForSingleObject(client.ready.0, LOOK) };
         if waited == WAIT_OBJECT_0 {
-            client.take(&mut blocks, sink).map_err(failed("sound"))?;
+            client.take(&mut blocks, tell).map_err(failed("sound"))?;
         } else if waited != WAIT_TIMEOUT {
             return Err(SoundProblem::Failed);
         }

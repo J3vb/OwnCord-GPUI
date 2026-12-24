@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use owncord_client::types::{
-    CallLog, CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, IncomingCall, OutgoingCall,
-    RingPhase, SessionId, UserId,
+    CallLog, CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, EngineState, IncomingCall,
+    OutgoingCall, RingPhase, SessionId, UserId,
 };
 
 use crate::call::roster::VoiceRoster;
@@ -240,6 +240,9 @@ impl DmCalls {
         held: &CallStatus,
     ) -> DmCallView {
         let calls = self.of(session);
+        let connected = matches!(held, CallStatus::Held { media, .. }
+            if media.error.is_none()
+                && matches!(media.state, Some(EngineState::Connected { secured: true })));
         let held = call_channel(held);
         let others: Vec<UserId> = roster.map_or_else(Vec::new, |r| {
             r.in_channel(dm.id)
@@ -287,10 +290,13 @@ impl DmCalls {
                 .and_then(|c| c.answered)
                 .is_some_and(|a| a.channel == dm.id && a.alone);
         let absent = dm.is_group && dm.peers.iter().any(|p| !others.contains(&p.id));
+        // The ring is gone with a lost connection, or the caller hung up
+        // while the user answered.
+        let alone = !dm.is_group && others.is_empty() && connected && self.tries.is_empty();
         DmCallView::Connected {
             others,
             peer_left,
-            can_ring_again: peer_left || absent,
+            can_ring_again: peer_left || absent || alone,
         }
     }
 }

@@ -18,7 +18,7 @@ use owncord_ui::{RowFocus, Theme};
 use owncord_viewmodel::{CallGrid, StreamEnded, TileKey, ViewModels};
 
 use super::full_screen::Full;
-use super::surface::{Shape, Surface, open, open_own};
+use super::surface::{Shape, Surface, open_source};
 use super::tile::tile_id;
 use super::watching::say_ended;
 use crate::actions::CallActions;
@@ -192,12 +192,8 @@ impl CallView {
                     continue;
                 }
                 let view = self.actions.videos().open(session, source);
-                let grid = self.models.read(cx).call_grid.read(cx);
-                let surface = if grid.own(source) && source.kind == VideoKind::Camera {
-                    open_own(view, &self.models, window, cx)
-                } else {
-                    open(view, window, cx)
-                };
+                let own = (&self.actions, self.shares.downgrade());
+                let surface = open_source(view, source, &self.models, own, window, cx);
                 let corners = Theme::of(cx).radius.md;
                 let screen = source.kind == VideoKind::Screen;
                 surface.update(cx, |s, cx| {

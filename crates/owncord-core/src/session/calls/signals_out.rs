@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    VoiceE2eeAnnounceIn, VoiceRosterFrame, VoiceStateRow, VoiceTokenFrame,
+    VoiceE2eeAnnounceIn, VoiceRosterFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatching,
 };
 use owncord_proto::{ChannelId, RequestId, UserId};
 use tokio::sync::mpsc::error::TrySendError;
@@ -83,10 +83,7 @@ impl Task {
         for a in r.keys {
             self.voice_announce(a);
         }
-        for w in r.watching {
-            self.domain.apply_voice_watching(w);
-        }
-        self.signal_watching();
+        self.watching_of_roster(r.watching);
     }
 
     /// Runs after every frame: signals each way in which a changed roster
@@ -187,6 +184,17 @@ impl Task {
         }
     }
 
+    /// Takes what a `voice_roster` says of who watches what.
+    pub(in crate::session) fn watching_of_roster(&mut self, watching: Vec<VoiceWatching>) {
+        if std::mem::take(&mut self.watching_anew) {
+            self.domain.forget_voice_watching();
+        }
+        for w in watching {
+            self.domain.apply_voice_watching(w);
+        }
+        self.signal_watching();
+    }
+
     /// Tells the orchestrator when the server's video limit changed.
     pub(in crate::session) fn signal_video_cap(&mut self) {
         let cap = self.domain.server().policies().max_video_bitrate;
@@ -199,8 +207,7 @@ impl Task {
     pub(in crate::session) fn signal_resumed(&mut self) {
         if let Some(me) = self.domain.me().map(|m| m.id) {
             let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.domain.forget_voice_watching();
-            self.signal_watching();
+            self.watching_anew = true;
             let away = self.away();
             self.voice(VoiceSignal::Resumed {
                 me,

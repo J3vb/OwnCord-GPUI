@@ -104,6 +104,8 @@ keys! {
     ShareStop = "Stop sharing";
     /// Why no screen is shared.
     ShareUnsupported = "Your system can't share a screen from OwnCord.";
+    /// Why no screen is shared, on Linux.
+    ShareNoPipeWirePart = "Screen sharing needs one more package. Install gstreamer1.0-pipewire (Ubuntu/Debian), pipewire-gstreamer (Fedora) or gst-plugin-pipewire (Arch), then restart OwnCord.";
     /// Why no screen is shared.
     ShareGone = "What you shared was closed.";
     /// Why no screen is shared.

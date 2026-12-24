@@ -20,7 +20,7 @@ use super::super::video_format::FormatPick;
 use super::publish_video::{CallVideo, budget, budgeted};
 use super::{Call, EngineTask, sleep_until};
 use crate::camera::{Cameras, Capture, CaptureRequest, CaptureState, closed, shape};
-use crate::room::VideoSpec;
+use crate::room::{Copies, VideoSpec};
 use crate::video::TrackFrames;
 
 /// The longest a camera may take from the user's choice to its first
@@ -295,7 +295,10 @@ impl CallCamera {
             size,
             fps: shape(settings.camera).1,
             bitrate: budgeted(bitrate(settings.camera), budget),
-            copies: settings.camera != CameraQuality::Source,
+            copies: match settings.camera {
+                CameraQuality::Source => Copies::Off,
+                _ => Copies::On,
+            },
         }
     }
 }

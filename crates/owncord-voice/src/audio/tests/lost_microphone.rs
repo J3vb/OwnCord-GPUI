@@ -56,6 +56,70 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
     }
 }
 
+/// The chosen microphone is not plugged in at the join: told once, however
+/// often the user mutes.
+#[test]
+fn a_chosen_microphone_that_is_not_there_at_the_join_is_told_once() {
+    let rig = rig();
+    rig.lock().unwrap().inputs.truncate(1);
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.select(&DeviceSelection {
+        input: Some(id("mic-2")),
+        ..DeviceSelection::default()
+    });
+    a.start_call(1);
+    a.attach_microphone(Some(Arc::new(Frames::default())));
+    for _ in 0..2 {
+        until_blocking("open", || open_input(&rig).as_deref() == Some("mic-1"));
+        a.set_muted(true);
+        until_blocking("closed", || open_input(&rig).is_none());
+        a.set_muted(false);
+    }
+    until_blocking("open", || open_input(&rig).is_some());
+    nap(CHECK_EVERY);
+    let report = DeviceReport {
+        kind: DeviceKind::AudioInput,
+        status: DeviceStatus::Switched,
+    };
+    let told: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert_eq!(told, [AudioEvent::Device { call: 1, report }]);
+}
+
+/// The system keeps the microphones away from the app: told as that, and as
+/// working again once the user allowed it.
+#[test]
+fn a_microphone_the_system_keeps_from_the_app_is_told_as_refused() {
+    let rig = rig();
+    rig.lock().unwrap().kept_away = true;
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.start_call(1);
+    a.attach_microphone(Some(Arc::new(Frames::default())));
+    let mut next = |what: &str| {
+        let mut told = None;
+        until_blocking(what, || {
+            told = events.try_recv().ok();
+            told.is_some()
+        });
+        told.unwrap()
+    };
+    let of = |status| AudioEvent::Device {
+        call: 1,
+        report: DeviceReport {
+            kind: DeviceKind::AudioInput,
+            status,
+        },
+    };
+    assert_eq!(next("the refusal"), of(DeviceStatus::Refused));
+    rig.lock().unwrap().kept_away = false;
+    a.select(&DeviceSelection {
+        input: Some(id("mic-2")),
+        ..DeviceSelection::default()
+    });
+    until_blocking("open", || open_input(&rig).as_deref() == Some("mic-2"));
+}
+
 /// The only microphone takes the stream and sends nothing, until its start is
 /// given up: the call is heard meanwhile, the failure is told, and another
 /// microphone that is chosen then opens.

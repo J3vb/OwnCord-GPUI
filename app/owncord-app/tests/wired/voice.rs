@@ -84,6 +84,20 @@ fn a_call_is_joined_and_left(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_join_is_taken_back_before_its_answer(cx: &mut TestAppContext) {
+    let rig = Rig::new(cx, |s| s.script(|s| s.swallow_joins = true));
+    let (chat, here) = (&rig.chat, rig.here);
+    rig.sends("voice_join", &json!({"channel_id": VOICE}), |cx| {
+        chat.join_voice(here, ch(VOICE), cx);
+    });
+    rig.sends("voice_leave", &json!({}), |cx| {
+        chat.cancel_voice_join(here, ch(VOICE), cx);
+    });
+    let status = rig.client.call_status();
+    rig.wait("no join", || matches!(&*status.borrow(), CallStatus::Idle));
+}
+
+#[gpui::test]
 fn a_started_call_rings_once_it_is_connected(cx: &mut TestAppContext) {
     let rig = Rig::new(cx, with_dm);
     let (chat, here) = (&rig.chat, rig.here);

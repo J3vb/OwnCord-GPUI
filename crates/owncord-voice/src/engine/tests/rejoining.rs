@@ -75,6 +75,29 @@ async fn a_call_that_never_had_a_room_ends_after_its_tries() {
     assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
 }
 
+/// A call that was lost with the connection had a room before: after a
+/// restart the media server may need as long as the server to come up.
+#[tokio::test(start_paused = true)]
+async fn a_call_joined_again_has_as_long_as_a_lost_room() {
+    let mut h = Harness::new();
+    let a = owner(1);
+    for _ in 0..=MAX_JOIN_TRIES {
+        h.script.plan(Plan::Fail);
+    }
+    let mut again = connect(a, KeyRole::Holder);
+    if let VoiceDirective::Connect { rejoin, .. } = &mut again {
+        *rejoin = true;
+    }
+    h.submit(again);
+    let mut seen = Vec::new();
+    while seen.last().is_none_or(|s| s != "connected:true") {
+        seen.push(h.next(a).await.0);
+    }
+    let failed = seen.iter().filter(|s| *s == "reconnecting").count();
+    assert_eq!(failed, 1 + MAX_JOIN_TRIES as usize);
+    assert!(!seen.contains(&"error:Connect".to_owned()), "{seen:?}");
+}
+
 /// The tries are over, so nothing keeps the channel: it can be joined.
 #[tokio::test(start_paused = true)]
 async fn a_channel_can_be_joined_again_after_its_tries() {
@@ -94,6 +117,35 @@ async fn a_channel_can_be_joined_again_after_its_tries() {
 
 /// Whoever ended the room, it is joined again: quickly at first, then
 /// every 15 s, for five minutes.
+/// Edge case: a rejoin that fails is one request as well.
+#[tokio::test(start_paused = true)]
+async fn a_rejoin_is_one_request_and_waits_its_own_little_longer() {
+    let h = Harness::new();
+    let a = owner(1);
+    let more = Duration::from_millis(700);
+    *h.script.spread.lock().unwrap() = more;
+    h.start(a, KeyRole::Holder);
+    h.settle().await;
+    h.script.plan(Plan::Fail);
+    h.script.signal(1, RoomSignal::Lost).await;
+    h.settle().await;
+    for n in 1..=2 {
+        tokio::time::advance(rejoin_delay(n)).await;
+        h.settle().await;
+        assert_eq!(h.script.joins().len() as u32, n, "not all at once");
+        tokio::time::advance(more).await;
+        h.settle().await;
+        assert_eq!(h.script.joins().len() as u32, n + 1);
+    }
+    let rejoins: Vec<_> = (h.script.log().into_iter())
+        .filter_map(|l| match l {
+            Log::Join { rejoin, .. } => Some(rejoin),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rejoins, [false, true, true]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_lost_room_is_joined_again_for_five_minutes() {
     let mut h = Harness::new();

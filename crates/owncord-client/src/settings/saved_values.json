@@ -72,6 +72,7 @@
   "voice.camera_quality": ["low", "medium", "high", "source"],
   "voice.deafen_key": [1, 255],
   "voice.disconnect_key": [0, 255],
+  "voice.dm_call_height": [0, 2000],
   "voice.echo_cancellation": [true, false],
   "voice.enhanced_suppression": [true, false],
   "voice.graphics_card": ["usb-1", ""],

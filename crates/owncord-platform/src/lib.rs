@@ -2,11 +2,11 @@
 //!
 //! Owns: Thin OS adapters: the keychain, owner-only file permissions, the
 //! single instance, deep-link registration, autostart entries, the tray,
-//! global keys, idle time, cameras, screen and app sound capture, the
-//! graphics card list, network changes, notifications, the taskbar, window requests, the
-//! region format, the mark on downloaded files, YouTube's player in a web
-//! view, facts about this process, its limits and the system, and where the
-//! app is installed.
+//! global keys, idle time, the display that stays on, cameras, screen and app
+//! sound capture, the graphics card list, network changes, notifications, the
+//! taskbar, window requests, the region format, the mark on downloaded files,
+//! YouTube's player in a web view, facts about this process, its limits and
+//! the system, and where the app is installed.
 //! The only crate allowed `unsafe` and OS API crates; every `unsafe` block
 //! carries a `// SAFETY:` comment.
 //!
@@ -34,7 +34,7 @@ pub use machine::{
     system_record,
 };
 pub use secrets::{keychain, perms, web_mark};
-pub use shell::{global_keys, notify, player, taskbar, tray, window};
+pub use shell::{display_on, global_keys, notify, player, taskbar, tray, window};
 
 #[cfg(target_os = "linux")]
 use self::linux::{desktop_file, gst};

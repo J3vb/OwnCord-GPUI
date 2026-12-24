@@ -250,6 +250,8 @@ keys! {
     RoomInfoScreen = "{name} \u{b7} screen";
     /// Somebody's camera: `{name}`.
     RoomInfoCamera = "{name} \u{b7} camera";
+    /// Somebody's shared music: `{name}`.
+    RoomInfoMusic = "{name} \u{b7} music";
     /// The user among the streams.
     RoomInfoYou = "You";
     /// A voice participant a moderator muted (UI-56).

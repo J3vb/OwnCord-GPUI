@@ -15,7 +15,13 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+#[path = "voice_drops/cancelled_join.rs"]
+mod cancelled_join;
 mod common;
+#[path = "voice_drops/lost_call.rs"]
+mod lost_call;
+#[path = "voice_drops/refused_mute.rs"]
+mod refused_mute;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +32,9 @@ use owncord_proto::payloads::CallEnd;
 use owncord_proto::{ChannelId, SessionId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, VirtualDevice};
 use owncord_voice_api::{CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective};
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
+use tokio::time::Instant;
 
 use common::{A, until};
 
@@ -245,24 +253,27 @@ async fn a_join_cut_before_its_token_leaves_nobody_behind() {
     }
 }
 
-/// The same while a call lost with the connection is joined again.
+/// The same while a call lost with the connection is joined again: that join
+/// is made once more, behind the leave of the one that was cut off.
 #[tokio::test(start_paused = true)]
-async fn a_rejoin_cut_before_its_token_leaves_nobody_behind() {
-    let s = Setup::held().await;
-    s.server.script(|x| {
-        x.cut_at_join = true;
-        x.force_full = true;
-    });
-    s.server.cut_token(A);
-    until("back, and left", || {
-        s.server.auth_count() == 3 && s.sent("voice_leave") == 1
-    })
-    .await;
-    assert!(s.idle());
-    assert_eq!(s.on_server(), None);
-    s.h.join_voice(s.sid, ch(10)).unwrap();
-    until("held", || s.held_in() == Some(ch(10))).await;
-    s.h.shutdown().await;
+async fn a_rejoin_cut_before_its_token_is_made_again() {
+    for full in [false, true] {
+        let s = Setup::held().await;
+        s.server.script(|x| {
+            x.cut_at_join = true;
+            x.force_full = true;
+        });
+        s.server.cut_token(A);
+        until("cut off", || s.sent("voice_join") == 2).await;
+        s.server.script(|x| x.force_full = full);
+        until("held again", || s.connects() == 2).await;
+        assert_eq!(s.server.auth_count(), 3);
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!((s.held_in(), s.on_server()), (Some(ch(10)), Some(10)));
+        assert_eq!((s.sent("voice_join"), s.sent("voice_leave")), (3, 1));
+        assert_eq!(s.notices(), []);
+        s.h.shutdown().await;
+    }
 }
 
 /// The same on the way to another channel: the server made the switch, so
@@ -290,7 +301,15 @@ async fn a_switch_cut_before_its_token_goes_on_in_the_new_channel() {
 /// the reconnect is their phone, whose call goes on there.
 #[tokio::test(start_paused = true)]
 async fn a_switch_that_came_to_nothing_takes_no_call_from_another_device() {
-    for (full, went_out) in [(false, false), (true, false), (true, true)] {
+    // The last two: the PC slept for that time, and its monotonic clock
+    // stood still.
+    for (full, went_out, asleep) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (false, true, true),
+    ] {
         let s = Setup::held().await;
         s.server.script(|x| {
             x.force_full = full;
@@ -300,7 +319,11 @@ async fn a_switch_that_came_to_nothing_takes_no_call_from_another_device() {
             s.conn.fail_next_dials(1_000);
             s.h.join_voice(s.sid, ch(11)).unwrap();
             until("cut", || !s.connected()).await;
-            tokio::time::sleep(Duration::from_secs(40)).await;
+            if asleep {
+                s.clock.jump(2 * 60 * 1000);
+            } else {
+                tokio::time::sleep(Duration::from_secs(40)).await;
+            }
         } else {
             s.offline().await;
             s.h.join_voice(s.sid, ch(11)).unwrap();
@@ -356,6 +379,7 @@ async fn a_join_the_server_already_has_is_left() {
         request,
         code,
         sent: true,
+        retry_after: None,
     };
     s.h.voice().on_signal(s.sid, refused);
     until("left", || s.sent("voice_leave") == 1).await;
@@ -516,6 +540,36 @@ async fn the_reason_a_call_ended_is_told() {
     until("refused", || s.sent("voice_join") == 2 && s.idle()).await;
     let full = CallEnd::Refused(WsErrorCode::ChannelFull);
     assert_eq!(s.notices(), [ended(s.sid, full)]);
+    s.h.shutdown().await;
+}
+
+/// The user leaves while a fresh token for the call is on its way, and joins
+/// the channel again: the late token is not the answer to that join.
+#[tokio::test(start_paused = true)]
+async fn a_late_token_of_a_call_that_was_left_joins_nothing() {
+    let s = Setup::held().await;
+    // The token is asked for once the connection is back; the fake server
+    // forgot the call with it, so it leaves that to the test.
+    s.server.cut_token(A);
+    until("asked", || s.sent("voice_token_refresh") == 1).await;
+    s.server.script(|x| x.hold_voice_tokens = true);
+    s.h.leave_voice(s.sid);
+    s.h.join_voice(s.sid, ch(10)).unwrap();
+    until("asked again", || s.sent("voice_join") == 2).await;
+    let late = json!({"type": "voice_token", "payload": {"channel_id": 10,
+        "token": "late", "url": "/livekit", "is_key_holder": false}});
+    s.server.inject_to(A, &late.to_string());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!((s.held_in(), s.connects()), (None, 1));
+    s.server.release_voice_tokens();
+    until("held", || s.held_in() == Some(ch(10))).await;
+    let directives = s.engine.directives();
+    let joined = directives.iter().rev().find_map(|d| match d {
+        VoiceDirective::Connect { token, .. } => Some(token.0.expose_secret().to_owned()),
+        _ => None,
+    });
+    assert_eq!(joined.as_deref(), Some("lk-token"));
+    assert_eq!((s.on_server(), s.connects()), (Some(10), 2));
     s.h.shutdown().await;
 }
 
