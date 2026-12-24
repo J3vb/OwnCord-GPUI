@@ -741,9 +741,7 @@ fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext)
 #[gpui::test]
 fn add_server_reports_a_duplicate_and_picks_a_new_one(cx: &mut TestAppContext) {
     let fake = Rc::new(Fake::default());
-    fake.servers
-        .borrow_mut()
-        .push(saved("home", "Home", "alice"));
+    (fake.servers.borrow_mut()).push(saved("home", "Home", "alice"));
     let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
     vcx.update(|w, cx| view.update(cx, |v, cx| v.open_add_server(w, cx)));
     // The name field has the focus.
