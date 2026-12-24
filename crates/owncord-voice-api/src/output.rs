@@ -56,9 +56,6 @@ pub enum OutboundSignal {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum VoiceError {
-    /// The access token expired; the orchestrator refreshes it.
-    #[error("voice token expired")]
-    TokenExpired,
     /// The room could not be joined.
     #[error("could not connect to the voice server")]
     Connect,

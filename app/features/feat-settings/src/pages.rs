@@ -531,8 +531,6 @@ mod tests {
         // The forum screen's own buttons.
         registry::FORUM_LAYOUT,
         registry::FORUM_GUIDELINES,
-        // Set in the file only, for development servers.
-        registry::ALLOW_PLAIN_LOOPBACK,
         // What the first start and an update show once.
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,

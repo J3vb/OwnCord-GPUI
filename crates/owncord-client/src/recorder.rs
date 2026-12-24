@@ -164,7 +164,10 @@ impl Recorder {
             Some(MicState::Opening) => Progress::Opening,
             _ => Progress::Running {
                 length: tape.length(),
-                levels: tape.levels[tape.levels.len().saturating_sub(levels)..].to_vec(),
+                levels: {
+                    let before = tape.levels.len().saturating_sub(levels);
+                    tape.levels.iter().skip(before).copied().collect()
+                },
             },
         }
     }

@@ -58,6 +58,7 @@ uuid = { workspace = true, features = ["v4"] }
 zeroize.workspace = true
 
 [dev-dependencies]
+owncord-testutil.workspace = true
 minisign.workspace = true
 owncord-testserver.workspace = true
 owncord-voice-api = { workspace = true, features = ["test-support"] }

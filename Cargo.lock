@@ -6934,6 +6934,7 @@ dependencies = [
  "owncord-client",
  "owncord-services",
  "owncord-testserver",
+ "owncord-testutil",
  "owncord-ui",
  "owncord-viewmodel",
  "owncord-voice",
@@ -6982,6 +6983,7 @@ dependencies = [
  "owncord-platform",
  "owncord-proto",
  "owncord-testserver",
+ "owncord-testutil",
  "owncord-text",
  "owncord-transport",
  "owncord-voice-api",
@@ -7114,6 +7116,7 @@ dependencies = [
  "ksni",
  "libc",
  "owncord-proto",
+ "owncord-testutil",
  "proptest",
  "pulseaudio",
  "secrecy",
@@ -7191,6 +7194,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "owncord-testutil"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "owncord-text"
 version = "0.1.0"
 dependencies = [
@@ -7237,6 +7247,7 @@ dependencies = [
  "gpui",
  "gpui-kit",
  "owncord-client",
+ "owncord-testutil",
  "owncord-text",
  "owncord-viewmodel",
  "qrcode",
@@ -7274,6 +7285,7 @@ dependencies = [
  "owncord-parse",
  "owncord-platform",
  "owncord-proto",
+ "owncord-testutil",
  "owncord-transport",
  "owncord-voice-api",
  "proptest",

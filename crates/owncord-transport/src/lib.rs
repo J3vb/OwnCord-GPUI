@@ -13,6 +13,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Requirements:
 //! TLS-1..13 and NET-1..7 (section 7).
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 mod addr;
 mod broker;
 mod error;
@@ -30,6 +32,8 @@ mod web_pki;
 mod ws;
 
 pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey, typed_address};
+#[cfg(fuzzing)]
+pub use broker::fuzz_page;
 pub use broker::{Broker, ExternalPreview, Failure, ImageHandle, ImageRef};
 pub use error::{Phase, Refusal, SignInError, TransportError, Unreached};
 pub use livekit::{

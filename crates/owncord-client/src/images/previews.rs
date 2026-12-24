@@ -269,6 +269,8 @@ impl SitePreviews {
         let (cancel, permits) = (live.cancel.clone(), Arc::clone(&live.permits));
         drop(st);
         let inner = Arc::clone(&self.inner);
+        // detached: ends with the fetch or the session; `Pending` turns a panic into a
+        // failed preview.
         self.inner.runtime.spawn(async move {
             let pending = Pending {
                 inner: Arc::clone(&inner),
@@ -355,6 +357,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
+    use owncord_testutil::until_and_stays;
     use tokio::sync::Notify;
 
     use super::super::store::BoxFuture;
@@ -604,8 +607,10 @@ mod tests {
             assert_eq!(s.get(session(1), u), PreviewState::Loading);
         }
         assert_eq!(s.get(session(2), URL), PreviewState::Loading);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(fake.fetches.load(Ordering::SeqCst), 2, "one per session");
+        until_and_stays("one per session", Duration::from_millis(50), || {
+            fake.fetches.load(Ordering::SeqCst) == 2
+        })
+        .await;
         fake.release();
         for u in &urls {
             assert!(matches!(

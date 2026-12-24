@@ -717,7 +717,7 @@ impl SessionVoice {
             s.channel == channel && !s.answered && now < s.asked + JOIN_ANSWER_WAIT
         })?;
         self.answered_up_to(at);
-        Some(self.stays[at].request)
+        self.stays.get(at).map(|stay| stay.request)
     }
 
     /// The join at `at` has its answer, so every join asked before it has

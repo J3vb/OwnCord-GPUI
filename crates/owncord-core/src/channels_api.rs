@@ -167,6 +167,13 @@ impl ChannelChanges {
     }
 }
 
+/// Puts one more field in a JSON object.
+fn add(body: &mut serde_json::Value, key: &str, value: serde_json::Value) {
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert(key.to_owned(), value);
+    }
+}
+
 /// The type as the server reads it.
 fn kind_name(kind: ChannelKind) -> &'static str {
     match kind {
@@ -330,7 +337,7 @@ impl ChannelsSource for RestChannels {
                         "position": new.position,
                     });
                     if !new.topic.is_empty() {
-                        body["topic"] = json!(new.topic);
+                        add(&mut body, "topic", json!(new.topic));
                     }
                     t.post_json(MANAGE, &body, token, cap).await?
                 }
@@ -371,7 +378,7 @@ impl ChannelsSource for RestChannels {
                         let path = format!("{MANAGE}/{}", place.channel);
                         let mut body = json!({ "position": place.position });
                         if let Some(id) = place.category.id() {
-                            body["category_id"] = json!(id);
+                            add(&mut body, "category_id", json!(id));
                         }
                         t.patch_json(&path, &body, token, cap).await?;
                     }

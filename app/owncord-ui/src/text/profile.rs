@@ -145,8 +145,6 @@ keys! {
     AccountSecurityLoadFailed = "Could not load this. Try again.";
     /// "Enter your password".
     AccountSecurityOwnPassword = "Enter your password";
-    /// "Submit".
-    AccountSecuritySubmit = "Submit";
     /// "Close".
     AccountSecurityClose = "Close";
     /// "Done".

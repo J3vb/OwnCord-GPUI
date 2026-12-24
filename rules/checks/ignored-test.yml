@@ -1,7 +1,7 @@
 id: ignored-test
 language: rust
 severity: error
-message: An ignored test tests nothing. Fix it, or delete it and say why in the pull request.
+message: An ignored test tests nothing. Fix it, or delete it and say why in the pull request. If a PC may lack what it needs, `owncord_testutil::needs` leaves it out there (D-555).
 files: ["app/**", "crates/**", "tests/**", "xtask/**"]
 # Run by scripts/realserver.sh.
 ignores: ["crates/owncord-realserver-tests/**"]

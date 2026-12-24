@@ -188,8 +188,22 @@ impl Text {
         self.key
     }
 
+    /// The text as it is in the table, its `{arguments}` still open.
+    pub fn template(&self) -> &'static str {
+        self.key.english
+    }
+
+    /// Whether every `{argument}` of the text has its value. A value the text
+    /// does not use is fine: "1 minute" ignores the number.
+    fn complete(&self) -> bool {
+        let open = self.key.english.split('{').skip(1);
+        open.filter_map(|part| part.split_once('}'))
+            .all(|(name, _)| self.args.iter().any(|(arg, _)| *arg == name))
+    }
+
     /// The text in the current language.
     pub fn resolve(&self) -> SharedString {
+        debug_assert!(self.complete(), "{self:?} lacks an argument");
         let template = self.key.english;
         if self.args.is_empty() {
             return SharedString::new_static(template);
@@ -241,9 +255,20 @@ mod tests {
         assert_eq!(t.resolve().as_ref(), "Message #general");
         let t = Text::new(Key::DateToday).arg("time", "18:02");
         assert_eq!(t.resolve().as_ref(), "Today at 18:02");
-        // A missing argument keeps its placeholder rather than vanishing.
-        let t = Text::new(Key::ComposerPlaceholder).arg("other", "x");
-        assert_eq!(t.resolve().as_ref(), "Message #{channel}");
         assert_eq!(Text::new(Key::Direct).resolve().as_ref(), "Direct");
+        assert_eq!(
+            Text::new(Key::ComposerPlaceholder).template(),
+            "Message #{channel}"
+        );
+    }
+
+    // Edge case: an argument under another name than the text's.
+    #[test]
+    fn a_text_without_its_argument_is_noticed() {
+        let text = || Text::new(Key::ComposerPlaceholder);
+        assert!(text().arg("channel", "general").complete());
+        assert!(!text().complete());
+        assert!(!text().arg("chanel", "general").complete());
+        assert!(Text::new(Key::Direct).arg("n", "1").complete());
     }
 }

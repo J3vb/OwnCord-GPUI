@@ -150,10 +150,22 @@ impl Task {
         self.signal_watching();
     }
 
-    /// Emits `d` and the call state when it changed, then the events.
-    pub(super) fn calls_changed(&mut self, mut d: Vec<DeltaKind>, events: Vec<CallEvent>) {
+    fn calls_view(&self) -> CallsView {
         let mut view = self.desk.calls.view();
         view.dnd = self.presence.own() == Some(UserStatus::Dnd);
+        view
+    }
+
+    /// The calls and the voice channel sessions in full.
+    pub(super) fn all_calls(&mut self) -> [DeltaKind; 2] {
+        self.desk.shown = self.calls_view();
+        let calls = Arc::new(self.desk.shown.clone());
+        [DeltaKind::CallsChanged { calls }, self.rooms_delta()]
+    }
+
+    /// Emits `d` and the call state when it changed, then the events.
+    pub(super) fn calls_changed(&mut self, mut d: Vec<DeltaKind>, events: Vec<CallEvent>) {
+        let view = self.calls_view();
         if view != self.desk.shown {
             self.desk.shown = view.clone();
             d.push(DeltaKind::CallsChanged {

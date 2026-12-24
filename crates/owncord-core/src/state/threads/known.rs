@@ -64,7 +64,8 @@ impl Threads {
         self.live_at.insert(id, self.clock);
     }
 
-    fn changed(&self) -> Vec<DeltaKind> {
+    /// All of them, as a change.
+    pub(crate) fn changed(&self) -> Vec<DeltaKind> {
         vec![DeltaKind::ThreadsChanged {
             threads: self.all(),
         }]

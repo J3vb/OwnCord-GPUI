@@ -222,14 +222,6 @@ impl Navigator {
         restored.map(|(session, t)| (*session, t.ids()))
     }
 
-    /// The shown session's tabs that fit in `fit` places and the ones
-    /// behind the "+N" button.
-    pub fn dm_tab_split(&self, fit: usize) -> (&[ChannelId], &[ChannelId]) {
-        self.session()
-            .and_then(|s| self.dm_tabs.get(&s))
-            .map_or((&[], &[]), |t| t.split(fit))
-    }
-
     /// The DM shown in the popup (expanded); `None` when every tab is
     /// minimised.
     pub fn open_dm(&self) -> Option<ChannelId> {

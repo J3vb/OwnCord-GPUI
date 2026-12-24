@@ -90,6 +90,11 @@ async fn account_security() {
     assert_eq!(devices.iter().filter(|d| d.is_current).count(), 1);
     assert!(devices.len() >= 2, "{devices:?}");
 
+    // The pinned server cannot add a phone by a code. When this fails it can:
+    // write the scenario, and take the calls off the list in `guard.rs`.
+    let phones = account.phones().unwrap();
+    assert!(!phones.supported().await.unwrap());
+
     // Password: a wrong one is refused; a change signs the others out.
     assert_eq!(
         account
@@ -193,8 +198,8 @@ async fn account_security() {
     // Signing out everywhere takes this device too.
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "bob").await;
-    let bob = Account::new(t, token, std::sync::Arc::new(NoHooks));
-    assert!(bob.sign_out_everywhere().await.unwrap());
+    let account = Account::new(t, token, std::sync::Arc::new(NoHooks));
+    assert!(account.sign_out_everywhere().await.unwrap());
 }
 
 /// The calls of Settings > My uploads against the real server: the reply

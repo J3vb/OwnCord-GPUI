@@ -150,6 +150,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
             key_provider: provider.clone(),
         });
     }
+    #[expect(clippy::disallowed_methods, reason = "TLS-1: the one place that joins")]
     let (room, events) = Room::connect(url.as_str(), token.0.expose_secret(), options)
         .await
         .map_err(|_| JoinFailed)?;

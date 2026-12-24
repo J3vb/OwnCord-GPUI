@@ -16,7 +16,9 @@ use std::rc::Rc;
 use common::fake_updates::Host;
 use common::{bounds, click, open, open_now, open_tab};
 use feat_settings::pages::{self, BUILT};
-use gpui::{App, Modifiers, Task, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    App, ClipboardItem, Modifiers, Task, TestAppContext, VisualTestContext, point, px, size,
+};
 use owncord_client::games::{GameStore, ListedProgram, PlayedGame, RunningGame};
 use owncord_client::graphics::{CardLuid, GraphicsCard};
 use owncord_services::games::Playground;
@@ -27,6 +29,13 @@ use owncord_viewmodel::SettingsTab;
 fn search(vcx: &mut VisualTestContext, words: &str) {
     vcx.simulate_keystrokes("ctrl-f ctrl-a backspace");
     vcx.simulate_input(words);
+    vcx.run_until_parked();
+}
+
+/// As [`search`], but pasted: every letter typed draws the whole page again.
+fn paste(vcx: &mut VisualTestContext, words: &str) {
+    vcx.write_to_clipboard(ClipboardItem::new_string(words.to_owned()));
+    vcx.simulate_keystrokes("ctrl-f ctrl-a ctrl-v");
     vcx.run_until_parked();
 }
 
@@ -131,7 +140,7 @@ fn a_page_found_by_a_text_marks_it(cx: &mut TestAppContext) {
         open_tab(&mut vcx, &models, tab);
         for key in pages::page_texts(tab) {
             let text = Text::new(key).resolve();
-            search(&mut vcx, &text);
+            paste(&mut vcx, &text);
             open_tab(&mut vcx, &models, tab);
             assert!(
                 hit(&mut vcx, &text).is_some() || hit(&mut vcx, &text.to_uppercase()).is_some(),

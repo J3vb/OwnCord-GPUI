@@ -119,6 +119,8 @@ impl UnsentStore {
         .ok()?;
         let shared = Arc::new(shared);
         let stop = CancellationToken::new();
+        // detached: ends with the drop guard; a panic means unsent messages are no longer
+        // kept for the next start.
         tokio::spawn(write_behind(Arc::clone(&shared), stop.clone()));
         Some(Self {
             shared,

@@ -3,8 +3,6 @@
 keys! {
     /// "Sign in" (title and button).
     SignInTitle = "Sign in";
-    /// "Connect to your server".
-    SignInSubtitle = "Connect to your server";
     /// "Server Address".
     HostLabel = "Server Address";
     /// "e.g. chat.example.com:8443".
@@ -34,8 +32,6 @@ keys! {
     TotpFailed = "Verification failed.";
     /// "Cancel".
     Cancel = "Cancel";
-    /// "New Server Certificate".
-    CertFirstUseTitle = "New Server Certificate";
     /// "Confirm the certificate fingerprint".
     CertFirstUseHeading = "Confirm the certificate fingerprint";
     /// First-use explanation.

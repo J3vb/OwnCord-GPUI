@@ -13,7 +13,6 @@
 mod clippy_config;
 mod deps;
 mod docs;
-mod egress;
 mod limits;
 mod manifests;
 mod patches;
@@ -21,6 +20,7 @@ mod ratchet;
 mod rules;
 mod source;
 mod unsafe_check;
+mod unused;
 mod workspace;
 
 use std::process::ExitCode;
@@ -37,12 +37,12 @@ const CHECKS: &[(&str, Check)] = &[
     ("check-deps", deps::run),
     ("check-manifests", manifests::run),
     ("check-unsafe", unsafe_check::run),
-    ("check-egress", egress::run),
     ("check-clippy-config", clippy_config::run),
     ("check-patches", patches::run),
     ("check-limits", limits::run),
     ("check-rules", rules::run),
     ("check-docs", docs::run),
+    ("check-unused", unused::run),
 ];
 
 /// `compare-lists` ends with this when a list got looser, so that CI can tell

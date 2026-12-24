@@ -1,0 +1,9 @@
+id: test-nap-inline
+language: rust
+severity: error
+message: park_timeout may return at once, so this test may not have waited.
+note: Use owncord_testutil::nap, or better until or until_blocking (G-663).
+files: ["app/**", "crates/**"]
+rule:
+  pattern: $$$P::park_timeout($$$)
+  matches: in-test

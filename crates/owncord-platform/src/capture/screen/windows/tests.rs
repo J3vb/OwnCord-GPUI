@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::sync::mpsc::sync_channel;
 
+use owncord_testutil::needs;
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
 use super::capture::{Capture, Grab};
@@ -131,7 +132,8 @@ fn a_window_that_went_to_another_app_is_refused() {
 
 #[test]
 fn a_share_runs_or_says_why_not() {
-    let Some(screen) = monitors().first().map(|m| number(m.handle.0)) else {
+    let screen = monitors().first().map(|m| number(m.handle.0));
+    let Some(screen) = needs("screen", screen) else {
         return;
     };
     let events = told(request(SourceId::Screen { monitor: screen }), |event| {
@@ -152,7 +154,7 @@ fn a_share_runs_or_says_why_not() {
 #[test]
 fn a_screen_comes_as_pictures_without_an_encoder() {
     let _com = Com::start();
-    let Some(screen) = monitors().into_iter().next() else {
+    let Some(screen) = needs("screen", monitors().into_iter().next()) else {
         return;
     };
     let monitor = number(screen.handle.0);
@@ -167,8 +169,9 @@ fn a_screen_comes_as_pictures_without_an_encoder() {
             assert_eq!(started, size);
             assert_eq!(*size, fit(screen.size, request.shape.max));
         }
-        // No capture here at all.
-        [Told::Ended(ScreenProblem::Unsupported | ScreenProblem::Failed)] => {}
+        [Told::Ended(ScreenProblem::Unsupported | ScreenProblem::Failed)] => {
+            let _ = needs("capture", None::<()>);
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -188,30 +191,27 @@ fn first(mut newest: impl FnMut() -> Result<Option<Grab>, ScreenProblem>, link: 
 #[test]
 fn both_ways_to_capture_give_the_whole_screen() {
     let _com = Com::start();
-    let Some(screen) = monitors().into_iter().next() else {
+    let Some(screen) = needs("screen", monitors().into_iter().next()) else {
         return;
     };
-    let Ok(gpu) = Gpu::without_video(Some(screen.handle)).map(Arc::new) else {
+    let gpu = Gpu::without_video(Some(screen.handle)).map(Arc::new).ok();
+    let Some(gpu) = needs("graphics device", gpu) else {
         return;
     };
     let link = link();
     let source = SourceId::Screen {
         monitor: number(screen.handle.0),
     };
-    match Capture::start(&request(source), &gpu, &link, 1) {
-        Ok(mut capture) => {
-            let grab = first(|| capture.newest(), &link);
-            assert_eq!(grab.content, screen.size);
-            assert!(grab.at.elapsed() < Duration::from_secs(20));
-        }
-        Err(problem) => eprintln!("no capture here: {problem}"),
+    let capture = Capture::start(&request(source), &gpu, &link, 1).ok();
+    if let Some(mut capture) = needs("capture", capture) {
+        let grab = first(|| capture.newest(), &link);
+        assert_eq!(grab.content, screen.size);
+        assert!(grab.at.elapsed() < Duration::from_secs(20));
     }
-    match Duplication::start(&gpu, &link) {
-        Ok(mut duplication) => {
-            let grab = first(|| duplication.newest(), &link);
-            assert_eq!(grab.content, screen.size);
-        }
-        Err(problem) => eprintln!("no desktop duplication here: {problem}"),
+    let duplication = Duplication::start(&gpu, &link).ok();
+    if let Some(mut duplication) = needs("desktop duplication", duplication) {
+        let grab = first(|| duplication.newest(), &link);
+        assert_eq!(grab.content, screen.size);
     }
 }
 
@@ -225,7 +225,7 @@ fn drain(encoder: &mut Encoder, into: &mut Vec<Encoded>) {
 /// with pictures in memory.
 #[test]
 fn an_encoder_gives_every_picture_back_and_a_keyframe_when_asked() {
-    let Ok(_running) = Running::new() else {
+    let Some(_running) = needs("Media Foundation", Running::new().ok()) else {
         return;
     };
     let want = Want {
@@ -236,12 +236,9 @@ fn an_encoder_gives_every_picture_back_and_a_keyframe_when_asked() {
         fps: 30,
         bitrate: 500_000,
     };
-    let mut encoder = match Encoder::software(want, &link()) {
-        Ok(encoder) => encoder,
-        Err(e) => {
-            eprintln!("no software encoder here: {e}");
-            return;
-        }
+    let encoder = Encoder::software(want, &link()).ok();
+    let Some(mut encoder) = needs("software encoder", encoder) else {
+        return;
     };
     let (mut made, mut given) = (Vec::new(), 0_u8);
     while given < 30 {
@@ -267,7 +264,9 @@ fn an_encoder_gives_every_picture_back_and_a_keyframe_when_asked() {
         assert_eq!(encoded.repeat, n % 2 == 1);
         assert!(encoded.bytes.starts_with(&[0, 0, 0, 1]));
     }
-    assert!(encoder.set_bitrate(250_000) || encoder.want.bitrate == 500_000);
+    let taken = encoder.set_bitrate(250_000);
+    let now = if taken { 250_000 } else { 500_000 };
+    assert_eq!(encoder.want.bitrate, now);
 }
 
 #[test]
@@ -286,8 +285,9 @@ fn every_screen_has_a_small_picture_and_a_closed_window_has_none() {
         height: 200,
     };
     let mut got = Vec::new();
-    // Not every test machine has a capture; one that has gives them all.
-    let works = captures(ids.get(1).copied());
+    // A machine that has a capture gives them all.
+    let works = captures(ids.get(1).copied()).then_some(());
+    let works = needs("capture", works).is_some();
     let mut take = |index: usize, preview: crate::screen::Preview| {
         let (width, height) = (preview.size.width as usize, preview.size.height as usize);
         assert_eq!(preview.bgra.len(), width * height * 4);
@@ -303,7 +303,6 @@ fn every_screen_has_a_small_picture_and_a_closed_window_has_none() {
         assert_eq!(result, Ok(()));
         assert_eq!(places, (1..ids.len()).collect::<Vec<_>>());
     } else {
-        eprintln!("no capture here");
         assert!(!places.contains(&0));
     }
 

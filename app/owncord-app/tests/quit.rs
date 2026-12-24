@@ -75,6 +75,9 @@ fn signing_out(cx: &mut TestAppContext) -> Running {
             Box::new(move || h.store(true, Ordering::SeqCst)),
             cx,
         );
+        // Or the app ends with its last window, also when it is meant to stay
+        // in the tray (G-769). The test platform's own quit does nothing.
+        assert_eq!(cx.quit_mode(), gpui::QuitMode::Explicit);
     });
 
     let server = FakeServer::new();
