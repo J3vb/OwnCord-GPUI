@@ -138,7 +138,7 @@ fn the_tabs_fit_a_window_of_another_size(cx: &mut TestAppContext) {
     let (_, mut vcx, models) = open_three(cx, 1600.);
     add_servers(&models, &mut vcx, 2);
     let wide = bounds(&mut vcx, "server-tab-1").size.width;
-    vcx.simulate_resize(size(px(640.), px(720.)));
+    vcx.simulate_resize(size(px(800.), px(720.)));
     vcx.run_until_parked();
     assert!(bounds(&mut vcx, "server-tab-1").size.width < wide);
     vcx.simulate_resize(size(px(1600.), px(720.)));
