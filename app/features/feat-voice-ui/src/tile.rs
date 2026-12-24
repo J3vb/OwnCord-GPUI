@@ -488,15 +488,23 @@ impl CallView {
             .overflow_y_scroll()
             .track_scroll(self.people.scroll())
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .content_center()
-            .gap(t.space.s2)
-            .children(
-                (users.into_iter())
-                    .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
+            .flex_col()
+            // Centred while they fit, scrolled from the start when not.
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(t.space.s2)
+                    .children(
+                        (users.into_iter())
+                            .map(|u| self.person_card(u, 56., Some(BIG_CARD), &self.people, cx)),
+                    ),
             )
+            .child(div().flex_1())
             .into_any_element()
     }
 

@@ -20,6 +20,8 @@ mod people;
 mod popout;
 #[path = "call/share.rs"]
 mod share;
+#[path = "call/small.rs"]
+mod small;
 #[path = "call/watching.rs"]
 mod watching;
 
