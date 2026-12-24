@@ -87,6 +87,20 @@ pub fn is_zero_width(c: char) -> bool {
     )
 }
 
+/// Characters that a text system skips, so that a mark after one still stands
+/// on the letter before it. The marks among them, such as the variation
+/// selectors, are not in here: [`is_stacking_mark`] has them.
+fn draws_nothing(c: char) -> bool {
+    is_zero_width(c)
+        || is_bidi_control(c)
+        || matches!(
+            c,
+            '\u{AD}' | '\u{2065}' | '\u{206A}'..='\u{206F}' | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
+}
+
 #[allow(clippy::expect_used, reason = "a constant pattern")]
 static SPACING_MARK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\p{Mc}").expect("valid pattern"));
@@ -171,7 +185,9 @@ pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
                 zero_width_run = 0;
             } else {
                 zero_width_run = 0;
-                combining_run = 0;
+                if !draws_nothing(m) {
+                    combining_run = 0;
+                }
             }
             true
         });
@@ -214,7 +230,7 @@ pub(crate) fn push_message_text(out: &mut String, text: &str, marks: &mut usize)
                 continue;
             }
             *marks = marks.saturating_add(1);
-        } else if !is_zero_width(c) {
+        } else if !draws_nothing(c) {
             *marks = 0;
         }
         out.push(c);
@@ -310,6 +326,33 @@ mod tests {
         );
         let hidden = format!("a{}b", "\u{200B}".repeat(30));
         assert_eq!(sanitize_plain(&hidden, LONG), "a\u{200B}b");
+    }
+
+    /// Edge case: text systems skip all of these, so no mark after one gets a
+    /// letter of its own. Unicode lists them; a Hangul filler is an empty
+    /// letter to the text systems.
+    #[test]
+    fn a_character_that_draws_nothing_starts_no_new_pile() {
+        let skipped = Regex::new(r"^\p{Default_Ignorable_Code_Point}").unwrap();
+        let mut seen = 0;
+        for c in ('\0'..=char::MAX).filter(|c| skipped.is_match(c.encode_utf8(&mut [0; 4]))) {
+            if is_stacking_mark(c) || matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
+            {
+                continue;
+            }
+            seen += 1;
+            let marks = |s: &str| s.chars().filter(|c| *c == '\u{0301}').count();
+            let pile = format!("a{}", format!("\u{0301}\u{0301}{c}").repeat(20));
+            assert_eq!(
+                marks(&sanitize_plain(&pile, PlainTextLimits::NAME)),
+                2,
+                "{c:?}"
+            );
+            let mut out = String::new();
+            push_message_text(&mut out, &pile, &mut 0);
+            assert_eq!(marks(&out), 6, "{c:?}");
+        }
+        assert!(seen > 3_000, "{seen}");
     }
 
     #[test]
