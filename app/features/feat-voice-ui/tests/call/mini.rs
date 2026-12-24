@@ -15,7 +15,7 @@ impl Call {
     }
 
     /// The main pane shows `channel`.
-    fn go(&mut self, channel: i64) {
+    pub(super) fn go(&mut self, channel: i64) {
         self.vcx.update(|_, cx| {
             let navigator = self.models.read(cx).navigator.clone();
             navigator.update(cx, |n, cx| {
@@ -121,14 +121,4 @@ fn the_player_ends_with_watching_and_gives_way_to_a_window(cx: &mut TestAppConte
     assert_eq!(c.asked(), [Asked::Watching(vec![])]);
     // Cameras alone do not follow the user.
     assert!(c.grid(|g| g.plays(camera(2))));
-}
-
-/// The share ends while the player shows it: the player goes.
-#[gpui::test]
-fn the_player_goes_with_the_share(cx: &mut TestAppContext) {
-    let mut c = Call::leave_the_view(cx);
-    c.vcx.update(|_, cx| {
-        fixtures::lounge(&c.models, session(), 5, &[2, 4], &[], cx);
-    });
-    assert!(!c.shown("mini-player"));
 }

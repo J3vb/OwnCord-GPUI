@@ -21,6 +21,7 @@ use super::channel_moves;
 use super::server_buttons;
 use super::server_menu::server_items;
 use super::shell::ServerShell;
+use super::voice_person;
 use super::voice_rooms;
 
 pub(super) fn glyph(row: &ChannelRow) -> ChannelGlyph {
@@ -185,17 +186,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         user: p.user,
                     }));
                 }
-                if p.music {
-                    row = row.mark(ParticipantMark {
-                        icon: IconName::Music,
-                        danger: false,
-                        tooltip: Some(Key::MusicMark),
-                    });
-                }
+                let own = viewer == Some(p.user);
+                row = voice_person::doing_and_music(row, shell, p, own, &name, cx);
                 if let Some(silence) = p.silence {
                     row = row.mark(silence_mark(silence));
                 }
-                if let Some(session) = session.filter(|_| viewer != Some(p.user)) {
+                if let Some(session) = session.filter(|_| !own) {
                     if shell.chat.peer_sound(session, p.user, cx).heard().percent() == 0 {
                         row = row.mark(ParticipantMark {
                             icon: IconName::VolumeX,
@@ -272,15 +268,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
-        .children(shell.call_preview().map(|p| {
+        .children((shell.call_preview(&t)).map(|p| {
             // Above the panel, over the channels.
-            div().relative().flex_none().child(
-                div()
-                    .absolute()
-                    .left(t.space.s2)
-                    .bottom(t.space.s2)
-                    .child(gpui::deferred(p)),
-            )
+            div().relative().flex_none().child(p)
         }))
         .child(shell.voice_panel.clone())
 }

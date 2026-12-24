@@ -64,7 +64,7 @@ fn kind_of(mime: &str, name: &str) -> FileKind {
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
     let ext = ext.as_str();
-    if mime.starts_with("audio/") || (mime.is_empty() && AUDIO.contains(&ext)) {
+    if mime.starts_with("audio/") || mime == OGG || (mime.is_empty() && AUDIO.contains(&ext)) {
         FileKind::Audio
     } else if mime.starts_with("video/") || (mime.is_empty() && VIDEO.contains(&ext)) {
         FileKind::Video
@@ -85,9 +85,13 @@ fn kind_of(mime: &str, name: &str) -> FileKind {
     }
 }
 
-/// The audio types that get a player row, as in the current client: MP3,
-/// Ogg (Vorbis or Opus), WAV and WebM.
-const INLINE_AUDIO: [&str; 8] = [
+/// What a server finds in the bytes of every Ogg file, with sound or video.
+const OGG: &str = "application/ogg";
+
+/// The audio types that get a player row: MP3, Ogg (Vorbis or Opus), WAV and
+/// WebM.
+const INLINE_AUDIO: [&str; 9] = [
+    OGG,
     "audio/mpeg",
     "audio/mp3",
     "audio/ogg",
@@ -220,6 +224,10 @@ mod tests {
             kind(&file("take.ogg", Some("audio/ogg; codecs=opus"))),
             FileKind::Audio
         );
+        assert_eq!(
+            kind(&file("take.opus", Some("application/ogg"))),
+            FileKind::Audio
+        );
         assert_eq!(kind(&file("clip.mp4", None)), FileKind::Video);
         assert_eq!(kind(&file("x.svg", Some("image/svg+xml"))), FileKind::Image);
         assert_eq!(kind(&file("main.rs", Some("text/plain"))), FileKind::Code);
@@ -236,7 +244,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_current_clients_audio_types_play_inline() {
+    fn only_types_that_can_be_decoded_play_inline() {
+        // As a server sends an uploaded one.
+        assert!(plays_inline(&file("take.ogg", Some("application/ogg"))));
         assert!(plays_inline(&file("v.ogg", Some("audio/ogg; codecs=opus"))));
         assert!(plays_inline(&file("v.webm", Some("Audio/WebM"))));
         assert!(plays_inline(&file("s.mp3", Some("audio/mpeg"))));

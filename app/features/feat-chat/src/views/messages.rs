@@ -688,7 +688,8 @@ fn message(
         window,
         cx,
     );
-    let files = super::files::cards(ctx.session, ix, &stored, &cover, cx);
+    let place = (r.row.server_id()).map(|id| (ctx.window.read(cx).key().0, id));
+    let files = super::files::cards(ctx.session, place, ix, &stored, &cover, cx);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
         (models.read(cx).servers.read(cx))

@@ -41,6 +41,23 @@ impl Render for Picker {
     }
 }
 
+/// The camera preview while it is open.
+struct Preview;
+
+impl Render for Preview {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, Styled as _};
+        gpui::div()
+            .w(px(330.))
+            .h(px(260.))
+            .debug_selector(|| "the-preview".into())
+    }
+}
+
 #[derive(Default)]
 struct Pressed {
     camera: Cell<u32>,
@@ -54,7 +71,7 @@ fn parts(pressed: &Rc<Pressed>) -> CallParts {
     let (screen, music) = (Rc::clone(pressed), Rc::clone(pressed));
     CallParts {
         view: Rc::new(|_, cx| AnyView::from(cx.new(|_| Plain("the-call")))),
-        preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| gpui::Empty))),
+        preview: Rc::new(|_, cx| AnyView::from(cx.new(|_| Preview))),
         camera: Rc::new(move |_, _| camera.camera.set(camera.camera.get() + 1)),
         camera_arrow: Rc::new(|| gpui::div().into_any_element()),
         screen: Some(Rc::new(move |_, _| {
@@ -234,6 +251,28 @@ fn a_narrow_window_has_the_chat_below(cx: &mut TestAppContext) {
     } else {
         assert!(o.shown("call-chat-beside"));
     }
+}
+
+/// In a narrow window the voice panel is folded away: the camera preview
+/// shows over the chat, above the bottom bar.
+#[gpui::test]
+fn the_camera_preview_shows_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(700.), px(800.)));
+    assert!(!o.shown("sidebar"));
+    let (preview, bar) = (
+        bounds(&mut o.vcx, "the-preview"),
+        bounds(&mut o.vcx, "user-bar"),
+    );
+    assert!(preview.left() >= px(0.) && preview.right() <= px(700.));
+    assert!(preview.top() >= px(0.) && preview.bottom() <= bar.top());
+    // With the panel open over the chat it stands above that, once.
+    click(&mut o.vcx, "sidebar-menu");
+    assert!(o.shown("sidebar"));
+    let (preview, panel) = (
+        bounds(&mut o.vcx, "the-preview"),
+        bounds(&mut o.vcx, "voice-panel"),
+    );
+    assert!(preview.bottom() <= panel.top(), "{preview:?} {panel:?}");
 }
 
 /// The chat goes with the server's switch, also during the call; one that

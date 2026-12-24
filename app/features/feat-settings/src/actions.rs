@@ -2,6 +2,7 @@
 //! over the server's screen.
 
 use gpui::{App, KeyBinding, actions};
+pub use owncord_ui::chrome::SETTINGS_CONTEXT;
 use owncord_ui::chrome::SHELL_CONTEXT;
 use owncord_ui::overlay::OVERLAY_CONTEXT;
 
@@ -18,9 +19,6 @@ actions!(
         ShowShortcuts
     ]
 );
-
-/// The key context of the settings window.
-pub const SETTINGS_CONTEXT: &str = "Settings";
 
 /// The key context of the list of shortcuts.
 pub const SHORTCUTS_CONTEXT: &str = "Shortcuts";

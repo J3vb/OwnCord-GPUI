@@ -3,24 +3,27 @@
 //! recording is a message of its own; the text and files of the box stay.
 //!
 //! The recording belongs to the conversation it was started in: leaving that
-//! closes the microphone and drops it.
+//! closes the microphone and drops it. When the window closes, to the tray,
+//! the recording ends and waits for the next one.
 //!
 //! The rules are those of J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/voice-messages/{voiceComposer,voiceUploadRules}.ts`.
+
+mod keyboard;
 
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px, relative,
+    ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Task, WeakEntity, Window, div, px, relative,
 };
 use owncord_client::recorder::{MicFault, Progress, Recorded, Recorder, refused_by};
 use owncord_client::types::ReplyTo;
 use owncord_client::uploads::UploadFailure;
-use owncord_services::recording_input;
 use owncord_services::uploads::UploadDesk;
+use owncord_services::{keep_recording, recording_input, take_recording};
 use owncord_ui::kit::{ButtonKind, IconName, icon, tooltip};
 use owncord_ui::{Button, ComposerEditor, Key, MessageList, Text, Theme};
 use owncord_viewmodel::files::clip_time;
@@ -33,6 +36,10 @@ use super::upload_tray::{Pane, gate};
 
 /// How often the bar follows the microphone: one level.
 const TICK: Duration = Duration::from_millis(100);
+
+/// A microphone that gives nothing but zeros for this long is switched off,
+/// or the system keeps it from the app.
+const SILENT: Duration = Duration::from_secs(3);
 
 /// The bars drawn, the newest on the right.
 const SHOWN: usize = 48;
@@ -62,6 +69,8 @@ pub(crate) struct VoiceBar {
     /// This server takes no such recording: only discarding is left.
     blocked: bool,
     focus: FocusHandle,
+    /// What had the keyboard when the recording was started.
+    from: Option<FocusHandle>,
     ticker: Option<Task<()>>,
 }
 
@@ -74,6 +83,7 @@ impl VoiceBar {
         pane: Pane,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release(Self::keep).detach();
         Self {
             models,
             composer,
@@ -87,6 +97,7 @@ impl VoiceBar {
             line: None,
             blocked: false,
             focus: cx.focus_handle(),
+            from: None,
             ticker: None,
         }
     }
@@ -102,7 +113,29 @@ impl VoiceBar {
         if self.at != at {
             self.at = at;
             self.reset(cx);
+            if let Some(done) = at.and_then(|at| take_recording(at, cx)) {
+                self.ready(done);
+            }
         }
+    }
+
+    /// The window closes: what is not sent yet waits for the next one.
+    fn keep(&mut self, cx: &mut App) {
+        let done = match std::mem::replace(&mut self.phase, Phase::Idle) {
+            Phase::Recording(r) => r.stop().ok().flatten(),
+            Phase::Ready(done) => Some(done),
+            Phase::Idle | Phase::Opening(_) => None,
+        };
+        if let Some((at, done)) = self.at.zip(done) {
+            keep_recording(at, done, cx);
+        }
+    }
+
+    /// The bar shows `done`, to send or to discard.
+    fn ready(&mut self, done: Recorded) {
+        self.length = done.length;
+        self.levels = squeezed(&done.bars);
+        self.phase = Phase::Ready(done);
     }
 
     /// Closes the microphone and forgets the recording.
@@ -157,6 +190,7 @@ impl VoiceBar {
             return desk.refuse(at, why, cx);
         }
         desk.clear_notice(at, cx);
+        self.from = window.focused(cx);
         self.phase = Phase::Opening(Recorder::start(&*input));
         self.ticker = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -181,6 +215,8 @@ impl VoiceBar {
         match progress {
             Progress::Opening => return true,
             Progress::Running { length, levels } => {
+                let silent = length >= SILENT && levels.iter().all(|l| *l <= 0.);
+                self.line = silent.then(|| (Text::new(Key::VoiceRecordSilent), false));
                 self.length = length;
                 self.levels = levels;
                 if opening {
@@ -203,7 +239,11 @@ impl VoiceBar {
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Phase::Opening(r) = std::mem::replace(&mut self.phase, Phase::Idle) {
             self.phase = Phase::Recording(r);
-            window.focus(&self.focus, cx);
+            // Somebody who went on to write elsewhere meanwhile stays there.
+            let now = window.focused(cx);
+            if now.is_none() || now == self.from || self.composer.is_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
         }
     }
 
@@ -216,10 +256,7 @@ impl VoiceBar {
         };
         match r.stop() {
             Ok(Some(done)) => {
-                self.length = done.length;
-                self.levels = squeezed(&done.bars);
-                self.phase = Phase::Ready(done);
-                window.focus(&self.focus, cx);
+                self.ready(done);
                 cx.notify();
                 true
             }
@@ -287,18 +324,6 @@ impl VoiceBar {
             }
         }
         cx.notify();
-    }
-}
-
-impl ServerShell {
-    /// Escape outside a recording bar drops the recording too.
-    pub(super) fn escape_recording(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let trays = [
-            self.tray.clone(),
-            self.thread_panel.read(cx).tray().clone(),
-            self.dock.read(cx).tray().clone(),
-        ];
-        (trays.iter()).any(|t| t.update(cx, |t, cx| t.discard_voice(window, cx)))
     }
 }
 
@@ -373,20 +398,6 @@ impl VoiceBar {
 
     fn name(&self, part: &str) -> String {
         format!("{}{part}", self.pane.prefix())
-    }
-
-    /// Enter and Space send, Escape discards; a button that has the focus
-    /// itself keeps the first two.
-    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.modifiers.modified() {
-            return;
-        }
-        match ev.keystroke.key.as_str() {
-            "escape" => drop(self.discard(window, cx)),
-            "enter" | "space" if self.focus.is_focused(window) => self.submit(window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     /// The red dot; it breathes while the microphone runs.

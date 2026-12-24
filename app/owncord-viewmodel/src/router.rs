@@ -2,6 +2,11 @@
 //! and notifies only the entities that changed (section 4.7: chatty data
 //! never wakes the message list).
 
+mod ended;
+mod music;
+
+pub use ended::ENDED_COVER;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -46,6 +51,7 @@ use crate::threads::ThreadList;
 use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 use crate::voice_channel::{VoiceModeration, voice_moderation};
+use crate::voice_doing;
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
@@ -1196,12 +1202,17 @@ impl ViewModels {
                 };
                 let speaking = self.voice.read(cx).speaking(session);
                 let mut people = roster.participants(name, &speaking);
+                if known {
+                    voice_doing::fill(&mut people, members.members());
+                }
                 let identity = self.voice.read(cx).identity(session);
                 let me = self.me(session, cx);
                 if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
                     let playing = self.playing(session, cx);
+                    let heard = self.call_grid.read(cx).hears_in(session);
                     for p in here {
                         p.music = playing.contains(&p.user);
+                        p.heard = p.music && heard == Some(p.user);
                         p.shield = identity.shield(p.user, me);
                     }
                 }
@@ -1244,18 +1255,16 @@ impl ViewModels {
     /// the call, from the call's session roster.
     fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
-        let others = self
-            .voice
-            .read(cx)
-            .view()
-            .place
+        let place = self.voice.read(cx).view().place;
+        let (me, others, sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
-                Some(self.rosters.get(&session)?.others(channel, me))
+                let roster = self.rosters.get(&session)?;
+                Some((me, roster.others(channel, me), roster.sharing(channel)))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) | v.set_others(others) {
+            if v.set_moderation(moderation) | v.set_others(others) | v.set_sharing(sharing, me) {
                 cx.notify();
             }
         });
@@ -1373,11 +1382,16 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
-        self.call_grid.update(cx, |g, cx| {
+        let ended = self.call_grid.update(cx, |g, cx| {
+            let before = g.endings();
             if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
+            before + 1..=g.endings()
         });
+        for number in ended {
+            ended::let_go(self.call_grid.downgrade(), number, cx);
+        }
         if was != place {
             self.follow_call(was, place, cx);
         }

@@ -8,6 +8,8 @@
 //! (`formatDuration`) and `Client/src/features/channels/voiceChannelClick.ts`
 //! (a click on the channel the user is in does not join again).
 
+mod sharing;
+
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -340,6 +342,10 @@ pub struct VoiceCall {
     /// Everyone else in the call's channel, and how often the server sent
     /// that session's roster again as a whole.
     others: Others,
+    /// Everybody in the call's channel who shares a screen.
+    sharing: Arc<BTreeSet<UserId>>,
+    /// The user, while they are one of those.
+    own_share: Option<UserId>,
     /// When the last allowed toggles were pressed.
     toggles: VecDeque<Instant>,
     /// The voice channel names of each session, as its tree last showed
@@ -504,6 +510,8 @@ impl VoiceCall {
             connected: matches!(&self.status, CallStatus::Held { media, .. }
                 if matches!(media.state, Some(EngineState::Connected { .. }))),
             others: self.others.clone(),
+            sharing: Arc::clone(&self.sharing),
+            viewers: self.viewers(),
             muted: self.controls.muted(),
             deafened: self.controls.deafened(),
             talk: self.talk,
@@ -860,6 +868,8 @@ impl VoiceRoster {
                 camera: r.camera,
                 live: r.screenshare,
                 music: false,
+                heard: false,
+                doing: None,
                 silence: silence(r),
                 shield: None,
             });

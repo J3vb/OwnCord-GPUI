@@ -70,6 +70,8 @@ pub enum VideoView {
 
 struct Current {
     key: VideoKey,
+    /// Which press on play it is of.
+    turn: u64,
     /// `None` while it opens.
     player: Option<Box<dyn OpenPlayer>>,
     full_screen: bool,
@@ -81,6 +83,7 @@ struct Current {
 pub struct YouTube {
     host: Rc<dyn PlayerHost>,
     current: Option<Current>,
+    turns: u64,
 }
 
 impl Global for YouTube {}
@@ -90,6 +93,7 @@ pub fn init_youtube(host: Rc<dyn PlayerHost>, cx: &mut App) {
     cx.set_global(YouTube {
         host,
         current: None,
+        turns: 0,
     });
 }
 
@@ -122,12 +126,20 @@ impl YouTube {
         // It leaves the screen now, which pauses it, and closes once the next
         // one is open: the two share their processes, and opening one while
         // those of the other end can fail.
-        let before = cx.global_mut::<Self>().current.take();
+        let this = cx.global_mut::<Self>();
+        this.turns += 1;
+        let (turn, before) = (this.turns, this.current.take());
         let opening = host.open(video, window, cx);
-        let url = Arc::clone(&key.url);
+        let url = key.url.clone();
         let task = cx.spawn(async move |cx| {
             let opened = opening.await;
             drop(before);
+            if !cx.update(|cx| Self::is_current(turn, cx)) {
+                // Play was pressed again meanwhile, which ends this task
+                // once its own player is open.
+                let _held = opened;
+                return std::future::pending().await;
+            }
             let Some(player) = opened else {
                 cx.update(|cx| {
                     Self::close(cx);
@@ -154,11 +166,17 @@ impl YouTube {
         });
         cx.global_mut::<Self>().current = Some(Current {
             key,
+            turn,
             player: None,
             full_screen: false,
             _task: task,
         });
         cx.refresh_windows();
+    }
+
+    fn is_current(turn: u64, cx: &App) -> bool {
+        let current = &cx.global::<Self>().current;
+        current.as_ref().is_some_and(|c| c.turn == turn)
     }
 
     /// The player while it fills the screen.

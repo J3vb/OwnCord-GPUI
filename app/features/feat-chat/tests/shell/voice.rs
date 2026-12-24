@@ -282,6 +282,8 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
             (c.muted(), c.deafened())
         })
     };
+    let start = std::time::Instant::now();
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.set_clock(move || start)));
     click(&mut vcx, "user-mute");
     assert_eq!(controls(&mut vcx), (true, false));
     click(&mut vcx, "user-mute");
@@ -289,7 +291,7 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
     // Two presses a second, as the server takes: a third is dropped.
     click(&mut vcx, "user-deafen");
     assert_eq!(controls(&mut vcx), (false, false), "over the budget");
-    let later = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let later = start + std::time::Duration::from_secs(2);
     vcx.update(|_, cx| shell.update(cx, |s, _| s.set_clock(move || later)));
     click(&mut vcx, "user-deafen");
     assert_eq!(controls(&mut vcx), (true, true));
