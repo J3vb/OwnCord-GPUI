@@ -450,7 +450,7 @@ pub fn window_closed(cx: &mut App, id: WindowId) {
     }
 }
 
-fn main_window(cx: &App) -> Option<AnyWindowHandle> {
+pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().and_then(|w| w.handle)
 }
 

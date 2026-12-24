@@ -79,6 +79,8 @@ enum Look {
 
 /// Narrower than this the call's bars show icons only.
 const COMPACT: f32 = 480.;
+/// The height of the call's buttons with the space around them.
+pub(crate) const DOCK: f32 = 72.;
 /// What the People button takes with its name and gap.
 const PEOPLE_BUTTON: f32 = 72.;
 

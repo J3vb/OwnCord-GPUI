@@ -18,9 +18,11 @@ use owncord_client::types::{VideoKind, VideoSource, VideoState};
 use owncord_ui::chrome::{TopBarControl as _, request_client_decorations, window_frame};
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::IconName;
+use owncord_ui::toast::Toasts;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
+use crate::bar::DOCK;
 use crate::call_view::{CONTROLS_IDLE, CallView};
 use crate::music::Music;
 use crate::preview::PreviewPlace;
@@ -628,6 +630,8 @@ struct CallWindow {
     view: Entity<CallView>,
     pickers: Entity<Pickers>,
     actions: Rc<dyn CallActions>,
+    /// What is said about the call while it is here.
+    toasts: Entity<Toasts>,
     title: gpui::SharedString,
     _subscriptions: [Subscription; 3],
 }
@@ -660,6 +664,7 @@ impl CallWindow {
             actions,
             pickers,
             view,
+            toasts: Toasts::of_call(px(DOCK), cx),
             title: Default::default(),
         };
         let name = voice.read(cx).channel_name();
@@ -685,7 +690,8 @@ impl Render for CallWindow {
             .size_full()
             .bg(Theme::of(cx).colors.bg_primary)
             .child(self.view.clone())
-            .child(self.pickers.clone());
+            .child(self.pickers.clone())
+            .child(self.toasts.clone());
         window_frame().child(voice_keys(content, &self.actions))
     }
 }

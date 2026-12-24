@@ -12,6 +12,10 @@
 //! clear of marks itself: the bottom bar with [`above_here`], the DM popup
 //! with [`beside_here`]. A mark lasts one frame, so whatever is not drawn any
 //! more no longer counts.
+//!
+//! The call's own window has a stack of its own ([`Toasts::of_call`]), for
+//! what is said about the call with [`Toast::show_in_call`]: a toast belongs
+//! to one window, which knows whether the user is at it.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -21,7 +25,7 @@ use gpui::{
     Context, DispatchPhase, Entity, FocusHandle, FontWeight, Global, HoverListenerMode,
     InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _,
     Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
-    WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
+    WeakEntity, WeakFocusHandle, Window, WindowId, canvas, deferred, div, px, relative,
 };
 
 use crate::kit::{Button, ButtonKind, IconName, icon};
@@ -123,6 +127,16 @@ impl Toast {
         toasts.update(cx, |t, cx| t.push(self, cx))
     }
 
+    /// Shows the toast in the call's own window, or in the main one while the
+    /// call has none.
+    pub fn show_in_call(self, cx: &mut App) -> ToastId {
+        let call = cx.try_global::<CallToasts>().and_then(|t| t.0.upgrade());
+        match call {
+            Some(toasts) => toasts.update(cx, |t, cx| t.push(self, cx)),
+            None => self.show(cx),
+        }
+    }
+
     fn is_sticky(&self) -> bool {
         self.duration.is_none()
     }
@@ -164,16 +178,7 @@ pub struct Shown {
 
 /// The toasts that show, oldest first, without those fading out.
 pub fn shown(cx: &App) -> Vec<Shown> {
-    Toasts::global(cx).map_or_else(Vec::new, |t| {
-        t.read(cx)
-            .live()
-            .map(|e| Shown {
-                kind: e.toast.kind,
-                message: e.toast.message.to_string(),
-                count: e.count,
-            })
-            .collect()
-    })
+    Toasts::global(cx).map_or_else(Vec::new, |t| t.read(cx).shown())
 }
 
 struct Entry {
@@ -240,6 +245,8 @@ pub struct Toasts {
     pointer: bool,
     /// The window that drew them last, and whether it had the pointer then.
     window: Option<(WindowId, bool)>,
+    /// The bottom of the window that stays free.
+    floor: Pixels,
     tick: Option<Task<()>>,
 }
 
@@ -247,17 +254,14 @@ struct GlobalToasts(Entity<Toasts>);
 
 impl Global for GlobalToasts {}
 
+/// Those of the call's own window, while that is open.
+struct CallToasts(WeakEntity<Toasts>);
+
+impl Global for CallToasts {}
+
 /// Creates the app's toasts.
 pub(crate) fn init(cx: &mut App) {
-    let toasts = cx.new(|_| Toasts {
-        entries: Vec::new(),
-        last_id: 0,
-        marks: Marks::default(),
-        back_to: None,
-        pointer: false,
-        window: None,
-        tick: None,
-    });
+    let toasts = cx.new(|_| Toasts::above(px(0.)));
     cx.set_global(GlobalToasts(toasts));
 }
 
@@ -265,6 +269,39 @@ impl Toasts {
     /// The app's toasts, for the window root to draw.
     pub fn global(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<GlobalToasts>().map(|g| g.0.clone())
+    }
+
+    /// The toasts of the call's own window, for its root to draw over
+    /// everything but the lowest `floor`. They are there until it lets go of
+    /// them.
+    pub fn of_call(floor: Pixels, cx: &mut App) -> Entity<Self> {
+        let toasts = cx.new(|_| Self::above(floor));
+        cx.set_global(CallToasts(toasts.downgrade()));
+        toasts
+    }
+
+    fn above(floor: Pixels) -> Self {
+        Self {
+            entries: Vec::new(),
+            last_id: 0,
+            marks: Marks::default(),
+            back_to: None,
+            pointer: false,
+            window: None,
+            floor,
+            tick: None,
+        }
+    }
+
+    /// Those that show, oldest first, without those fading out.
+    pub fn shown(&self) -> Vec<Shown> {
+        self.live()
+            .map(|e| Shown {
+                kind: e.toast.kind,
+                message: e.toast.message.to_string(),
+                count: e.count,
+            })
+            .collect()
     }
 
     fn live(&self) -> impl Iterator<Item = &Entry> {
@@ -610,7 +647,8 @@ impl Render for Toasts {
                     if this.entries.is_empty() {
                         return None;
                     }
-                    let viewport = window.viewport_size();
+                    let mut viewport = window.viewport_size();
+                    viewport.height -= this.floor;
                     let (width, at) = place(marks, viewport);
                     let cards: Vec<_> = this
                         .entries

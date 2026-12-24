@@ -1,6 +1,7 @@
 //! Windows of their own: one video, or the whole call.
 
 use owncord_client::CallStatus;
+use owncord_ui::{Key, Text, Toast, ToastKind, toast};
 
 use super::*;
 
@@ -234,6 +235,36 @@ fn the_whole_call_moves_to_a_window_of_its_own_and_back(cx: &mut TestAppContext)
     assert_eq!(c.asked(), []);
     assert!(c.out().is_none());
     assert!(!c.grid(CallGrid::out));
+}
+
+/// What happens to the call is said where the call is: above its buttons, and
+/// not a second time in the main window.
+#[gpui::test]
+fn the_calls_own_window_says_what_happens_to_the_call(cx: &mut TestAppContext) {
+    let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
+    let say = |c: &mut Call| {
+        c.vcx.update(|_, cx| {
+            let text = Text::new(Key::CameraRefused);
+            Toast::new(ToastKind::Error, text).show_in_call(cx);
+        });
+        c.vcx.run_until_parked();
+        let main = c.vcx.update(|_, cx| toast::shown(cx).len());
+        c.vcx.update(|_, cx| toast::clear(cx));
+        main
+    };
+    c.click("call-pop-out");
+    let mut out = c.out().expect("the call's window");
+    assert_eq!(say(&mut c), 0);
+    let toast = out.debug_bounds("toast").expect("a toast");
+    let dock = out.debug_bounds("call-dock").unwrap();
+    assert!(toast.bottom() <= dock.top(), "{toast:?} over {dock:?}");
+    click(&mut out, "toast-close");
+    c.pass(Duration::from_secs(1));
+    assert!(out.debug_bounds("toast").is_none());
+
+    // With the call back in the main window it is said there.
+    click(&mut out, "call-bring-back");
+    assert_eq!(say(&mut c), 1);
 }
 
 /// The window goes by its own close button or the system's: the camera must
