@@ -46,7 +46,7 @@
 "app/features/feat-moderation/src/notices.rs" = 550
 "app/features/feat-moderation/src/report_view.rs" = 600
 "app/features/feat-profiles/src/card.rs" = 800
-"app/features/feat-settings/src/account/mod.rs" = 1300
+"app/features/feat-settings/src/account.rs" = 1300
 "app/features/feat-settings/src/account/view.rs" = 1100
 "app/features/feat-settings/src/diagnostics.rs" = 1000
 "app/features/feat-settings/src/microphone.rs" = 600
@@ -95,7 +95,7 @@
 "crates/owncord-client/src/persistence.rs" = 850
 "crates/owncord-client/src/profiles.rs" = 750
 "crates/owncord-client/src/settings/registry.rs" = 1150
-"crates/owncord-client/src/uploads/mod.rs" = 900
+"crates/owncord-client/src/uploads.rs" = 900
 "crates/owncord-client/src/uploads/send.rs" = 550
 "crates/owncord-client/src/voice.rs" = 3150
 "crates/owncord-core/src/accumulator.rs" = 800
@@ -113,12 +113,12 @@
 "crates/owncord-core/src/session/history_fetch.rs" = 600
 "crates/owncord-core/src/state.rs" = 2550
 "crates/owncord-core/src/threads.rs" = 550
+"crates/owncord-desktop/src/games.rs" = 600
 "crates/owncord-desktop/src/games/libraries.rs" = 550
-"crates/owncord-desktop/src/games/mod.rs" = 600
 "crates/owncord-desktop/src/games/wine.rs" = 550
 "crates/owncord-desktop/src/notify.rs" = 600
 "crates/owncord-platform/src/global_keys/portal.rs" = 550
-"crates/owncord-platform/src/screen/mod.rs" = 550
+"crates/owncord-platform/src/screen.rs" = 550
 "crates/owncord-platform/src/screen/windows/encoder.rs" = 800
 "crates/owncord-proto/src/payloads/chat.rs" = 550
 "crates/owncord-testserver/src/server.rs" = 2450
@@ -132,7 +132,7 @@
 "crates/owncord-voice/src/audio/mixer.rs" = 550
 "crates/owncord-voice/src/audio/process.rs" = 550
 "crates/owncord-voice/src/audio/system.rs" = 1000
-"crates/owncord-voice/src/e2ee/mod.rs" = 950
+"crates/owncord-voice/src/e2ee.rs" = 950
 "crates/owncord-voice/src/engine/task.rs" = 1850
 "crates/owncord-voice/src/room/livekit.rs" = 950
 "crates/owncord-voice/src/screen.rs" = 600
