@@ -71,6 +71,7 @@ pub mod time_formats;
 pub mod visit;
 pub mod voice;
 pub mod voice_channel;
+mod voice_doing;
 pub mod voice_sounds;
 
 pub use owncord_text::slash;
@@ -84,7 +85,7 @@ pub use call_grid::{
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
-    ChannelDraft, ChannelGroup, ChannelSpot, ChannelTree, GroupKey, ModeratorAct, Silence,
+    ChannelDraft, ChannelGroup, ChannelSpot, ChannelTree, Doing, GroupKey, ModeratorAct, Silence,
     VoiceParticipant, group_channels, step_in,
 };
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};

@@ -109,6 +109,7 @@ pub mod voice;
 mod voice_bar;
 mod voice_message;
 pub(crate) mod voice_password;
+mod voice_person;
 pub(crate) mod voice_rooms;
 pub(crate) mod volume_menu;
 pub mod welcome;

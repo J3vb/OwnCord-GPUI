@@ -86,10 +86,23 @@ pub struct VoiceParticipant {
     pub live: bool,
     /// They share music, in the user's own call.
     pub music: bool,
+    /// The user listens to it.
+    pub heard: bool,
+    /// What they play or listen to, under their name (UI-182).
+    pub doing: Option<Doing>,
     /// Muted or deafened; `None` for neither.
     pub silence: Option<Silence>,
     /// How far their identity is trusted, in the user's own call.
     pub shield: Option<Shield>,
+}
+
+/// What a participant does beside the call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Doing {
+    /// Plays this game.
+    Game(Arc<str>),
+    /// Listens to this song.
+    Song(Arc<str>),
 }
 
 /// A participant's mute or deafen as their row shows it (UI-56): one icon,
@@ -770,6 +783,8 @@ pub(crate) mod tests {
                 camera: false,
                 live: false,
                 music: false,
+                heard: false,
+                doing: None,
                 silence: None,
                 shield: None,
             }],

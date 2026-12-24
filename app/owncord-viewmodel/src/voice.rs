@@ -866,6 +866,8 @@ impl VoiceRoster {
                 camera: r.camera,
                 live: r.screenshare,
                 music: false,
+                heard: false,
+                doing: None,
                 silence: silence(r),
                 shield: None,
             });
