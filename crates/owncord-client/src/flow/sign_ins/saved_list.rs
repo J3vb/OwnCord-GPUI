@@ -39,7 +39,8 @@ impl SignIns {
             return;
         };
         let (profiles, key) = (Arc::clone(&self.profiles), key.to_owned());
-        // It ends with the session at the latest.
+        // detached: ends with the session at the latest; a panic leaves the time of
+        // the last run in the list.
         tokio::spawn(async move {
             let up = |s: &ConnectionState| matches!(s, ConnectionState::Connected { .. });
             if state.wait_for(up).await.is_ok() {

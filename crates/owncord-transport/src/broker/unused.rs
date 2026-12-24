@@ -39,6 +39,8 @@ impl Broker {
         if !state.sweeping {
             state.sweeping = true;
             let since = state.cache.tick;
+            // detached: ends once no image is left or the broker is gone; a panic
+            // leaves the images under the byte cap alone.
             tokio::spawn(sweep(Arc::downgrade(&self.state), since));
         }
     }

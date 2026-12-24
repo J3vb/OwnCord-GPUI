@@ -1619,6 +1619,7 @@ fn open_blobs(dir: PathBuf) -> Arc<BlobCache> {
     let cap = owncord_persist::DEFAULT_BLOB_CACHE_BYTES;
     let cache = Arc::new(BlobCache::unlisted(dir, cap));
     let listed = Arc::clone(&cache);
+    // detached: ends by itself; without it the first picture asked for lists it.
     tokio::task::spawn_blocking(move || {
         if let Err(e) = listed.list() {
             tracing::warn!(error = %e, "the picture cache did not open: pictures are not kept on disk");
