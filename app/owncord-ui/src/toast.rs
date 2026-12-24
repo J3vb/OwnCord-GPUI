@@ -224,6 +224,8 @@ struct Marks {
     bar: Option<Bounds<Pixels>>,
     /// The DM popup.
     popup: Option<Bounds<Pixels>>,
+    /// They count for the frames after this one too.
+    kept: bool,
 }
 
 /// The app's toasts, and the view that draws them (the window root adds it
@@ -265,6 +267,11 @@ impl Toasts {
     /// The app's toasts, for the window root to draw.
     pub fn global(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<GlobalToasts>().map(|g| g.0.clone())
+    }
+
+    /// Keeps the marks while what set them is not drawn with every frame.
+    pub fn keep_marks(&mut self, on: bool) {
+        self.marks.kept = on;
     }
 
     fn live(&self) -> impl Iterator<Item = &Entry> {
@@ -606,7 +613,8 @@ impl Render for Toasts {
         let layer = canvas(
             move |_, window, cx| {
                 me.update(cx, |this, cx| {
-                    let marks = std::mem::take(&mut this.marks);
+                    let marks = this.marks;
+                    this.marks = if marks.kept { marks } else { Marks::default() };
                     if this.entries.is_empty() {
                         return None;
                     }

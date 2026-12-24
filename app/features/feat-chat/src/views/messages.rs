@@ -1046,6 +1046,8 @@ pub struct TypingLine {
     step: usize,
     /// Moves the dots, while someone types and the window is in use.
     moving: Option<gpui::Task<()>>,
+    /// Whether the line was drawn since the last step.
+    drawn: bool,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -1070,6 +1072,7 @@ impl TypingLine {
             pane,
             step: 0,
             moving: None,
+            drawn: false,
             _subscriptions: subs,
         }
     }
@@ -1083,16 +1086,24 @@ impl TypingLine {
             self.moving = Some(cx.spawn(async |this, cx| {
                 loop {
                     cx.background_executor().timer(DOT_STEP).await;
-                    let next = this.update(cx, |line, cx| {
-                        line.step = (line.step + 1) % DOT_STEPS;
-                        cx.notify();
-                    });
-                    if next.is_err() {
+                    if !this.update(cx, Self::next_step).unwrap_or(false) {
                         return;
                     }
                 }
             }));
         }
+    }
+
+    /// Whether the dots go on: not when nobody drew their last step (behind
+    /// the settings). The next draw of the line starts them again.
+    fn next_step(&mut self, cx: &mut Context<Self>) -> bool {
+        if !std::mem::take(&mut self.drawn) {
+            self.moving = None;
+            return false;
+        }
+        self.step = (self.step + 1) % DOT_STEPS;
+        cx.notify();
+        true
     }
 
     /// Three dots that rise and light up one after the other.
@@ -1140,6 +1151,7 @@ impl gpui::Render for TypingLine {
         let t = *Theme::of(cx);
         let text = self.text(cx);
         let still = cx.reduce_motion() || !window.is_window_active();
+        self.drawn = true;
         self.keep_moving(text.is_some() && !still, cx);
         let dots = self.dots(still, t.colors.text_muted);
         div()
