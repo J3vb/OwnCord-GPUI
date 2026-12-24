@@ -21,8 +21,8 @@ use owncord_ui::kit::{IconName, context_menu, mention_pill, tooltip};
 use owncord_ui::play_on_hover;
 pub use owncord_ui::voice::{VoiceButton, VoiceButtons, voice_buttons};
 use owncord_ui::{
-    Button, ButtonKind, Ground, Key, MenuItem, ServerFace, Text, Theme, UserText, name_tooltip,
-    name_width, unread_mark,
+    Button, ButtonKind, Ground, Key, MenuItem, ServerFace, Text, Theme, ThemeTokens, UserText,
+    name_tooltip, name_width, unread_mark,
 };
 use owncord_viewmodel::{ConnectionBadge, Popout, TabItem, TabSlot};
 
@@ -34,7 +34,6 @@ use super::server_folders::{
 };
 use super::server_menu::{add_button, tab_items};
 use super::shell::{Fold, ServerShell};
-use super::status_menu::status_name;
 use super::tabs::{Fitted, TabMode, TabSizes, fit_tabs};
 use crate::actions::ToggleMembers;
 
@@ -566,6 +565,61 @@ fn user_tip(
     }
 }
 
+/// The own name with a line under it, as the user bar has them.
+pub(super) fn own_lines(name: SharedString, line: SharedString, t: &ThemeTokens) -> gpui::Div {
+    let c = t.colors;
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .truncate()
+                .text_size(t.text.md)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.header_primary)
+                .child(name),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(t.text.xs)
+                .text_color(c.text_muted)
+                .child(line),
+        )
+}
+
+/// Mute, deafen and Settings at the end of the user bar. Mic and deafen work
+/// in and out of a call (UI-14, D-59); deafened shows the mic muted too, as
+/// the current client.
+pub(super) fn own_buttons(shell: &ServerShell, cx: &Context<ServerShell>) -> [gpui::Div; 3] {
+    let me = cx.entity().downgrade();
+    let (mute, deafen, settings) = (me.clone(), me.clone(), me);
+    let buttons = shell.voice_buttons(cx);
+    let button =
+        |id: &'static str, icon: IconName, label: Key| Button::icon(id, icon, Text::new(label));
+    let mic = button("user-mute", buttons.mic.icon, buttons.mic.label)
+        .disabled(buttons.mic.disabled)
+        .on_click(move |_, cx| {
+            mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
+        });
+    let ears = button("user-deafen", buttons.deafen.icon, buttons.deafen.label)
+        .disabled(buttons.deafen.disabled)
+        .on_click(move |_, cx| {
+            deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
+        });
+    let gear = button("user-settings", IconName::Settings, Key::Settings).on_click(move |_, cx| {
+        settings.update(cx, |s, cx| s.open_settings(cx)).ok();
+    });
+    [
+        ("user-mute", mic),
+        ("user-deafen", ears),
+        ("user-settings", gear),
+    ]
+    .map(|(name, button)| div().debug_selector(move || name.into()).child(button))
+}
+
 /// The bottom bar: the user bar under the sidebar, then the DM tabs and the
 /// Direct button (`super::direct`).
 pub fn bottom_bar(
@@ -583,9 +637,6 @@ pub fn bottom_bar(
         .and_then(|e| m.own_name(e, cx))
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
-    let me = cx.entity().downgrade();
-    let (mute, deafen, settings) = (me.clone(), me.clone(), me);
-    let buttons = shell.voice_buttons(cx);
     let picture = servers
         .active()
         .and_then(|e| e.session.zip(e.user))
@@ -602,10 +653,6 @@ pub fn bottom_bar(
     let wide = name_width(&user, t.text.md, FontWeight::SEMIBOLD, window);
     let room = Rc::default();
     let own = shell.own_presence(cx);
-    let own_line: SharedString = own.custom.as_ref().map_or_else(
-        || status_name(own.status),
-        |c| SharedString::from(c.to_string()),
-    );
     let card = |d: gpui::Div| {
         d.h_full()
             .rounded(t.radius.lg)
@@ -657,28 +704,9 @@ pub fn bottom_bar(
                             .status(own.status, c.bg_secondary),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
+                        own_lines(user, own.line(), &t)
                             .relative()
-                            .child(probe(room))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.md)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.header_primary)
-                                    .child(user),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(own_line),
-                            ),
+                            .child(probe(room)),
                     ),
                 )
                 // The bar centres its children, a floating one too: the menu
@@ -692,42 +720,7 @@ pub fn bottom_bar(
                             .child(status_menu(shell, window, cx)),
                     )
                 })
-                // Mic and deafen work in and out of a call (UI-14, D-59);
-                // deafened shows the mic muted too, as the current client.
-                .child(
-                    div().debug_selector(|| "user-mute".into()).child(
-                        Button::icon("user-mute", buttons.mic.icon, Text::new(buttons.mic.label))
-                            .disabled(buttons.mic.disabled)
-                            .on_click(move |_, cx| {
-                                mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
-                            }),
-                    ),
-                )
-                .child(
-                    div().debug_selector(|| "user-deafen".into()).child(
-                        Button::icon(
-                            "user-deafen",
-                            buttons.deafen.icon,
-                            Text::new(buttons.deafen.label),
-                        )
-                        .disabled(buttons.deafen.disabled)
-                        .on_click(move |_, cx| {
-                            deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
-                        }),
-                    ),
-                )
-                .child(
-                    div().debug_selector(|| "user-settings".into()).child(
-                        Button::icon(
-                            "user-settings",
-                            IconName::Settings,
-                            Text::new(Key::Settings),
-                        )
-                        .on_click(move |_, cx| {
-                            settings.update(cx, |s, cx| s.open_settings(cx)).ok();
-                        }),
-                    ),
-                ),
+                .children(own_buttons(shell, cx)),
         )
         // The sidebar's voice panel is hidden here (UI-10).
         .when(fold == Fold::Narrow, |d| d.child(shell.voice_strip.clone()))

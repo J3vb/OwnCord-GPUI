@@ -596,6 +596,7 @@ impl ServerShell {
                     }
                 }),
         );
+        let halted = super::ended::Halted::new(&models, cx);
         let mut shell = Self {
             sidebar_pane,
             member_pane,
@@ -680,7 +681,7 @@ impl ServerShell {
             server_tabs: RowFocus::across(),
             popout_rows: RowFocus::within(popout_focus),
             focus,
-            halted: super::ended::Halted::new(cx),
+            halted,
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
         };
@@ -1523,7 +1524,8 @@ impl Render for ServerShell {
                 .shadow_lg()
                 .rounded(t.radius.lg)
         };
-        if let Some(page) = super::ended::page(self, cx) {
+        let call = super::ended_call::bar(self, cx);
+        if let Some(page) = super::ended::page(self, call.is_some(), cx) {
             return div()
                 .id("server-shell")
                 .track_focus(&self.focus)
@@ -1535,6 +1537,7 @@ impl Render for ServerShell {
                 .text_color(t.colors.text_normal)
                 .child(super::chrome::top_bar(self, window, cx))
                 .child(page)
+                .children(call)
                 .child(self.overlay.clone());
         }
         div()

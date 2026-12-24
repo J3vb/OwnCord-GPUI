@@ -37,6 +37,7 @@ pub mod dm_waiting;
 mod edit_channel;
 mod edit_room;
 pub mod ended;
+mod ended_call;
 pub mod expressions;
 pub(crate) mod external;
 pub(crate) mod failed_send;

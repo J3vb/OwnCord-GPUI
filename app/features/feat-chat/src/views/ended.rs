@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{PendingCert, SessionId};
 use owncord_services::updates::{Answer, Updates};
@@ -17,8 +17,9 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
     Button, ButtonKind, CertPrompt, CertificateCard, Key, OnChoice, Text, Theme, ThemeTokens,
 };
-use owncord_viewmodel::{ComeBack, ServerEntry, SessionEnd};
+use owncord_viewmodel::{ComeBack, ServerEntry, SessionEnd, ViewModels};
 
+use super::ended_call::CallTimer;
 use super::shell::ServerShell;
 
 /// The shell's state for both.
@@ -35,10 +36,12 @@ pub(crate) struct Halted {
     card: Option<Entity<CertificateCard>>,
     /// The page of a server that wants a newer app shows how far that is.
     updates: Option<Subscription>,
+    /// The time of a call on another server, under the page.
+    timer: Entity<CallTimer>,
 }
 
 impl Halted {
-    pub(crate) fn new(cx: &mut App) -> Self {
+    pub(crate) fn new(models: &Entity<ViewModels>, cx: &mut App) -> Self {
         Self {
             primary: cx.focus_handle(),
             page: None,
@@ -46,7 +49,12 @@ impl Halted {
             asked: None,
             card: None,
             updates: None,
+            timer: cx.new(|_| CallTimer::new(models.clone())),
         }
+    }
+
+    pub(super) fn timer(&self) -> Entity<CallTimer> {
+        self.timer.clone()
     }
 }
 
@@ -317,7 +325,13 @@ fn update_button(end: SessionEnd, cx: &App) -> Option<AnyElement> {
 }
 
 /// The page of the server shown, when its session ended.
-pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
+///
+/// `over_bar`: the bottom bar is under it, with its own gap.
+pub(crate) fn page(
+    shell: &ServerShell,
+    over_bar: bool,
+    cx: &mut Context<ServerShell>,
+) -> Option<AnyElement> {
     let entry = shell.shown_server(cx)?;
     let (end, server) = (entry.ended?, SharedString::from(entry.name.to_string()));
     let t = *Theme::of(cx);
@@ -389,6 +403,7 @@ pub(crate) fn page(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option
             .flex_1()
             .min_h_0()
             .m(t.space.s2)
+            .when(over_bar, |d| d.mb_0())
             .p(t.space.s6)
             .rounded(t.radius.lg)
             .bg(c.bg_primary)

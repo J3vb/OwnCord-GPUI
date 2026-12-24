@@ -1295,6 +1295,8 @@ mod call;
 
 #[path = "shell/ended.rs"]
 mod ended;
+#[path = "shell/ended_call.rs"]
+mod ended_call;
 
 #[path = "shell/update_needed.rs"]
 mod update_needed;

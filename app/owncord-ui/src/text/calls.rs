@@ -11,6 +11,8 @@ keys! {
     CallGroupIsCalling = "{name} is calling · {seconds} s";
     /// "Calling {name}…".
     CallCalling = "Calling {name}…";
+    /// Under the room of a call while another server is on screen.
+    CallOnServer = "on {server}";
     /// "Calling…".
     CallCallingShort = "Calling…";
     /// "Ringing stops after 30 seconds".
