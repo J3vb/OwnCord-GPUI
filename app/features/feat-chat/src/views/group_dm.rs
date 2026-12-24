@@ -25,8 +25,7 @@ use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
 use owncord_ui::play_on_hover;
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{
-    ButtonKind, ConfirmDialog, Key, RowFocus, Text, Theme, Toast, ToastKind, opens_person,
-    streamer,
+    ButtonKind, ConfirmDialog, Key, RowFocus, Text, Theme, Toast, ToastKind, opens_person, streamer,
 };
 use owncord_viewmodel::ViewModels;
 
