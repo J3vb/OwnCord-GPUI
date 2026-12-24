@@ -333,6 +333,12 @@ impl CallGrid {
         self.person(self.listening?).filter(|p| p.music)
     }
 
+    /// [`Self::listening`], when the call is on `session`.
+    pub(crate) fn hears_in(&self, session: SessionId) -> Option<UserId> {
+        self.listening
+            .filter(|_| self.place.is_some_and(|p| p.0 == session))
+    }
+
     /// Listens to the music of `user`, or to nobody's. Whether that changed
     /// anything.
     pub fn listen(&mut self, user: Option<UserId>) -> bool {

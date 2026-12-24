@@ -3,6 +3,7 @@
 //! never wakes the message list).
 
 mod ended;
+mod music;
 
 pub use ended::ENDED_COVER;
 
@@ -50,6 +51,7 @@ use crate::threads::ThreadList;
 use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 use crate::voice_channel::{VoiceModeration, voice_moderation};
+use crate::voice_doing;
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
@@ -1200,12 +1202,17 @@ impl ViewModels {
                 };
                 let speaking = self.voice.read(cx).speaking(session);
                 let mut people = roster.participants(name, &speaking);
+                if known {
+                    voice_doing::fill(&mut people, members.members());
+                }
                 let identity = self.voice.read(cx).identity(session);
                 let me = self.me(session, cx);
                 if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
                     let playing = self.playing(session, cx);
+                    let heard = self.call_grid.read(cx).hears_in(session);
                     for p in here {
                         p.music = playing.contains(&p.user);
+                        p.heard = p.music && heard == Some(p.user);
                         p.shield = identity.shield(p.user, me);
                     }
                 }
