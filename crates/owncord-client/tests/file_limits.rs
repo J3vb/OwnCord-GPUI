@@ -1,10 +1,11 @@
-//! What a file may state about itself (D-156): how long a clip is, and how
-//! large the tables of its codec are.
+//! What a file may state about itself (D-156, IMG-3): how long a clip is, and
+//! how large the tables of its codec are.
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use owncord_client::clips::{ClipError, MAX_CLIP_SAMPLES, Sound};
+use owncord_client::images::{DecodeFailure, decode};
 
 fn open(bytes: Vec<u8>, ext: &str, most: usize) -> Result<Sound, ClipError> {
     Sound::open(bytes, Some(ext), most, &AtomicBool::new(false))
@@ -191,5 +192,43 @@ fn a_vorbis_clip_with_too_many_large_tables_does_not_open() {
     for (codebooks, bits, dimensions) in [(1, 17, 31), (8, 17, 0), (256, 12, 31)] {
         let tables = opens(codebooks, bits, dimensions);
         assert_eq!(tables, [Err(ClipError::Unsupported); 2]);
+    }
+}
+
+/// A black WebP of `side` by `side` pixels in one colour. Every 4 by 4 block
+/// of it uses the last of `groups` groups of codes.
+fn webp(side: u32, groups: u32) -> Vec<u8> {
+    let mut bits = Bits::default();
+    bits.put(0x2F, 8).put(side - 1, 14).put(side - 1, 14);
+    bits.put(0, 1).put(0, 3); // alpha and version
+    bits.put(0, 1).put(0, 1); // no transform, no colour cache
+    bits.put(1, 1).put(0, 3).put(0, 1); // which group a block uses
+    let last = groups - 1;
+    for symbol in [last & 0xFF, last >> 8, 0, 0, 0] {
+        bits.put(0b101, 3).put(symbol, 8); // a code of one symbol
+    }
+    for _ in 0..groups * 5 {
+        bits.put(1, 4);
+    }
+    let mut data = bits.bytes;
+    data.resize(data.len().next_multiple_of(2) + 8, 0);
+    let size = (data.len() as u32).to_le_bytes();
+    let riff = (data.len() as u32 + 12).to_le_bytes();
+    [b"RIFF", &riff[..], b"WEBPVP8L", &size, &data].concat()
+}
+
+/// Edge case: there are fewer blocks than groups of codes.
+#[test]
+fn a_webp_has_no_more_groups_of_codes_than_blocks() {
+    let opens = |side, groups| decode(&webp(side, groups), None).map(|_| ());
+    assert_eq!(opens(4, 1), Ok(()));
+    assert_eq!(opens(8, 4), Ok(()));
+    assert_eq!(opens(1024, 4096), Ok(()));
+    for (side, groups) in [(4, 2), (4, 65_536), (8, 5), (1024, 4097), (1024, 65_536)] {
+        assert_eq!(
+            opens(side, groups),
+            Err(DecodeFailure::Corrupt),
+            "{side} {groups}"
+        );
     }
 }
