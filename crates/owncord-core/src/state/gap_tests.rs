@@ -223,7 +223,7 @@ fn a_label_put_back_asks_again() {
 /// they are back at the end, nothing is left to read.
 #[test]
 fn paging_down_to_a_deleted_newest_message_leaves_no_badge() {
-    let mut s = reading(0, 100, 1..=100);
+    let mut s = reading(0, 100, 51..=100);
     s.set_read_panes(ReadPanes::default());
     let hint = serde_json::json!({"channel_id": CH, "message_id": 101, "mentions_you": false, "mentions_everyone": false});
     let hint: ActivityEntry = serde_json::from_value(hint).unwrap();
