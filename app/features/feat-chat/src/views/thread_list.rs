@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, ChannelKind, JumpLanding, SessionId, ThreadRow};
 use owncord_ui::kit::{IconName, icon};
@@ -175,14 +175,8 @@ pub(crate) fn threads_popout(
         held.keys.end(None);
         let (me, count) = (cx.weak_entity(), shown.len());
         Body::in_view(drawn.element(move |ix, _, cx| {
-            let line = shown.get(ix).cloned().and_then(|line| {
-                let line = me.update(cx, |shell, cx| {
-                    let keys = &shell.popout_rows.keys;
-                    let place = |id, cx: &App| keys.drawn_row(ix, row_name(id), cx);
-                    draw(shell, line, place, cx)
-                });
-                line.ok().flatten()
-            });
+            let line = shown.get(ix).cloned();
+            let line = line.and_then(|line| draw_in(&me, ix, line, cx));
             let line = line.unwrap_or_else(|| div().into_any_element());
             let edge = Theme::of(cx).space.s2;
             spaced(ix, ix + 1 == count, edge, line, cx).into_any_element()
@@ -237,6 +231,21 @@ fn lines(shown: &[Shown]) -> Vec<ThreadLine> {
             ends: (ix == 0, ix == last),
         })
         .collect()
+}
+
+/// Line `ix` of a list that draws what is in view.
+fn draw_in(
+    shell: &WeakEntity<ServerShell>,
+    ix: usize,
+    line: Shown,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let line = shell.update(cx, |shell, cx| {
+        let keys = &shell.popout_rows.keys;
+        let place = |id, cx: &App| keys.drawn_row(ix, row_name(id), cx);
+        draw(shell, line, place, cx)
+    });
+    line.ok().flatten()
 }
 
 /// `line` drawn; `place` gives the keyboard's place on a thread's row.

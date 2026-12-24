@@ -48,6 +48,8 @@ use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 use crate::voice_channel::{VoiceModeration, voice_moderation};
 
 mod audience;
+mod policies;
+
 pub use audience::Audience;
 
 /// Most ended sessions remembered (their late groups are dropped). Session
@@ -821,33 +823,12 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::PoliciesChanged { policies } => {
-                    let cards = self.link_cards(session) != policies.link_cards;
-                    // Whether a channel takes messages follows the first two,
-                    // and whether it lists its threads the last.
-                    let held = self.policies(session);
-                    rows |= held.voice_text_chat != policies.voice_text_chat
-                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms
-                        || held.threads != policies.threads;
-                    let followed = held.upload != policies.upload
-                        || held.shows_games() != policies.shows_games()
-                        || held.welcome != policies.welcome;
-                    let level = held.notification_default;
-                    chat |= held.voice_text_chat != policies.voice_text_chat;
-                    self.policies.insert(session, Arc::clone(policies));
+                    let moved = self.policies_changed(session, policies, cx);
+                    rows |= moved.rows;
+                    chat |= moved.chat;
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
-                    // The composers follow the upload policy, the shared game
-                    // whether the server shows one, the welcome bar its text.
-                    if followed {
-                        self.servers.update(cx, |s, cx| {
-                            s.touch();
-                            cx.notify();
-                        });
-                    }
-                    if level != policies.notification_default {
-                        self.notify_levels.update(cx, |_, cx| cx.notify());
-                    }
                     // Embeds under messages follow the link-card switch.
-                    if cards && holds {
+                    if moved.cards && holds {
                         for (key, w) in &self.windows {
                             w.update(cx, |w, _| w.redraw_all());
                             if !touched.contains(key) {

@@ -108,10 +108,6 @@ impl DirectDock {
     }
 
     /// The Direct panel with the body of its tab.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one call site: the dock's render"
-    )]
     pub(super) fn panel(
         &self,
         session: SessionId,

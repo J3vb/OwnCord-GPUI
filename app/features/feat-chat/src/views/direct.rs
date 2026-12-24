@@ -174,12 +174,10 @@ impl DirectDock {
             cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.people.forget();
-                this.names_moved(cx);
-                this.update_placeholder(window, cx);
+                this.names_moved(window, cx);
             }),
             cx.observe_in(&tree, window, |this, _, window, cx| {
-                this.names_moved(cx);
-                this.update_placeholder(window, cx);
+                this.names_moved(window, cx);
             }),
             chat_search.subscribe(window, cx, |_, ev, _, cx| {
                 if ev == FieldEvent::Changed {

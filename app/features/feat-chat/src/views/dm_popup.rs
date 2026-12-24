@@ -238,11 +238,13 @@ impl DirectDock {
         self.nav_update(cx, |n| n.set_dm_at_bottom(at));
     }
 
-    /// Measures the popup's rows again when a name they may show changed.
-    pub(super) fn names_moved(&mut self, cx: &mut Context<Self>) {
+    /// Measures the popup's rows again when a name they may show changed, and
+    /// looks at the name in the message box.
+    pub(super) fn names_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.names_seen.moved(self.models.read(cx), cx) {
             self.remeasure(cx);
         }
+        self.update_placeholder(window, cx);
         cx.notify();
     }
 
