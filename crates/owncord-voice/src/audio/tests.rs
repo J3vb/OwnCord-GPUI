@@ -380,6 +380,8 @@ struct Rig {
     renewed: bool,
     /// Listing devices panics (the device thread ends).
     panic_on_list: bool,
+    /// The next capture stream does not start: it fails once this is told to.
+    input_hangs: Option<std::sync::mpsc::Receiver<()>>,
     input: Option<OpenIn>,
     output: Option<OpenOut>,
     /// Every open, in order.
@@ -457,6 +459,11 @@ impl Backend for FakeHost {
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
         rig.tried.push((Direction::Input, id.0.to_string()));
+        if let Some(given_up) = rig.input_hangs.take() {
+            drop(rig);
+            let _ = given_up.recv();
+            return Err(BackendError("no first sound".into()));
+        }
         if rig.refuse.contains(id) || !rig.inputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));
         }
@@ -870,6 +877,60 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
     assert!(open_input(&rig).is_none() && open_output(&rig).is_none());
 }
 
+/// The chosen microphone is unplugged and its stream says nothing, as a sound
+/// server moves it to another one: told, also when it went while muted. A
+/// device the user goes on with by choice is not.
+#[test]
+fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
+    let choose = |a: &SystemAudio, input: &str| {
+        a.select(&DeviceSelection {
+            input: Some(id(input)),
+            ..DeviceSelection::default()
+        });
+    };
+    for muted in [false, true] {
+        let rig = rig();
+        let a = audio(&rig);
+        let mut events = a.take_events().unwrap();
+        choose(&a, "mic-2");
+        a.start_call(1);
+        a.attach_microphone(Some(Arc::new(Frames::default())));
+        let on = |mic: &str| wait_until(mic, || open_input(&rig).as_deref() == Some(mic));
+        on("mic-2");
+        a.set_muted(muted);
+        if muted {
+            wait_until("closed", || open_input(&rig).is_none());
+        }
+        let unplug = |mic: &str| rig.lock().unwrap().inputs.retain(|d| d.id != id(mic));
+        unplug("mic-2");
+        a.listed_devices();
+        a.set_muted(false);
+        on("mic-1");
+        let mut told = None;
+        wait_until("the report", || {
+            told = events.try_recv().ok();
+            told.is_some()
+        });
+        let report = DeviceReport {
+            kind: DeviceKind::AudioInput,
+            status: DeviceStatus::Switched,
+        };
+        assert_eq!(told, Some(AudioEvent::Device { call: 1, report }));
+        let mic = |name| device(name, DeviceKind::AudioInput, false);
+        rig.lock()
+            .unwrap()
+            .inputs
+            .extend([mic("mic-3"), mic("mic-4")]);
+        choose(&a, "mic-3");
+        on("mic-3");
+        unplug("mic-3");
+        choose(&a, "mic-4");
+        on("mic-4");
+        std::thread::park_timeout(CHECK_EVERY);
+        assert!(events.try_recv().is_err(), "chosen, not lost: {muted}");
+    }
+}
+
 /// No device opens at first: each is tried once, the call is told once,
 /// and with nothing playing the devices are tried again after
 /// [`REFUSE_EXPIRY`], not on every turn.
@@ -914,6 +975,48 @@ fn no_device_that_opens_is_reported_once_and_tried_again_after_the_expiry() {
     assert!(started.elapsed() >= REFUSE_EXPIRY);
     assert!(open_output(&rig).is_none());
     assert!(events.try_recv().is_err(), "reported once");
+}
+
+/// The only microphone takes the stream and sends nothing, until its start is
+/// given up: the call is heard meanwhile, the failure is told, and another
+/// microphone that is chosen then opens.
+#[test]
+fn a_microphone_that_does_not_start_holds_up_neither_playout_nor_the_next_choice() {
+    let rig = rig();
+    let (give_up, hangs) = std::sync::mpsc::sync_channel(1);
+    {
+        let mut r = rig.lock().unwrap();
+        r.inputs.truncate(1);
+        r.input_hangs = Some(hangs);
+    }
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.attach_microphone(Some(Arc::new(Frames::default())));
+    a.start_call(1);
+    wait_until("the microphone tried", || {
+        rig.lock().unwrap().input_hangs.is_none()
+    });
+    assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
+    give_up.send(()).unwrap();
+    let mut told = None;
+    wait_until("the report", || {
+        told = events.try_recv().ok();
+        told.is_some()
+    });
+    let report = DeviceReport {
+        kind: DeviceKind::AudioInput,
+        status: DeviceStatus::Failed,
+    };
+    assert_eq!(told, Some(AudioEvent::Device { call: 1, report }));
+    let other = device("mic-2", DeviceKind::AudioInput, false);
+    rig.lock().unwrap().inputs.push(other);
+    a.select(&DeviceSelection {
+        input: Some(id("mic-2")),
+        ..DeviceSelection::default()
+    });
+    wait_until("the other one", || {
+        open_input(&rig).as_deref() == Some("mic-2")
+    });
 }
 
 /// Every device fails briefly as the call starts (sound server not ready):

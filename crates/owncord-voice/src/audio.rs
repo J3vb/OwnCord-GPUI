@@ -14,18 +14,24 @@
 //! ```
 
 mod backend;
+mod beside;
 mod capture;
 mod clip;
 mod frames;
 mod gate;
 mod host;
+mod lookahead;
+mod loudness;
 mod mixer;
 mod noise_floor;
+mod pace;
 mod probe;
 mod process;
 mod recording;
+mod reopen;
 mod resample;
 mod sounds;
+mod start;
 mod system;
 #[cfg(test)]
 mod tests;

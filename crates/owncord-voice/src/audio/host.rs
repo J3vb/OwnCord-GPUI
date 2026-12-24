@@ -23,7 +23,9 @@ use super::backend::{
     Backend, BackendError, Direction, Fault, InputCallback, InputFactory, OpenStream,
     OutputCallback, StreamHealth,
 };
+use super::beside::Beside;
 use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
+use super::start::{Stuck, start_within};
 
 /// The formats a stream converts from, best first: every PCM format cpal
 /// builds a stream in, but 64-bit.
@@ -119,6 +121,37 @@ fn err(what: &str, e: impl std::fmt::Display) -> BackendError {
     BackendError(format!("{what}: {e}"))
 }
 
+/// Whether the system keeps the device away from the app, as the microphone
+/// switch of Windows' privacy settings does. cpal has no kind for it there:
+/// only its text has the code, `E_ACCESSDENIED`.
+fn is_refused(e: &cpal::Error) -> bool {
+    e.kind() == ErrorKind::PermissionDenied
+        || e.message()
+            .is_some_and(|m| m.contains("(os error -2147024891)"))
+}
+
+/// The default first, then the others, each device once with whether it is the
+/// default. Its handle is the one of the full list: on Windows a stream on
+/// cpal's handle for "the default" ends when the default moves, also when the
+/// device was chosen and is still there (G-863). Who plays on the default
+/// follows it by listing again.
+fn by_id<D>(
+    default: Option<(DeviceId, D)>,
+    all: impl Iterator<Item = (DeviceId, D)>,
+) -> Vec<(DeviceId, bool, D)> {
+    let mut listed: Vec<_> = default
+        .into_iter()
+        .map(|(id, handle)| (id, true, handle))
+        .collect();
+    for (id, handle) in all {
+        match listed.iter_mut().find(|(l, ..)| *l == id) {
+            Some((.., own)) => *own = handle,
+            None => listed.push((id, false, handle)),
+        }
+    }
+    listed
+}
+
 /// Where a backend stands in cpal's own preference (on Linux PulseAudio,
 /// then ALSA).
 fn rank(id: cpal::HostId) -> usize {
@@ -159,6 +192,8 @@ pub(crate) struct CpalHost {
     renewed: bool,
     /// No new connection before this, after one that failed.
     retry_at: Option<Instant>,
+    /// Its output streams are not the call's: what they play goes here.
+    beside: Option<Arc<Beside>>,
 }
 
 impl CpalHost {
@@ -167,6 +202,15 @@ impl CpalHost {
             host: cpal::default_host(),
             renewed: false,
             retry_at: None,
+            beside: None,
+        }
+    }
+
+    /// For streams beside the call.
+    pub(super) fn beside_the_call() -> Self {
+        Self {
+            beside: Some(Beside::app()),
+            ..Self::new()
         }
     }
 
@@ -213,34 +257,28 @@ impl CpalHost {
                 self.host.output_devices()?.collect::<Vec<_>>(),
             ),
         };
-        let mut listed: Vec<(DeviceInfo, cpal::Device)> = Vec::new();
-        let default_count = usize::from(default.is_some());
-        for (n, device) in default.into_iter().chain(all).enumerate() {
-            let Ok(id) = device.id() else {
-                continue;
-            };
-            if direction == Direction::Input && is_monitor(&id) {
-                continue;
-            }
-            let id = DeviceId(Arc::from(id.to_string()));
-            if listed.iter().any(|(l, _)| l.id == id) {
-                continue;
-            }
-            let name = device
-                .description()
-                .map(|d| Arc::<str>::from(d.name()))
-                .unwrap_or_else(|_| id.0.clone());
-            listed.push((
-                DeviceInfo {
+        let named = |device: cpal::Device| {
+            let id = device.id().ok()?;
+            let heard = direction == Direction::Input && is_monitor(&id);
+            (!heard).then(|| (DeviceId(Arc::from(id.to_string())), device))
+        };
+        let listed = by_id(default.and_then(named), all.into_iter().filter_map(named));
+        Ok(listed
+            .into_iter()
+            .map(|(id, is_default, device)| {
+                let name = device
+                    .description()
+                    .map(|d| Arc::<str>::from(d.name()))
+                    .unwrap_or_else(|_| id.0.clone());
+                let info = DeviceInfo {
                     id,
                     name,
                     kind,
-                    is_default: n < default_count,
-                },
-                device,
-            ));
-        }
-        Ok(listed)
+                    is_default,
+                };
+                (info, device)
+            })
+            .collect())
     }
 
     fn find(&self, direction: Direction, id: &DeviceId) -> Result<cpal::Device, BackendError> {
@@ -262,7 +300,7 @@ static SPARE: Mutex<Vec<CpalHost>> = Mutex::new(Vec::new());
 pub(crate) fn with_shared_host<T>(with: impl FnOnce(&mut CpalHost) -> T) -> T {
     let spare = || SPARE.lock().unwrap_or_else(PoisonError::into_inner);
     let taken = spare().pop();
-    let mut host = taken.unwrap_or_else(CpalHost::new);
+    let mut host = taken.unwrap_or_else(CpalHost::beside_the_call);
     let done = with(&mut host);
     spare().push(host);
     done
@@ -289,9 +327,17 @@ impl Backend for CpalHost {
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let device = self.find(Direction::Input, id)?;
+        let stuck = Stuck::on(id);
+        stuck.check()?;
+        let failed = |what, e| {
+            if is_refused(&e) {
+                health.refuse();
+            }
+            err(what, e)
+        };
         let supported: Vec<_> = device
             .supported_input_configs()
-            .map_err(|e| err("input configs", e))?
+            .map_err(|e| failed("input configs", e))?
             .collect();
         let default = device.default_input_config().ok();
         let (config, format) = pick_capture_config(
@@ -314,12 +360,19 @@ impl Backend for CpalHost {
                 format,
                 build_input(&device, config, slot.clone(), health.clone())
             )
+            .map_err(|e| failed("opening capture", e))
         };
         // 10 ms at the stream's rate.
         let frame = config.sample_rate / 100;
         let stream = build(BufferSize::Fixed(frame)).or_else(|_| build(BufferSize::Default))?;
-        stream.play().map_err(|e| err("starting capture", e))?;
-        Ok(Box::new(stream))
+        let started = start_within(stream, OPEN_TIMEOUT, &stuck, |s| {
+            s.play().map_err(|e| err("starting capture", e))
+        });
+        if started.is_err() {
+            // One that starts too late has nobody to hand its sound to.
+            drop(take(&slot));
+        }
+        Ok(Box::new(started?))
     }
 
     fn open_output(
@@ -335,6 +388,10 @@ impl Backend for CpalHost {
         let channels = device.default_output_config().ok().map(|c| c.channels());
         let (config, format) = pick_config(supported, SAMPLE_RATE, channels)
             .ok_or_else(|| BackendError("no 48 kHz output format".into()))?;
+        let data = match &self.beside {
+            Some(line) => Arc::clone(line).noted(data),
+            None => data,
+        };
         let slot: CallbackSlot<OutputCallback> = Arc::new(Mutex::new(Some(data)));
         let build = |buffer_size| {
             let config = StreamConfig {
@@ -368,7 +425,7 @@ fn build_input<T>(
     config: StreamConfig,
     slot: CallbackSlot<InputCallback>,
     health: Arc<StreamHealth>,
-) -> Result<cpal::Stream, BackendError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -376,30 +433,28 @@ where
     let channels = usize::from(config.channels.max(1));
     let mut callback: Option<InputCallback> = None;
     let mut scratch = vec![0.0_f32; MIX_FRAMES * channels];
-    device
-        .build_input_stream::<T, _, _>(
-            config,
-            move |data: &[T], _| {
-                if callback.is_none() {
-                    callback = take(&slot);
-                }
-                let Some(callback) = callback.as_mut() else {
+    device.build_input_stream::<T, _, _>(
+        config,
+        move |data: &[T], _| {
+            if callback.is_none() {
+                callback = take(&slot);
+            }
+            let Some(callback) = callback.as_mut() else {
+                return;
+            };
+            for chunk in data.chunks(scratch.len()) {
+                let Some(buf) = scratch.get_mut(..chunk.len()) else {
                     return;
                 };
-                for chunk in data.chunks(scratch.len()) {
-                    let Some(buf) = scratch.get_mut(..chunk.len()) else {
-                        return;
-                    };
-                    for (o, s) in buf.iter_mut().zip(chunk) {
-                        *o = s.to_sample::<f32>();
-                    }
-                    callback(buf, channels);
+                for (o, s) in buf.iter_mut().zip(chunk) {
+                    *o = s.to_sample::<f32>();
                 }
-            },
-            move |e: cpal::Error| health.report(classify(e.kind())),
-            Some(OPEN_TIMEOUT),
-        )
-        .map_err(|e| err("opening capture", e))
+                callback(buf, channels);
+            }
+        },
+        move |e: cpal::Error| health.report(classify(e.kind())),
+        Some(OPEN_TIMEOUT),
+    )
 }
 
 fn build_output<T>(
@@ -521,6 +576,28 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_is_the_default_keeps_the_handle_of_its_own() {
+        let id = |id: &str| DeviceId(Arc::from(id));
+        let own = || {
+            ["monitor", "headset"]
+                .into_iter()
+                .map(|name| (id(name), name))
+        };
+        assert_eq!(
+            by_id(Some((id("headset"), "the default")), own()),
+            [
+                (id("headset"), true, "headset"),
+                (id("monitor"), false, "monitor")
+            ]
+        );
+        // One that is missing from the list is still there to open.
+        let alone = by_id(Some((id("default"), "the default")), own());
+        assert_eq!(alone[0], (id("default"), true, "the default"));
+        assert_eq!(alone.len(), 3);
+        assert!(by_id(None, own()).iter().all(|(_, default, _)| !default));
+    }
+
+    #[test]
     fn a_lost_connection_is_renewed_on_its_own_backend_or_a_better_one() {
         let best = *cpal::ALL_HOSTS.first().unwrap();
         let last = *cpal::ALL_HOSTS.last().unwrap();
@@ -534,6 +611,19 @@ mod tests {
         }
         assert!(is_lost(&cpal::Error::new(ErrorKind::StreamInvalidated)));
         assert!(!is_lost(&cpal::Error::new(ErrorKind::DeviceBusy)));
+    }
+
+    #[test]
+    fn a_microphone_the_system_withholds_is_told_apart() {
+        let windows = std::io::Error::from_raw_os_error(-2_147_024_891).to_string();
+        let unclassified =
+            |m: &str| cpal::Error::with_message(ErrorKind::BackendError, m.to_owned());
+        assert!(is_refused(&unclassified(&format!(
+            "Failed to initialize audio client: {windows}"
+        ))));
+        assert!(is_refused(&cpal::Error::new(ErrorKind::PermissionDenied)));
+        assert!(!is_refused(&unclassified("(os error -2147023728)")));
+        assert!(!is_refused(&cpal::Error::new(ErrorKind::DeviceBusy)));
     }
 
     #[test]

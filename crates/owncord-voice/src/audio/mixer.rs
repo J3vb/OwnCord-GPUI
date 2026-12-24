@@ -11,13 +11,16 @@
 //! side on a return ring to be dropped there.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use owncord_proto::UserId;
 use owncord_voice_api::SharedSound;
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::frames::{MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
+use super::beside::Beside;
+use super::frames::{MAX_QUEUED, MIX_FRAMES, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
+use super::loudness::{Limiter, gain};
+use super::pace::{Level, Pace};
 
 /// The most remote audio tracks mixed at once (the E2EE machine's peer
 /// bound). A track past it is not played.
@@ -148,6 +151,7 @@ struct Lane {
     gain: f32,
     ring: Consumer<i16>,
     primed: bool,
+    level: Level,
     /// Frames pulled in a row with the ring left above the trim bound.
     over: usize,
 }
@@ -169,17 +173,26 @@ impl Lane {
         }
     }
 
-    /// Adds up to `frames` of this lane into `out` (`channels` wide).
-    fn pull(&mut self, out: &mut [f32], channels: usize, frames: usize, deafened: bool) {
-        let queued = self.queued();
+    /// Drops the oldest frames but [`PRIME`].
+    fn cut_back(&mut self) {
+        self.discard(self.queued().saturating_sub(PRIME));
+        self.level = Level::new(PRIME);
+        self.over = 0;
+    }
+
+    /// Adds as much of this lane as stereo `out` takes, or as there is, at
+    /// the output volume `master`.
+    fn pull(&mut self, out: &mut [f32], master: f32, deafened: bool) {
+        let (out, _) = out.as_chunks_mut::<2>();
+        let frames = out.len();
         if deafened {
-            self.discard(queued);
+            self.discard(self.queued());
             self.primed = false;
             self.over = 0;
             return;
         }
-        if queued > MAX_QUEUED {
-            self.discard(queued - PRIME);
+        if self.queued() > MAX_QUEUED {
+            self.cut_back();
         }
         let queued = self.queued();
         if !self.primed {
@@ -187,31 +200,25 @@ impl Lane {
                 return;
             }
             self.primed = true;
+            self.level = Level::new(queued.saturating_sub(frames));
         }
         let n = frames.min(queued);
         let stereo = self.sound.channels() == 2;
         if let Ok(chunk) = self.ring.read_chunk(n * self.sound.channels()) {
-            let gain = self.gain / 32768.0;
+            let gain = gain(self.sound, self.gain, master) / 32768.0;
             if gain > 0.0 {
                 let (a, b) = chunk.as_slices();
                 let mut samples = a.iter().chain(b).map(|s| f32::from(*s) * gain);
-                for frame in out.chunks_exact_mut(channels) {
+                for [l, r] in out {
                     let Some(left) = samples.next() else {
                         break;
                     };
-                    let right = if stereo {
+                    *l += left;
+                    *r += if stereo {
                         samples.next().unwrap_or(left)
                     } else {
                         left
                     };
-                    match frame {
-                        [o] => *o += f32::midpoint(left, right),
-                        [l, r, ..] => {
-                            *l += left;
-                            *r += right;
-                        }
-                        [] => {}
-                    }
                 }
             }
             chunk.commit_all();
@@ -220,11 +227,12 @@ impl Lane {
             self.primed = false;
         }
         let left = self.queued();
+        // A backlog over the trim bound says nothing about the clocks.
+        self.level.hear(left.min(PRIME + frames), frames);
         if left > PRIME + frames {
             self.over += frames;
             if self.over >= TRIM_AFTER {
-                self.discard(left - PRIME);
-                self.over = 0;
+                self.cut_back();
             }
         } else {
             self.over = 0;
@@ -238,9 +246,13 @@ pub(crate) struct Mixer {
     spent: Producer<Consumer<i16>>,
     lanes: Vec<Option<Lane>>,
     master: f32,
+    pace: Pace,
+    limiter: Limiter,
     deafened: bool,
     /// Where what is played goes, for the echo canceller.
     played: Producer<i16>,
+    /// What the app plays on other streams, for the echo canceller too.
+    beside: Arc<Beside>,
 }
 
 impl Mixer {
@@ -256,8 +268,11 @@ impl Mixer {
             spent,
             lanes,
             master: 1.0,
+            pace: Pace::new(),
+            limiter: Limiter::new(),
             deafened: false,
             played,
+            beside: Arc::default(),
         }
     }
 
@@ -284,6 +299,7 @@ impl Mixer {
                         gain,
                         ring,
                         primed: false,
+                        level: Level::new(0),
                         over: 0,
                     };
                     match self.lanes.iter_mut().find(|l| l.is_none()) {
@@ -320,35 +336,56 @@ impl Mixer {
         self.apply();
         out.fill(0.0);
         let channels = channels.max(1);
-        let frames = out.len() / channels;
-        let deafened = self.deafened;
-        for lane in self.lanes.iter_mut().flatten() {
-            lane.pull(out, channels, frames, deafened);
+        let (master, deafened) = (self.master, self.deafened);
+        for out in out.chunks_mut(MIX_FRAMES * channels) {
+            let lanes = &mut self.lanes;
+            let mix = self.pace.render(out.len() / channels, |mix| {
+                for lane in lanes.iter_mut().flatten() {
+                    lane.pull(mix, master, deafened);
+                }
+            });
+            for (frame, [left, right]) in out.chunks_exact_mut(channels).zip(mix.as_chunks().0) {
+                match frame {
+                    [o] => *o = f32::midpoint(*left, *right),
+                    [l, r, ..] => (*l, *r) = (*left, *right),
+                    [] => {}
+                }
+            }
+            let playing = lanes.iter().flatten().filter(|l| l.primed);
+            self.pace.follow(playing.map(|l| l.level));
         }
-        let master = self.master;
-        out.iter_mut()
-            .for_each(|o| *o = (*o * master).clamp(-1.0, 1.0));
-        self.note_played(out, channels, frames);
+        self.limiter.apply(out, channels);
+        self.note_played(out, channels, out.len() / channels);
     }
 
-    /// Queues what the device was handed, mixed to mono. What does not fit
-    /// (no microphone takes it) is dropped.
+    /// Queues what the device was handed and what the app plays beside it,
+    /// mixed to mono. What does not fit (no microphone takes it) is dropped.
     fn note_played(&mut self, out: &[f32], channels: usize, frames: usize) {
+        let mut beside = self.beside.take(frames);
         let fits = frames.min(self.played.slots());
         if let Ok(chunk) = self.played.write_chunk_uninit(fits) {
-            chunk.fill_from_iter(out.chunks_exact(channels).map(|f| {
+            chunk.fill_from_iter(out.chunks_exact(channels).zip(&mut beside).map(|(f, b)| {
                 to_i16(match f {
-                    [l, r, ..] => f32::midpoint(*l, *r),
-                    [one] => *one,
+                    [l, r, ..] => f32::midpoint(*l, *r) + b,
+                    [one] => one + b,
                     [] => 0.0,
                 })
             }));
         }
+        // The rest is over too.
+        beside.for_each(drop);
     }
 
     #[cfg(test)]
     pub(crate) fn lanes(&self) -> usize {
         self.lanes.iter().flatten().count()
+    }
+
+    /// The most frames that wait in one ring.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        let queued = self.lanes.iter().flatten().map(Lane::queued);
+        queued.max().unwrap_or(0)
     }
 }
 
@@ -366,6 +403,11 @@ impl SharedMixer {
             Err(TryLockError::Poisoned(p)) => p.into_inner().mix(out, channels),
             Err(TryLockError::WouldBlock) => out.fill(0.0),
         }
+    }
+
+    /// The call goes with what the app plays on the streams of `beside`.
+    pub(super) fn hear(&self, beside: Arc<Beside>) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).beside = beside;
     }
 
     #[cfg(test)]

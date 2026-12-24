@@ -392,13 +392,17 @@ the engine's, as it needs state.
 - Processing (D-258, `audio/process.rs`, on the sender thread): one
   `Processor` per capture stream. Echo cancellation first gets what the
   output callback played since the last frame (a ring of its own; what
-  played while no microphone ran is thrown away), then the frame goes
+  played while no microphone ran is thrown away), and with it what clips
+  and the app's own sounds played on their streams (`audio/beside.rs`),
+  then the frame goes
   through the APM, RNNoise, the input volume (a ramp over one frame) and
   the gate. RNNoise always runs while a gate does, because the gate wants
   its speech probability; its output is used only with the enhanced
   suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
   ones and lets the first half second through; the voice runs 5 frames
-  behind it, so the attack does not clip a word. A closed gate sends
+  behind it, so the attack does not clip a word. After a pause of 15 frames
+  in an open gate it catches up and goes on without that delay, which
+  comes back when the gate closes (`audio/lookahead.rs`). A closed gate sends
   digital silence. Automatic sensitivity places the threshold between the
   learned noise floor and the voice; the last value survives a device
   change, a mute and the next call. A manual sensitivity of 100 runs no
@@ -444,14 +448,21 @@ the engine's, as it needs state.
   for) mixes every ring with the current client's rules: a ring plays only
   once it holds 30 ms, primes again after running dry, drops its oldest
   audio back to 30 ms above 200 ms, and trims a backlog that stays above
-  30 ms plus one period for 2 s. Peers, gains (per user, 0 to 200 %, 0 is
+  30 ms plus one period for 2 s. The mix follows the clock of the output
+  device by taking a few samples more or less than it plays, so the rings
+  neither run dry nor fill up over a long call (D-513). Peers, gains (per user, 0 to 200 %, 0 is
   the local mute; kept for the call so a later track plays at it) and
   deafen (silence, rings emptied) reach the callback on a command ring; a
   removed ring goes back on a return ring and is freed off the audio
   thread. While no device plays nothing drains the command ring; commands
   it has no room for wait on the control side (each track once, each
   gain and deafen at its latest value, an add and its remove cancel out)
-  and go first when room appears, so no add, remove or gain is lost. Everything plays on the front pair, mono on both; a mono device
+  and go first when room appears, so no add, remove or gain is lost. A
+  person's volume and the output volume together play a voice twice as loud
+  at most, and a shared sound never louder than it is
+  (`audio/loudness.rs`); a mix that still goes over full scale is turned
+  down for that moment by a limiter, without added delay, and not cut off.
+  Everything plays on the front pair, mono on both; a mono device
   gets the mix as is. The output callback takes the mixer with `try_lock`:
   during a device switch the new stream can run next to the old one for a
   moment and plays silence for that period.
@@ -494,13 +505,20 @@ the engine's, as it needs state.
   returns to a chosen device that came back. When no device of a kind can
   be used, the call gets `Device(DeviceReport)` once: `Missing` when none is
   listed, `Failed` when some are but none can be used. A stream that then
-  runs for 3 s is reported `Working`. A device that went away or kept
+  runs for 3 s is reported `Working`. A device that went away (also
+  while muted, and also when its stream reported nothing) or kept
   stopping while another one took over is reported `Switched`; following a
-  moved default, or going back to the chosen device, is not reported.
+  moved default, or going on with the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
   A chosen device that does not open while another one plays is reported
   `Switched` once. A device thread that ended is started again with the
   next call.
+- A microphone that opens and never sends a sound (a Bluetooth headset whose
+  call profile did not start) is given up after 5 s and counts as one that
+  did not open, in a call, a recording and the microphone check. Its start
+  is left waiting on a thread of its own, at most twice on one device; the
+  device opens again once a start came through. The speaker opens before the
+  microphone, so the call is heard meanwhile.
 - Sound-server restart (D-259): the 2 s listing notices that the
   connection is gone (or that a better backend is up), connects anew and
   opens both streams on it. A connection attempt that failed is not
@@ -533,10 +551,8 @@ the engine's, as it needs state.
   over the most recent stretch of at least 200 packets (the worse of both
   directions) and the audio bitrate sent. A reading never blocks the engine
   and ends with its room.
-- Not ported yet: the current client's capture-start timeout and stuck
-  stream count (a start that hangs holds the device thread, never the
-  engine), unsubscribing remote audio while deafened, screen-share and
-  music audio tracks, the mic test and app sounds.
+- Not ported yet: unsubscribing remote audio while deafened and the mic
+  test.
 
 ## App wiring (D-59)
 

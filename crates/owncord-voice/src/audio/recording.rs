@@ -6,20 +6,17 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use owncord_voice_api::{AudioProcessing, DeviceId, Sensitivity};
 use rtrb::RingBuffer;
 use tokio::sync::mpsc;
 
-use super::backend::{Backend, BackendError, Direction, InputCallback, StreamHealth};
+use super::backend::{Backend, BackendError, Direction, InputCallback, OpenStream, StreamHealth};
 use super::capture::{CaptureShared, FrameSink, Sender, StageFactory};
 use super::frames::FRAME;
 use super::host::with_shared_host;
 use super::process::{Processing, Processor};
-
-/// How often the recording thread checks the stream's health.
-const HEALTH_EVERY: Duration = Duration::from_millis(100);
+use super::reopen::{HEALTH_EVERY, Reopen};
 
 /// Takes each 10 ms of mono 48 kHz sound, on the thread that processed it.
 pub type RecordedFrames = Box<dyn FnMut(&[i16; FRAME]) + Send + 'static>;
@@ -34,9 +31,11 @@ pub enum RecordingState {
     Open,
     /// The system lists no microphone.
     Missing,
+    /// The system keeps it away from the app.
+    Refused,
     /// It did not open.
     Failed,
-    /// It stopped while it ran.
+    /// It stopped while it ran, and is gone or does not open again.
     Lost,
 }
 
@@ -92,6 +91,7 @@ fn read(state: &AtomicU8) -> RecordingState {
         RecordingState::Opening,
         RecordingState::Open,
         RecordingState::Missing,
+        RecordingState::Refused,
         RecordingState::Failed,
     ]
     .into_iter()
@@ -129,7 +129,60 @@ fn shared(
     Arc::new(shared)
 }
 
-/// Records until the other end of `stopped` is gone or the stream ends.
+/// The open microphone of a recording.
+struct Open {
+    health: Arc<StreamHealth>,
+    // The device first: its callback feeds the sender's thread.
+    _stream: OpenStream,
+    sender: Option<Sender>,
+}
+
+impl Open {
+    fn stopped(&self) -> bool {
+        self.health.failed() || self.sender.as_ref().is_none_or(Sender::ended)
+    }
+}
+
+/// Opens `device`; an error is the state it leaves the recording in.
+fn open(
+    host: &mut dyn Backend,
+    device: &DeviceId,
+    shared: &Arc<CaptureShared>,
+) -> Result<Open, RecordingState> {
+    let health = Arc::new(StreamHealth::default());
+    let mut sender = None;
+    let stream = host.open_input(
+        device,
+        &mut |rate| {
+            let (s, mut front) = Sender::start(shared, rate).map_err(BackendError)?;
+            sender = Some(s);
+            let callback: InputCallback = Box::new(move |data, channels| {
+                front.on_input(data, channels);
+            });
+            Ok(callback)
+        },
+        Arc::clone(&health),
+    );
+    match stream {
+        Ok(stream) => Ok(Open {
+            health,
+            _stream: stream,
+            sender,
+        }),
+        Err(e) => {
+            tracing::warn!(target: "owncord_voice", error = %e, "recording: did not open");
+            Err(if health.refused() {
+                RecordingState::Refused
+            } else {
+                RecordingState::Failed
+            })
+        }
+    }
+}
+
+/// Records until the other end of `stopped` is gone or the microphone is. A
+/// stream that stops while its device is still there is opened again, and the
+/// recording goes on.
 fn record_on(
     host: &mut dyn Backend,
     chosen: Option<DeviceId>,
@@ -149,53 +202,52 @@ fn record_on(
     };
     let device = chosen
         .and_then(|id| devices.iter().find(|d| d.id == id))
-        .unwrap_or(default);
+        .unwrap_or(default)
+        .id
+        .clone();
     // Given up while the devices were listed: the microphone stays closed.
     if stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected) {
         return;
     }
-    let health = Arc::new(StreamHealth::default());
-    let mut sender = None;
-    let stream = host.open_input(
-        &device.id,
-        &mut |rate| {
-            let (s, mut front) = Sender::start(shared, rate).map_err(BackendError)?;
-            sender = Some(s);
-            let callback: InputCallback = Box::new(move |data, channels| {
-                front.on_input(data, channels);
-            });
-            Ok(callback)
-        },
-        Arc::clone(&health),
-    );
-    let stream = match stream {
-        Ok(stream) => stream,
-        Err(e) => {
-            tracing::warn!(target: "owncord_voice", error = %e, "recording: did not open");
-            return set(state, RecordingState::Failed);
-        }
+    let mut mic = match open(host, &device, shared) {
+        Ok(mic) => Some(mic),
+        Err(why) => return set(state, why),
     };
     set(state, RecordingState::Open);
+    let mut reopen = Reopen::new();
     while stopped.recv_timeout(HEALTH_EVERY) == Err(RecvTimeoutError::Timeout) {
-        if health.failed() || sender.as_ref().is_none_or(Sender::ended) {
-            set(state, RecordingState::Lost);
-            break;
+        if mic.as_ref().is_some_and(|m| !m.stopped()) {
+            continue;
+        }
+        let go_on = if mic.take().is_some() {
+            reopen.after_a_stop()
+        } else {
+            reopen.go_on()
+        };
+        // No answer is a sound server that restarts.
+        let there =
+            (host.list(Direction::Input)).map_or(true, |l| l.iter().any(|d| d.id == device));
+        if !(go_on && there) {
+            return set(state, RecordingState::Lost);
+        }
+        mic = open(host, &device, shared).ok();
+        if mic.is_some() {
+            reopen.opened();
         }
     }
-    // The device first: its callback feeds the sender's thread.
-    drop(stream);
-    drop(sender);
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use owncord_voice_api::{DeviceInfo, DeviceKind};
 
-    use super::super::backend::{Fault, InputFactory, OpenStream, OutputCallback};
+    use super::super::backend::{Fault, InputFactory, OutputCallback};
     use super::super::capture::PassThrough;
+    use super::super::reopen::SETTLED;
     use super::*;
+    use std::time::Duration;
 
     /// Inputs that call back twice with 10 ms of stereo when opened.
     #[derive(Default)]
@@ -203,6 +255,12 @@ mod tests {
         inputs: Vec<&'static str>,
         breaks: bool,
         refuses: bool,
+        /// The system keeps the microphones away.
+        denied: bool,
+        /// The last stream, for the test to break, and whether its device
+        /// goes with it.
+        running: Arc<Mutex<Option<Arc<StreamHealth>>>>,
+        unplugged: Arc<AtomicBool>,
         opened: Vec<String>,
         closed: Arc<AtomicUsize>,
     }
@@ -217,6 +275,9 @@ mod tests {
 
     impl Backend for Host {
         fn list(&mut self, _: Direction) -> Result<Vec<DeviceInfo>, BackendError> {
+            if self.unplugged.load(Ordering::Acquire) {
+                return Ok(Vec::new());
+            }
             Ok((self.inputs.iter().enumerate())
                 .map(|(n, id)| DeviceInfo {
                     id: DeviceId(Arc::from(*id)),
@@ -234,7 +295,10 @@ mod tests {
             health: Arc<StreamHealth>,
         ) -> Result<OpenStream, BackendError> {
             self.opened.push(id.0.to_string());
-            if self.refuses {
+            if self.denied {
+                health.refuse();
+            }
+            if self.refuses || self.denied {
                 return Err(BackendError("busy".into()));
             }
             let mut callback = data(48_000)?;
@@ -243,6 +307,7 @@ mod tests {
             if self.breaks {
                 health.report(Fault::Fatal);
             }
+            *self.running.lock().unwrap() = Some(health);
             Ok(Box::new((callback, Closes(Arc::clone(&self.closed)))))
         }
 
@@ -259,6 +324,18 @@ mod tests {
     /// Records from `host` until `frames` came, then stops; the last state
     /// and the first sample of each frame.
     fn record(host: &mut Host, chosen: Option<&str>, frames: usize) -> (RecordingState, Vec<i16>) {
+        record_with(host, chosen, frames, |_| {}, frames > 0)
+    }
+
+    /// [`record`], with `came` called after each frame; it ends by itself
+    /// unless `stops`.
+    fn record_with(
+        host: &mut Host,
+        chosen: Option<&str>,
+        frames: usize,
+        came: impl Fn(usize),
+        stops: bool,
+    ) -> (RecordingState, Vec<i16>) {
         let (heard_tx, heard) = sync_channel(8);
         let take: RecordedFrames = Box::new(move |f| {
             let _ = heard_tx.try_send(f[0]);
@@ -273,12 +350,15 @@ mod tests {
             let run = s.spawn(move || record_on(host, chosen, shared, flag, &stopped));
             let wait = Duration::from_secs(10);
             let got: Vec<i16> = (0..frames)
-                .map(|_| heard.recv_timeout(wait).expect("a frame"))
+                .map(|n| {
+                    let frame = heard.recv_timeout(wait).expect("a frame");
+                    came(n + 1);
+                    frame
+                })
                 .collect();
-            if frames > 0 {
-                drop(stop);
-            }
+            let stop = (!stops).then_some(stop);
             run.join().expect("the recording ends");
+            drop(stop);
             got
         });
         (read(&state), got)
@@ -303,11 +383,53 @@ mod tests {
         let mut host = Host::default();
         assert_eq!(record(&mut host, None, 0).0, RecordingState::Missing);
         host.inputs = vec!["default"];
-        host.refuses = true;
+        host.denied = true;
+        assert_eq!(record(&mut host, None, 0).0, RecordingState::Refused);
+        (host.denied, host.refuses) = (false, true);
         assert_eq!(record(&mut host, None, 0).0, RecordingState::Failed);
         (host.refuses, host.breaks) = (false, true);
         assert_eq!(record(&mut host, None, 0).0, RecordingState::Lost);
         assert_eq!(host.closed.load(Ordering::Acquire), 1);
+    }
+
+    /// Edge case: a stream stops while its microphone is still there, and
+    /// later the microphone is unplugged.
+    #[test]
+    fn a_stream_that_stops_is_opened_again_while_its_microphone_is_there() {
+        let mut host = Host {
+            inputs: vec!["default", "headset"],
+            ..Host::default()
+        };
+        let (running, unplugged) = (Arc::clone(&host.running), Arc::clone(&host.unplugged));
+        let stop = || {
+            std::thread::park_timeout(SETTLED);
+            running.lock().unwrap().take().unwrap().report(Fault::Fatal);
+        };
+        let breaks = |n| {
+            if n == 2 {
+                stop();
+            }
+        };
+        let (state, got) = record_with(&mut host, Some("headset"), 4, breaks, true);
+        assert_eq!(state, RecordingState::Open);
+        assert_eq!(got, [16_384, 8_192, 16_384, 8_192], "it goes on");
+        assert_eq!(host.opened, ["headset", "headset"]);
+
+        let mut gone = Host {
+            inputs: vec!["default"],
+            running: Arc::clone(&running),
+            unplugged: Arc::clone(&unplugged),
+            ..Host::default()
+        };
+        let unplugs = |n| {
+            if n == 2 {
+                unplugged.store(true, Ordering::Release);
+                stop();
+            }
+        };
+        let (state, _) = record_with(&mut gone, None, 2, unplugs, false);
+        assert_eq!(state, RecordingState::Lost);
+        assert_eq!(gone.opened, ["default"]);
     }
 
     #[test]

@@ -240,6 +240,9 @@ impl ClipPlayer {
                         // Not `stop`: that would drop this very task.
                         head.pause();
                         let key = key.clone();
+                        if let Some(mark) = p.marks.get_mut(&key) {
+                            mark.at = place(head);
+                        }
                         p.current = None;
                         p.failed.insert(key);
                         cx.notify();

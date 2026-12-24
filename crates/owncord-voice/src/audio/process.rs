@@ -13,7 +13,6 @@
 //! what it plays onto a ring, and the sender thread feeds it to the echo
 //! canceller right before each captured frame (section 3.1).
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,15 +25,13 @@ use rtrb::Consumer;
 use super::capture::CaptureStage;
 use super::frames::{FRAME, Framer, SAMPLE_RATE, clamp_i16};
 use super::gate::{VoiceGate, slider_db};
+use super::lookahead::Lookahead;
 use super::noise_floor::{NoiseFloor, to_db};
 
 /// Milliseconds of one frame.
 const FRAME_MS: u64 = 10;
 /// Frames whose loudest level makes one report to the noise-floor estimate.
 const REPORT_FRAMES: u32 = 5;
-/// Frames the voice runs behind the gate, so its attack does not clip the
-/// start of a word.
-const LOOKAHEAD: usize = 5;
 /// Frames after RNNoise starts whose verdict is not trusted: its state
 /// settles in its first 100 ms and reads as a voice.
 const DENOISE_WARMUP: u32 = 15;
@@ -317,7 +314,7 @@ struct Gated {
     /// Moves the threshold; `None` on a fixed one.
     auto: Option<Auto>,
     /// The voice behind the gate's detector.
-    late: VecDeque<[i16; FRAME]>,
+    late: Lookahead,
 }
 
 impl Gated {
@@ -334,7 +331,7 @@ impl Gated {
             gate: VoiceGate::new(db),
             threshold_db: db,
             auto,
-            late: VecDeque::from([[0; FRAME]; LOOKAHEAD]),
+            late: Lookahead::new(),
         })
     }
 
@@ -489,7 +486,7 @@ impl Processor {
 impl CaptureStage for Processor {
     fn sending_starts(&mut self) {
         if let Some(gated) = &mut self.gated {
-            gated.late.iter_mut().for_each(|f| f.fill(0));
+            gated.late.clear();
         }
         // A key that went up while nothing was sent leaves nothing to end.
         let talk = self.shared.talk();
@@ -531,18 +528,18 @@ impl CaptureStage for Processor {
             self.shared.learn(db);
         }
         self.shared.hear(level, Some(gated.threshold_db), open);
-        gated.late.push_back(*frame);
-        let late = gated.late.pop_front();
-        *frame = late.filter(|_| open).unwrap_or([0; FRAME]);
+        gated.late.pass(frame, open, gated.gate.quiet());
         Some(gated.gate.speaking())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::lookahead::LOOKAHEAD;
     use super::*;
     use owncord_voice_api::PeerVolume;
     use rtrb::{Producer, RingBuffer};
+    use std::collections::VecDeque;
     use std::sync::Arc;
 
     /// Everything off and nothing gated.
@@ -880,6 +877,33 @@ mod tests {
         assert!(r.run(200, 0.002).1 > 0.0);
         r.shared.set_talk(TalkGate::Off);
         assert_eq!(r.run(300, 0.002).1, 0.0);
+    }
+
+    /// How many frames after it went in a click comes out.
+    #[test]
+    fn a_click_comes_out_at_once_after_a_pause() {
+        let mut rig = Rig::new(AudioProcessing {
+            sensitivity: Sensitivity::Manual(50),
+            ..RAW
+        });
+        // Ten frames after a click, or without one.
+        let mut hear = |click: bool| {
+            let out: Vec<bool> = (0..10)
+                .map(|n| {
+                    let mut frame = [if click && n == 0 { 20_000 } else { 0 }; FRAME];
+                    rig.stage.process(&mut frame);
+                    rms(&frame) > 0.1
+                })
+                .collect();
+            out.iter().position(|out| *out)
+        };
+        assert_eq!(hear(true), Some(LOOKAHEAD));
+        // A new gate counts a pause after its first 500 ms, and closes on one
+        // of another 500 ms.
+        for _ in 0..6 {
+            assert_eq!(hear(false), None);
+        }
+        assert_eq!(hear(true), Some(0));
     }
 
     #[test]
