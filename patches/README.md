@@ -41,12 +41,12 @@ upstream code.
   not in the package), so its change is checked by the app's tests and the
   IME runs. The zoom change in `gpui` is covered by
   `the_keys_zoom_the_window_and_clicks_still_land`, its hover redraw by the
-  shell tests (G-784). The changes in `image-webp` are covered by the
-  `webp` tests of `owncord-client`. The card choice in
-  `gpui_renderer_d3d11` needs a real graphics card and is checked by hand. The unit tests in `livekit` need its
-  dev-dependencies, which cargo takes only for a member of a workspace: copy
-  the crate and `Cargo.lock` out of the repository, take the `[[test]]` and
-  `[[example]]` tables out of its `Cargo.toml` and run `cargo test --lib`.
+  shell tests (G-784). The changes in `image-webp` are covered by the `webp`
+  tests of `owncord-client`. The card choice in `gpui_renderer_d3d11` needs a
+  real graphics card and is checked by hand. The unit tests in `livekit` need
+  its dev-dependencies, which cargo takes only for a member of a workspace:
+  copy the crate and `Cargo.lock` out of the repository, take the `[[test]]`
+  and `[[example]]` tables out of its `Cargo.toml` and run `cargo test --lib`.
   Those in `lifecycle_tests.rs` also need a media server: add
   `--features __lk-e2e-test` and set `LIVEKIT_URL`, for example to that of a
   `livekit-server --dev`.
