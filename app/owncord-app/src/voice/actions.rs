@@ -136,11 +136,11 @@ impl CallActions for ClientCall {
     }
 
     fn key_down(&self, event: &KeyDownEvent, cx: &mut App) -> bool {
-        crate::voice::shortcuts::key_down(event, cx)
+        crate::voice::shortcuts::window::key_down(event, cx)
     }
 
     fn key_up(&self, key: Option<&str>, cx: &mut App) {
-        crate::voice::shortcuts::key_up(key, cx);
+        crate::voice::shortcuts::window::key_up(key, cx);
     }
 
     fn leave(&self, session: SessionId, cx: &mut App) {

@@ -299,7 +299,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
-        crate::voice::shortcuts::AppVoiceKeys::of(cx)
+        crate::voice::shortcuts::page::AppVoiceKeys::of(cx)
     }
 
     fn version(&self) -> SharedString {

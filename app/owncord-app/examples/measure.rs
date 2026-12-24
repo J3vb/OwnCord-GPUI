@@ -518,7 +518,7 @@ fn main() {
         on_started: Some(Box::new(move |started, cx| {
             set_prefs(&started.client.settings());
             if std::env::var("MEASURE_KEYS").is_ok() {
-                owncord_app::voice::shortcuts::start_global(cx).detach();
+                owncord_app::voice::shortcuts::system::start_global(cx).detach();
             }
             match mode.as_str() {
                 "fixture" => {

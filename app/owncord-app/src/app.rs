@@ -321,7 +321,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
             // Other apps' key presses belong to a real run only.
-            tasks.push(crate::voice::shortcuts::start_global(cx));
+            tasks.push(crate::voice::shortcuts::system::start_global(cx));
         }
         let (dispatch, pending) = crate::desktop::dispatch(events, models.clone(), cx);
         watchers.push(pending);

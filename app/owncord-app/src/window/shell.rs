@@ -85,7 +85,7 @@ impl AppShell {
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
                 if !active {
-                    crate::voice::shortcuts::key_up(None, cx);
+                    crate::voice::shortcuts::window::key_up(None, cx);
                     crate::voice::ring_keys::key_up(None, cx);
                 }
                 if active {
@@ -179,12 +179,12 @@ impl Render for AppShell {
                 .relative()
                 .size_full()
                 .capture_key_down(|event, _, cx| {
-                    if crate::voice::shortcuts::key_down(event, cx) {
+                    if crate::voice::shortcuts::window::key_down(event, cx) {
                         cx.stop_propagation();
                     }
                 })
                 .capture_key_up(|event, _, cx| {
-                    crate::voice::shortcuts::key_up(Some(&event.keystroke.key), cx);
+                    crate::voice::shortcuts::window::key_up(Some(&event.keystroke.key), cx);
                     crate::voice::ring_keys::key_up(Some(&event.keystroke.key), cx);
                 })
                 .on_key_down(|event, _, cx| {
@@ -193,7 +193,7 @@ impl Render for AppShell {
                     }
                 })
                 .on_modifiers_changed(|event, _, cx| {
-                    crate::voice::shortcuts::modifiers_changed(event.modifiers, cx);
+                    crate::voice::shortcuts::window::modifiers_changed(event.modifiers, cx);
                 })
                 .capture_any_mouse_down(|_, _, cx| crate::desktop::idle::input(cx))
                 .on_mouse_move(|_, _, cx| crate::desktop::idle::input(cx))
