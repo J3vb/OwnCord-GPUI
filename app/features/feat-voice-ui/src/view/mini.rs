@@ -15,10 +15,11 @@ use gpui::{
 use owncord_client::types::{SessionId, VideoKind, VideoSource};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{StreamEnded, ViewModels};
 
 use super::surface::{Shape, Surface, open};
 use super::tile::{dark, screen_plate, shown_name};
+use super::watching::{ended_cover, say_ended};
 use crate::actions::CallActions;
 
 /// Its size, and the least room at its sides.
@@ -61,7 +62,7 @@ pub(crate) struct MiniPlayer {
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<FocusHandle>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 /// `at`, with a player of `of` whole in a window of `room`.
@@ -87,6 +88,15 @@ impl MiniPlayer {
             let subs = [
                 cx.observe_in(&grid, window, |this: &mut Self, _, window, cx| {
                     this.sync(window, cx);
+                }),
+                cx.subscribe(&grid, |this, _, over: &StreamEnded, cx| {
+                    if this
+                        .playing
+                        .as_ref()
+                        .is_some_and(|p| p.source == over.source)
+                    {
+                        say_ended(over, cx);
+                    }
                 }),
                 cx.observe_in(&voice, window, |this, _, window, cx| this.sync(window, cx)),
                 cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -351,7 +361,10 @@ impl MiniPlayer {
         let t = *Theme::of(cx);
         let (at, of) = (self.place(window), Self::size(window));
         let grid = self.models.read(cx).call_grid.read(cx);
-        let name = shown_name(grid.person(playing.source.user));
+        let source = playing.source;
+        let name = shown_name(grid.person(source.user).or(grid.ended(source)));
+        let ended = ended_cover(grid, source, cx);
+        let live = ended.is_none();
         let focused = self.focus.contains_focused(window, cx);
         let buttons = (self.hovered && self.drag.is_none_or(|d| !d.moved)) || focused;
         let buttons = buttons.then(|| self.buttons(playing.source, cx));
@@ -382,6 +395,7 @@ impl MiniPlayer {
             .bg(black())
             .shadow_lg()
             .child(playing.surface.clone())
+            .children(ended)
             .child(
                 canvas(
                     |_: Bounds<Pixels>, _, _| (),
@@ -392,7 +406,7 @@ impl MiniPlayer {
                 .absolute()
                 .inset_0(),
             )
-            .child(screen_plate(name, cx).top(px(6.)).left(px(6.)).when(
+            .child(screen_plate(name, live, cx).top(px(6.)).left(px(6.)).when(
                 buttons.is_some(),
                 // Beside the buttons.
                 |d| d.max_w(of.width - px(112.)),

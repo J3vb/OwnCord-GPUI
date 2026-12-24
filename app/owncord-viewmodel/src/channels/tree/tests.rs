@@ -250,6 +250,8 @@ fn deltas_replace_remove_and_end() {
             camera: false,
             live: false,
             music: false,
+            heard: false,
+            doing: None,
             silence: None,
             shield: None,
         }],

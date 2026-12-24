@@ -2,18 +2,18 @@
 //! moves on it: what arrives, who watches, and how loud it plays.
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
 use owncord_client::types::{SharedSound, SoundSource, UserId, VideoKind, VideoSource};
 use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{Key, Text, Theme};
-use owncord_viewmodel::CallPerson;
+use owncord_ui::{Key, Text, Theme, Toast, ToastKind};
+use owncord_viewmodel::{CallGrid, CallPerson, StreamEnded};
 
 use super::call_view::CallView;
-use super::surface::Quality;
-use super::tile::{dark, shown_name};
+use super::surface::{Quality, Surface};
+use super::tile::{dark, shown_name, tile_line};
 use crate::people::shared_volumes::Volume;
 
 /// So many names are listed; the rest is counted.
@@ -54,6 +54,29 @@ fn quality_text(q: Quality) -> SharedString {
     .resolve()
 }
 
+fn ended_text(who: &CallPerson) -> Text {
+    Text::new(Key::WatchEnded).arg("name", shown_name(Some(who)))
+}
+
+/// Over the picture of the watched screen `source` for the moment after it
+/// ended.
+pub(crate) fn ended_cover(grid: &CallGrid, source: VideoSource, cx: &App) -> Option<gpui::Div> {
+    let t = Theme::of(cx);
+    let words = tile_line(ended_text(grid.ended(source)?).resolve(), cx);
+    Some(
+        words
+            .debug_selector(|| "stream-ended".into())
+            .bg(t.colors.bg_tertiary)
+            .rounded(t.radius.md),
+    )
+}
+
+/// Says that a screen is over where its picture went away with a window, the
+/// full screen or the mini player.
+pub(crate) fn say_ended(over: &StreamEnded, cx: &mut App) {
+    Toast::new(ToastKind::Info, ended_text(&over.who)).show_in_call(cx);
+}
+
 fn chip(glyph: IconName, words: SharedString, cx: &App) -> gpui::Div {
     let t = Theme::of(cx);
     dark(cx)
@@ -91,36 +114,42 @@ pub(crate) fn volume_strip(line: gpui::Div, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The size and rate of the watched screen `source` on `surface` and who
+/// watches it; what has no room is left out.
+pub(crate) fn chips(
+    grid: &CallGrid,
+    source: VideoSource,
+    surface: Option<&Entity<Surface>>,
+    cx: &App,
+) -> gpui::Div {
+    let row = div()
+        .flex_1()
+        .min_w_0()
+        .h(px(24.))
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.));
+    if source.kind != VideoKind::Screen || !grid.plays(source) {
+        return row;
+    }
+    let quality = surface.and_then(|s| s.read(cx).quality()).map(|q| {
+        chip(IconName::Activity, quality_text(q), cx).debug_selector(|| "tile-quality".into())
+    });
+    let who = grid.viewers(source.user);
+    let viewers = names(&who, Key::WatchViewers, Key::WatchViewersMore).map(|names| {
+        chip(IconName::Eye, who.len().to_string().into(), cx)
+            .id("tile-viewers")
+            .debug_selector(|| "tile-viewers".into())
+            .tooltip(tooltip(names))
+    });
+    row.children(quality).children(viewers)
+}
+
 impl CallView {
-    /// The chips at the top left; what has no room is left out.
+    /// The chips at the top left of a tile.
     pub(crate) fn chips(&self, source: VideoSource, cx: &App) -> gpui::Div {
-        let grid = self.grid(cx);
-        let row = div()
-            .flex_1()
-            .min_w_0()
-            .h(px(24.))
-            .overflow_hidden()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.));
-        if source.kind != VideoKind::Screen || !grid.plays(source) {
-            return row;
-        }
-        let quality = self
-            .surface(source)
-            .and_then(|s| s.read(cx).quality())
-            .map(|q| {
-                chip(IconName::Activity, quality_text(q), cx)
-                    .debug_selector(|| "tile-quality".into())
-            });
-        let who = grid.viewers(source.user);
-        let viewers = names(&who, Key::WatchViewers, Key::WatchViewersMore).map(|names| {
-            chip(IconName::Eye, who.len().to_string().into(), cx)
-                .id("tile-viewers")
-                .debug_selector(|| "tile-viewers".into())
-                .tooltip(tooltip(names))
-        });
-        row.children(quality).children(viewers)
+        chips(self.grid(cx), source, self.surface(source), cx)
     }
 
     /// The volume of the screen `source` over its picture.

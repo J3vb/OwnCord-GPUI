@@ -49,7 +49,7 @@ pub use servers::invites;
 pub use call::chimes::{CallHeard, VoiceSounds};
 pub use call::controls::{Moderation, OwnMic, SelfVoice, Talk, VoiceControl};
 pub use call::dm_calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
-pub use call::grid::{CallGrid, CallPerson, CallViewChoices};
+pub use call::grid::{CallGrid, CallPerson, CallViewChoices, StreamEnded};
 pub use call::held::{PasswordAsk, PasswordProblem, VoiceCall};
 pub use call::identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use call::link::CallLink;
@@ -65,7 +65,7 @@ pub use channels::main_content::MainContent;
 pub use channels::notify_levels::NotifyLevels;
 pub use channels::sidebar_pins::SidebarPins;
 pub use channels::tree::{
-    ChannelDraft, ChannelGroup, ChannelSpot, ChannelTree, GroupKey, ModeratorAct, Silence,
+    ChannelDraft, ChannelGroup, ChannelSpot, ChannelTree, Doing, GroupKey, ModeratorAct, Silence,
     VoiceParticipant, group_channels, step_in,
 };
 pub use conversation::blocked_runs::Fold;
@@ -86,7 +86,7 @@ pub use forums::settings::{ForumEditor, ForumProblem, TagDraft, TagKey};
 pub use forums::view::{ForumChoices, ForumLayout};
 pub use media::layout::{Mosaic, Tile, is_picture};
 pub use models::{
-    AccumulatorSource, Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
+    AccumulatorSource, Applied, ENDED_COVER, InviteOutcome, OnSessionEnded, ViewModels, start_pump,
 };
 pub use navigator::{ComeBack, GonePlace, Navigator, OnConnect, Popout, Route, RouteKind};
 pub use owncord_client::types::VisiblePanes;

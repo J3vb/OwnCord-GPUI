@@ -1,6 +1,7 @@
 //! When the call makes a sound (D-231): your own join, move and leave,
-//! someone else's, your mute and deafen, and the connection dropping and
-//! coming back. Pure: a [`CallHeard`] and the time go in, sounds come out.
+//! someone else's, your mute and deafen, a screen that is shared and who
+//! watches yours, and the connection dropping and coming back. Pure: a
+//! [`CallHeard`] and the time go in, sounds come out.
 //!
 //! The rules follow J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
@@ -26,6 +27,9 @@ pub const LEAVE_GRACE: Duration = Duration::from_millis(250);
 /// How long a dropped call must still be away before the lost sound plays;
 /// a resume within it is a hiccup nobody needs to hear about.
 pub const LOST_GRACE: Duration = Duration::from_millis(800);
+/// How long the server takes at most to say again who watches what, after a
+/// join or once the call is back: until then nobody starts or stops watching.
+pub const VIEWERS_SETTLE: Duration = Duration::from_secs(2);
 
 type Place = (SessionId, ChannelId);
 
@@ -42,6 +46,10 @@ pub struct CallHeard {
     pub others: Arc<BTreeSet<UserId>>,
     /// How often the server sent the whole roster again.
     pub resyncs: u64,
+    /// Everyone in the channel who shares a screen, the user included.
+    pub sharing: Arc<BTreeSet<UserId>>,
+    /// Who watches the user's own screen; `None` while they share none.
+    pub viewers: Option<BTreeSet<UserId>>,
     /// The user's own mute.
     pub muted: bool,
     /// The user's own deafen.
@@ -71,6 +79,8 @@ pub struct VoiceSounds {
     lost_heard: bool,
     /// A press opened the microphone: its release ticks too.
     talking: bool,
+    /// Until when viewers that come and go make no sound.
+    settling: Option<Instant>,
 }
 
 impl VoiceSounds {
@@ -105,6 +115,10 @@ impl VoiceSounds {
         let own = self.own_edge(&next, now);
         let back = self.link(&prev, &next, now);
         let tick = self.tick(&prev, &next);
+        if (next.connected && !prev.connected) || next.resyncs != prev.resyncs {
+            self.settling = Some(now + VIEWERS_SETTLE);
+        }
+        let settled = self.settling.is_none_or(|until| until <= now);
         if next.deafened != prev.deafened {
             play(if next.deafened {
                 AppSound::Deafen
@@ -121,13 +135,20 @@ impl VoiceSounds {
         } else if own.is_some() || next.place != prev.place {
             own
         } else {
-            others_edge(&prev, &next).or(tick).or_else(|| {
-                (next.muted != prev.muted).then_some(if next.muted {
-                    AppSound::Mute
-                } else {
-                    AppSound::Unmute
+            let viewers = || viewers_edge(&prev, &next).filter(|_| settled);
+            let share = || {
+                let here = next.place.is_some() && self.announced == next.place;
+                share_edge(&prev, &next).filter(|_| here)
+            };
+            (others_edge(&prev, &next).or_else(share).or_else(viewers))
+                .or(tick)
+                .or_else(|| {
+                    (next.muted != prev.muted).then_some(if next.muted {
+                        AppSound::Mute
+                    } else {
+                        AppSound::Unmute
+                    })
                 })
-            })
         };
         if let Some(sound) = edge {
             play(sound);
@@ -237,6 +258,36 @@ fn others_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
         Some(AppSound::Join)
     } else if prev.others.difference(&next.others).next().is_some() {
         Some(AppSound::Leave)
+    } else {
+        None
+    }
+}
+
+/// A screen is shared, or no longer, in the channel the user stayed in.
+/// Somebody who joins or leaves while they share is only that.
+fn share_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
+    if next.resyncs != prev.resyncs {
+        None
+    } else if next.sharing.difference(&prev.sharing).next().is_some() {
+        Some(AppSound::StreamStart)
+    } else if prev.sharing.difference(&next.sharing).next().is_some() {
+        Some(AppSound::StreamEnd)
+    } else {
+        None
+    }
+}
+
+/// Someone in the call starts or stops watching the screen that the user
+/// went on sharing.
+fn viewers_edge(prev: &CallHeard, next: &CallHeard) -> Option<AppSound> {
+    if !(prev.connected && next.connected) {
+        return None;
+    }
+    let (before, now) = (prev.viewers.as_ref()?, next.viewers.as_ref()?);
+    if now.difference(before).next().is_some() {
+        Some(AppSound::ViewerJoin)
+    } else if before.difference(now).any(|u| next.others.contains(u)) {
+        Some(AppSound::ViewerLeave)
     } else {
         None
     }

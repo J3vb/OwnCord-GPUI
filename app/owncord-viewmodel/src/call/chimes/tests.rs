@@ -163,6 +163,71 @@ fn others_are_heard_but_not_a_roster_sent_again() {
     assert!(c.to(CallHeard::default()).is_empty());
 }
 
+fn ids(ids: &[i64]) -> BTreeSet<UserId> {
+    ids.iter().map(|u| UserId::new(*u).unwrap()).collect()
+}
+
+/// The user is 1.
+fn sharing(others: &[i64], who: &[i64], viewers: Option<&[i64]>) -> CallHeard {
+    CallHeard {
+        sharing: Arc::new(ids(who)),
+        viewers: viewers.map(ids),
+        ..within(7, others)
+    }
+}
+
+#[test]
+fn a_share_is_heard_when_it_starts_and_ends_and_not_with_its_owner() {
+    let mut c = Call::new(CallHeard::default());
+    // A share that ran before the join is no news.
+    assert_eq!(c.to(sharing(&[2], &[2], None)), [AppSound::Join]);
+    assert_eq!(c.to(sharing(&[2], &[], None)), [AppSound::StreamEnd]);
+    assert_eq!(c.to(sharing(&[2], &[2], None)), [AppSound::StreamStart]);
+    // The one who shares leaves, and another joins with a share.
+    assert_eq!(c.to(sharing(&[], &[], None)), [AppSound::Leave]);
+    assert_eq!(c.to(sharing(&[3], &[3], None)), [AppSound::Join]);
+    // The roster sent again as a whole.
+    let again = CallHeard {
+        resyncs: 1,
+        ..sharing(&[3, 4], &[4], None)
+    };
+    assert!(c.to(again).is_empty());
+    // Seen before the join is done.
+    let mut c = Call::new(joining(7));
+    let early = CallHeard {
+        connected: false,
+        ..sharing(&[], &[2], None)
+    };
+    assert!(c.to(early).is_empty());
+}
+
+/// Edge case: who watches is told again after a join and a drop, and
+/// somebody who left the call did more than stop watching.
+#[test]
+fn viewers_are_heard_while_the_user_shares() {
+    let on = |others: &[i64], viewers: &[i64]| sharing(others, &[1], Some(viewers));
+    let mut c = Call::new(within(7, &[2, 3]));
+    assert_eq!(c.to(on(&[2, 3], &[])), [AppSound::StreamStart]);
+    assert_eq!(c.to(on(&[2, 3], &[2])), [AppSound::ViewerJoin]);
+    assert_eq!(c.to(on(&[2, 3], &[2, 3])), [AppSound::ViewerJoin]);
+    assert_eq!(c.to(on(&[2, 3], &[3])), [AppSound::ViewerLeave]);
+    assert_eq!(c.to(on(&[2], &[])), [AppSound::Leave]);
+    assert_eq!(c.to(on(&[2], &[2])), [AppSound::ViewerJoin]);
+    // Viewers of before the drop, told again one after the other.
+    let away = CallHeard {
+        connected: false,
+        ..on(&[2], &[])
+    };
+    assert!(c.to(away).is_empty());
+    assert!(c.to(on(&[2], &[])).is_empty());
+    assert!(c.to(on(&[2], &[2])).is_empty());
+    assert!(c.wait(VIEWERS_SETTLE).is_empty());
+    assert_eq!(c.to(on(&[2], &[])), [AppSound::ViewerLeave]);
+    // The end of the share, not of its viewers.
+    c.to(on(&[2], &[2]));
+    assert_eq!(c.to(within(7, &[2])), [AppSound::StreamEnd]);
+}
+
 #[test]
 fn a_deafen_owns_its_moment_and_silences_the_rest() {
     let mut c = Call::new(within(7, &[]));

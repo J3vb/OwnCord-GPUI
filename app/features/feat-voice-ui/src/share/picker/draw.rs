@@ -6,13 +6,13 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative,
+    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::ShareableScreen;
 use owncord_ui::kit::{IconName, Toggle, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
-use super::{SharePicker, TABS, Tab, name};
+use super::{NARROW, SharePicker, TABS, Tab, name};
 use crate::share::{
     RATES, Segment, ShareChoice, modes, problem_text, qualities, rate_text, segments, words,
 };
@@ -172,7 +172,9 @@ impl SharePicker {
         }
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The tabs with the sources; in a narrow window `below` scrolls with
+    /// them.
+    fn list(&self, narrow: bool, below: Option<AnyElement>, cx: &mut Context<Self>) -> gpui::Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let sources: Vec<_> = self.in_tab(self.tab).cloned().collect();
@@ -180,12 +182,13 @@ impl SharePicker {
             .map(|(at, source)| self.row(at, source, cx))
             .collect();
         div()
-            .flex_none()
-            .w(px(250.))
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
+            .map(|d| match narrow {
+                true => d.flex_1().min_w_0(),
+                false => d.flex_none().w(px(250.)).border_r_1(),
+            })
             .border_color(c.border)
             .child(self.tabs(cx))
             .child(
@@ -208,7 +211,8 @@ impl SharePicker {
                             .text_color(c.text_muted)
                             .child(line)
                     }))
-                    .children(rows),
+                    .children(rows)
+                    .children(below),
             )
     }
 
@@ -244,7 +248,7 @@ impl SharePicker {
             })
     }
 
-    fn choices(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn choices(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let choice = self.choice;
@@ -370,18 +374,38 @@ impl Render for SharePicker {
         self.drawn.set(true);
         let t = *Theme::of(cx);
         let c = t.colors;
-        let room = window.viewport_size();
+        let room = window.viewport_size() - size(px(32.), px(32.));
         let changing = self.instead.is_some();
-        let list = self.list(cx);
         let choices = (!changing).then(|| self.choices(cx));
+        let narrow = room.width < px(NARROW);
+        let body = if narrow {
+            let below = choices.map(|d| d.flex_none().mt(t.space.s2).into_any_element());
+            div().child(self.list(true, below, cx))
+        } else {
+            div().child(self.list(false, None, cx)).child(
+                div()
+                    .id("share-how")
+                    .debug_selector(|| "share-how".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p(t.space.s4)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.s2)
+                    .child(self.large(cx))
+                    .children(choices),
+            )
+        };
         div()
             .id("share-picker")
             .debug_selector(|| "share-picker".into())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close(cx)))
-            .w(px(800.).min(room.width - px(32.)))
-            .h(px(600.).min(room.height - px(32.)))
+            .w(px(800.).min(room.width))
+            .h(px(600.).min(room.height))
             .flex()
             .flex_col()
             .rounded(t.radius.lg)
@@ -391,20 +415,7 @@ impl Render for SharePicker {
             .border_color(c.border_strong)
             .shadow_lg()
             .child(self.header(cx))
-            .child(
-                div().flex_1().min_h_0().flex().child(list).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .p(t.space.s4)
-                        .flex()
-                        .flex_col()
-                        .gap(t.space.s2)
-                        .child(self.large(cx))
-                        .children(choices),
-                ),
-            )
+            .child(body.flex_1().min_h_0().flex())
             .child(self.footer(cx))
     }
 }

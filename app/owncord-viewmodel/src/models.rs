@@ -39,11 +39,14 @@ use crate::time::formats::TimeFormats;
 
 mod apply;
 mod call;
+mod ended;
 mod levels;
+mod music;
 mod pump;
 mod servers;
 mod shown;
 
+pub use ended::ENDED_COVER;
 pub use pump::{AccumulatorSource, start_pump};
 
 /// Most ended sessions remembered (their late groups are dropped). Session

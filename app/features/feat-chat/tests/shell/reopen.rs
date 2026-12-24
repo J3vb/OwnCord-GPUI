@@ -51,7 +51,7 @@ fn a_closed_windows_shell_is_let_go(cx: &mut TestAppContext) {
 }
 
 /// A new window on the same models, as after a trip to the tray.
-fn reopen(
+pub(super) fn reopen(
     cx: &mut TestAppContext,
     models: &Entity<ViewModels>,
     size: Size<Pixels>,

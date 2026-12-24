@@ -4,16 +4,18 @@ use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 use owncord_ui::chrome::{request_client_decorations, window_frame};
+use owncord_ui::toast::Toasts;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use super::{let_keys_go, voice_keys};
+use super::keys::{let_keys_go, voice_keys};
 use crate::actions::CallActions;
 use crate::preview::PreviewPlace;
 use crate::view::call_view::CallView;
+use crate::view::dock::DOCK;
 use crate::{Own, Pickers};
 
 /// The whole call in a window of its own.
@@ -21,6 +23,8 @@ pub(super) struct CallWindow {
     view: Entity<CallView>,
     pickers: Entity<Pickers>,
     actions: Rc<dyn CallActions>,
+    /// What is said about the call while it is here.
+    toasts: Entity<Toasts>,
     title: gpui::SharedString,
     _subscriptions: [Subscription; 3],
 }
@@ -53,6 +57,7 @@ impl CallWindow {
             actions,
             pickers,
             view,
+            toasts: Toasts::of_call(px(DOCK), cx),
             title: Default::default(),
         };
         let name = voice.read(cx).channel_name();
@@ -78,7 +83,8 @@ impl Render for CallWindow {
             .size_full()
             .bg(Theme::of(cx).colors.bg_primary)
             .child(self.view.clone())
-            .child(self.pickers.clone());
+            .child(self.pickers.clone())
+            .child(self.toasts.clone());
         window_frame().child(voice_keys(content, &self.actions))
     }
 }

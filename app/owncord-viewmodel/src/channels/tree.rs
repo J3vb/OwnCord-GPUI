@@ -30,7 +30,7 @@ mod moves_tests;
 pub use drafts::ChannelDraft;
 
 pub use moves::ChannelSpot;
-pub use voice::{ModeratorAct, Silence, VoiceParticipant};
+pub use voice::{Doing, ModeratorAct, Silence, VoiceParticipant};
 
 /// What a group is keyed by (stable across renames).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

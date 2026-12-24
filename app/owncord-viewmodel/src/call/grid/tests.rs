@@ -71,12 +71,14 @@ fn a_screen_waits_for_the_user_and_a_camera_plays() {
     assert!(g.play(screen(2), true));
     assert!(!g.play(screen(2), true), "twice is once");
     assert_eq!(g.watched(), [uid(2)]);
-    // A share that ends is forgotten; a camera's Stop is not.
+    // A share that ends is forgotten after a while; a camera's Stop is
+    // not.
     g.play(camera(3), false);
     let mut off = people();
     off[1].live = false;
     off[2].camera = false;
     g.set_people(place(10), off);
+    assert!(g.let_go(g.endings()).is_some());
     assert!(g.watched().is_empty());
     g.set_people(place(10), people());
     assert!(!g.plays(screen(2)) && !g.plays(camera(3)));
@@ -339,6 +341,43 @@ fn a_popped_out_video_plays_and_comes_back_when_it_ends() {
     g.pop_out(camera(3), true);
     g.set_people(place(10), vec![person(ME, false, false)]);
     assert_eq!(g.pop_outs().count(), 0, "they left");
+}
+
+/// Somebody shares again within a moment, with another source or with the
+/// sound: who watched goes on watching, where they did.
+#[test]
+fn a_watched_screen_that_is_shared_again_goes_on() {
+    let mut g = grid();
+    let mut off = people();
+    off[1].live = false;
+    g.pop_out(screen(2), true);
+    assert!(g.set_people(place(10), off.clone()));
+    let first = g.endings();
+    assert_eq!(g.ended(screen(2)).map(|p| p.user), Some(uid(2)));
+    assert!(g.popped(screen(2)) && g.plays(screen(2)));
+    assert_eq!(g.watched(), [uid(2)]);
+    g.set_people(place(10), people());
+    assert!(g.ended(screen(2)).is_none());
+    assert!(g.let_go(first).is_none(), "it came back in time");
+    assert!(g.popped(screen(2)) && g.plays(screen(2)));
+
+    // Its owner leaves and does not come back.
+    g.set_people(place(10), vec![person(ME, false, false)]);
+    let over = g.let_go(g.endings()).unwrap();
+    assert_eq!((over.source, over.popped), (screen(2), true));
+    assert_eq!(&*over.who.name, "p2");
+    assert_eq!((g.videos().count(), g.watched()), (0, vec![]));
+
+    // One that nobody watched goes at once, and so does one the user
+    // stops watching meanwhile.
+    g.set_people(place(10), people());
+    g.set_people(place(10), off.clone());
+    assert!(!g.videos().any(|v| v == screen(2)));
+    g.set_people(place(10), people());
+    g.play(screen(2), true);
+    g.set_people(place(10), off);
+    assert!(g.play(screen(2), false));
+    assert!(!g.videos().any(|v| v == screen(2)));
 }
 
 #[test]

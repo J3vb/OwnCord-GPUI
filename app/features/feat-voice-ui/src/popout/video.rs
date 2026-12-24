@@ -14,7 +14,8 @@ use owncord_ui::kit::IconName;
 use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
-use super::{POP_OUT_CONTEXT, Press, let_keys_go, movable, on_tab, voice_keys};
+use super::keys::{let_keys_go, voice_keys};
+use super::{POP_OUT_CONTEXT, Press, movable, on_tab};
 use crate::actions::CallActions;
 use crate::key_bindings::ToggleFullScreen;
 use crate::music::Music;
@@ -22,7 +23,7 @@ use crate::people::shared_volumes::Volume;
 use crate::view::call_view::CONTROLS_IDLE;
 use crate::view::surface::{Shape, Surface, open, open_own};
 use crate::view::tile::shown_name;
-use crate::view::watching::{stream, volume_strip};
+use crate::view::watching::{chips, ended_cover, stream, volume_strip};
 
 /// One video in a window of its own: only the picture, and its buttons while
 /// the pointer moves on it or the keyboard is on them.
@@ -74,7 +75,12 @@ impl PopOut {
         let shapes = grid.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        surface.update(cx, |s, cx| s.allow_zoom(screen, focus.clone(), cx));
+        surface.update(cx, |s, cx| {
+            s.allow_zoom(screen, focus.clone(), cx);
+            if screen {
+                s.count(cx);
+            }
+        });
         let volume = (screen && !own).then(|| Volume::new(&music, stream(source.user), window, cx));
         let above = actions.can_keep_above(window).then_some(false);
         let keys = let_keys_go(&actions, window, cx);
@@ -122,7 +128,10 @@ impl PopOut {
     fn name_window(&mut self, window: &mut Window, cx: &App) {
         let grid = self.models.read(cx).call_grid.read(cx);
         let title = Text::new(Key::CallWindowTitle)
-            .arg("name", shown_name(grid.person(self.source.user)))
+            .arg(
+                "name",
+                shown_name(grid.person(self.source.user).or(grid.ended(self.source))),
+            )
             .resolve();
         if title != self.title {
             window.set_window_title(&title);
@@ -169,7 +178,9 @@ impl PopOut {
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let grid = self.models.read(cx).call_grid.read(cx);
-        let name = shown_name(grid.person(self.source.user));
+        let ended = grid.ended(self.source);
+        let name = shown_name(grid.person(self.source.user).or(ended));
+        let live = self.source.kind == VideoKind::Screen && ended.is_none();
         let full = window.is_fullscreen();
         let (glyph, label) = if full {
             (IconName::Minimize, Key::CallExitFullScreen)
@@ -207,8 +218,9 @@ impl PopOut {
                     .gap(px(6.))
                     .h(px(24.))
                     .child(div().min_w_0().truncate().child(name))
-                    .when(self.source.kind == VideoKind::Screen, |d| {
-                        d.child(live_badge(cx))
+                    .when(live, |d| {
+                        let chips = chips(grid, self.source, Some(&self.surface), cx);
+                        d.child(live_badge(cx)).child(chips)
                     }),
             )
             .when_some(self.above.filter(|_| !full), |d, above| {
@@ -266,7 +278,8 @@ impl Render for PopOut {
             && self.focus.contains_focused(window, cx);
         let controls = self.controls || self.keyed;
         let header = controls.then(|| self.header(window, cx));
-        let volume = (self.volume.as_ref().filter(|_| controls))
+        let ended = ended_cover(self.models.read(cx).call_grid.read(cx), self.source, cx);
+        let volume = (self.volume.as_ref().filter(|_| controls && ended.is_none()))
             .map(|v| volume_strip(v.line(&self.music, cx), cx));
         let refused = self.surface.read(cx).state() == VideoState::Refused;
         let picture = div()
@@ -312,6 +325,7 @@ impl Render for PopOut {
                         .child(Text::new(Key::CallRefused).resolve()),
                 )
             })
+            .children(ended)
             .children(header)
             .children(volume);
         // A zoomed picture moves in its window.

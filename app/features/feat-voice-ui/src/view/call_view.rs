@@ -15,11 +15,12 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, SessionId, VideoKind, VideoSource};
 use owncord_ui::{RowFocus, Theme};
-use owncord_viewmodel::{CallGrid, TileKey, ViewModels};
+use owncord_viewmodel::{CallGrid, StreamEnded, TileKey, ViewModels};
 
 use super::full_screen::Full;
 use super::surface::{Shape, Surface, open, open_own};
 use super::tile::tile_id;
+use super::watching::say_ended;
 use crate::actions::CallActions;
 use crate::key_bindings::{CALL_CONTEXT, ToggleFullScreen};
 use crate::music::Music;
@@ -106,6 +107,11 @@ impl CallView {
                 }
             }),
             cx.observe_in(&grid, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.subscribe(&grid, |this: &mut Self, _, over: &StreamEnded, cx| {
+                if this.full_screen() == Some(over.source) {
+                    say_ended(over, cx);
+                }
+            }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx);
             }),
@@ -331,7 +337,8 @@ impl CallView {
     }
 
     /// A click on the tile of `source`: it goes on the stage; a video that
-    /// waits starts, a second click shows it over the whole screen.
+    /// waits starts, a second click shows it over the whole screen. Further
+    /// quick ones change nothing.
     pub(crate) fn click_tile(
         &mut self,
         source: VideoSource,
@@ -339,13 +346,13 @@ impl CallView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let double = clicks == 2;
         // The first click of a double click moves the tiles, so the second
         // one may land on another.
-        let source = if clicks >= 2 {
-            self.clicked.take().unwrap_or(source)
-        } else {
-            self.clicked = Some(source);
-            source
+        let source = match clicks {
+            0 | 1 => *self.clicked.insert(source),
+            2 => self.clicked.take().unwrap_or(source),
+            _ => return,
         };
         if self.grid(cx).popped(source) {
             return;
@@ -354,7 +361,7 @@ impl CallView {
             self.play(source, true, cx);
             return;
         }
-        if clicks >= 2 {
+        if double {
             self.toggle_full_screen(source, window, cx);
         } else if self.full.is_none() {
             self.with_grid(cx, |g| g.set_stage(Some(source)));

@@ -6,6 +6,8 @@
 //! The dock is a view of its own: a typing change redraws a tab's second
 //! line and nothing else of the shell.
 
+mod escape;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -505,26 +507,6 @@ impl DirectDock {
             return;
         };
         self.close_tab(channel, cx);
-    }
-
-    /// Escape: closes the "+N" menu, else the Direct panel, else minimises
-    /// the popup when focus is in it. Returns whether it took the key.
-    pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        if self.more_open {
-            self.more_open = false;
-            cx.notify();
-            return true;
-        }
-        let nav = self.models.read(cx).navigator.read(cx);
-        if nav.direct_open() {
-            self.toggle_direct(cx);
-            return true;
-        }
-        if self.popup.is_some() && self.popup_focus.contains_focused(window, cx) {
-            self.minimise(cx);
-            return true;
-        }
-        false
     }
 
     /// A press outside the Direct panel closes it, unless it landed on the

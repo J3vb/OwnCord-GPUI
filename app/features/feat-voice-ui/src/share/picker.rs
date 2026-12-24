@@ -2,6 +2,7 @@
 //! pictures it takes of them.
 
 mod draw;
+mod look;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -31,8 +32,9 @@ const LARGE: PictureSize = PictureSize {
     width: 760,
     height: 430,
 };
-/// How long the pictures stay before they are taken again.
-const FRESH: Duration = Duration::from_secs(2);
+/// Narrower than this the sources are above how to send them, without the
+/// large picture.
+const NARROW: f32 = 600.;
 /// How long a source stays picked before its large picture is taken: with a
 /// key held down the list runs past many.
 const SETTLED: Duration = Duration::from_millis(150);
@@ -227,66 +229,6 @@ impl SharePicker {
             })
         });
         cx.notify();
-    }
-
-    /// Takes pictures of `sources` into `to`, as they come.
-    fn take(
-        &self,
-        sources: Vec<ScreenSource>,
-        at_least: PictureSize,
-        to: fn(&mut Self) -> &mut Images,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        let me = cx.entity().downgrade();
-        let each = move |source, image, cx: &mut App| {
-            me.update(cx, |p, cx| {
-                if let Some(old) = to(p).insert(source, image) {
-                    cx.drop_image(old, None);
-                }
-                p.drawn.set(false);
-                cx.notify();
-            })
-            .ok();
-        };
-        self.actions
-            .screen_previews(sources, at_least, Box::new(each), cx)
-    }
-
-    /// Keeps the pictures fresh for as long as the picker can be seen; where
-    /// the user sees that they are taken, once is enough.
-    fn look(&mut self, cx: &mut Context<Self>) {
-        let all: Vec<_> = self.all().iter().map(|s| s.source).collect();
-        if all.is_empty() {
-            return;
-        }
-        let once = self.actions.previews_show();
-        self.looking = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(small) =
-                    this.update(cx, |p, cx| p.take(all.clone(), SMALL, |p| &mut p.small, cx))
-                else {
-                    return;
-                };
-                small.await;
-                if once {
-                    return;
-                }
-                cx.background_executor().timer(FRESH).await;
-                // Behind something, or in a window that is not shown.
-                while let Ok(false) = this.read_with(cx, |p, _| p.drawn.get() && !p.hidden) {
-                    cx.background_executor().timer(FRESH).await;
-                }
-                let large = this.update(cx, |p, cx| {
-                    let picked = p.picked()?.source;
-                    Some(p.take(vec![picked], LARGE, |p| &mut p.large, cx))
-                });
-                match large {
-                    Ok(Some(large)) => large.await,
-                    Ok(None) => {}
-                    Err(_) => return,
-                }
-            }
-        }));
     }
 
     /// Whether what is picked can be shared.

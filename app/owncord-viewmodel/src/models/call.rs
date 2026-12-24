@@ -11,12 +11,13 @@ use owncord_client::types::{
     voice_chat_on,
 };
 
-use super::ViewModels;
+use super::{ViewModels, ended};
 use crate::call::channel::{VoiceModeration, voice_moderation};
 use crate::call::controls::{Moderation, VoiceControl};
 use crate::call::dm_calls::DmCallView;
 use crate::call::grid::{CallPerson, CallViewChoices};
 use crate::call::room_info::{RoomInfo, room_info};
+use crate::channels::voice_doing;
 use crate::people::members::MemberList;
 
 impl ViewModels {
@@ -40,12 +41,17 @@ impl ViewModels {
                 };
                 let speaking = self.voice.read(cx).speaking(session);
                 let mut people = roster.participants(name, &speaking);
+                if known {
+                    voice_doing::fill(&mut people, members.members());
+                }
                 let identity = self.voice.read(cx).identity(session);
                 let me = self.me(session, cx);
                 if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
                     let playing = self.playing(session, cx);
+                    let heard = self.call_grid.read(cx).hears_in(session);
                     for p in here {
                         p.music = playing.contains(&p.user);
+                        p.heard = p.music && heard == Some(p.user);
                         p.shield = identity.shield(p.user, me);
                     }
                 }
@@ -88,18 +94,19 @@ impl ViewModels {
     /// the call, from the call's session roster.
     pub(super) fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
-        let (others, resyncs) = self
-            .voice
-            .read(cx)
-            .view()
-            .place
+        let place = self.voice.read(cx).view().place;
+        let (me, (others, resyncs), sharing) = place
             .and_then(|(session, channel)| {
                 let me = self.me(session, cx);
-                Some(self.rosters.get(&session)?.others(channel, me))
+                let roster = self.rosters.get(&session)?;
+                Some((me, roster.others(channel, me), roster.sharing(channel)))
             })
             .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
+            if v.set_moderation(moderation)
+                | v.set_others(others, resyncs)
+                | v.set_sharing(sharing, me)
+            {
                 cx.notify();
             }
         });
@@ -207,11 +214,16 @@ impl ViewModels {
         });
         let others = voice.others_watching();
         let was = self.call_grid.read(cx).place();
-        self.call_grid.update(cx, |g, cx| {
+        let ended = self.call_grid.update(cx, |g, cx| {
+            let before = g.endings();
             if g.set_people(place, people) | g.set_others(others) {
                 cx.notify();
             }
+            before + 1..=g.endings()
         });
+        for number in ended {
+            ended::let_go(self.call_grid.downgrade(), number, cx);
+        }
         if was != place {
             self.follow_call(was, place, cx);
         }
