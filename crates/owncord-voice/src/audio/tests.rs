@@ -877,6 +877,60 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
     assert!(open_input(&rig).is_none() && open_output(&rig).is_none());
 }
 
+/// The chosen microphone is unplugged and its stream says nothing, as a sound
+/// server moves it to another one: told, also when it went while muted. A
+/// device the user goes on with by choice is not.
+#[test]
+fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
+    let choose = |a: &SystemAudio, input: &str| {
+        a.select(&DeviceSelection {
+            input: Some(id(input)),
+            ..DeviceSelection::default()
+        });
+    };
+    for muted in [false, true] {
+        let rig = rig();
+        let a = audio(&rig);
+        let mut events = a.take_events().unwrap();
+        choose(&a, "mic-2");
+        a.start_call(1);
+        a.attach_microphone(Some(Arc::new(Frames::default())));
+        let on = |mic: &str| wait_until(mic, || open_input(&rig).as_deref() == Some(mic));
+        on("mic-2");
+        a.set_muted(muted);
+        if muted {
+            wait_until("closed", || open_input(&rig).is_none());
+        }
+        let unplug = |mic: &str| rig.lock().unwrap().inputs.retain(|d| d.id != id(mic));
+        unplug("mic-2");
+        a.listed_devices();
+        a.set_muted(false);
+        on("mic-1");
+        let mut told = None;
+        wait_until("the report", || {
+            told = events.try_recv().ok();
+            told.is_some()
+        });
+        let report = DeviceReport {
+            kind: DeviceKind::AudioInput,
+            status: DeviceStatus::Switched,
+        };
+        assert_eq!(told, Some(AudioEvent::Device { call: 1, report }));
+        let mic = |name| device(name, DeviceKind::AudioInput, false);
+        rig.lock()
+            .unwrap()
+            .inputs
+            .extend([mic("mic-3"), mic("mic-4")]);
+        choose(&a, "mic-3");
+        on("mic-3");
+        unplug("mic-3");
+        choose(&a, "mic-4");
+        on("mic-4");
+        std::thread::park_timeout(CHECK_EVERY);
+        assert!(events.try_recv().is_err(), "chosen, not lost: {muted}");
+    }
+}
+
 /// No device opens at first: each is tried once, the call is told once,
 /// and with nothing playing the devices are tried again after
 /// [`REFUSE_EXPIRY`], not on every turn.

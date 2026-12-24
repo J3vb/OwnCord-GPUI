@@ -494,9 +494,10 @@ the engine's, as it needs state.
   returns to a chosen device that came back. When no device of a kind can
   be used, the call gets `Device(DeviceReport)` once: `Missing` when none is
   listed, `Failed` when some are but none can be used. A stream that then
-  runs for 3 s is reported `Working`. A device that went away or kept
+  runs for 3 s is reported `Working`. A device that went away (also
+  while muted, and also when its stream reported nothing) or kept
   stopping while another one took over is reported `Switched`; following a
-  moved default, or going back to the chosen device, is not reported.
+  moved default, or going on with the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
   A chosen device that does not open while another one plays is reported
   `Switched` once. A device thread that ended is started again with the
