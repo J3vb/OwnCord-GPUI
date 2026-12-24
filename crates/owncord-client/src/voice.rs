@@ -1372,6 +1372,8 @@ impl VoiceOrchestrator {
     /// Does what is due now.
     pub fn run_timers(&self) {
         let now = Instant::now();
+        // Read before the state lock: no other lock is taken under it.
+        let devices = self.devices.borrow().clone();
         let mut st = self.lock();
         if st.self_due.is_some_and(|at| at <= now) {
             // The latest mute and deafen, not every change.
@@ -1394,7 +1396,7 @@ impl VoiceOrchestrator {
             .map(|(id, _)| *id)
             .collect();
         for session in unanswered {
-            self.join_unanswered(&mut st, session);
+            self.join_unanswered(&mut st, session, devices.clone());
         }
         self.release(st);
     }
@@ -1441,10 +1443,11 @@ impl VoiceOrchestrator {
         }
     }
 
-    /// The outstanding join of `session` got no answer in time. Out of a
-    /// held call that call goes on; any other join is left on the server,
-    /// which may have taken it.
-    fn join_unanswered(&self, st: &mut State, session: SessionId) {
+    /// The outstanding join of `session` got no answer in time, unless a
+    /// token taken for that of an earlier one was it. Out of a held call that
+    /// call goes on; any other join is left on the server, which may have
+    /// taken it.
+    fn join_unanswered(&self, st: &mut State, session: SessionId, devices: DeviceSelection) {
         let holds = st.held.is_some_and(|o| o.session_id == session);
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
@@ -1452,6 +1455,14 @@ impl VoiceOrchestrator {
         let Some(out) = s.outstanding.take() else {
             return;
         };
+        let spare = s.spare.take_if(|(_, t)| t.channel == out.channel);
+        if let Some((earlier, token)) = spare {
+            if let Some(earlier) = earlier {
+                s.stay_refused(earlier);
+            }
+            self.grant(st, session, out, token, devices);
+            return;
+        }
         if !holds || out.leave_on_refusal {
             Self::queue_leave(s, None, None);
         }
@@ -2819,7 +2830,7 @@ impl VoiceOrchestrator {
                 // The server joined for a join that one replaced. A leave
                 // now could end what it is granted.
                 newer.leave_on_refusal = true;
-                s.spare = Some((answered, t));
+                s.keep_spare(answered, t, now);
                 return;
             }
             let held = held.filter(|_| holds);

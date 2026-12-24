@@ -367,3 +367,40 @@ async fn a_lost_call_ends_with_its_session() {
         s.h.shutdown().await;
     }
 }
+
+/// The connection stalls for longer than a join waits, and then goes on: the
+/// answers to all the joins of that time come at once, and the first tokens
+/// are of joins that were left.
+#[tokio::test(start_paused = true)]
+async fn a_late_token_of_an_earlier_try_is_not_taken() {
+    let s = Setup::trying().await;
+    s.server.script(|x| x.swallow_joins = true);
+    until("third join", || s.sent("voice_join") == 4).await;
+    assert_eq!((s.sent("voice_leave"), s.connects()), (2, 1));
+    for n in 1..=3 {
+        let token = json!({"channel_id": 10, "token": format!("try {n}"),
+            "url": "/livekit", "direct_url": "", "is_key_holder": false});
+        let frame = json!({"type": "voice_token", "payload": token});
+        s.server.inject_to(A, &frame.to_string());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if n < 3 {
+            assert_eq!(s.connects(), 1, "{n}");
+            let left = json!({"channel_id": 10, "user_id": 7});
+            s.server.broadcast("voice_leave", left);
+        }
+    }
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!((s.held_in(), s.connects()), (Some(ch(10)), 2));
+    let last = s
+        .engine
+        .directives()
+        .into_iter()
+        .rev()
+        .find_map(|d| match d {
+            VoiceDirective::Connect { token, .. } => Some(token.0.expose_secret().to_owned()),
+            _ => None,
+        });
+    assert_eq!(last.as_deref(), Some("try 3"));
+    assert_eq!(s.notices(), []);
+    s.h.shutdown().await;
+}

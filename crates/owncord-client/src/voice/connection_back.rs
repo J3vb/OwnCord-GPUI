@@ -117,6 +117,7 @@ impl VoiceOrchestrator {
             let now = Instant::now();
             s.resumed_at = Some(now);
             s.late_refresh = None;
+            s.earlier_joins_are_over();
             s.forget_old_cut(away);
             s.cut_is_told(now);
         }
