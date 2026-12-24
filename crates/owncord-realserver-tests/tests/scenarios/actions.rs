@@ -711,6 +711,7 @@ const NOT_A_SERVER_ACTION: &[&str] = &[
     "video",
     "set_peer_volume",
     "set_peer_muted",
+    "set_shared_sound_muted",
     "peer_sound",
     "trusted_keys",
     "confirm_peer_key",
