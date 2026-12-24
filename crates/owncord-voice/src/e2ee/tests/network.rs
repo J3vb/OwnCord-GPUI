@@ -221,3 +221,17 @@ fn a_resumed_holder_keeps_everyone_on_its_key() {
     net.settle();
     assert_eq!(net.agreed_key(), k);
 }
+
+#[test]
+fn somebody_new_has_the_key_in_a_moment_and_a_new_holders_reaches_all_at_once() {
+    let mut net = Net::new();
+    net.join(2);
+    net.join(3);
+    assert!(!net.nodes[&uid(3)].c.m.is_secured());
+    net.advance(SHOWN_BEFORE_KEY);
+    let k = net.agreed_key();
+    // No time passes for the one who brings the key along.
+    net.join(1);
+    assert_eq!(net.nodes[&uid(1)].c.m.role(), Some(KeyRole::Holder));
+    assert_ne!(net.agreed_key(), k);
+}

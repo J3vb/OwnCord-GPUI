@@ -116,9 +116,10 @@ impl<K: KeySource> E2eeMachine<K> {
             j.sent.pop_front();
         }
         while j.sent.len() < OFFER_BUDGET {
-            // Only to somebody the roster shows; else once it does.
-            let shown = j.queue.iter().position(|q| j.roster.contains(&q.target));
-            let Some(q) = shown.and_then(|i| j.queue.remove(i)) else {
+            // Only to somebody the roster shows, once their time has come.
+            let from = |user| j.roster.get(user).copied();
+            let due = (j.queue.iter()).position(|q| from(&q.target).is_some_and(|at| at <= now));
+            let Some(q) = due.and_then(|i| j.queue.remove(i)) else {
                 break;
             };
             if j.role != KeyRole::Holder {

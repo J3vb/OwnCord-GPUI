@@ -19,7 +19,7 @@ mod roster;
 mod slots;
 mod trust;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ use owncord_voice_api::{CallSecurity, E2eeFailure, KeyRole, PinBook};
 
 pub use io::{Action, FrameKey, Input, KeySource, SystemKeys};
 use join::{
-    Confirm, Join, Peer, Room, Wait, await_offer, cap_roster, digest, enqueue, keep, lowest_id,
+    Confirm, Join, Peer, Room, Wait, await_offer, digest, enqueue, keep, list, lowest_id,
     replaced_or_new, retire, stand_down,
 };
 use slots::Slots;
@@ -58,6 +58,10 @@ pub const RESUME_CONFIRM_WAIT: Duration = Duration::from_secs(5);
 pub const OFFER_BUDGET: usize = 60;
 /// The pacing window for [`OFFER_BUDGET`].
 pub const OFFER_WINDOW: Duration = Duration::from_millis(1_100);
+/// How long the roster shows somebody who comes into a running call before
+/// the holder gives them the key: their row is drawn and their join sounded
+/// (D-504).
+pub const SHOWN_BEFORE_KEY: Duration = Duration::from_millis(500);
 
 /// One call's E2EE key exchange. Every per-call secret lives in here and is
 /// wiped when the join ends, fails or the machine is dropped (E2E-4).
@@ -114,16 +118,20 @@ impl<K: KeySource> E2eeMachine<K> {
     /// When to call again with [`Input::Tick`].
     pub fn next_deadline(&self) -> Option<Instant> {
         let j = self.join.as_ref()?;
-        let pacing = (!j.queue.is_empty() && j.sent.len() >= OFFER_BUDGET)
-            .then(|| j.sent.front().map(|t| *t + OFFER_WINDOW))
-            .flatten();
+        let next_offer = if j.sent.len() < OFFER_BUDGET {
+            let from = j.queue.iter().filter_map(|q| j.roster.get(&q.target));
+            from.min().copied()
+        } else {
+            let pacing = j.sent.front().map(|t| *t + OFFER_WINDOW);
+            pacing.filter(|_| !j.queue.is_empty())
+        };
         [
             j.rotation_due,
             j.slots.switch_due(),
             j.wait.map(|w| w.due),
             j.confirm.map(|c| c.due),
             j.stale_at.filter(|_| j.role == KeyRole::Member),
-            pacing,
+            next_offer,
         ]
         .into_iter()
         .flatten()
@@ -155,10 +163,7 @@ impl<K: KeySource> E2eeMachine<K> {
             Input::Resumed => self.resumed(now, out),
             Input::PeerJoined(user) => {
                 if user != self.me {
-                    self.with_join(|j| {
-                        j.roster.insert(user);
-                        cap_roster(&mut j.roster);
-                    });
+                    self.with_join(|j| list(j, user, now));
                     self.derive_role(now, false, out);
                 }
             }
@@ -216,7 +221,7 @@ impl<K: KeySource> E2eeMachine<K> {
             announce,
             role,
             snapshot_seen: false,
-            roster: BTreeSet::new(),
+            roster: BTreeMap::new(),
             announces: BTreeMap::new(),
             trust: BTreeMap::new(),
             peers: BTreeMap::new(),

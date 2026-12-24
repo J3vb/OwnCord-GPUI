@@ -163,8 +163,10 @@ the engine's, as it needs state.
   of the others, and of the keys made here, are kept to know them (1,024
   each). Outgoing offers queue one per peer and are wrapped
   when the pacing budget allows, so a queued offer always carries the
-  current key or is dropped. One goes only to somebody the roster shows at
-  that moment; who announced earlier gets it when the roster shows them.
+  current key or is dropped. One goes only to somebody the roster shows, and
+  to who comes into the running call once it showed them for 500 ms
+  (`SHOWN_BEFORE_KEY`, D-504); a leave starts that over. Who is there when
+  this user joins gets it at once.
 - `Resumed` announces again; a holder offers every peer again, a member
   announces once more if no offer confirms its key within 5 s.
 - After somebody with the key left, a member asks after 5 s, with a new
