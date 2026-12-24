@@ -94,7 +94,7 @@ fn a_pick_shuts_the_list_until_the_text_there_changes(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     let last = sent.sends.borrow().last().map(|(_, _, t)| t.clone());
-    assert_eq!(last.as_deref(), Some("hey <@2> "));
+    assert_eq!(last.as_deref(), Some("hey <@2>"));
 }
 
 /// Typing after a press in the thread is for the thread, not the channel.

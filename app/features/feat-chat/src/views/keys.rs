@@ -77,23 +77,27 @@ impl ServerShell {
             return;
         }
         let main = self.has_keyboard(window) && self.open.is_some() && !self.posting.locked();
-        let composer = if main {
-            Some(self.composer.clone())
+        let message_box = if main {
+            Some(self.message_box.clone())
         } else {
             (self.thread_panel.read(cx).typing_box(window, cx))
                 .or_else(|| self.dock.read(cx).typing_box(window))
         };
-        let Some(composer) = composer else {
+        let Some(message_box) = message_box else {
             return;
         };
-        match typed(ev) {
+        let text = match typed(ev) {
             Typed::No => return,
-            Typed::Text(text) => {
-                composer.focus(window, cx);
-                composer.insert(text, window, cx);
-            }
+            Typed::Text(text) => Some(text),
             // The system adds the accent to the next letter.
-            Typed::DeadKey => composer.focus(window, cx),
+            Typed::DeadKey => None,
+        };
+        message_box.update(cx, |b, cx| b.focus_box(window, cx));
+        // A voice message is in the place of the text: it takes no letters.
+        let b = message_box.read(cx);
+        let composer = (!b.is_recording(cx)).then(|| b.composer.clone());
+        if let Some((text, composer)) = text.zip(composer) {
+            composer.insert(text, window, cx);
         }
         // Handled here: the platform would type the letter a second time.
         cx.stop_propagation();

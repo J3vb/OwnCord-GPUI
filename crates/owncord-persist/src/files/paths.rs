@@ -219,6 +219,31 @@ impl AppPaths {
         self.data.join("identity_pins.json")
     }
 
+    /// `<data>/running-downloads`: a note about each download under way.
+    #[must_use]
+    pub fn running_downloads_dir(&self) -> PathBuf {
+        self.data.join("running-downloads")
+    }
+
+    /// Every document written whole into the config and the data directory.
+    #[must_use]
+    pub fn documents(&self) -> [PathBuf; 12] {
+        [
+            self.settings_file(),
+            self.notifications_file(),
+            self.layout_file(),
+            self.profiles_file(),
+            self.import_state_file(),
+            self.themes_file(),
+            self.games_file(),
+            self.peer_volumes_file(),
+            self.trusted_sites_file(),
+            self.update_state_file(),
+            self.pins_file(),
+            self.identity_pins_file(),
+        ]
+    }
+
     /// The per-account directories, `<data>/accounts/<server-key-hash>/<userId>/`
     /// (warm-start snapshot, sealed outbox) and
     /// `<cache>/accounts/<server-key-hash>/<userId>/` (image and attachment

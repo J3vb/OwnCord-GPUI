@@ -114,6 +114,10 @@ keys! {
     ForumPostGone = "This forum is no longer available.";
     /// Too many posts.
     ForumPostRateLimited = "You're posting too fast. Try again in a few minutes.";
+    /// The forum's slow mode.
+    ForumPostSlowMode = "Slow mode is on in this forum.";
+    /// The viewer is timed out.
+    ForumPostTimedOut = "You're timed out.";
     /// The same post was sent again with other words.
     ForumPostConflict = "That post changed while it was being sent. Review it and post again.";
     /// No answer; sending it again is safe.

@@ -27,6 +27,8 @@ keys! {
     PersonNoteNotRead = "Note not loaded. Open the profile again to try once more.";
     /// Under a note the server did not take.
     PersonNoteNotSaved = "Note not saved";
+    /// The profile closed before the server refused the note.
+    PersonNoteLost = "Couldn't save your note about {name}.";
     /// Under a note over the server's limit.
     PersonNoteTooLong = "A note can be at most {max} characters.";
     /// How long someone has been a member: "1 y 9 m".

@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use super::super::{
     RemoteAudio, RoomSignal, VideoSignal, identity_user, receive_sound, receive_video, stereo,
 };
+use super::checked::ask_again;
 use super::{
     Checked, Receivers, SAMPLE_RATE_I32, SendSlot, Subscription, classify_subscription, rights,
     subscribe, unpublish, use_slot,
@@ -41,6 +42,7 @@ pub(super) async fn forward(
         let signal = match event {
             RoomEvent::Reconnecting => RoomSignal::Reconnecting,
             RoomEvent::Reconnected => {
+                ask_again(&room);
                 flags.reconnected(speaking(&room));
                 RoomSignal::Reconnected
             }

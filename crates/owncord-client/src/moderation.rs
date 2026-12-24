@@ -6,8 +6,9 @@
 //! refusal is a [`ModerationError`], never a silent success.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use owncord_core::search::query_encode;
+use owncord_core::history::path_encode;
 use owncord_proto::payloads::Entries;
 use owncord_proto::{ChannelId, RestErrorCode, UserId, decode_json};
 use owncord_transport::{Transport, TransportError};
@@ -354,6 +355,20 @@ impl Moderation {
             .map_err(|e| refused(true, &e))
     }
 
+    /// [`Self::patch`] with its own time limit, for a change the server takes
+    /// long over.
+    pub(crate) async fn patch_within<B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, ModerationError> {
+        (self.transport)
+            .patch_json_within(path, body, Some(&self.token), timeout)
+            .await
+            .map_err(|e| refused(true, &e))
+    }
+
     pub(crate) async fn delete(&self, path: &str) -> Result<(), ModerationError> {
         (self.transport)
             .delete(path, Some(&self.token), None)
@@ -364,7 +379,7 @@ impl Moderation {
 }
 
 fn one(base: &str, id: &str) -> String {
-    format!("{base}/{}", query_encode(id))
+    format!("{base}/{}", path_encode(id))
 }
 
 impl ModerationApi for Moderation {

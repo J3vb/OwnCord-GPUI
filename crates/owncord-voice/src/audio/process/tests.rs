@@ -1,7 +1,7 @@
 //! The microphone's processing on generated frames.
 
-use super::super::denoise::LOOKAHEAD;
 use super::super::frames::clamp_i16;
+use super::super::lookahead::LOOKAHEAD;
 use super::super::processing::LEVEL_FRESH;
 use super::*;
 use owncord_voice_api::PeerVolume;
@@ -346,6 +346,33 @@ fn push_to_talk_replaces_the_voice_gate() {
     assert!(r.run(200, 0.002).1 > 0.0);
     r.shared.set_talk(TalkGate::Off);
     assert_eq!(r.run(300, 0.002).1, 0.0);
+}
+
+/// How many frames after it went in a click comes out.
+#[test]
+fn a_click_comes_out_at_once_after_a_pause() {
+    let mut rig = Rig::new(AudioProcessing {
+        sensitivity: Sensitivity::Manual(50),
+        ..RAW
+    });
+    // Ten frames after a click, or without one.
+    let mut hear = |click: bool| {
+        let out: Vec<bool> = (0..10)
+            .map(|n| {
+                let mut frame = [if click && n == 0 { 20_000 } else { 0 }; FRAME];
+                rig.stage.process(&mut frame);
+                rms(&frame) > 0.1
+            })
+            .collect();
+        out.iter().position(|out| *out)
+    };
+    assert_eq!(hear(true), Some(LOOKAHEAD));
+    // A new gate counts a pause after its first 500 ms, and closes on one
+    // of another 500 ms.
+    for _ in 0..6 {
+        assert_eq!(hear(false), None);
+    }
+    assert_eq!(hear(true), Some(0));
 }
 
 #[test]

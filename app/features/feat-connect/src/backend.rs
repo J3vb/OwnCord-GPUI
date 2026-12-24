@@ -84,6 +84,8 @@ impl NoteToast for SignInNote {
             Self::PasswordNotSaved => Text::new(Key::PasswordNotSaved),
             Self::SessionNotKept => Text::new(Key::SessionNotKept),
             Self::NoKeychain => Text::new(Key::NoKeychain),
+            Self::UnsentSetAside => Text::new(Key::UnsentSetAside),
+            Self::UnsentNotRead => Text::new(Key::UnsentNotRead),
             Self::LogOutNotRemoved => Text::new(Key::LogOutNotRemoved),
             Self::LogOutNotTold => Text::new(Key::LogOutNotTold),
             Self::ServerNotCleared => Text::new(Key::ServerNotCleared),
@@ -233,6 +235,9 @@ pub trait ConnectBackend: 'static {
     fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
         Box::new(|_| {})
     }
+    /// Closes `session`, which ended for good, as another sign-in to its
+    /// server starts; the server and what is kept for it stay.
+    fn close_ended(&self, _session: SessionId, _cx: &mut App) {}
     /// The saved servers, in list order (UI-01).
     fn saved_servers(&self) -> Vec<SavedServer>;
     /// Removes a saved server from the list and its accounts' keychain

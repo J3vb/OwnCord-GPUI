@@ -45,6 +45,8 @@ impl RunningScreen for Showing {
         *self.shape.lock().unwrap_or_else(PoisonError::into_inner) = shape;
     }
 
+    fn set_cursor(&self, _: bool) {}
+
     fn silent_for(&self) -> Duration {
         Duration::ZERO
     }

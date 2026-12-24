@@ -15,7 +15,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
     point, prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{PresenceChange, UserStatus};
+use owncord_client::types::{PresenceChange, SessionId, UserStatus};
 use owncord_services::avatars::{Spot, member_picture};
 use owncord_ui::Avatar;
 use owncord_ui::components::status_color;
@@ -106,6 +106,9 @@ fn midnight(now: i64, tz: &TimeZone) -> i64 {
 
 /// What the status menu holds while it is open.
 pub(crate) struct OwnStatus {
+    /// The sign-in it was opened for: what is typed or picked is for that
+    /// one.
+    session: Option<SessionId>,
     /// The custom status being typed.
     pub(crate) field: TextField,
     /// The custom status last read or sent.
@@ -124,6 +127,7 @@ pub(crate) struct OwnStatus {
 impl OwnStatus {
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
+            session: None,
             field: TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx),
             sent: String::new(),
             clear: None,
@@ -149,7 +153,9 @@ impl ServerShell {
         if self.own_status.shut_at.take() == Some(window.mouse_position()) {
             return;
         }
-        let custom = self.own_presence(cx).custom.unwrap_or_default();
+        let own = self.own_presence(cx);
+        self.own_status.session = own.session;
+        let custom = own.custom.unwrap_or_default();
         self.own_status
             .field
             .set_value(custom.to_string(), window, cx);
@@ -190,8 +196,17 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// The server on screen changed under the open menu: it goes, and what
+    /// was typed for the other one with it.
+    pub(crate) fn drop_stale_status_menu(&mut self, cx: &mut Context<Self>) {
+        if self.status_menu && self.own_presence(cx).session != self.own_status.session {
+            self.status_menu = false;
+            cx.notify();
+        }
+    }
+
     fn send_presence(&mut self, change: PresenceChange, cx: &mut Context<Self>) {
-        if let Some(session) = self.own_presence(cx).session {
+        if let Some(session) = self.own_status.session {
             self.chat.set_presence(session, change, cx);
         }
     }

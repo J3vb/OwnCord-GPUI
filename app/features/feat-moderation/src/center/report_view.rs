@@ -96,7 +96,7 @@ impl ModerationCenter {
     }
 
     pub(crate) fn send_report(&mut self, write: ReportWrite, cx: &mut Cx) {
-        self.reports.update(cx, |q, cx| q.write(write, cx));
+        self.send(&self.reports, write, cx);
     }
 
     fn notes(&self, r: &ReportDetail, mine: Holder, cx: &App) -> Vec<AnyElement> {

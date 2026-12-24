@@ -14,7 +14,7 @@ use owncord_client::ClientHandle;
 use owncord_client::gifs::{Gif, GifError, GifPage, GifsApi};
 use owncord_client::types::SessionId;
 use owncord_ui::{Key, Text, Toast, ToastKind};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{ConnectionBadge, ViewModels};
 
 /// What a server's choice about other sites calls the picker: it is one
 /// item, and before the user lets it load not even the query leaves.
@@ -219,8 +219,9 @@ impl GifDesk {
     }
 }
 
-/// Forgets the GIFs of the sign-ins that ended, and redraws the messages when
-/// a star on them may have changed.
+/// Forgets the GIFs of the sign-ins that ended, asks a server that is back
+/// again what it offers, and redraws the messages when a star on them may
+/// have changed.
 pub fn follow_sessions(models: &Entity<ViewModels>, cx: &mut App) {
     if let Some(desk) = GifDesk::get(cx) {
         let models = models.downgrade();
@@ -230,15 +231,25 @@ pub fn follow_sessions(models: &Entity<ViewModels>, cx: &mut App) {
         .detach();
     }
     let servers = models.read(cx).servers.clone();
-    cx.observe(&servers, |servers, cx| {
+    let mut connected: HashSet<SessionId> = HashSet::new();
+    cx.observe(&servers, move |servers, cx| {
         let Some(desk) = GifDesk::get(cx) else {
             return;
         };
-        let live: HashSet<SessionId> = (servers.read(cx).entries().iter())
+        let entries = servers.read(cx).entries();
+        let live: HashSet<SessionId> = entries.iter().filter_map(|e| e.session).collect();
+        let now: HashSet<SessionId> = (entries.iter())
+            .filter(|e| e.badge == ConnectionBadge::Connected)
             .filter_map(|e| e.session)
             .collect();
-        desk.saved
-            .update(cx, |s, _| s.servers.retain(|id, _| live.contains(id)));
+        let back: Vec<SessionId> = now.difference(&connected).copied().collect();
+        connected = now;
+        desk.saved.update(cx, |s, cx| {
+            s.servers.retain(|id, _| live.contains(id));
+            for session in back {
+                s.reconnected(session, cx);
+            }
+        });
     })
     .detach();
 }
@@ -254,6 +265,20 @@ impl SavedGifs {
     /// Whether the GIF at `url` is saved.
     pub fn has(&self, session: SessionId, url: &str) -> bool {
         self.list(session).iter().any(|g| &*g.url == url)
+    }
+
+    /// `session` is connected again: its server may have started with other
+    /// settings, or as a newer version.
+    fn reconnected(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let Some(server) = self.servers.get_mut(&session) else {
+            return;
+        };
+        if server.disabled || server.unsupported {
+            server.disabled = false;
+            server.unsupported = false;
+            server.tried = false;
+            cx.notify();
+        }
     }
 
     /// Whether `session`'s server saves GIFs, as far as is known.

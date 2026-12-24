@@ -15,7 +15,7 @@ use gpui::{
 };
 use owncord_client::types::{CategoryId, ChannelKind, ChannelOp, NewChannel, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph};
-use owncord_ui::dialog::{buttons, close_later, error_line};
+use owncord_ui::dialog::{buttons, close_later, error_line, tell_if_closed};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText, VirtualRows};
@@ -224,19 +224,17 @@ impl CreateChannel {
         cx.notify();
         let answer = self.chat.manage_channels(self.session, op, cx);
         cx.spawn(async move |me, cx| {
-            let result = answer.await;
-            me.update(cx, |d, cx| {
+            let why = |e| Text::new(channel_change(e, Key::ChannelCreateFailed));
+            let why = answer.await.err().map(why);
+            let told = me.update(cx, |d, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.close(cx),
-                    Err(e) => {
-                        let why = channel_change(e, Key::ChannelCreateFailed);
-                        d.error = Some((Text::new(why), typed));
-                    }
+                match why.clone() {
+                    None => d.close(cx),
+                    Some(why) => d.error = Some((why, typed)),
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
     }
@@ -457,12 +455,12 @@ pub(super) fn category_button(
     let none = Text::new(Key::ChannelNoCategory);
     let mut items = vec![MenuItem::new(none.clone(), on(None)).picked(now.is_none())];
     let mut label = UserText::new(none.resolve());
-    for c in tree.map_or(&[][..], ChannelTree::categories) {
-        let name = UserText::new(c.name.to_string());
-        if now == Some(c.id) {
+    for (category, name) in tree.map_or_else(Vec::new, ChannelTree::known_categories) {
+        let name = UserText::new(name.to_string());
+        if now == Some(category) {
             label = name.clone();
         }
-        items.push(MenuItem::user(name, on(Some(c.id))).picked(now == Some(c.id)));
+        items.push(MenuItem::user(name, on(Some(category))).picked(now == Some(category)));
     }
     div()
         .debug_selector(move || id.into())

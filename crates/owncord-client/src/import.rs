@@ -11,6 +11,7 @@
 //! live stores, so the import and the app's own changes go through the same
 //! locks and the same write path; an entry already here always stays.
 
+mod choices;
 mod share;
 
 use std::collections::BTreeMap;
@@ -115,7 +116,7 @@ impl Found {
             && self.peer_pins.is_empty()
             && self.settings.is_empty()
             && self.notify.servers.is_empty()
-            && self.volumes.servers.is_empty()
+            && self.volumes == PeerVolumeFile::default()
             && self.trusted_sites.is_empty()
             && self.games == GamesFile::default()
             && self.themes.themes.is_empty()
@@ -360,6 +361,9 @@ pub struct ImportTarget {
     settings_blocked: bool,
     notify_blocked: bool,
     volumes_blocked: bool,
+    sites_blocked: bool,
+    themes_blocked: bool,
+    games_blocked: bool,
     peer_pins_blocked: bool,
 }
 
@@ -392,8 +396,11 @@ impl ImportTarget {
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
             settings_blocked: blocked(SavedDoc::Settings),
-            notify_blocked: folders || persistence.notify_blocked,
-            volumes_blocked: folders || persistence.volumes_blocked,
+            notify_blocked: blocked(SavedDoc::NotifyChoices),
+            volumes_blocked: blocked(SavedDoc::Volumes),
+            sites_blocked: blocked(SavedDoc::TrustedSites),
+            themes_blocked: blocked(SavedDoc::Themes),
+            games_blocked: blocked(SavedDoc::Games),
             peer_pins_blocked: folders,
         }
     }
@@ -418,9 +425,10 @@ impl ImportTarget {
     }
 
     /// Merges `found` into the live stores and records the import as
-    /// answered, unless the servers could not be kept this run. A part whose own file is unreadable or newer this run is
-    /// not imported ([`ImportIssue::NotSaved`]), so nothing is shown that
-    /// would be lost at quit.
+    /// answered, unless the servers could not be kept this run. A part whose
+    /// own file is unreadable or newer this run is not imported
+    /// ([`ImportIssue::NotSaved`]), so nothing is shown that would be lost at
+    /// quit.
     #[must_use]
     pub fn apply(&self, found: &Found) -> ImportReport {
         let mut report = ImportReport {
@@ -457,40 +465,11 @@ impl ImportTarget {
                     .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
             }
         }
-        // Before the settings: a built-in theme chosen here stays on.
-        let chosen = self
-            .settings
-            .as_ref()
-            .is_some_and(|s| s.is_set(registry::THEME));
-        report.settings += self.themes.take(&found.themes, !chosen);
-        if let (Some(store), false) = (&self.settings, found.settings.is_empty()) {
-            if self.settings_blocked {
-                report
-                    .issues
-                    .push((ImportPart::Settings, ImportIssue::NotSaved));
-            } else {
-                report.settings += import_settings(store, &found.settings);
-            }
+        let choices = self.take_choices(found);
+        report.settings = choices.taken;
+        if choices.left {
+            (report.issues).push((ImportPart::Settings, ImportIssue::NotSaved));
         }
-        // Counted with the settings: to the user they are.
-        let part = (ImportPart::Settings, ImportIssue::NotSaved);
-        if !found.notify.servers.is_empty() {
-            if !self.notify_blocked {
-                report.settings += self.notify.import(&found.notify);
-            } else if !report.issues.contains(&part) {
-                report.issues.push(part);
-            }
-        }
-        if !found.volumes.servers.is_empty() {
-            if !self.volumes_blocked {
-                report.settings += self.volumes.import(&found.volumes);
-            } else if !report.issues.contains(&part) {
-                report.issues.push(part);
-            }
-        }
-        // Not worth a word when they cannot be saved: the links ask again.
-        report.settings += self.trusted_sites.import(&found.trusted_sites);
-        report.settings += self.games.import(&found.games);
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -610,6 +589,12 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         .cloned()
         .or_else(|| pref("theme").and_then(|v| v.as_str().map(str::to_owned)));
     let name = |key: &str| pref(key).and_then(|v| v.as_str().map(str::to_owned));
+    let share = share::Share {
+        mode: name("screenShareMode"),
+        quality: name("screenShareQuality"),
+        fps: pref("screenShareFps").and_then(|v| v.as_u64()),
+    }
+    .filled();
     // As it was drawn there: Log exists only in Command Deck, whose own
     // default it is. Nothing chosen keeps our default.
     let deck = name("screenLayout").as_deref() == Some("deck");
@@ -654,7 +639,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         };
         Some(text(layout))
     });
-    let (share_quality, share_fps) = share::size_and_rate(&pref);
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.accent", accent),
@@ -734,14 +718,18 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.muted_before_deafen", flag("mutedBeforeDeafen")),
         ("voice.auto_play_cameras", flag("autoPlayCameras")),
         ("voice.mirror_camera", flag("mirrorSelfCamera")),
+        ("voice.remember_muted_streams", flag("rememberMutedStreams")),
         ("voice.call_people", flag("callShowNonVideo")),
         ("voice.call_self_camera", flag("callShowSelfCamera")),
         ("voice.call_strip", flag("callShowStrip")),
         ("voice.call_chat", flag("callChatOpen")),
         ("voice.camera_quality", word("streamQuality")),
-        ("voice.share_mode", word("screenShareMode")),
-        ("voice.share_quality", share_quality),
-        ("voice.share_fps", share_fps),
+        ("voice.share_mode", share.mode.map(|m| text(&m))),
+        ("voice.share_quality", share.quality.map(|q| text(&q))),
+        (
+            "voice.share_fps",
+            share.fps.map(|fps| text(&fps.to_string())),
+        ),
         ("voice.share_cursor", flag("screenShareCursor")),
         ("voice.share_copy", flag("screenShareBackupLayer")),
         ("voice.video_format", word("videoCodec")),
@@ -1285,6 +1273,33 @@ mod tests {
         p.stop().await;
     }
 
+    /// Own files that are not saved this run take nothing over, which the
+    /// report says once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn themes_games_and_sites_that_would_not_be_kept_are_not_counted() {
+        let ours = Scratch::new("small-ours");
+        let paths = owncord_persist::AppPaths::from_root(ours.path());
+        paths.ensure_dirs().unwrap();
+        for file in [
+            paths.themes_file(),
+            paths.games_file(),
+            paths.trusted_sites_file(),
+        ] {
+            std::fs::write(file, br#"{"version":99}"#).unwrap();
+        }
+        let p = Persistence::open(&PersistRoot::At(ours.path().to_owned()));
+        let found = Found {
+            trusted_sites: vec!["example.org".into()],
+            ..Found::default()
+        };
+        let report = apply(&found, &p);
+        assert_eq!(report.settings, 0);
+        let not_saved = (ImportPart::Settings, ImportIssue::NotSaved);
+        assert_eq!(report.issues, vec![not_saved]);
+        assert!(!p.trusted_sites.trusts("example.org"));
+        p.stop().await;
+    }
+
     /// Edge case: a volumes file from a newer version takes nothing over and
     /// stays as it is.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -1632,6 +1647,7 @@ mod tests {
         let names = [
             ("autoPlayCameras", "voice.auto_play_cameras"),
             ("mirrorSelfCamera", "voice.mirror_camera"),
+            ("rememberMutedStreams", "voice.remember_muted_streams"),
             ("callShowNonVideo", "voice.call_people"),
             ("callShowSelfCamera", "voice.call_self_camera"),
             ("callShowStrip", "voice.call_strip"),

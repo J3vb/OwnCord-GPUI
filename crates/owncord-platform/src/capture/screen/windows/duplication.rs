@@ -6,25 +6,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::E_ACCESSDENIED;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION_IDENTITY;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_MODE_ROTATION_UNSPECIFIED;
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT,
-    DXGI_OUTDUPL_FRAME_INFO, IDXGIOutput1, IDXGIOutputDuplication,
+    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_UNSUPPORTED,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIOutput1, IDXGIOutputDuplication,
 };
 use windows::core::{Error, Interface};
 
 use super::capture::{Clock, Grab, Hold};
 use super::gpu::{Gpu, size_of_texture};
 use super::{failed, noted};
+use crate::screen::rules::Refused;
 use crate::screen::{Link, ScreenProblem, Size, lock};
 
 /// How long one wait for a picture takes, and with it the end of the thread.
 const WAIT_MS: u32 = 100;
-/// Windows takes the pictures away when a game changes the screen's mode or
-/// asks for more rights. It gives them back after that.
-const BACK_WITHIN: Duration = Duration::from_secs(5);
 
 /// What the thread shares with the capture.
 struct Shared {
@@ -197,19 +196,24 @@ fn watch(gpu: &Gpu, mut taken: Taken, shared: &Shared) {
 }
 
 /// Asks for the screen again until Windows gives it; `None` when the capture
-/// ended meanwhile.
+/// ended meanwhile. The last picture stays until then.
 fn back(
     gpu: &Gpu,
     output: &IDXGIOutput1,
     shared: &Shared,
 ) -> windows::core::Result<Option<IDXGIOutputDuplication>> {
-    let start = Instant::now();
+    let mut refused = Refused::new(Instant::now());
     while !shared.stop.load(Ordering::Acquire) {
-        match duplicate(output, &gpu.device) {
+        let error = match duplicate(output, &gpu.device) {
             Ok(duplication) => return Ok(Some(duplication)),
-            Err(e) if start.elapsed() > BACK_WITHIN => return Err(e),
-            Err(_) => std::thread::park_timeout(Duration::from_millis(50)),
+            Err(error) => error,
+        };
+        let locked = [E_ACCESSDENIED, DXGI_ERROR_SESSION_DISCONNECTED].contains(&error.code());
+        if !refused.again(locked, Instant::now()) {
+            return Err(error);
         }
+        let pause = if locked { 250 } else { 50 };
+        std::thread::park_timeout(Duration::from_millis(pause));
     }
     Ok(None)
 }

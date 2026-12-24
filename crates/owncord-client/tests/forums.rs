@@ -24,7 +24,7 @@ use owncord_client::types::{
 use owncord_client::uploads::{PostFiles, UploadData, UploadFile};
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
 use owncord_core::{ConnectionState, DeltaView, SessionConfig, VisiblePanes};
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::{ChannelId, ClientMessageId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{FakeVoiceEngine, output_channel};
 use secrecy::SecretString;
@@ -307,7 +307,98 @@ async fn a_post_deleted_while_away_goes_with_the_next_first_page() {
         limit: Some(1),
         ..ThreadQuery::default()
     };
-    assert_eq!(ids(&r.page(one).await), [top]);
+    let page = r.page(one.clone()).await;
+    assert_eq!(ids(&page), [top]);
     assert!(r.known(ch(gone)).is_none());
     assert!(r.known(ch(low)).is_some());
+
+    // One further down goes with the page it should be on.
+    let last = r
+        .server
+        .add_post(FORUM, OTHER, "last", &[], "2026-12-20 08:00:00");
+    r.page(ThreadQuery::default()).await;
+    r.server.drop_post(low);
+    let page = r.page(one.clone()).await;
+    let next = ThreadQuery {
+        before: Some(page.next_before),
+        ..one
+    };
+    assert_eq!(ids(&r.page(next).await), [last]);
+    assert!(r.known(ch(low)).is_none());
+}
+
+/// A post was archived, or deleted, while nothing listened and it was open:
+/// it is not taken for deleted because the list has it no more, but read.
+#[tokio::test(start_paused = true)]
+async fn an_open_post_missing_from_the_list_is_read() {
+    let server = forum();
+    let p = server.add_post(FORUM, OTHER, "p", &[], "2026-12-20 12:00:00");
+    server.add_post(FORUM, OTHER, "q", &[], "2026-12-20 11:00:00");
+    let mut r = Rig::new(server).await;
+    r.page(ThreadQuery::default()).await;
+    let panes = VisiblePanes {
+        session_id: Some(r.sid),
+        main_channel: Some(ch(FORUM)),
+        thread: Some(ch(p)),
+        ..VisiblePanes::default()
+    };
+    r.h.navigate(panes);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    r.server.archive_quietly(p);
+    r.page(ThreadQuery::default()).await;
+    until("the post is read", || {
+        r.known(ch(p)).is_some_and(|t| t.archived)
+    })
+    .await;
+    r.server.drop_post(p);
+    r.page(ThreadQuery {
+        archived: true,
+        ..ThreadQuery::default()
+    })
+    .await;
+    until("the post is gone", || r.known(ch(p)).is_none()).await;
+}
+
+/// `ready` names a followed post without its tags: opening it reads them.
+#[tokio::test(start_paused = true)]
+async fn a_followed_post_gets_its_tags_when_it_opens() {
+    let server = forum();
+    let p = server.add_post(FORUM, ME, "p", &[1], "2026-12-20 12:00:00");
+    server.follow_quietly(ME, p);
+    let mut r = Rig::new(server).await;
+    let row = r.known(ch(p)).expect("in ready");
+    assert!(row.post.is_none());
+    r.h.navigate(VisiblePanes {
+        session_id: Some(r.sid),
+        main_channel: Some(ch(FORUM)),
+        thread: Some(ch(p)),
+        ..VisiblePanes::default()
+    });
+    until("its tags", || {
+        r.known(ch(p)).is_some_and(|t| t.post.is_some())
+    })
+    .await;
+}
+
+/// After a restore the server takes no id made before its retry floor, which
+/// may lie ahead of its clock.
+#[tokio::test(start_paused = true)]
+async fn a_post_is_sent_under_an_id_past_the_retry_floor() {
+    let server = forum();
+    let floor = 1_800_000_300_000_u64;
+    server.script(|s| {
+        s.ready_patches
+            .push_back(serde_json::json!({ "capabilities": {
+                "message_retry_window_seconds": 86400, "message_retry_floor_ms": floor,
+                "forums": true, "game_activity": true, "link_previews": true,
+                "listening_activity": true, "sidebar_pins": true, "threads": true,
+                "thread_follows": true
+            }}));
+    });
+    let r = Rig::new(server).await;
+    r.create(post("Dark mode", &[])).await;
+    let frames = r.server.client_frames("forum_post_create");
+    let id = frames[0]["payload"]["client_message_id"].as_str().unwrap();
+    let id: ClientMessageId = serde_json::from_value(serde_json::json!(id)).unwrap();
+    assert!(id.millis() >= floor);
 }

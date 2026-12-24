@@ -225,6 +225,16 @@ fn a_row_shows_plain_words_and_its_marks(cx: &mut TestAppContext) {
     );
     assert!(r.drawn("direct-row-activity-0"));
     assert!(!r.drawn("direct-row-activity-1"), "fox is in the group too");
+
+    // During their call the row says so, as the tab does.
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[2], cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("dm-call-mark-100") && !r.drawn("direct-row-activity-0"));
+    r.vcx
+        .update(|_, cx| fixtures::set_voice(&r.models, session(), DM, &[], cx));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("direct-row-activity-0"));
 }
 
 /// The x closes a 1:1 at once and asks before it leaves a group, unless

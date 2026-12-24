@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use owncord_core::SessionCommand;
 use owncord_core::presence::PresenceChange;
+use owncord_core::{SessionCommand, WallClock as _};
 use owncord_proto::payloads::UserStatus;
 use serde_json::json;
 
@@ -176,8 +176,6 @@ async fn a_reconnect_keeps_the_status_another_device_chose() {
 /// itself. One another device chose meanwhile stays.
 #[tokio::test(start_paused = true)]
 async fn a_status_for_an_hour_ends_unless_another_device_chose_one() {
-    use owncord_core::WallClock as _;
-
     const HOUR: i64 = 3_600_000;
     let fake = server();
     fake.script(|s| {

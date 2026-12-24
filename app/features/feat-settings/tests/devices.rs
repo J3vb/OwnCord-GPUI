@@ -1,56 +1,19 @@
-//! Voice & video: devices that come and go while the window is open, and what
-//! a share mode brings along.
+//! Voice & video: devices that come and go while the page shows, and what a
+//! share mode brings along.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "G-071: integration-test helpers are not #[test] fns"
-)]
+#![allow(clippy::unwrap_used, reason = "G-071: helpers are not #[test] fns")]
 
 mod common;
 
-use std::sync::Arc;
+use std::time::Duration;
 
 use common::{bounds, click, device, open, open_tab, reveal};
-use gpui::TestAppContext;
-use owncord_client::SettingValue;
+use gpui::{TestAppContext, VisualTestContext};
 use owncord_client::settings::registry;
 use owncord_client::types::DeviceKind;
 use owncord_viewmodel::SettingsTab;
 
-/// Edge case: the picked headset is unplugged and comes back while the window
-/// stays open. It is called by its name all the time.
-#[gpui::test]
-fn a_device_that_comes_and_goes_keeps_its_name(cx: &mut TestAppContext) {
-    let (view, fake, mut vcx, models) = open(cx);
-    let id = SettingValue::Text(Arc::from("{0.0.1}.{usb}"));
-    // Picked in an older version: its name was not kept.
-    fake.store.set(registry::INPUT_DEVICE, id).unwrap();
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    let label = |vcx: &mut gpui::VisualTestContext| {
-        vcx.run_until_parked();
-        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput, cx))
-    };
-    assert_eq!(label(&mut vcx), "{0.0.1}.{usb} (not connected)");
-
-    let usb = device("{0.0.1}.{usb}", "USB mic", DeviceKind::AudioInput);
-    fake.devices.borrow_mut().push(usb.clone());
-    // The user looks at the system's settings and comes back.
-    vcx.deactivate_window();
-    vcx.update(|window, _| window.activate_window());
-    assert_eq!(label(&mut vcx), "USB mic");
-
-    fake.devices.borrow_mut().pop();
-    open_tab(&mut vcx, &models, SettingsTab::About);
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    assert_eq!(label(&mut vcx), "USB mic (not connected)");
-
-    // Opening the list reads them again too.
-    fake.devices.borrow_mut().push(usb);
-    click(&mut vcx, "settings-input-device");
-    assert_eq!(label(&mut vcx), "USB mic");
-}
+const MIC: DeviceKind = DeviceKind::AudioInput;
 
 /// Edge case: a size and rate picked before the mode follow it, one picked
 /// after stays.
@@ -73,4 +36,42 @@ fn a_share_mode_brings_its_size_and_rate(cx: &mut TestAppContext) {
     assert_eq!(saved(), ["medium", "60"]);
     click(&mut vcx, "settings-share_mode-detail");
     assert_eq!(saved(), ["high", "30"]);
+}
+
+#[gpui::test]
+fn a_headset_plugged_in_while_the_page_shows_is_offered(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let soon = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(2));
+        vcx.run_until_parked();
+    };
+    let offered = |vcx: &mut VisualTestContext| {
+        let items = vcx.update(|_, cx| view.update(cx, |v, cx| v.device_items(MIC, cx)));
+        let labels = items.iter().map(|i| i.label().to_owned());
+        labels.collect::<Vec<_>>()
+    };
+    let label = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| view.read(cx).device_label(MIC).to_string())
+    };
+    assert_eq!(offered(&mut vcx), ["System default", "Desk mic"]);
+    let before = fake.devices.borrow().clone();
+    let headset = device("usb-7", "Headset mic", MIC);
+    fake.devices.borrow_mut().push(headset);
+    soon(&mut vcx);
+    let all = ["System default", "Desk mic", "Headset mic"];
+    assert_eq!(offered(&mut vcx), all);
+
+    // Once picked it keeps its name when it is unplugged, and the next time.
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.pick_device(MIC, "usb-7", cx)));
+    fake.devices.replace(before);
+    soon(&mut vcx);
+    assert_eq!(label(&mut vcx), "Headset mic (not connected)");
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert_eq!(label(&mut vcx), "Headset mic", "not read");
+
+    // One that was saved without its name gets it when it is there.
+    fake.store.pick_device(MIC, "mic-1", "").unwrap();
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    assert_eq!(fake.store.text(registry::INPUT_DEVICE_NAME), "Desk mic");
 }

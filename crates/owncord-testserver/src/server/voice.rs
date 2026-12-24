@@ -6,6 +6,18 @@ use serde_json::{Value, json};
 use super::{FakeServer, MOVED, State, frame};
 
 impl FakeServer {
+    /// Sends the `ready` frames held back by `Script::hold_ready`, and
+    /// stops holding.
+    pub fn release_ready(&self) {
+        let mut st = self.lock();
+        st.script.hold_ready = false;
+        for (conn, text, wrong) in std::mem::take(&mut st.held_ready) {
+            st.push_patched(conn, text, wrong);
+        }
+        drop(st);
+        self.touched();
+    }
+
     /// Sends the `voice_token` replies held back by
     /// `Script::hold_voice_tokens`.
     pub fn release_voice_tokens(&self) {
@@ -80,6 +92,10 @@ impl State {
                     None,
                 ),
             );
+            return;
+        }
+        if std::mem::take(&mut self.script.cut_at_join) {
+            self.cut_join((conn, channel), seat, &account);
             return;
         }
         // One call per account: move it from any other connection.

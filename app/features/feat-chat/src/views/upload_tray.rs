@@ -22,7 +22,7 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     Subscription, WeakEntity, Window, canvas, div, img, px, relative,
 };
-use owncord_client::types::{MAX_MESSAGE_CHARS, ReplyTo, UploadPolicy};
+use owncord_client::types::{MAX_MESSAGE_CHARS, PostingLock, ReplyTo, UploadPolicy};
 use owncord_client::uploads::{
     LONG_TEXT_FILE, MAX_ATTACHMENTS, SendRefusal, UploadData, UploadFailure, UploadFile, UploadId,
     UploadItem, UploadState, are_files, is_spoiler_name, plain_name, takes_long_text,
@@ -31,7 +31,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::scroll_bar::{Bar, WithBar as _};
 use owncord_ui::{Button, ComposerEditor, ComposerEvent, Key, Text, Theme, UserText};
 use owncord_viewmodel::files::{FileKind, kind_of_name};
-use owncord_viewmodel::{DraftKey, ViewModels};
+use owncord_viewmodel::{DraftKey, ViewModels, now_unix_ms};
 
 use super::chat_bar::{ChatBar, Place, note_place};
 use super::composer_ring::ComposerRing;
@@ -108,7 +108,13 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
     let refused = if policy.max_upload_bytes == 0 {
         Some(Key::AttachServerDisabled)
     } else if can_attach == Some(false) {
-        Some(Key::AttachNotAllowed)
+        let lock = m.posting_lock(at.session, channel, now_unix_ms(), cx);
+        let waits = matches!(lock, Some(PostingLock::NewMember { .. }));
+        Some(if waits {
+            Key::AttachNewMember
+        } else {
+            Key::AttachNotAllowed
+        })
     } else {
         None
     };
@@ -123,10 +129,12 @@ pub(crate) fn gate(models: &Entity<ViewModels>, at: DraftKey, cx: &App) -> Gate 
 pub(crate) enum FileSend {
     /// There are none: send the text as an ordinary message.
     NoFiles,
-    /// They cannot go out now: the tray says why, or this does. Keep the
-    /// text.
-    Kept(Option<SendRejected>),
-    /// The text went with them; whether they were taken comes later.
+    /// They cannot go out now; the tray says why. Keep the text.
+    Kept,
+    /// The client did not take the message. Keep the text.
+    Refused(SendRejected),
+    /// The text went with them. A message the outbox does not take after all
+    /// leaves its files in the draft again.
     Sent(SendAnswer),
 }
 
@@ -377,9 +385,15 @@ impl UploadTray {
         }
     }
 
-    /// The focus [`Self::focus_box`] gives the keyboard to.
-    pub(super) fn box_focus(&self, cx: &App) -> FocusHandle {
-        (self.voice.read(cx).keyboard()).unwrap_or_else(|| self.composer.focus_handle(cx))
+    /// Whether a voice message is in the place of the text.
+    pub(super) fn is_recording(&self, cx: &App) -> bool {
+        self.voice.read(cx).is_open()
+    }
+
+    /// What [`Self::focus_box`] gives the keyboard to.
+    pub(super) fn box_handle(&self, cx: &App) -> FocusHandle {
+        let bar = self.voice.read(cx).keyboard();
+        bar.unwrap_or_else(|| self.composer.focus_handle(cx))
     }
 
     /// Drops the voice message being recorded; whether there was one.
@@ -415,7 +429,7 @@ impl UploadTray {
             return FileSend::NoFiles;
         }
         if gate(&self.models, at, cx).refused.is_some() {
-            return FileSend::Kept(None);
+            return FileSend::Kept;
         }
         // "Send again to attach them": those go up again with this message.
         for f in &files {
@@ -438,15 +452,15 @@ impl UploadTray {
                     }
                     cx.notify();
                 });
-                FileSend::Kept(None)
+                FileSend::Kept
             }
             Err(SendRefusal::TooMany) => {
                 desk.refuse(at, too_many(), cx);
-                FileSend::Kept(None)
+                FileSend::Kept
             }
-            Err(SendRefusal::NoSession) => FileSend::Kept(Some(SendRejected::NoSession)),
-            Err(SendRefusal::Busy) => FileSend::Kept(Some(SendRejected::Busy)),
-            Err(SendRefusal::TooLong) => FileSend::Kept(Some(SendRejected::Refused)),
+            Err(SendRefusal::NoSession) => FileSend::Refused(SendRejected::NoSession),
+            Err(SendRefusal::Busy) => FileSend::Refused(SendRejected::Busy),
+            Err(SendRefusal::TooLong) => FileSend::Refused(SendRejected::Refused),
         }
     }
 
@@ -493,7 +507,7 @@ impl UploadTray {
     fn drop_paths(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(at) = self.at.filter(|_| !self.locked()) {
             // Enter sends them.
-            self.composer.focus(window, cx);
+            self.focus_box(window, cx);
             take(&self.models, at, files_at(paths.paths().to_vec()), cx);
         }
     }
@@ -514,7 +528,9 @@ impl UploadTray {
             Some(Pasted::Addresses(paths, text)) => {
                 self.paste_addresses(at, paths, text, window, cx);
             }
-            Some(Pasted::Picture(image)) => self.paste_image(at, image, cx),
+            Some(Pasted::Picture(image)) => {
+                take(&self.models, at, vec![picture_file(image)], cx);
+            }
         }
         true
     }
@@ -587,17 +603,6 @@ impl UploadTray {
                     });
                 }
             }));
-        })
-        .detach();
-    }
-
-    /// Attaches a pasted picture.
-    fn paste_image(&self, at: DraftKey, image: gpui::Image, cx: &mut Context<Self>) {
-        let file = (cx.background_executor()).spawn(async move { picture_file(image) });
-        let models = self.models.clone();
-        cx.spawn(async move |_, cx| {
-            let file = file.await;
-            cx.update(|cx| take(&models, at, vec![file], cx));
         })
         .detach();
     }
@@ -983,7 +988,7 @@ impl Render for UploadTray {
                     .children(self.error_bar(at, &desk, &files, &gate, cx))
                     .children(self.tray(at, &desk, &files, &gate, cx))
             }))
-            .child(if self.voice.read(cx).is_open() {
+            .child(if self.is_recording(cx) {
                 self.voice.clone().into_any_element()
             } else {
                 div()

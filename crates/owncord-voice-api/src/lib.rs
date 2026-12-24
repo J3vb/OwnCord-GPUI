@@ -35,6 +35,7 @@ mod fake;
 #[cfg(any(test, feature = "test-support"))]
 mod fake_video;
 mod output;
+mod rights;
 mod screen;
 mod security;
 mod sound;
@@ -59,6 +60,7 @@ pub use fake::{FakeVoiceEngine, MemoryPinBook, TEST_IDENTITY_PUBLIC, test_securi
 #[cfg(any(test, feature = "test-support"))]
 pub use fake_video::FakePictures;
 pub use output::{OutboundSignal, VoiceError, VoiceOutput, VoiceOutputKind};
+pub use rights::ShareRights;
 pub use screen::{
     ScreenPreview, ScreenShare, ScreenShareProblem, ScreenShareState, ScreenSource, ShareMode,
     ShareQuality, ShareableScreen,
@@ -72,6 +74,6 @@ pub use sound::{
     SoundSource, SoundTarget,
 };
 pub use video::{
-    Arrived, Draw, Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState,
-    VideoView, VideoViews, video_channel,
+    Arrived, Draw, InfoWatch, Picture, PictureSize, StreamInfo, StreamLimit, VideoFeed, VideoKind,
+    VideoSource, VideoStage, VideoState, VideoView, VideoViews, video_channel,
 };

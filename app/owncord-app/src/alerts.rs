@@ -2,7 +2,8 @@
 //! `docs/architecture-notes/platform.md` section 5, D-44).
 //!
 //! Sessions queue alert inputs in [`AlertQueue`]; the pump calls [`drain`]
-//! after each turn, when the view models already hold that turn's deltas.
+//! after a turn that left no deltas waiting, when the view models hold what
+//! the alerts are about.
 //! One [`AlertPolicy`] per signed-in session decides; a [`Notifier`] shows
 //! the popup, `sounds` plays the chime and the main window asks the OS for
 //! attention (the taskbar flash).
@@ -11,6 +12,8 @@
 //! The member list belongs to one session at a time, so in another one the
 //! user's roles and the authors of activity entries are unknown.
 
+mod tokens;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,16 +21,18 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
 use owncord_client::AlertQueue;
 use owncord_client::notify::{
-    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo,
+    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo, RunKind,
 };
 use owncord_client::platform::{NoNotifier, NoticeTarget, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
-    rich_of,
+    CallEvent, ChannelId, HistoryEdge, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId,
+    WindowKey, WsErrorCode, rich_of,
 };
+use owncord_ui::errors::refusal;
 use owncord_ui::text::{Key, Text};
-use owncord_viewmodel::{ViewModels, title_of};
+use owncord_ui::{Toast, ToastKind};
+use owncord_viewmodel::ViewModels;
 
 use crate::call_alerts::CallNotices;
 
@@ -121,7 +126,7 @@ pub fn timer_armed(cx: &App) -> bool {
 }
 
 /// Runs what the queue holds through the policies and delivers the popups;
-/// call after each pump turn.
+/// call after a pump turn that left nothing waiting.
 pub fn drain(queue: &AlertQueue, models: &Entity<ViewModels>, cx: &mut App) {
     drain_at(queue, models, Instant::now(), cx);
 }
@@ -255,6 +260,15 @@ impl Alerts {
                 crate::status_notice::refused(session, models, cx);
                 return;
             }
+            LiveAlert::CustomStatusRefused(code) => {
+                let own = [
+                    (WsErrorCode::TimedOut, Key::CustomStatusTimedOut),
+                    (WsErrorCode::NewMemberWait, Key::CustomStatusNewMember),
+                ];
+                let text = Text::new(refusal(*code, &own, Key::CustomStatusRefused));
+                Toast::new(ToastKind::Error, text).show(cx);
+                return;
+            }
         };
         for alert in planned {
             deliver(self.notifier.as_ref(), alert, models, cx);
@@ -336,7 +350,7 @@ impl<'a> ModelView<'a> {
     pub(crate) fn group_name(&self, channel: ChannelId) -> Option<String> {
         let direct = self.models.direct.read(self.cx);
         let dm = direct.entry(self.session, channel)?;
-        dm.row.is_group.then(|| title_of(&dm.row).to_string())
+        dm.row.is_group.then(|| dm.title.to_string())
     }
 
     fn navigator(&self) -> &'a owncord_viewmodel::Navigator {
@@ -348,6 +362,14 @@ impl<'a> ModelView<'a> {
     fn uncovered(&self) -> Option<&'a owncord_viewmodel::Navigator> {
         let nav = self.navigator();
         (nav.session() == Some(self.session) && nav.settings().is_none()).then_some(nav)
+    }
+
+    /// Whether the loaded rows of the open conversation `channel` go up to
+    /// the newest message. Scrolled up they still do, and so does one whose
+    /// rows are on their way; after a jump deep into its history they do not.
+    fn reaches_live_tail(&self, channel: ChannelId) -> bool {
+        (self.models.open_window(WindowKey(channel)))
+            .is_none_or(|w| w.read(self.cx).newer() == HistoryEdge::End)
     }
 }
 
@@ -376,7 +398,7 @@ impl AlertView for ModelView<'_> {
             .entry(self.session, channel)
         {
             return Some(PlaceInfo::Dm {
-                name: title_of(&dm.row).to_string(),
+                name: dm.title.to_string(),
             });
         }
         let thread = self
@@ -391,6 +413,7 @@ impl AlertView for ModelView<'_> {
             watching: self
                 .uncovered()
                 .is_some_and(|nav| nav.thread_panel() == Some(channel)),
+            followed: thread.following == Some(true),
         })
     }
 
@@ -400,6 +423,10 @@ impl AlertView for ModelView<'_> {
 
     fn user_name(&self, user: UserId) -> Option<String> {
         self.member(user).map(|m| m.name.to_string())
+    }
+
+    fn token_text(&self, token: &RunKind) -> Option<String> {
+        tokens::text(self, token)
     }
 
     fn level(&self, channel: ChannelId) -> Level {
@@ -428,12 +455,13 @@ impl AlertView for ModelView<'_> {
     }
 
     fn main_at_live_tail(&self) -> bool {
-        self.navigator().main_at_bottom()
+        self.main_channel()
+            .is_some_and(|c| self.reaches_live_tail(c))
     }
 
     fn dm_popup(&self) -> Option<(ChannelId, bool)> {
-        let nav = self.uncovered()?;
-        Some((nav.open_dm()?, nav.dm_at_bottom()))
+        let dm = self.uncovered()?.open_dm()?;
+        Some((dm, self.reaches_live_tail(dm)))
     }
 
     fn watermark(&self, channel: ChannelId) -> Option<MessageId> {

@@ -16,7 +16,7 @@ use owncord_client::types::{
 };
 use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
 use owncord_ui::forum_tag::{tag_chip, tag_labels};
-use owncord_ui::{Key, OverlayHost, Text, Theme};
+use owncord_ui::{Key, OverlayHost, Text, Theme, Toast, ToastKind};
 use owncord_viewmodel::ViewModels;
 
 use super::rename_thread::edit_error;
@@ -149,14 +149,20 @@ impl PostTagsDialog {
         let answer = self.chat.thread_action(self.session, action, cx);
         cx.spawn(async move |me, cx| {
             let outcome = answer.await;
-            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+            let told = me.update(cx, |d, cx| d.answered(outcome, cx));
+            // The dialog was closed before the answer came.
+            if told.is_err()
+                && let Some(key) = edit_error(outcome, Key::ThreadEditBadTags)
+            {
+                cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+            }
         })
         .detach();
     }
 
     fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
         self.busy = false;
-        match edit_error(outcome) {
+        match edit_error(outcome, Key::ThreadEditBadTags) {
             None => close_later(&self.host, cx.entity_id(), self.window, cx),
             Some(key) => {
                 self.error = Some(Text::new(key));

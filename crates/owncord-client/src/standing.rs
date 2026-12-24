@@ -4,7 +4,7 @@
 //! The calls hold the transport and token their session had when they were
 //! made, as [`crate::moderation`]'s; a refusal means the same there.
 
-use owncord_core::search::query_encode;
+use owncord_core::history::path_encode;
 use owncord_proto::payloads::{ReportReason, ReportTarget};
 use owncord_proto::{MessageId, UserId};
 use serde::Serialize;
@@ -117,7 +117,7 @@ impl StandingApi for Moderation {
 
     fn withdraw(&self, id: String) -> Answer<'_, ()> {
         Box::pin(async move {
-            let path = format!("/api/v1/appeals/{}/withdraw", query_encode(&id));
+            let path = format!("/api/v1/appeals/{}/withdraw", path_encode(&id));
             self.post(&path, &json!({})).await.map(drop)
         })
     }

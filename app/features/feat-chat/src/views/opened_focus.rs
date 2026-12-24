@@ -18,12 +18,10 @@ pub(super) fn focus_opened(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if !covered(models, overlay, cx) {
+    let back = tray.read(cx).box_handle(cx);
+    if !covered(models, overlay, back, cx) {
         tray.update(cx, |t, cx| t.focus_box(window, cx));
-        return;
     }
-    let focus = tray.read(cx).box_focus(cx);
-    overlay.update(cx, |o, _| o.back_to(focus));
 }
 
 /// The same with `shell`, the focus of the whole window, for a channel
@@ -35,14 +33,19 @@ pub(super) fn focus_shell(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if covered(models, overlay, cx) {
-        overlay.update(cx, |o, _| o.back_to(shell.clone()));
-    } else {
+    if !covered(models, overlay, shell.clone(), cx) {
         window.focus(shell, cx);
     }
 }
 
-/// Whether the settings window or a dialog lies over the shell.
-fn covered(models: &Entity<ViewModels>, overlay: &Entity<OverlayHost>, cx: &App) -> bool {
-    models.read(cx).navigator.read(cx).settings().is_some() || overlay.read(cx).depth() > 0
+/// Whether the settings window or a dialog lies over the shell; `focus` gets
+/// the keyboard when the dialogs close.
+fn covered(
+    models: &Entity<ViewModels>,
+    overlay: &Entity<OverlayHost>,
+    focus: FocusHandle,
+    cx: &mut App,
+) -> bool {
+    let dialog = overlay.update(cx, |o, _| o.return_to(focus));
+    dialog || models.read(cx).navigator.read(cx).settings().is_some()
 }

@@ -167,7 +167,7 @@ shows the full date and time.
   as an overlay over the chat's right edge.
 - Below 900 px: the sidebar leaves the layout behind a menu button at the left
   of the top bar; a held call shrinks to a strip in the bottom bar (dot,
-  channel, lock, timer, leave); search becomes an icon; DM tabs give way to the
+  channel, lock, timer, what is shared (UI-184), leave); search becomes an icon; DM tabs give way to the
   Direct button.
 
 ## UI-11 Voice panel
@@ -288,7 +288,7 @@ time, so the current client is also the reference for any state not drawn.
   control on the right, a hairline between rows, at least 42 px tall. A single
   choice is a squared segmented control. Changes apply at once.
 - A tab ships only when its settings work (no dead UI).
-- In a narrow window the nav folds into a row: UI-180.
+- In a narrow window the nav folds into a row: UI-186.
 
 ## UI-16 Edit profile
 

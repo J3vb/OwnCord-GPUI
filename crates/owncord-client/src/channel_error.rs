@@ -37,6 +37,20 @@ pub enum ChannelError {
     Failed,
 }
 
+impl ChannelError {
+    /// Why a change of the user's own temporary room failed. That route has
+    /// one conflict, a name that is taken, and no code of its own for it.
+    pub(crate) fn of_room(e: ApiError) -> Self {
+        match &e {
+            ApiError::Transport(TransportError::Http {
+                api_code: Some(RestErrorCode::Conflict),
+                ..
+            }) => Self::NameTaken,
+            _ => e.into(),
+        }
+    }
+}
+
 impl From<ApiError> for ChannelError {
     fn from(e: ApiError) -> Self {
         if let ApiError::Transport(TransportError::Http {
@@ -89,6 +103,16 @@ mod tests {
             let e = ApiError::Transport(TransportError::Http { status, api_code });
             assert_eq!(ChannelError::from(e), want);
         }
+        let conflict = |code| {
+            let (status, api_code) = (409, Some(code));
+            ApiError::Transport(TransportError::Http { status, api_code })
+        };
+        let taken = conflict(RestErrorCode::Conflict);
+        assert_eq!(ChannelError::of_room(taken), ChannelError::NameTaken);
+        let taken = conflict(RestErrorCode::Conflict);
+        assert_eq!(ChannelError::from(taken), ChannelError::Rejected);
+        let other = conflict(RestErrorCode::NotNsfw);
+        assert_eq!(ChannelError::of_room(other), ChannelError::Rejected);
         assert_eq!(
             ChannelError::from(ApiError::Unavailable),
             ChannelError::Failed

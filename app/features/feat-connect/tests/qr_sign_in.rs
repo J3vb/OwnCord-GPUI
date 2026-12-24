@@ -68,6 +68,10 @@ impl ConnectBackend for Shared {
     fn abandon(&self, _: &mut App) {
         self.0.calls.borrow_mut().push("abandon".into());
     }
+    fn close_ended(&self, session: SessionId, _: &mut App) {
+        let id = session.get();
+        self.0.calls.borrow_mut().push(format!("close {id}"));
+    }
     fn cancel(&self, _: &mut App) -> bool {
         self.0.calls.borrow_mut().push("cancel".into());
         !self.0.connecting.get()
@@ -362,4 +366,27 @@ fn an_empty_address_is_asked_for(cx: &mut TestAppContext) {
     s.press();
     assert_eq!(s.error(), line(Key::HostRequired));
     assert!(s.calls().is_empty());
+}
+
+/// A session that ended for good leaves only its tab: the phone signs in to
+/// that server, which closes it.
+#[gpui::test]
+fn an_ended_session_makes_room_for_the_phone(cx: &mut TestAppContext) {
+    use owncord_client::types::{ConnectionState, TerminalReason};
+    let mut s = Screen::open(cx, []);
+    let session = SessionId::new(7).unwrap();
+    let models = s.models.clone();
+    s.vcx.update(|_, cx| {
+        models.read(cx).servers.clone().update(cx, |servers, _| {
+            servers.signed_in("chat.example:8443", "Home", session);
+            let ended = ConnectionState::Terminal(TerminalReason::SessionReplaced);
+            servers.set_state(session, &ended);
+        });
+    });
+    s.vcx.simulate_input("chat.example:8443");
+    s.press();
+    assert_eq!(
+        *s.fake.calls.borrow(),
+        ["close 7", "code chat.example:8443"]
+    );
 }

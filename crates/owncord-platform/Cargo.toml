@@ -11,6 +11,8 @@ repository.workspace = true
 crash-handler = "=0.8.1"
 owncord-proto.workspace = true
 keyring-core.workspace = true
+# Network changes (network.rs, D-520).
+netwatcher = "=0.8.0"
 secrecy.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", "macros", "signal"] }

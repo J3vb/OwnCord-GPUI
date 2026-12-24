@@ -3,6 +3,9 @@
 //! slot, read marking and notification suppression from `VisiblePanes`
 //! alone, so this is the only place that decides what the user sees.
 
+mod asked;
+mod sign_in;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -11,6 +14,8 @@ use owncord_client::types::{ChannelId, SessionId, UserId, VisiblePanes};
 
 use crate::dm_tabs::DmTabs;
 use crate::dm_view::DirectTab;
+
+pub use asked::OnScreen;
 
 /// What the main pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -322,7 +327,7 @@ impl Navigator {
     /// anything changed.
     pub fn move_call_view(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let before = self.before.get(&session).copied();
-        let changed = self.open_channel(session, channel);
+        let changed = self.open_behind(session, channel);
         match before {
             Some(before) => self.before.insert(session, before),
             None => self.before.remove(&session),
@@ -337,11 +342,11 @@ impl Navigator {
             return false;
         };
         match self.before.get(&session).copied() {
-            Some(before) => self.open_channel(session, before),
+            Some(before) => self.open_behind(session, before),
             None => {
                 self.last_main.remove(&session);
                 self.main = Route::Server { session };
-                self.leave_channel();
+                self.behind_center(Self::leave_channel);
                 true
             }
         }
@@ -409,8 +414,8 @@ impl Navigator {
         }
         if shown && self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
-            self.leave_channel();
-            self.main_at_bottom = true;
+            self.behind_center(Self::leave_channel);
+            self.main_at_bottom = !self.moderation;
             changed = true;
         }
         if self.before.get(&session) == Some(&channel) {
@@ -492,53 +497,6 @@ impl Navigator {
     /// Whether a close was asked for since the last call.
     pub fn take_close_request(&mut self) -> bool {
         std::mem::take(&mut self.settings_close_requested)
-    }
-
-    /// The user wants back on `to` once `session` ended: the connect screen
-    /// signs in by itself then.
-    pub fn come_back_to(&mut self, session: SessionId, to: ComeBack) {
-        self.wish = Some(Wish {
-            after: Some(session),
-            to: OnConnect::SignIn(to),
-        });
-    }
-
-    /// Shows the sign-in screen for `to`; the sessions stay signed in.
-    pub fn go_to_connect(&mut self, to: OnConnect) {
-        self.wish = Some(Wish { after: None, to });
-        self.show_connect();
-    }
-
-    /// The user closed `session`'s server instead of coming back to it.
-    pub fn stay_away(&mut self, session: SessionId) {
-        self.wish.take_if(|w| w.after == Some(session));
-    }
-
-    /// Whether the user wants back on once `session` ended.
-    pub(crate) fn comes_back_after(&self, session: SessionId) -> bool {
-        self.wish.as_ref().is_some_and(|w| w.after == Some(session))
-    }
-
-    /// Whether the sign-in screen has something to do now.
-    pub fn is_wanted_on_connect(&self) -> bool {
-        self.wish.as_ref().is_some_and(|w| w.after.is_none())
-    }
-
-    /// The user does something on the sign-in screen.
-    pub fn use_connect(&mut self) {
-        self.connect_in_use = self.main == Route::Connect;
-    }
-
-    /// Whether the sign-in screen shows and nobody needs it: a server that
-    /// is there may take its place.
-    pub fn is_connect_idle(&self) -> bool {
-        self.main == Route::Connect && !self.connect_in_use && !self.is_wanted_on_connect()
-    }
-
-    /// What the sign-in screen is to do, handed out once and only after the
-    /// session it waits for ended.
-    pub fn take_on_connect(&mut self) -> Option<OnConnect> {
-        self.wish.take_if(|w| w.after.is_none()).map(|w| w.to)
     }
 
     /// Back to the connect screen (sign-out, session ended); the settings
@@ -735,8 +693,23 @@ impl Navigator {
         self.moderation = false;
     }
 
+    /// The main pane goes somewhere without the user (its channel went, its
+    /// call moved or ended): the Moderation Center over it stays open.
+    fn behind_center<T>(&mut self, go: impl FnOnce(&mut Self) -> T) -> T {
+        let center = std::mem::take(&mut self.moderation);
+        let out = go(self);
+        self.moderation = center;
+        out
+    }
+
+    /// [`Self::open_channel`] for a channel the user did not pick: it opens
+    /// behind the Moderation Center while that is open.
+    pub fn open_behind(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        self.behind_center(|n| n.open_channel(session, channel))
+    }
+
     /// Whether the Moderation Center of the shown session is open. It closes
-    /// when the main pane goes anywhere.
+    /// when the user takes the main pane anywhere.
     pub fn moderation_open(&self) -> bool {
         self.moderation
     }
@@ -824,6 +797,15 @@ impl Navigator {
         self.dm_at_bottom
     }
 
+    /// The window closed (to the tray) and its views with it: nothing is
+    /// read until the views of the next one say what they show.
+    pub fn window_closed(&mut self) -> bool {
+        self.set_window_focused(false)
+            | self.set_main_at_bottom(false)
+            | self.set_dm_at_bottom(false)
+            | self.set_thread_at_bottom(false)
+    }
+
     /// The DM popup is (or stopped being) scrolled to the bottom.
     pub fn set_dm_at_bottom(&mut self, at_bottom: bool) -> bool {
         let changed = self.dm_at_bottom != at_bottom;
@@ -896,6 +878,21 @@ mod tests {
         n.set_window_focused(true);
         n.set_main_at_bottom(false);
         assert!(n.window_focused() && !n.main_at_bottom());
+    }
+
+    /// The next window may have the focus before its views say what they
+    /// show: nothing counts as read until then.
+    #[test]
+    fn a_closed_window_reads_nothing_when_the_next_one_opens() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        n.set_window_focused(true);
+        n.set_main_at_bottom(true);
+        assert!(n.visible_panes().main_at_bottom);
+        assert!(n.window_closed());
+        assert!(!n.window_closed(), "nothing left to change");
+        n.set_window_focused(true);
+        assert!(!n.visible_panes().main_at_bottom);
     }
 
     #[test]
@@ -996,6 +993,33 @@ mod tests {
         assert_eq!(n.open_dm(), None);
     }
 
+    /// Edge case: the channel behind the center goes, or its call moves or
+    /// ends, while the user writes a note.
+    #[test]
+    fn the_moderation_center_stays_when_the_place_behind_it_changes() {
+        for (go, after) in [
+            (
+                (|n| n.channel_removed(s(1), c(2), GonePlace::Channel))
+                    as fn(&mut Navigator) -> bool,
+                None,
+            ),
+            (|n| n.move_call_view(s(1), c(3)), Some(c(3))),
+            (Navigator::leave_call_view, Some(c(1))),
+        ] {
+            let mut n = Navigator::new();
+            n.open_channel(s(1), c(1));
+            n.open_channel(s(1), c(2));
+            n.toggle_moderation();
+            assert!(go(&mut n) && n.moderation_open());
+            assert_eq!(n.main_channel(), after);
+            assert!(n.open_behind(s(1), c(4)) && n.moderation_open());
+            let seen = n.visible_panes();
+            assert_eq!((seen.main_channel, seen.main_at_bottom), (None, false));
+            n.close_moderation();
+            assert_eq!(n.visible_panes().main_channel, Some(c(4)));
+        }
+    }
+
     #[test]
     fn a_popout_leaves_the_members_and_closes_with_its_channel() {
         let mut n = Navigator::new();
@@ -1080,6 +1104,44 @@ mod tests {
         assert_eq!(n.main(), Route::Connect);
         n.open_channel(s(1), c(5));
         assert!(n.dm_tabs().is_empty(), "an ended session's tabs are gone");
+    }
+
+    /// Edge case: a DM that took a while to open. It shows where it was
+    /// asked for, and only gets a tab once the user is somewhere else.
+    #[test]
+    fn a_slow_dm_does_not_take_over_what_was_opened_meanwhile() {
+        let start = |popup: Option<i64>| {
+            let mut n = Navigator::new();
+            n.open_channel(s(1), c(5));
+            popup.map(|dm| n.open_dm_popup(c(dm)));
+            let then = n.on_screen();
+            (n, then)
+        };
+        let (mut n, then) = start(Some(41));
+        n.minimise_dm();
+        assert!(n.show_asked_dm(c(40), then));
+        assert_eq!(n.open_dm(), Some(c(40)), "folding a popup is no move");
+
+        let (mut n, then) = start(None);
+        n.open_dm_popup(c(41));
+        assert!(n.show_asked_dm(c(40), then));
+        assert_eq!(n.open_dm(), Some(c(41)), "another DM");
+        assert_eq!(n.dm_tabs(), [c(40), c(41)]);
+
+        let (mut n, then) = start(None);
+        n.open_channel(s(1), c(6));
+        assert!(n.show_asked_dm(c(40), then));
+        assert_eq!((n.main_channel(), n.open_dm()), (Some(c(6)), None));
+        assert_eq!(n.dm_tabs(), [c(40)]);
+
+        let (mut n, then) = start(None);
+        n.open_thread(c(70));
+        let in_thread = n.on_screen();
+        assert!(n.show_asked_dm(c(40), then));
+        assert_eq!((n.open_dm(), n.dm_tabs()), (None, &[c(40)][..]), "a thread");
+        n.close_thread();
+        n.show_asked_dm(c(40), in_thread);
+        assert_eq!(n.open_dm(), Some(c(40)), "closing a thread is no move");
     }
 
     #[test]

@@ -139,10 +139,17 @@ impl ForumView {
             entry.and_then(|e| e.lost).is_some_and(Lost::is_offline)
         });
         let back = std::mem::replace(&mut self.offline, offline) && !offline;
+        if let Some(d) = self.new_post() {
+            // Another place took over, maybe by a click on a notification:
+            // the window stays while there is something to lose.
+            let left = place != self.place;
+            d.update(cx, |d, cx| {
+                if d.is_orphan(cx) || (left && !d.is_in_use(cx)) {
+                    d.close(cx);
+                }
+            });
+        }
         if place != self.place {
-            if let Some(d) = self.new_post() {
-                d.update(cx, |d, cx| d.close(cx));
-            }
             self.place = place;
             self.sync_names(cx);
             self.pages = ForumPages::new();

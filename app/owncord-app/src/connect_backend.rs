@@ -4,6 +4,8 @@
 //! a log out clears are the client's; this adds the screen's part: tasks,
 //! notices, toasts, server icons and the import.
 
+mod notice;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,7 +19,6 @@ use owncord_bridge::spawn_tokio;
 use owncord_client::account::AccountHooks;
 use owncord_client::flow::{SecretStore, SignInSteps, SignIns, Step, StepResult};
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
-use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::server_icons::ServerIcons;
 use owncord_client::types::{FailureKind, PendingCert, SecretString, SessionId, UserId};
@@ -27,6 +28,8 @@ use owncord_client::{
 };
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
+
+use notice::notice;
 
 /// Runs `step` on the runtime and tells the user what it found about the
 /// server with this key and name.
@@ -48,22 +51,6 @@ fn show_notes(
         });
     })
     .detach();
-}
-
-/// The sign-in screen's notice for a saved file that did not load.
-fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
-    let path = SharedString::from(p.path.display().to_string());
-    match (p.doc, p.issue) {
-        (SavedDoc::Folders, _) => SavedFileNotice::FolderUnusable(path),
-        (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
-        (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
-        (SavedDoc::Servers, LoadIssue::Unreadable) => SavedFileNotice::ServersUnreadable(path),
-        // Voice stays off this run (D-53); sign-in still works.
-        (SavedDoc::IdentityPins, LoadIssue::Unreadable) => {
-            SavedFileNotice::VoicePinsUnreadable(path)
-        }
-        (SavedDoc::Settings, LoadIssue::Unreadable) => SavedFileNotice::SettingsUnreadable(path),
-    }
 }
 
 /// The production backend.
@@ -93,7 +80,7 @@ impl ClientConnect {
     /// A backend over `client` and the saved stores of `persistence`; the
     /// keychain opens on first use.
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
-        let notices = persistence.problems().iter().map(notice).collect();
+        let notices = persistence.problems().iter().filter_map(notice).collect();
         let import = ImportTarget::new(persistence).with_settings(client.settings());
         let paths = persistence.disk().map(|(p, _)| p.clone());
         let sign_ins = SignIns::new(
@@ -429,6 +416,10 @@ impl ConnectBackend for ClientConnect {
         })
     }
 
+    fn close_ended(&self, session: SessionId, cx: &mut App) {
+        self.close_server(session, cx);
+    }
+
     fn saved_servers(&self) -> Vec<SavedServer> {
         self.profiles.list()
     }
@@ -618,36 +609,6 @@ mod tests {
     mod web_page;
 
     type StepResult = Result<BackendStep, StepFailure>;
-
-    /// Every saved file that did not load is named on the sign-in screen:
-    /// unreadable voice peer pins with a notice that leaves sign-in on.
-    #[test]
-    fn every_unreadable_saved_file_has_a_notice() {
-        use owncord_client::persistence::LoadProblem;
-        let at = |doc, issue| {
-            notice(&LoadProblem {
-                doc,
-                issue,
-                path: std::path::PathBuf::from("/data/f.json"),
-            })
-        };
-        let path = SharedString::from("/data/f.json");
-        let voice = at(SavedDoc::IdentityPins, LoadIssue::Unreadable);
-        assert_eq!(voice, SavedFileNotice::VoicePinsUnreadable(path.clone()));
-        assert!(!voice.blocks_sign_in());
-        assert_eq!(
-            at(SavedDoc::Pins, LoadIssue::Unreadable),
-            SavedFileNotice::PinsUnreadable(path.clone())
-        );
-        assert_eq!(
-            at(SavedDoc::Servers, LoadIssue::Unreadable),
-            SavedFileNotice::ServersUnreadable(path.clone())
-        );
-        assert_eq!(
-            at(SavedDoc::IdentityPins, LoadIssue::Newer),
-            SavedFileNotice::Newer(path)
-        );
-    }
 
     type Release = tokio::sync::oneshot::Receiver<()>;
 
@@ -968,6 +929,7 @@ mod tests {
                         token_saved: remembered,
                         last_channel: None,
                         drafts: Vec::new(),
+                        unsent_trouble: None,
                         waiting,
                     }),
                     Some(Connect::SignOutPending) => Err(Box::new(Retry {

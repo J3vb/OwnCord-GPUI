@@ -13,7 +13,7 @@ use gpui::{
 };
 use owncord_client::types::SessionId;
 use owncord_services::GifDesk;
-use owncord_ui::{ComposerEditor, Key, Text, Theme};
+use owncord_ui::{ComposerEditor, Key, MessageList, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use super::gif_picker::GifPicker;
@@ -296,19 +296,17 @@ fn picked(
     give: impl FnOnce(&mut MessageBox, &mut Window, &mut Context<MessageBox>) -> bool,
 ) {
     let sent = (field.message_box).update(cx, |b, cx| give(b, window, cx));
+    let place = field.message_box.read_with(cx, |b, _| b.place());
     shell
         .update(cx, |s, cx| {
             s.close_reaction_picker(window, cx);
-            if let Some(from) = field
-                .message_box
-                .upgrade()
-                .filter(|_| matches!(sent, Ok(true)))
-            {
-                s.show_sent(&from, cx);
+            let to = place.ok().flatten().filter(|_| matches!(sent, Ok(true)));
+            if let Some(p) = to.and_then(|(_, channel)| s.shown(channel, cx)) {
+                p.list.update(cx, MessageList::scroll_to_end);
             }
         })
         .ok();
-    field.composer.focus(window, cx);
+    drop((field.message_box).update(cx, |b, cx| b.focus_box(window, cx)));
 }
 
 impl Render for Expressions {
@@ -360,7 +358,7 @@ impl ServerShell {
     ) {
         let shut = self.picker_shut_at.take();
         if shut == Some((window.mouse_position(), Some(tab))) {
-            field.composer.focus(window, cx);
+            drop((field.message_box).update(cx, |b, cx| b.focus_box(window, cx)));
             return;
         }
         let tab = if PickerTab::offered(field.session, cx).contains(&tab) {
@@ -368,7 +366,9 @@ impl ServerShell {
         } else {
             PickerTab::Emoji
         };
-        let back = Some(field.composer.focus_handle(cx));
+        let back = (field.message_box)
+            .read_with(cx, |b, cx| b.box_handle(cx))
+            .ok();
         let (shell, models) = (cx.entity().downgrade(), self.models.clone());
         let emoji = ReactionPicker::open(
             shell.clone(),

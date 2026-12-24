@@ -109,6 +109,25 @@ fn an_action_says_how_it_ended(cx: &mut TestAppContext) {
     );
 }
 
+/// A second press on Pin while the first is on its way asks for nothing and
+/// says nothing; the next one after the answer goes out.
+#[gpui::test]
+fn a_second_press_on_pin_waits_for_the_first(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, wide());
+    sent.action_wait.set(Duration::from_secs(1));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-pin-9");
+    click(&mut vcx, "hover-pin-9");
+    assert_eq!(sent.actions.borrow().len(), 1);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    let said = vcx.update(|_, cx| shown(cx));
+    let said: Vec<&str> = said.iter().map(|t| &*t.message).collect();
+    assert_eq!(said, ["Message pinned"]);
+    click(&mut vcx, "hover-pin-9");
+    assert_eq!(sent.actions.borrow().len(), 2);
+}
+
 /// Offline, reactions, Delete and Create Thread are greyed out with the
 /// reason and do nothing; Reply and Copy Text stay, and all of it comes
 /// back with the connection.

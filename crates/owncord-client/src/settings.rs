@@ -7,6 +7,5 @@ mod devices;
 pub mod registry;
 mod store;
 
-pub use devices::device_key;
 pub use registry::{SettingDef, SettingGroup, SettingKind, SettingValue};
-pub use store::{GroupValues, NetworkSettings, SettingError, SettingsSink, SettingsStore};
+pub use store::{GroupValues, SettingError, SettingsSink, SettingsStore};

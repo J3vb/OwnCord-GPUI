@@ -250,6 +250,60 @@ fn escape_elsewhere_keeps_the_recording(cx: &mut TestAppContext) {
     assert!(!r.drawn("voice-bar") && !mic.is_open());
 }
 
+/// The search gives the keyboard back to the recording, not to the box it
+/// took the place of.
+#[gpui::test]
+fn the_search_gives_the_keyboard_back_to_the_recording(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    r.vcx.simulate_keystrokes("ctrl-k escape");
+    let shell = r.shell.clone();
+    let in_box = (r.vcx).update(|w, cx| shell.read(cx).composer().is_focused(w, cx));
+    assert!(!in_box);
+    assert!(r.drawn("voice-bar") && mic.is_open());
+}
+
+/// Whatever gives the keyboard to the message box gives it to the recording
+/// in its place: a reply, the end of an edit, a dropped file and a letter
+/// typed over the chat.
+#[gpui::test]
+fn the_recording_gets_the_keyboard_of_its_box(cx: &mut TestAppContext) {
+    let (mut r, mic) = with_mic(cx);
+    r.record(&mic, 2_000);
+    let id = r.reply();
+    r.vcx.simulate_keystrokes("enter");
+    let general = ch(fixtures::GENERAL);
+    assert_eq!(r.voices(), [(general, 2_000, Some(id))]);
+
+    r.record(&mic, 2_000);
+    let me = (r.vcx).read_entity(&r.models, |m, cx| m.servers.read(cx).user(session()));
+    let rows = fixtures::messages(fixtures::GENERAL, 12);
+    let own = (rows.iter()).find(|r| Some(r.author) == me).unwrap();
+    let shell = r.shell.clone();
+    r.vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.start_edit(own, window, cx);
+            assert!(s.editing().is_some());
+            s.cancel_edit(window, cx);
+        });
+    });
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices().len(), 2);
+
+    r.record(&mic, 2_000);
+    r.drop_on("main-pane", &["/tmp/notes.txt"]);
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices().len(), 3);
+
+    r.record(&mic, 2_000);
+    click(&mut r.vcx, "main-pane");
+    r.vcx.simulate_input("a");
+    r.vcx.run_until_parked();
+    assert_eq!(r.text(), "", "the text is not on screen");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.voices().len(), 4);
+}
+
 /// The system gives silence instead of the microphone: the bar says so until
 /// something is heard.
 #[gpui::test]
@@ -282,6 +336,11 @@ fn a_microphone_that_goes_away_gives_the_box_back(cx: &mut TestAppContext) {
     click(&mut r.vcx, "voice-record");
     r.tick();
     assert_eq!(r.error().as_deref(), Some("No microphone was found."));
+    mic.set(MicState::Failed(MicFault::Refused));
+    click(&mut r.vcx, "voice-record");
+    r.tick();
+    let refused = "Microphone access was denied — allow it in your system settings and try again";
+    assert_eq!(r.error().as_deref(), Some(refused));
 }
 
 /// What cannot go out now is kept: Retry sends it once it can.

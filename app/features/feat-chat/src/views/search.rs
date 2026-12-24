@@ -338,7 +338,7 @@ impl ServerShell {
         if self.search_panel.is_none() {
             self.set_search_mode(SearchMode::Jump, window, cx);
         }
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
@@ -346,7 +346,7 @@ impl ServerShell {
     pub(crate) fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_pick = 0;
         self.search.set_value("", window, cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 

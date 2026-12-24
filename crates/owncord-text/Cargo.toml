@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 owncord-proto.workspace = true
 unicode-normalization.workspace = true
+unicode-properties.workspace = true
 thiserror.workspace = true
 regex.workspace = true
 url.workspace = true

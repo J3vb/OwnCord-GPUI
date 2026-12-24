@@ -85,6 +85,9 @@ pub struct CameraFrame<'a> {
     pub y_stride: usize,
     /// Colour.
     pub chroma: Chroma<'a>,
+    /// The values go from 0 to 255, as in a JPEG picture, and not from 16 to
+    /// 235 (colour: 240) as in video.
+    pub full_range: bool,
 }
 
 /// The colour planes of a [`CameraFrame`].
@@ -111,7 +114,8 @@ pub enum Chroma<'a> {
 }
 
 impl<'a> CameraFrame<'a> {
-    /// A frame, only when each plane holds all of its rows.
+    /// A frame in the range of video, only when each plane holds all of its
+    /// rows.
     fn new(
         (width, height): (u32, u32),
         y: &'a [u8],
@@ -143,6 +147,7 @@ impl<'a> CameraFrame<'a> {
             y,
             y_stride,
             chroma,
+            full_range: false,
         })
     }
 }

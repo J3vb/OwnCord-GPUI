@@ -4,6 +4,8 @@
 //! message list and composer. The starter message in the channel carries a
 //! chip that opens it: `<name> · N replies · last 5m ago`.
 
+mod open;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -20,18 +22,16 @@ use owncord_client::types::{
 };
 use owncord_ui::forum_tag::tag_mark;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon, tooltip};
-use owncord_ui::message_row::RowLook;
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
-    OverlayHost, Text, Theme, UserText, pressable, relative_text,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, OverlayHost, Text,
+    Theme, UserText, pressable, relative_text,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, ViewModels, now_unix, parse_rfc3339};
 
-use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine, Places};
+use super::conversation::{Conversation, PaneShared};
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{Names, Revealed, RowContext, row_renderer};
-use super::opened_focus::focus_opened;
+use super::messages::{Names, RowContext};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::{SeenNames, relative_lasts};
@@ -49,7 +49,7 @@ struct OpenThread {
     session: SessionId,
     thread: ChannelId,
     list: Entity<MessageList>,
-    pane: Entity<Conversation>,
+    pub(super) pane: Entity<Conversation>,
     /// The starter message's revealed spoilers.
     starter_open: StarterOpen,
     _reading: Subscription,
@@ -64,7 +64,7 @@ pub struct ThreadPanel {
     pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
-    /// The shell's dialogs.
+    /// The window's dialogs.
     overlay: Entity<OverlayHost>,
     composer: ComposerEditor,
     message_box: Entity<MessageBox>,
@@ -75,7 +75,6 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
-    places: Places,
     /// The names its messages were last measured with.
     names_seen: SeenNames,
     pub(super) drag: Option<Drag>,
@@ -115,11 +114,16 @@ impl ThreadPanel {
     pub(crate) fn new(
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
-        (shell, overlay): (WeakEntity<ServerShell>, Entity<OverlayHost>),
-        (today, names, places): (Rc<Cell<Date>>, Names, Places),
+        shell: WeakEntity<ServerShell>,
+        shared: PaneShared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let PaneShared {
+            names,
+            today,
+            overlay,
+        } = shared;
         let composer = ComposerEditor::new(
             Text::new(Key::ThreadPlaceholder).arg("name", ""),
             window,
@@ -131,6 +135,7 @@ impl ThreadPanel {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         let m = models.read(cx);
+        let (blocks, direct) = (m.blocks.clone(), m.direct.clone());
         let (navigator, servers, threads, members, tree, times) = (
             m.navigator.clone(),
             m.servers.clone(),
@@ -157,9 +162,11 @@ impl ThreadPanel {
                 this.drop_deleted(cx);
                 this.read_starter(cx);
                 this.update_placeholder(window, cx);
-                cx.notify();
+                this.names_moved(cx);
             }),
+            cx.observe(&direct, |this, _, cx| this.places_moved(cx)),
             cx.observe(&message_box, |_, _, cx| cx.notify()),
+            cx.observe(&blocks, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
@@ -194,7 +201,6 @@ impl ThreadPanel {
             open: None,
             today,
             names,
-            places,
             names_seen,
             drag: None,
             resize_focus: cx.focus_handle(),
@@ -220,9 +226,9 @@ impl ThreadPanel {
     }
 
     /// The box a letter typed with the panel focused goes to.
-    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<ComposerEditor> {
+    pub(super) fn typing_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
         let writes = self.open.is_some() && !self.posting.locked() && self.may_write(cx);
-        (self.focus.is_focused(window) && writes).then(|| self.composer.clone())
+        (self.focus.is_focused(window) && writes).then(|| self.message_box.clone())
     }
 
     /// Whether the panel itself has the focus.
@@ -244,9 +250,10 @@ impl ThreadPanel {
         })
     }
 
-    /// The thread's conversation.
-    pub(super) fn pane(&self) -> Option<Entity<Conversation>> {
-        self.open.as_ref().map(|o| o.pane.clone())
+    /// The conversation, while `channel` is the thread shown.
+    pub(super) fn conversation(&self, channel: ChannelId) -> Option<&Entity<Conversation>> {
+        let open = self.open.as_ref().filter(|o| o.thread == channel)?;
+        Some(&open.pane)
     }
 
     /// The unread bar's text now (tests).
@@ -334,43 +341,13 @@ impl ThreadPanel {
         }
     }
 
-    /// The view around the list of `thread`, and what follows its reading.
-    fn conversation(
-        &self,
-        (session, thread): (SessionId, ChannelId),
-        list: Entity<MessageList>,
-        line: NewLine,
-        cx: &mut Context<Self>,
-    ) -> (Entity<Conversation>, Subscription) {
-        let parts = ConversationParts {
-            models: self.models.clone(),
-            chat: Rc::clone(&self.chat),
-            session,
-            channel: thread,
-            list,
-            line,
-            places: Rc::clone(&self.places),
-            names: Rc::clone(&self.names),
-            today: Rc::clone(&self.today),
-            shell: self.shell.clone(),
-        };
-        let pane = cx.new(|cx| Conversation::new(parts, cx));
-        let reading = cx.subscribe(&pane, |this, _, ev, cx| {
-            let ConversationEvent::Reading(on) = ev;
-            this.set_at_bottom(*on, cx);
-        });
-        (pane, reading)
-    }
-
     /// Leaves the thread: its text becomes its draft, and an edit in it is
     /// dropped.
     fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pane) = self.pane() {
-            pane.update(cx, Conversation::leave);
-        }
         self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
         if let Some(open) = self.open.take() {
+            open.pane.update(cx, |c, cx| c.leave(cx));
             let shell = self.shell.clone();
             cx.defer(move |cx| {
                 drop(shell.update(cx, |s, cx| s.drop_edit_in(open.thread, cx)));
@@ -395,125 +372,6 @@ impl ThreadPanel {
             }
             self.message_box.update(cx, |b, cx| b.keep_draft(cx));
         }
-    }
-
-    fn show(
-        &mut self,
-        target: Option<(SessionId, ChannelId)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let had_focus = self.composer.is_focused(window, cx);
-        self.park_draft(window, cx);
-        self.drag = None;
-        self.starter = Starter::Unread;
-        let Some((session, thread)) = target else {
-            if had_focus {
-                // Closed with the focus in it: the main composer takes it.
-                let shell = self.shell.clone();
-                window.defer(cx, move |window, cx| {
-                    drop(shell.update(cx, |s, cx| s.focus_composer(window, cx)));
-                });
-            }
-            return;
-        };
-        let entity = self
-            .models
-            .update(cx, |m, cx| m.window(WindowKey(thread), cx));
-        let line = NewLine::default();
-        let look: Rc<Cell<RowLook>> = Rc::default();
-        let render_row = row_renderer(RowContext {
-            today: Rc::clone(&self.today),
-            models: self.models.clone(),
-            shell: self.shell.clone(),
-            revealed: Revealed::default(),
-            names: Rc::clone(&self.names),
-            line: Rc::clone(&line),
-            clock: super::rich::RelativeClock::default(),
-            session,
-            look: Rc::clone(&look),
-            quotes: Default::default(),
-            plans: Default::default(),
-            window: entity.clone(),
-            pressed_link: Rc::default(),
-        });
-        let padding = Theme::of(cx).space.s3;
-        let list = cx.new(|cx| {
-            let mut l = MessageList::new(entity.clone(), render_row, cx);
-            l.follow_density(look, false, cx);
-            l.set_bottom_padding(padding, cx);
-            l
-        });
-        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
-            let w = WindowKey(thread);
-            match *ev {
-                MessageListEvent::NeedOlder => this.chat.load_older(session, w, cx),
-                MessageListEvent::NeedNewer => this.chat.load_newer(session, w, cx),
-                MessageListEvent::AtLiveEdge => this.chat.release_history(session, w, cx),
-                MessageListEvent::Jumped { message, landing } => {
-                    let done = this
-                        .shell
-                        .update(cx, |s, cx| s.jumped(thread, message, landing, cx));
-                    drop(done);
-                }
-                // The conversation's own view follows the rest.
-                _ => {}
-            }
-        });
-        let (pane, reading) = self.conversation((session, thread), list.clone(), line, cx);
-        self.set_at_bottom(pane.read(cx).reading(), cx);
-        let media = self.follow_media(&list, (session, thread), cx);
-        self.open = Some(OpenThread {
-            session,
-            thread,
-            list,
-            pane,
-            starter_open: StarterOpen::default(),
-            _reading: reading,
-            _events: events,
-            _media: media,
-        });
-        let key = DraftKey {
-            session,
-            channel: thread,
-        };
-        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
-        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
-        self.own_typing.put(&draft);
-        self.update_placeholder(window, cx);
-        focus_opened(&self.tray, &self.models, &self.overlay, window, cx);
-        self.read_starter(cx);
-    }
-
-    /// Draws the replies again when what they show from elsewhere changes:
-    /// pictures, downloads, clips, uploads and the reply being written.
-    fn follow_media(
-        &self,
-        list: &Entity<MessageList>,
-        thread: (SessionId, ChannelId),
-        cx: &mut Context<Self>,
-    ) -> Vec<Subscription> {
-        let mut media = Vec::new();
-        let redraw = list.downgrade();
-        if let Some(tick) = owncord_services::Pictures::tick(cx) {
-            let redraw = redraw.clone();
-            media.push(cx.observe(&tick, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        if let Some(jobs) = owncord_services::Downloads::jobs(cx) {
-            media.push(cx.observe(&jobs, move |_, _, cx| {
-                drop(redraw.update(cx, |_, cx| cx.notify()));
-            }));
-        }
-        media.extend(owncord_services::Clips::follow_rows(list, thread, cx));
-        media.extend(owncord_services::uploads::follow_rows(list, cx));
-        media.push(super::cached::follow_reply(
-            &self.message_box,
-            list.entity_id(),
-            cx,
-        ));
-        media
     }
 
     /// Whether the panel shows the newest replies: they are read then.
@@ -571,10 +429,10 @@ impl ThreadPanel {
         }
         let tray = self.tray.clone();
         if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
-            if let Some(pane) = self.pane() {
-                pane.update(cx, Conversation::show_sent);
-            }
             self.own_typing.put("");
+            if let Some(open) = &self.open {
+                open.pane.clone().update(cx, Conversation::show_sent);
+            }
         }
     }
 

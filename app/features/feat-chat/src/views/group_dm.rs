@@ -173,8 +173,11 @@ pub(crate) fn group_error(err: DmError, op: Op) -> Key {
     match (err, op) {
         (_, Op::Leave) => Key::DmLeaveFailed,
         (DmError::RateLimited, _) => Key::ErrorRateLimited,
+        (DmError::NewMember, _) => Key::ErrorNewMember,
         (_, Op::Rename) => Key::DmRenameFailed,
         (DmError::Refused, Op::Create) => Key::DmGroupRefused,
+        (DmError::TimedOut, Op::Create) => Key::ErrorTimedOut,
+        (DmError::Unconfirmed, Op::Create) => Key::DmCreateGroupUnconfirmed,
         (_, Op::Create) => Key::DmCreateGroupFailed,
         (DmError::Full, _) => Key::GroupErrFull,
         (DmError::TimedOut, _) => Key::GroupErrTimedOut,

@@ -23,12 +23,13 @@ fn the_hits_of_a_dm_stand_under_its_name(cx: &mut TestAppContext) {
     );
     script(&sent, 0, Ok(page));
     search_for(&mut vcx, "lobby");
-    let headings = vcx.read_entity(&shell, |s, cx| s.search_headings(cx));
+    let groups = vcx.read_entity(&shell, |s, cx| s.search_groups(cx));
+    let headings: Vec<_> = groups.into_iter().map(|(header, _)| header).collect();
     assert_eq!(
         headings,
         [
             "# general \u{b7} 1",
-            "@heron \u{b7} 2",
+            "heron \u{b7} 2",
             "Direct message \u{b7} 1"
         ]
     );

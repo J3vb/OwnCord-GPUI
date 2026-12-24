@@ -10,18 +10,24 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _,
 };
+use owncord_client::DmError;
 use owncord_client::types::{ChannelId, SessionId, UserId};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
-use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, help, present, tell_if_closed};
 
-use super::group_dm::{MAX_GROUP_NAME_CHARS, collapse_spaces, group_error, group_view};
+use super::group_dm::{MAX_GROUP_NAME_CHARS, Op, collapse_spaces, group_error, group_view};
 use super::people_pick::{PeoplePick, PickEvent, candidates};
 use super::shell::ServerShell;
 use crate::{ChatActions, DmAction};
 
 // ---- rename ------------------------------------------------------------
+
+/// Why the server refused `op`.
+fn why(e: DmError, op: Op) -> Text {
+    Text::new(group_error(e, op))
+}
 
 /// "Rename group": one line of at most 100 characters; empty clears the
 /// name, and the group is then listed by its members again.
@@ -132,7 +138,8 @@ impl RenameDialog {
             session,
             DmAction::Rename { channel, name },
             Box::new(move |result, cx| {
-                drop(me.update(cx, |d, cx| d.answered(result, cx)));
+                let told = me.update(cx, |d, cx| d.answered(result, cx));
+                tell_if_closed(&told, result.err().map(|e| why(e, Op::Rename)), cx);
             }),
             cx,
         );
@@ -140,12 +147,12 @@ impl RenameDialog {
 
     /// The client's answer: close on success, else show the refusal in
     /// place and keep the typed name.
-    fn answered(&mut self, result: Result<(), owncord_client::DmError>, cx: &mut Context<Self>) {
+    fn answered(&mut self, result: Result<(), DmError>, cx: &mut Context<Self>) {
         self.busy = false;
         match result {
             Ok(()) => close_later(&self.host, cx.entity_id(), self.window, cx),
             Err(e) => {
-                self.error = Some(Text::new(group_error(e, super::group_dm::Op::Rename)));
+                self.error = Some(why(e, Op::Rename));
                 cx.notify();
             }
         }
@@ -322,7 +329,8 @@ impl AddPeopleDialog {
             session,
             DmAction::AddMembers { channel, users },
             Box::new(move |result, cx| {
-                drop(me.update(cx, |d, cx| d.answered(result, cx)));
+                let told = me.update(cx, |d, cx| d.answered(result, cx));
+                tell_if_closed(&told, result.err().map(|e| why(e, Op::Add)), cx);
             }),
             cx,
         );
@@ -333,12 +341,12 @@ impl AddPeopleDialog {
         self.people.update(cx, |p, cx| p.set_locked(busy, cx));
     }
 
-    fn answered(&mut self, result: Result<(), owncord_client::DmError>, cx: &mut Context<Self>) {
+    fn answered(&mut self, result: Result<(), DmError>, cx: &mut Context<Self>) {
         self.set_busy(false, cx);
         match result {
             Ok(()) => close_later(&self.host, cx.entity_id(), self.window, cx),
             Err(e) => {
-                self.error = Some(Text::new(group_error(e, super::group_dm::Op::Add)));
+                self.error = Some(why(e, Op::Add));
                 cx.notify();
             }
         }

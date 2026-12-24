@@ -191,6 +191,17 @@ pub struct Mentions {
 }
 
 impl MessageRow {
+    /// [`Self::from_wire`] with the times that are held against this device's
+    /// clock moved onto it; `clock_offset_ms` is the server's minus ours.
+    pub fn on_our_clock(m: &ChatMessage, clock_offset_ms: i64) -> Self {
+        let mut row = Self::from_wire(m);
+        if let Some(poll) = &mut row.poll {
+            let poll = Arc::make_mut(poll);
+            poll.expires_at_ms = (poll.expires_at_ms).map(|at| at.saturating_sub(clock_offset_ms));
+        }
+        row
+    }
+
     /// A delivered row from a `chat_message` or a history entry.
     pub fn from_wire(m: &ChatMessage) -> Self {
         let member = m

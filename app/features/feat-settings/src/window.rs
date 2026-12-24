@@ -14,15 +14,14 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
-use owncord_client::settings::device_key;
 use owncord_client::settings::registry::{self, SettingKind};
-use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserStatus};
+use owncord_client::types::{DeviceKind, SessionId, UserStatus};
 use owncord_services::ThemeDesk;
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::status_label;
@@ -41,6 +40,7 @@ use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
 use crate::controls::slider_place;
+use crate::devices::Devices;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keep_focus::Lost;
 use crate::keybinds;
@@ -107,12 +107,7 @@ pub struct SettingsWindow {
     /// What lost the focus last, till it has it again.
     pub(crate) lost: Option<Lost>,
     overlay: Entity<OverlayHost>,
-    pub(crate) devices: Vec<DeviceInfo>,
-    /// Whether the device list was read since the window opened.
-    devices_read: bool,
-    /// The list being read. A newer read takes its place, so an older one
-    /// cannot land after it.
-    reading: Task<()>,
+    pub(crate) devices: Devices,
     /// What had the focus before the window opened; it gets it back.
     back: Option<FocusHandle>,
     /// The keyboard in the nav: one stop, on the open page.
@@ -221,7 +216,7 @@ impl SettingsWindow {
         let voice_keys = actions
             .voice_keys(cx)
             .map(|keys| cx.new(|cx| VoiceKeys::new(Rc::clone(&actions), keys, window, cx)));
-        let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), window, cx));
+        let own_themes = cx.new(|cx| OwnThemes::new(overlay.clone(), scroll.clone(), cx));
         let your_games = cx.new(|_| YourGames::new());
         let mut subs = vec![
             cx.observe(&your_games, |_, _, cx| cx.notify()),
@@ -270,6 +265,7 @@ impl SettingsWindow {
                     this.close(window, cx);
                 }
                 this.follow_microphone(cx);
+                this.follow_devices(cx);
                 this.follow_camera(cx);
                 let shown = this.shown_tab(cx);
                 if this.scrolled != shown {
@@ -287,13 +283,6 @@ impl SettingsWindow {
             cx.on_focus_lost(window, Self::keep_focus),
             cx.on_focus_out(&list_focus, window, |this, _, window, cx| {
                 this.left_menu(window, cx);
-            }),
-            // A device may have come or gone behind another window.
-            cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() && this.shown_tab(cx) == Some(SettingsTab::VoiceVideo)
-                {
-                    this.reload_devices(cx);
-                }
             }),
             // Its rows are drawn as part of this window's page.
             cx.observe_in(&account, window, |this, _, window, cx| {
@@ -332,9 +321,7 @@ impl SettingsWindow {
             focus,
             lost: None,
             overlay,
-            devices: Vec::new(),
-            devices_read: false,
-            reading: Task::ready(()),
+            devices: Devices::default(),
             privacy,
             switch_focus: registry::all()
                 .iter()
@@ -393,12 +380,13 @@ impl SettingsWindow {
             this.sync_pages(window, cx);
             this.load_privacy_if_shown(cx);
             this.follow_microphone(cx);
+            this.follow_devices(cx);
         }
         this
     }
 
-    /// Each time the window opens: keys go to it and the device list is
-    /// read again (a headset may have been plugged in).
+    /// Each time the window opens: keys go to it, and what may have changed
+    /// meanwhile is read again.
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.back = window.focused(cx);
         self.overlay.update(cx, |o, cx| o.clear(cx));
@@ -406,8 +394,6 @@ impl SettingsWindow {
         self.search.set_value("", window, cx);
         self.searched(cx);
         self.consent_reset = false;
-        self.devices_read = false;
-        self.reload_devices(cx);
         self.reload_cards(cx);
         self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.read_import_offer(cx);
@@ -430,6 +416,8 @@ impl SettingsWindow {
         }
         let accent = self.text_setting(registry::ACCENT);
         self.accent_field.set_value(&accent, window, cx);
+        self.notifications
+            .update(cx, |n, cx| n.show_saved_volume(window, cx));
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
@@ -450,41 +438,13 @@ impl SettingsWindow {
         }
     }
 
-    /// Starts and stops the microphone part with its page, which reads the
-    /// devices again as it opens.
+    /// Starts and stops the microphone part with its page.
     fn follow_microphone(&mut self, cx: &mut Context<Self>) {
         if self.shown_tab(cx) != Some(SettingsTab::VoiceVideo) {
             self.microphone = None;
         } else if self.microphone.is_none() {
-            self.reload_devices(cx);
             let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
             self.microphone = Some(cx.new(|cx| MicrophoneSettings::new(models, actions, cx)));
-        }
-    }
-
-    /// Reads the devices again. What was read before shows until then.
-    pub(crate) fn reload_devices(&mut self, cx: &mut Context<Self>) {
-        let task = self.actions.audio_devices(cx);
-        self.reading = cx.spawn(async move |this, cx| {
-            let devices = task.await;
-            this.update(cx, |this, cx| {
-                this.devices = devices;
-                this.devices_read = true;
-                this.keep_device_names();
-                cx.notify();
-            })
-            .ok();
-        });
-    }
-
-    /// The names of the picks, for when they are not connected: a pick may
-    /// be older than its name, and a device can be renamed.
-    fn keep_device_names(&self) {
-        let store = self.actions.store();
-        for d in &self.devices {
-            if store.text(device_key(d.kind)) == *d.id.0 {
-                store.pick_device(d.kind, &d.id.0, Some(&d.name));
-            }
         }
     }
 
@@ -715,6 +675,9 @@ impl SettingsWindow {
             .then(|| self.active_session_id(cx))
             .flatten();
         self.account.update(cx, |a, cx| a.show(session, window, cx));
+        if self.shown_tab(cx) == Some(SettingsTab::Appearance) {
+            self.own_themes.update(cx, |o, cx| o.resume(window, cx));
+        }
         let standing = (self.shown_tab(cx) == Some(SettingsTab::PrivacySafety))
             .then(|| self.active_session_id(cx))
             .flatten();
@@ -825,41 +788,6 @@ impl SettingsWindow {
                     || self.advanced.matches(*t, &q)
             })
             .collect()
-    }
-
-    /// Picks the device `id` (empty: the OS default) for `kind`.
-    pub fn pick_device(&mut self, kind: DeviceKind, id: &str, cx: &mut Context<Self>) {
-        let device = self
-            .devices
-            .iter()
-            .find(|d| d.kind == kind && *d.id.0 == *id);
-        let name = device.map(|d| &*d.name);
-        self.actions.store().pick_device(kind, id, name);
-        cx.notify();
-    }
-
-    /// The label of the device picked for `kind`.
-    #[must_use]
-    pub fn device_label(&self, kind: DeviceKind, cx: &gpui::App) -> SharedString {
-        let _ = cx;
-        let store = self.actions.store();
-        let id = store.text(device_key(kind));
-        if id.is_empty() {
-            return Text::new(Key::SettingsDeviceDefault).resolve();
-        }
-        let kept = || store.device_name(kind).unwrap_or_else(|| id.clone());
-        match self
-            .devices
-            .iter()
-            .find(|d| d.kind == kind && *d.id.0 == id)
-        {
-            Some(d) => SharedString::from(d.name.to_string()),
-            // Until the list is read, the pick shows as it is saved.
-            None if !self.devices_read => kept().into(),
-            None => Text::new(Key::SettingsDeviceMissing)
-                .arg("name", kept())
-                .resolve(),
-        }
     }
 
     /// The Notifications page (tests).

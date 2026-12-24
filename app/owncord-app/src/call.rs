@@ -14,7 +14,7 @@ use owncord_client::types::{
     SessionId, ShareableScreen, SharedSound, SoundApp, SoundAppId, SoundShareProblem, SoundSource,
     SoundTarget, UserId, VideoViews,
 };
-use owncord_client::{ClientHandle, SettingsStore};
+use owncord_client::{ClientHandle, PeerSound, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::chat::ClientChat;
@@ -121,6 +121,22 @@ impl CallActions for ClientCall {
     fn set_sound_volume(&self, session: SessionId, of: SoundSource, percent: u16, _: &mut App) {
         let volume = PeerVolume::new(percent);
         (self.0).set_shared_sound(session, of, volume.into());
+    }
+
+    fn set_sound_muted(&self, session: SessionId, of: SoundSource, muted: bool, _: &mut App) {
+        self.0.set_shared_sound_muted(session, of, muted);
+    }
+
+    fn peer_sound(&self, session: SessionId, user: UserId, cx: &App) -> PeerSound {
+        self.1.peer_sound(session, user, cx)
+    }
+
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, cx: &mut App) {
+        self.1.set_peer_volume(session, user, percent, cx);
+    }
+
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, cx: &mut App) {
+        self.1.set_peer_muted(session, user, muted, cx);
     }
 
     fn set_camera(&self, on: bool, _: &mut App) {

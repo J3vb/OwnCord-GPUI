@@ -601,6 +601,14 @@ fn add_people_excludes_the_members_and_adds_the_picked(cx: &mut TestAppContext) 
     r.click("group-pick-cancel");
     assert!(!r.drawn("group-pick-confirm"));
     assert_eq!(r.asked().len(), 2);
+    // Closed before the answer, a refusal is told all the same.
+    r.click("group-add-people");
+    r.click("group-pick-0");
+    r.click("group-pick-confirm");
+    r.click("group-pick-cancel");
+    assert!(!r.drawn("group-pick-confirm"));
+    r.answer(Err(DmError::Full));
+    assert_eq!(r.toasts(), ["This group is full"]);
 }
 
 /// A group with room for one more takes one pick: the group stays at ten.

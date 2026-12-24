@@ -7,6 +7,7 @@
 //! a view of it is open, in the size the largest one needs, and each view
 //! holds the newest picture until it is taken.
 
+mod info;
 mod stage;
 mod views;
 
@@ -17,7 +18,9 @@ use std::thread::Thread;
 use owncord_proto::{SessionId, UserId};
 use tokio::sync::Notify;
 
+use self::info::Infos;
 use crate::camera::CameraProblem;
+pub use info::{InfoWatch, StreamInfo, StreamLimit};
 pub use stage::{Draw, VideoFeed, VideoStage};
 pub use views::{VideoView, VideoViews};
 
@@ -134,6 +137,7 @@ struct State {
     preview_problem: Option<CameraProblem>,
     /// The thread that makes pictures.
     painter: Option<Thread>,
+    infos: Infos,
 }
 
 impl State {

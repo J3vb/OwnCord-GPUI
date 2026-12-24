@@ -2,7 +2,7 @@
 //! row goes where it would hide one, and unsent messages stay at the end.
 
 use owncord_proto::SessionId;
-use owncord_proto::payloads::{ActivityEntry, AroundPage};
+use owncord_proto::payloads::{ActivityEntry, AroundPage, ChatBulkDeleted};
 
 use super::*;
 use crate::accumulator::DeltaView;
@@ -248,4 +248,144 @@ fn paging_down_to_a_deleted_newest_message_leaves_no_badge() {
         live: [Some(c()), None, None],
     });
     assert_eq!(s.unread(c()).unwrap().unread, 0);
+}
+
+/// A sticker taken off the server leaves the loaded messages at once, and
+/// they keep its name.
+#[test]
+fn a_deleted_sticker_leaves_the_loaded_messages() {
+    let stickers = |ids: &[i64]| -> Vec<owncord_proto::payloads::WireSticker> {
+        let one = |id: &i64| {
+            serde_json::json!({
+                "id": id, "name": "Wave", "url": format!("/api/v1/stickers/{id}/image")
+            })
+        };
+        let list: Vec<_> = ids.iter().map(one).collect();
+        serde_json::from_value(list.into()).unwrap()
+    };
+    let mut s = reading(0, 3, 1..=1);
+    s.apply_sticker_update(&stickers(&[7, 8]));
+    for (n, sticker) in [(4, 7), (5, 8)] {
+        let mut message = wire(n);
+        message.sticker = Some(owncord_proto::payloads::MessageSticker {
+            id: Some(sticker),
+            name: "Wave".into(),
+        });
+        s.apply_chat_message(&message, Rev(2));
+    }
+    let d = s.apply_sticker_update(&stickers(&[8]));
+    let [
+        DeltaKind::StickersChanged { .. },
+        DeltaKind::MessageReplaced { row, .. },
+    ] = &d[..]
+    else {
+        panic!("{d:?}")
+    };
+    let sticker = row.sticker.as_ref().unwrap();
+    assert_eq!((row.server_id(), sticker.id), (Some(id(4)), None));
+    assert_eq!(sticker.name, "Wave");
+}
+
+/// An own message is confirmed while the first read runs, and the messages
+/// before it come after: they are not placed. The read was answered before
+/// all of them, so the window is read again from what it knows, and its
+/// start is not taken for the start of the conversation.
+#[test]
+fn messages_behind_a_first_send_are_read_again() {
+    let nothing = MessagePage {
+        messages: Vec::new().into(),
+        has_more: false,
+    };
+    for (first, from) in [(nothing, None), (page(1..=2, false), Some(2))] {
+        let mut s = DomainState::new();
+        s.set_me(Me {
+            id: UserId::new(1).unwrap(),
+            name: Arc::from("me"),
+        });
+        s.open_window(w(), false);
+        let t = s.begin_fetch(w()).unwrap();
+        let sent = send(&mut s, 3);
+        s.apply_chat_send_ok(&send_ok(sent, 5), None, Rev(1));
+        s.apply_chat_message(&wire(3), Rev(2));
+        s.apply_chat_message(&wire(4), Rev(3));
+        assert_eq!(ids(&s), [5]);
+        s.finish_fetch(t, &[first], true, true, Rev(4));
+        let older = s.history_edges(w()).unwrap().0;
+        assert_eq!(older == HistoryEdge::End, from.is_some());
+        assert_eq!(s.take_behind(w()), from.is_some());
+        if let Some(from) = from {
+            let t = s.begin_fetch(w()).unwrap();
+            assert_eq!(t.gap_from, Some(id(from)));
+            s.finish_fetch(t, &[page(1..=5, false)], true, true, Rev(5));
+            assert_eq!(ids(&s), [1, 2, 3, 4, 5]);
+        }
+    }
+}
+
+/// A purge takes every row there is: nothing is left for a page to start
+/// at, so the window is read again, once.
+#[test]
+fn a_window_emptied_by_a_purge_is_read_again() {
+    let mut s = reading(0, 300, 201..=300);
+    let purge = |ids: std::ops::RangeInclusive<i64>| ChatBulkDeleted {
+        channel_id: c(),
+        ids: ids.rev().map(id).collect(),
+    };
+    s.apply_chat_bulk_deleted(&purge(202..=300));
+    assert!(!s.take_behind(w()), "a row is left");
+    s.apply_chat_bulk_deleted(&purge(201..=201));
+    assert!(s.begin_page(w(), PageDir::Older).is_none());
+    assert!(s.take_behind(w()));
+    assert!(!s.take_behind(w()));
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page(101..=200, true)], true, true, Rev(2));
+    assert_eq!(ids(&s), (101..=200).collect::<Vec<_>>());
+
+    // The whole conversation: there is nothing to read.
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page(199..=200, false)], true, true, Rev(3));
+    s.apply_chat_bulk_deleted(&purge(199..=200));
+    assert!(ids(&s).is_empty() && !s.take_behind(w()));
+}
+
+/// The newest page of a short conversation is all of it: a row it does not
+/// list was deleted.
+#[test]
+fn a_page_with_nothing_above_it_replaces_the_rows_above_it() {
+    let mut s = reading(0, 4, 1..=4);
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_fetch(t, &[page(4..=4, false)], true, true, Rev(2));
+    assert_eq!(ids(&s), [4]);
+    assert_eq!(s.history_edges(w()).unwrap().0, HistoryEdge::End);
+}
+
+/// What comes for a conversation on screen that is still being read counts
+/// until the read lands: the reader may leave before that.
+#[test]
+fn nothing_counts_as_read_before_the_window_is_whole() {
+    let mut s = reading(0, 4, 1..=4);
+    let gone = ReadPanes::default();
+    let counts = |s: &DomainState| {
+        let u = s.unread(c()).unwrap();
+        (u.unread, u.mentions)
+    };
+    for lands in [false, true] {
+        s.frames_lost();
+        let t = s.begin_fetch(w()).unwrap();
+        let next = if lands { 6 } else { 5 };
+        s.apply_chat_message(&wire(next), Rev(2));
+        s.apply_mention_count(c(), 1);
+        assert_eq!(counts(&s), (1, 1));
+        if lands {
+            s.finish_fetch(t, &[page(1..=6, false)], true, true, Rev(3));
+        }
+        s.set_read_panes(gone);
+        assert_eq!(counts(&s), if lands { (0, 0) } else { (1, 1) });
+        let state = serde_json::json!({"channel_id": CH, "last_read_message_id": next, "unread_count": 0, "mention_count": 0});
+        s.apply_read_state(&serde_json::from_value(state).unwrap());
+        s.set_read_panes(ReadPanes {
+            reading: [Some(c()), None, None],
+            live: [Some(c()), None, None],
+        });
+    }
 }

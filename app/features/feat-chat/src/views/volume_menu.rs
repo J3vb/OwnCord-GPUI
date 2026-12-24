@@ -215,6 +215,8 @@ impl Render for VolumeMenu {
             .debug_selector(|| "volume-menu".into())
             .track_focus(&self.focus)
             .w(px(260.))
+            // A moderator's lines and shared sounds can need more than a
+            // low window has.
             .max_h(window.viewport_size().height - px(16.))
             .p(t.space.s2)
             .text_size(t.text.sm)

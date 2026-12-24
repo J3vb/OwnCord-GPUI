@@ -10,8 +10,7 @@ use crate::rows::MessageRow;
 use crate::state::RecheckTicket;
 use owncord_proto::payloads::{
     ChatDelete, ChatEdit, ChatPinned, MarkUnread, MessagePage, ReactionAction, ReactionAdd,
-    ReactionRemove, ReactionTarget, ReactionUpdate, ReactionUser, message_too_long,
-    reaction_is_valid,
+    ReactionRemove, ReactionTarget, ReactionUser, message_too_long, reaction_is_valid,
 };
 use owncord_proto::{ChannelId, MessageId, RequestId, RestErrorCode, WsErrorCode};
 use owncord_transport::TransportError;
@@ -24,6 +23,7 @@ mod forum_posts;
 mod forward;
 mod pending;
 mod polls;
+mod reactions;
 mod threads;
 
 pub(crate) use forum_posts::PendingPosts;
@@ -273,6 +273,7 @@ impl Task {
         channel: ChannelId,
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, ApiError>>,
     ) {
+        let offset = self.domain.clock_offset_ms();
         let calls = Arc::clone(&self.read_calls);
         let history = Arc::clone(&self.history);
         self.aux.spawn(async move {
@@ -286,7 +287,7 @@ impl Task {
                 page.messages
                     .iter()
                     .filter(|m| m.channel_id == channel)
-                    .map(|m| Arc::new(MessageRow::from_wire(m)))
+                    .map(|m| Arc::new(MessageRow::on_our_clock(m, offset)))
                     .collect()
             });
             let _ = reply.send(rows);
@@ -299,6 +300,7 @@ impl Task {
         message: MessageId,
         reply: oneshot::Sender<Result<Option<Arc<MessageRow>>, ApiError>>,
     ) {
+        let offset = self.domain.clock_offset_ms();
         let calls = Arc::clone(&self.read_calls);
         let query = HistoryQuery::Message(message);
         let read = self.history.fetch(channel, query);
@@ -312,7 +314,7 @@ impl Task {
             let row = result.map(|page| {
                 (page.messages.iter())
                     .find(|m| m.channel_id == channel && m.id == message)
-                    .map(|m| Arc::new(MessageRow::from_wire(m)))
+                    .map(|m| Arc::new(MessageRow::on_our_clock(m, offset)))
             });
             let _ = reply.send(row);
         });
@@ -365,6 +367,7 @@ impl Task {
                 let _ = reply.send(outcome);
             }
             ActResult::Recheck { ticket, result } => {
+                self.note_landed(ticket.window, Some(ticket.message));
                 let (d, next) = self
                     .domain
                     .finish_recheck(ticket, result.as_ref().map_err(|_| ()));
@@ -389,26 +392,6 @@ impl Task {
             } => self.on_threads_read(channel, &query, result, reply, since),
         }
         while self.aux.try_join_next().is_some() {}
-    }
-
-    pub(super) fn on_reaction_update(&mut self, r: &ReactionUpdate) {
-        let Some(action) = r.action else {
-            // A change only a newer server knows: read the row's totals.
-            self.domain
-                .queue_recheck(WindowKey(r.channel_id), r.message_id);
-            return self.start_rechecks();
-        };
-        let d = self.domain.apply_reaction_update(r);
-        self.emit(d);
-        if self.domain.me().is_some_and(|me| me.id == r.user_id) {
-            self.actions.reacted(r.message_id, &r.emoji, action);
-        } else if self.replay.resuming(self.clock.now_ms()) {
-            // A replayed change may already be in a page read during the
-            // gap: the row's totals are read again.
-            self.domain
-                .queue_recheck(WindowKey(r.channel_id), r.message_id);
-            self.start_rechecks();
-        }
     }
 
     /// The server refused an action. An optimistic reaction is forgotten,

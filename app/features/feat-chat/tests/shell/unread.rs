@@ -224,6 +224,18 @@ fn scrolling_reads_as_far_as_it_was_seen(cx: &mut TestAppContext) {
     assert!(marks[1].1 > first.1);
 }
 
+/// The row at the middle of the main pane.
+fn place(r: &mut Rig) -> usize {
+    let row = (0..80).find(|ix| {
+        let name = Box::leak(format!("message-row-{ix}").into_boxed_str());
+        let pane = bounds(&mut r.vcx, "main-pane");
+        r.vcx
+            .debug_bounds(name)
+            .is_some_and(|b| b.top() > pane.center().y)
+    });
+    row.expect("a row in view")
+}
+
 /// A reader who left in the middle of old messages comes back to the same
 /// place; with something new the channel opens at the line instead.
 #[gpui::test]
@@ -232,16 +244,6 @@ fn a_channel_opens_where_the_reader_left_it(cx: &mut TestAppContext) {
     assert!(r.reading());
     r.wheel(900.);
     assert!(!r.reading());
-    let place = |r: &mut Rig| {
-        let row = (0..80).find(|ix| {
-            let name = Box::leak(format!("message-row-{ix}").into_boxed_str());
-            let pane = bounds(&mut r.vcx, "main-pane");
-            r.vcx
-                .debug_bounds(name)
-                .is_some_and(|b| b.top() > pane.center().y)
-        });
-        row.expect("a row in view")
-    };
     let before = place(&mut r);
     assert!(before < 70);
     r.vcx.simulate_keystrokes("alt-down");
@@ -256,6 +258,96 @@ fn a_channel_opens_where_the_reader_left_it(cx: &mut TestAppContext) {
         .update(|_, cx| r.models.update(cx, |m, cx| m.apply_group(group, cx)));
     r.vcx.simulate_keystrokes("alt-up");
     assert_eq!(r.line(), Some(id(81)));
+}
+
+/// Close to tray drops the window: the next one opens where the reader was.
+#[gpui::test]
+fn the_readers_place_outlives_a_closed_window(cx: &mut TestAppContext) {
+    let mut r = open(cx, 80, 0);
+    r.wheel(900.);
+    let before = place(&mut r);
+    assert!(before < 70);
+    let (models, chat) = (r.models.clone(), Chat(Rc::clone(&r.sent)));
+    let Rig {
+        shell,
+        mut vcx,
+        rev,
+        ..
+    } = r;
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+
+    let m = models.clone();
+    let (shell, _, vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+            cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
+        });
+    vcx.run_until_parked();
+    let sent = Rc::default();
+    let mut r = Rig {
+        shell,
+        sent,
+        vcx,
+        models,
+        rev,
+    };
+    assert_eq!(place(&mut r), before);
+    assert!(!r.reading());
+}
+
+/// Mark Unread moves the line and the bar to that message at once. Edge
+/// case: the server refuses, and both go back.
+#[gpui::test]
+fn mark_unread_shows_the_line_above_that_message(cx: &mut TestAppContext) {
+    use owncord_client::types::ActionOutcome;
+
+    let mut r = open(cx, 80, 0);
+    assert_eq!((r.line(), r.bar()), (None, None));
+    let mark = |r: &mut Rig| {
+        right_click(&mut r.vcx, "message-row-77");
+        r.vcx.simulate_keystrokes("u");
+        r.vcx.run_until_parked();
+    };
+    r.sent.thread_outcome.set(Some(ActionOutcome::NotSent));
+    mark(&mut r);
+    assert_eq!((r.line(), r.bar()), (None, None));
+
+    r.sent.thread_outcome.set(None);
+    mark(&mut r);
+    assert_eq!(r.line(), Some(id(78)));
+    assert!(r.bar().expect("shown").starts_with("3 new messages since "));
+    assert!(r.shows("new-line"));
+    click(&mut r.vcx, "unread-mark-read");
+    assert_eq!((r.line(), r.bar()), (Some(id(78)), None));
+    let told = r.sent.marks_read.borrow().clone();
+    assert_eq!(told, [vec![ch(1)]], "the counters are not here yet");
+
+    // The viewer writes, or reads it on another device.
+    mark(&mut r);
+    assert!(r.bar().is_some());
+    for (unread, read, shown) in [(3, 77, true), (0, 80, false)] {
+        let kinds = counters(1, 1, unread, read).deltas.into_iter();
+        r.apply(kinds.map(|d| d.kind).collect());
+        assert_eq!(r.bar().is_some(), shown);
+    }
+}
+
+/// Edge case: the counters come before the answer to Mark Unread. The bar
+/// still goes once they say that everything is read again.
+#[gpui::test]
+fn counters_ahead_of_the_answer_to_mark_unread_keep_no_bar(cx: &mut TestAppContext) {
+    let mut r = open(cx, 80, 0);
+    r.sent.action_wait.set(Duration::from_secs(1));
+    right_click(&mut r.vcx, "message-row-77");
+    r.vcx.simulate_keystrokes("u");
+    r.vcx.run_until_parked();
+    for (unread, read, shown) in [(3, 77, true), (0, 80, false)] {
+        let kinds = counters(1, 1, unread, read).deltas.into_iter();
+        r.apply(kinds.map(|d| d.kind).collect());
+        r.wait(Duration::from_secs(2));
+        assert_eq!(r.bar().is_some(), shown);
+    }
 }
 
 /// The count turns red when one of the messages below mentions the viewer.
@@ -323,6 +415,32 @@ fn escape_reads_a_conversation_marked_unread(cx: &mut TestAppContext) {
     r.vcx.simulate_keystrokes("escape");
     r.vcx.run_until_parked();
     assert_eq!(*r.sent.marks_read.borrow(), [vec![ch(1)]]);
+}
+
+/// A conversation marked unread stays so when the reader scrolls on and
+/// leaves at once.
+#[gpui::test]
+fn scrolling_on_keeps_a_conversation_marked_unread(cx: &mut TestAppContext) {
+    for marks in [false, true] {
+        let mut r = open(cx, 80, 40);
+        r.wait(Duration::from_secs(5));
+        r.sent.seen_reads.borrow_mut().clear();
+        if marks {
+            let row = (40..80).find(|ix| {
+                let name = Box::leak(format!("message-row-{ix}").into_boxed_str());
+                r.vcx.debug_bounds(name).is_some()
+            });
+            let row = format!("message-row-{}", row.expect("a row in view") + 1);
+            right_click(&mut r.vcx, Box::leak(row.into_boxed_str()));
+            r.vcx.simulate_keystrokes("u");
+            r.vcx.run_until_parked();
+            assert_eq!(r.sent.actions.borrow().len(), 1);
+        }
+        r.wheel(-300.);
+        r.vcx.simulate_keystrokes("alt-down");
+        r.wait(Duration::from_secs(5));
+        assert_eq!(r.sent.seen_reads.borrow().is_empty(), marks);
+    }
 }
 
 /// Deep in history the bottom of the list is not now: a pill says so, and

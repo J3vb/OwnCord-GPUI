@@ -9,11 +9,13 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
 use owncord_proto::payloads::VoiceWatching;
-use owncord_proto::{ChannelId, ClientMessageId, RequestId, SessionId, UserId, WsErrorCode};
+use owncord_proto::{
+    ChannelId, ClientMessageId, MessageId, RequestId, SessionId, UserId, WsErrorCode,
+};
 
 use crate::accumulator::DeltaSink;
 use crate::asset_api::AssetSource;
@@ -52,7 +54,9 @@ mod subscriptions;
 mod task;
 mod warm_save;
 
-use connection::{AttemptEnd, Inbound, Outbound, Phase, RestartPlan, decode, healthy, write};
+use connection::{
+    AttemptEnd, Heard, Inbound, Outbound, Phase, Probe, RestartPlan, decode, healthy, write,
+};
 use dms::DmDone;
 use handle::random_bytes;
 use history::{FetchResult, PageResult};
@@ -163,17 +167,19 @@ struct Live {
 struct AttemptCtx {
     phase: Phase,
     cseq: CseqTracker,
-    base: Instant,
-    last_rx: Arc<AtomicU64>,
+    heard: Arc<Heard>,
     overflow: Arc<Notify>,
     overflowed: Arc<AtomicBool>,
     writer_failed: Arc<Notify>,
     auth_deadline: Instant,
     gap_at: Option<Instant>,
-    wake_at: Option<Instant>,
-    wake_deadline: Option<Instant>,
+    /// The last question whether the server is still there.
+    probe: Option<Probe>,
     last_tick: Instant,
     last_tick_wall: u64,
+    /// How far the device's clock stepped, in ms, while no answer says yet
+    /// that it was not a sleep.
+    clock_step: i64,
     expect_ready: bool,
     /// `auth_ok` named a replay source this build does not know: a `ready`
     /// that comes anyway starts a new seq epoch.
@@ -257,6 +263,9 @@ struct Task {
     thread_focus_at: Option<Instant>,
     /// Focused windows still to be read once more, and when.
     late_reads: Vec<(WindowKey, Instant)>,
+    /// The history reads that ended a moment ago: a window, or one of its
+    /// messages.
+    landed: Vec<(WindowKey, Option<MessageId>, Instant)>,
     /// The emoji or sticker list could not be read.
     lists_missing: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
@@ -266,6 +275,9 @@ struct Task {
     first_auth: Option<(Instant, Instant)>,
     gap_streak: u32,
     last_gap: Option<Instant>,
+    /// Wall-clock time (Unix ms) a signed-in socket last brought something;
+    /// the voice orchestrator knows about the connection up to then.
+    heard_ms: Option<u64>,
     outstanding_join: Option<(RequestId, ChannelId)>,
     /// The last `voice_join` written, until it is refused. Its refusal still
     /// counts after a token of the channel: that one may have answered an

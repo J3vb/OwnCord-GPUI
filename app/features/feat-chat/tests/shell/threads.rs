@@ -2,7 +2,12 @@
 
 use super::*;
 
-fn moderate(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, on: bool) {
+pub(super) fn moderate(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    on: bool,
+) {
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
     let channels = fixtures::channels()
         .iter()
@@ -336,6 +341,50 @@ fn followed_threads_stand_under_their_channel(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("followed-thread-56").is_none());
 }
 
+/// Channel numbers repeat from server to server: the threads unfolded under
+/// a channel of one stay folded under the same number of another.
+#[gpui::test]
+fn unfolded_threads_belong_to_their_server(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let threads: Vec<_> = (0..7_i64)
+        .map(|n| {
+            let mut t = map_vote(true);
+            t.id = ch(50 + n);
+            t.last_message_at = Some(Arc::from(format!("2026-12-19T1{n}:00:00Z")));
+            t
+        })
+        .collect();
+    thread_delta(&models, &mut vcx, 2, threads.clone());
+    click(&mut vcx, "more-threads-1");
+    assert!(vcx.debug_bounds("followed-thread-50").is_some());
+
+    let other = SessionId::new(2).unwrap();
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, _| s.signed_in("work:8443", "Work", other));
+        models.update(cx, |m, cx| {
+            let kinds = vec![
+                DeltaKind::ChannelTreeChanged {
+                    channels: fixtures::channels().to_vec().into(),
+                },
+                DeltaKind::ThreadsChanged {
+                    threads: threads.into_iter().map(Arc::new).collect(),
+                },
+            ];
+            m.apply_group(DeltaGroup::new(other, Rev(1), kinds), cx);
+        });
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_server(other);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("followed-thread-56").is_some());
+    assert!(vcx.debug_bounds("followed-thread-50").is_none());
+}
+
 /// An archived thread says that sending reopens it; a starter that was
 /// deleted says so in its place.
 #[gpui::test]
@@ -351,6 +400,27 @@ fn the_thread_panel_says_archived_and_deleted_starter(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("thread-archived-note").is_some());
     assert!(vcx.debug_bounds("thread-starter-deleted").is_some());
     assert!(vcx.debug_bounds("thread-starter").is_none());
+}
+
+/// The message a thread began from is hidden while its author is blocked, as
+/// their messages in the chat are.
+#[gpui::test]
+fn a_blocked_persons_starter_is_not_shown_in_the_thread(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    assert!(vcx.debug_bounds("thread-starter").is_some());
+    let author = fixtures::messages(fixtures::GENERAL, 12)[3].author;
+    let mut block = |rev, users| {
+        let kind = owncord_client::types::DeltaKind::BlocksChanged { users };
+        apply(&models, &mut vcx, rev, kind);
+        (
+            vcx.debug_bounds("thread-starter").is_some(),
+            vcx.debug_bounds("thread-starter-blocked").is_some(),
+        )
+    };
+    assert_eq!(block(3, [author].into()), (false, true));
+    assert_eq!(block(4, [].into()), (true, false));
 }
 
 /// Reply, the lists and edit in place work in the thread's own message box.
@@ -493,4 +563,80 @@ fn thread_messages_follow_the_parent_channels_rules(cx: &mut TestAppContext) {
     });
     let own = vcx.read_entity(&shell, |s, cx| s.affordances_for(&own, cx));
     assert!(!own.edit && own.delete, "no edit where posting is refused");
+}
+
+/// `rows` are all of thread 50.
+pub(super) fn replies(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    rows: &Arc<[Arc<owncord_client::types::MessageRow>]>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, HistoryEdge, Rev};
+    let window = WindowKey(ch(50));
+    let kinds = vec![
+        DeltaKind::WindowSnapshot {
+            window,
+            rev: Rev(rev),
+            rows: Arc::clone(rows),
+            stale: false,
+        },
+        DeltaKind::HistoryChanged {
+            window,
+            older: HistoryEdge::End,
+            newer: HistoryEdge::End,
+        },
+    ];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(rev), kinds), cx);
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// A thread shows where its new replies begin and leads back to the newest
+/// one, as a channel does. Mark Unread is offered where the viewer follows
+/// the thread: only there anything counts.
+#[gpui::test]
+fn a_thread_shows_what_is_new_in_it(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UnreadRow};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    let rows = fixtures::messages(50, 40);
+    let mut unread = UnreadRow::default();
+    (unread.unread, unread.last_read) = (30, rows[9].server_id());
+    let kinds = vec![DeltaKind::UnreadChanged {
+        channel: ch(50),
+        unread,
+    }];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
+        });
+    });
+    click(&mut vcx, "thread-chip-3");
+    replies(&models, &mut vcx, 4, &rows);
+    let panel = bounds(&mut vcx, "thread-panel");
+    for part in ["unread-bar", "to-newest"] {
+        let b = bounds(&mut vcx, part);
+        assert!(panel.contains(&b.center()), "{part}: {b:?} in {panel:?}");
+    }
+    let read = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&models, |m, cx| {
+            m.navigator.read(cx).visible_panes().thread_at_bottom
+        })
+    };
+    assert!(!read(&mut vcx), "the newest reply is not in view");
+    click(&mut vcx, "to-newest");
+    vcx.run_until_parked();
+    assert!(read(&mut vcx));
+    assert!(vcx.debug_bounds("unread-bar").is_none());
+
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.affordances_for(&rows[20], cx).mark_unread)
+    };
+    assert!(marks(&mut vcx));
+    thread_delta(&models, &mut vcx, 5, vec![map_vote(false)]);
+    assert!(!marks(&mut vcx));
 }

@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use crate::call::{EngineState, VoiceOwner, VoiceStats};
 use crate::camera::{CameraProblem, CameraState};
-use crate::devices::DeviceReport;
-use crate::screen::{ScreenShareProblem, ScreenShareState};
+use crate::devices::{DeviceId, DeviceReport};
+use crate::rights::ShareRights;
+use crate::screen::{ScreenShareProblem, ScreenShareState, ScreenSource};
 use crate::security::{E2eeFailure, PeerSecurity};
 use crate::sound::{SharedSound, SoundShareProblem, SoundShareState, SoundSource};
 
@@ -72,6 +73,15 @@ pub enum VoiceError {
     /// The camera went off by itself; a [`CameraState::Off`] follows.
     #[error("the camera is off: {0:?}")]
     Camera(CameraProblem),
+    /// The camera the user picked during a call does not work. The one
+    /// before it stays, and is the one to use from now on.
+    #[error("the chosen camera does not work, the one before it stays")]
+    CameraKept {
+        /// The one picked; `None` is the system's default, here and below.
+        wanted: Option<DeviceId>,
+        /// The one that stays.
+        kept: Option<DeviceId>,
+    },
     /// A shared sound stopped by itself; a [`SoundShareState::Off`] follows.
     #[error("the shared sound stopped: {1:?}")]
     SoundShare(SharedSound, SoundShareProblem),
@@ -79,6 +89,15 @@ pub enum VoiceError {
     /// follows.
     #[error("the shared screen stopped: {0:?}")]
     ScreenShare(ScreenShareProblem),
+    /// The screen or window the user picked in place of another does not
+    /// work, and the one before it is still shared.
+    #[error("the chosen screen cannot be shared, the one before it still is")]
+    ScreenShareKept {
+        /// The one picked.
+        picked: ScreenSource,
+        /// The one that is shared.
+        kept: ScreenSource,
+    },
     /// A newer join replaced this one.
     #[error("superseded by a newer join")]
     Superseded,
@@ -126,6 +145,9 @@ pub enum VoiceOutputKind {
     /// (no permission to speak, the AFK channel, a moderator's mute). A
     /// call starts with `false`; sent when it changes.
     ListenOnly(bool),
+    /// What else the media server takes from this user now. A call starts
+    /// with all of it; sent when it changes.
+    ShareRights(ShareRights),
 }
 
 /// One engine output, tagged with the call it belongs to.

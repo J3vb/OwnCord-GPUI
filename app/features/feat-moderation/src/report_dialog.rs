@@ -171,19 +171,22 @@ impl ReportDialog {
             cx,
         );
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let why = answer.await.err().map(refused);
+            let told = this.update(cx, |this, cx| {
                 this.busy = false;
-                match answer {
-                    Ok(()) => {
-                        Toast::new(ToastKind::Success, Text::new(Key::ReportSent)).show(cx);
-                        this.close(cx);
-                    }
-                    Err(e) => this.error = Some(Text::new(refused(e))),
+                match why {
+                    None => this.close(cx),
+                    Some(key) => this.error = Some(Text::new(key)),
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            // Closed before the answer came: how it ended is told anyway.
+            let said = match why {
+                None => Toast::new(ToastKind::Success, Text::new(Key::ReportSent)),
+                Some(key) if told.is_err() => Toast::new(ToastKind::Error, Text::new(key)),
+                Some(_) => return,
+            };
+            cx.update(|cx| said.show(cx));
         })
         .detach();
     }

@@ -118,11 +118,15 @@ impl OverlayHost {
         }
     }
 
-    /// The focus goes to `focus` when the last overlay closes, not to what
-    /// had it when the first one was shown.
-    pub fn back_to(&mut self, focus: FocusHandle) {
-        if let Some(first) = self.stack.first_mut() {
-            first.back = Some(focus);
+    /// What is under the overlays changed and `focus` wants the keyboard:
+    /// it gets it when the last overlay closes. `false` when none is open.
+    pub fn return_to(&mut self, focus: FocusHandle) -> bool {
+        match self.stack.first_mut() {
+            Some(lowest) => {
+                lowest.back = Some(focus);
+                true
+            }
+            None => false,
         }
     }
 

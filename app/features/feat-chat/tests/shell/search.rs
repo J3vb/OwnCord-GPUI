@@ -648,3 +648,40 @@ fn escape_closes_the_overlay_panel_anywhere(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("search-overlay").is_none());
 }
+
+/// A result names who it mentions, and the hits of a direct message stand
+/// under its title, which the server does not send.
+#[gpui::test]
+fn the_results_use_the_names_the_chat_uses(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        fixtures::set_dms(
+            &models,
+            session(),
+            vec![fixtures::dm(70, "robin", 7, "")],
+            cx,
+        );
+    });
+    let hits = vec![
+        hit(100, 1, "general", 1, "**lobby** for <@2>"),
+        hit(101, 70, "", 7, "lobby?"),
+        hit(102, 71, "", 8, "the lobby"),
+    ];
+    script(&sent, 0, Ok(fixtures::search_page(hits, None)));
+    search_for(&mut vcx, "lobby");
+    let groups: Vec<(String, Vec<String>)> = vcx
+        .read_entity(&shell, |s, cx| s.search_groups(cx))
+        .into_iter()
+        .map(|(header, words)| (header.to_string(), words))
+        .collect();
+    assert_eq!(groups[0].1, ["lobby for @fox"]);
+    let titles: Vec<&str> = groups.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "# general \u{b7} 1",
+            "robin \u{b7} 1",
+            "Direct message \u{b7} 1"
+        ]
+    );
+}

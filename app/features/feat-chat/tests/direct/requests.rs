@@ -331,6 +331,20 @@ fn a_late_accept_answer_after_a_server_switch_opens_nothing(cx: &mut TestAppCont
     assert_eq!(r.decisions().len(), 1);
 }
 
+/// The viewer opens another conversation while the server answers: that one
+/// stays, and the accepted one gets its tab.
+#[gpui::test]
+fn a_late_accept_answer_leaves_another_conversation_open(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.set_requests(vec![req(1)]);
+    r.open_requests();
+    r.click("request-accept-0");
+    r.open_tab(0);
+    r.answer_accept(Ok(ch(HELD + 1)));
+    assert_eq!(r.open_dm(), Some(ch(DM)));
+    assert_eq!(r.tabs(), [ch(HELD + 1), ch(DM)]);
+}
+
 /// Edge case (b): a request another device decided leaves by a frame while
 /// its Block confirm is open, or its decision is out: the confirm and the
 /// row go, nothing more is sent, and nothing sticks to a later request

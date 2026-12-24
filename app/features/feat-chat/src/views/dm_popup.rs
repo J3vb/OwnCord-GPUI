@@ -61,7 +61,7 @@ impl DirectDock {
         self.drag = None;
         self.live_size = None;
         if let Some(open) = &self.popup {
-            open.pane.clone().update(cx, Conversation::leave);
+            open.pane.clone().update(cx, |c, cx| c.leave(cx));
         }
         self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
@@ -179,7 +179,6 @@ impl DirectDock {
                 channel,
                 list: list.clone(),
                 line,
-                places: Rc::clone(&self.places),
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today),
                 shell: self.shell.clone(),
@@ -242,11 +241,16 @@ impl DirectDock {
     /// Measures the popup's rows again when a name they may show changed, and
     /// looks at the name in the message box.
     pub(super) fn names_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.places_moved(cx);
+        self.update_placeholder(window, cx);
+        cx.notify();
+    }
+
+    /// The same where nothing else of the popup can have changed.
+    pub(super) fn places_moved(&mut self, cx: &mut Context<Self>) {
         if self.names_seen.moved(self.models.read(cx), cx) {
             self.remeasure(cx);
         }
-        self.update_placeholder(window, cx);
-        cx.notify();
     }
 
     /// Measures the popup's rows again: a timestamp in a message got another

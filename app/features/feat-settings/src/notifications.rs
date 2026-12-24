@@ -222,10 +222,22 @@ impl NotificationsPage {
 
     /// The window opened: the slider shows what is saved.
     pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let saved = self.actions.store().int(registry::SOUND_VOLUME);
-        self.volume.set_value(saved, window, cx);
+        self.show_saved_volume(window, cx);
         self.sync_lists(window, cx);
         self.ask_permission(cx);
+    }
+
+    /// Puts the slider where the saved volume is.
+    pub(crate) fn show_saved_volume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.actions.store().int(registry::SOUND_VOLUME);
+        self.volume.set_value(saved, window, cx);
+        cx.notify();
+    }
+
+    /// Where the thumb of the volume slider stands.
+    #[must_use]
+    pub fn volume_shown(&self, cx: &App) -> i64 {
+        self.volume.value(cx)
     }
 
     fn ask_permission(&mut self, cx: &mut Context<Self>) {

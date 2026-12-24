@@ -25,6 +25,8 @@ use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+pub use fixtures::GENERAL;
+
 /// The forum with posts.
 pub const IDEAS: i64 = 2;
 /// The empty one.
@@ -87,13 +89,14 @@ pub fn ideas(tags: &[i64]) -> ForumBoard {
     }
 }
 
-fn channels(board: &ForumBoard, may_post: bool) -> DeltaKind {
+fn channels(board: &ForumBoard, may_post: bool, may_attach: bool) -> DeltaKind {
     let forum = |c: &Arc<ChannelRow>| {
         let mut c = (**c).clone();
         if c.id == ch(IDEAS) || c.id == ch(HELP) {
             c.kind = ChannelKind::Forum;
             c.forum = Some(Arc::new(board.clone()));
             c.can_send = Some(may_post);
+            c.can_attach = Some(may_attach);
         }
         if c.id == ch(IDEAS) {
             c.topic = Some("One idea per post".into());
@@ -224,6 +227,7 @@ pub struct Forum {
     posts: Rc<Posts>,
     board: ForumBoard,
     may_post: bool,
+    may_attach: bool,
     asked: Rc<RefCell<Vec<ThreadQuery>>>,
     rev: u64,
 }
@@ -271,6 +275,7 @@ impl Forum {
             posts: did,
             board: ideas(&[1, 2, 3, 4, 5]),
             may_post: true,
+            may_attach: true,
             models,
             store,
             answers,
@@ -300,6 +305,27 @@ impl Forum {
         self.settle();
     }
 
+    /// Signs in to a second server and shows it.
+    pub fn show_other_server(&mut self) {
+        let other = SessionId::new(4).unwrap();
+        let models = self.models.clone();
+        self.vcx.update(|_, cx| {
+            let m = models.read(cx);
+            let (servers, navigator) = (m.servers.clone(), m.navigator.clone());
+            servers.update(cx, |s, _| s.signed_in("other.example", "Other", other));
+            navigator.update(cx, |n, cx| {
+                n.open_server(other);
+                cx.notify();
+            });
+        });
+        self.settle();
+    }
+
+    /// The forum's session ends for good.
+    pub fn end_session(&mut self) {
+        self.apply(DeltaKind::SessionEnded);
+    }
+
     /// Times the view looked the members' names up.
     pub fn names_made(&mut self) -> u32 {
         self.vcx.read_entity(&self.view, |v, _| v.names_made())
@@ -316,12 +342,17 @@ impl Forum {
     }
 
     pub fn set_forum(&mut self, board: ForumBoard) {
-        self.apply(channels(&board, self.may_post));
+        self.apply(channels(&board, self.may_post, self.may_attach));
         self.board = board;
     }
 
     pub fn may_post(&mut self, may_post: bool) {
         self.may_post = may_post;
+        self.set_forum(self.board.clone());
+    }
+
+    pub fn may_attach(&mut self, may_attach: bool) {
+        self.may_attach = may_attach;
         self.set_forum(self.board.clone());
     }
 

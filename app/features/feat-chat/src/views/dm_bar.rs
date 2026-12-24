@@ -234,7 +234,8 @@ impl DirectDock {
     pub(super) fn more(&self, hidden: &[ChatLine], cx: &mut Context<Self>) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let any_unread = hidden.iter().any(|l| l.count > 0);
+        // A mute hides messages, never a mention.
+        let any_unread = (hidden.iter()).any(|l| l.mentions > 0 || (l.count > 0 && !l.muted));
         let bounds = Rc::clone(&self.more_bounds);
         owncord_ui::pressable(div().id("dm-tabs-more"), cx)
             .debug_selector(|| "dm-tabs-more".into())

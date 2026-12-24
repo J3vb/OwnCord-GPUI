@@ -10,15 +10,16 @@ use std::time::Duration;
 use futures_util::Stream;
 use livekit::e2ee::EncryptionType;
 use livekit::prelude::{
-    RemoteParticipant, RemoteTrackPublication, RemoteVideoTrack, TrackDimension, TrackKind,
-    TrackSource,
+    RemoteParticipant, RemoteTrack, RemoteTrackPublication, RemoteVideoTrack, TrackDimension,
+    TrackKind, TrackSource,
 };
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use owncord_voice_api::{PictureSize, VideoKind, VideoSource};
 use tokio::task::AbortHandle;
 
-use super::identity_user;
 use super::livekit::{Subscription, classify_subscription};
+use super::stream_stats::{self, StreamCounters};
+use super::{BoxFuture, identity_user};
 use crate::video::Frame;
 
 /// Decoded frames of one remote track; only the newest waits.
@@ -192,6 +193,17 @@ impl VideoReceiver {
             self.settle(&mut receiving);
         }
         refused
+    }
+
+    /// How `source` arrives now.
+    pub(super) fn counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        let track = self.lock().published.get(&source).and_then(|p| p.track());
+        Box::pin(async move {
+            match track {
+                Some(RemoteTrack::Video(track)) => stream_stats::counters(track.get_stats()).await,
+                _ => None,
+            }
+        })
     }
 
     /// Treats a new publication as wanted or not, in place of an older one

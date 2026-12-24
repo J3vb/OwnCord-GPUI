@@ -1044,16 +1044,17 @@ Requirements with stable IDs; PRs and tests cite them.
   rejects userinfo, other schemes, empty host, any path other than `/`,
   control characters and whitespace. Hosts are keyed in punycode. What a user
   typed or pasted goes through `ServerAddr::parse_typed` first (D-268).
-- **NET-2** Plain HTTP only to loopback IP literals behind a developer setting,
-  marked unencrypted in the UI.
+- **NET-2** The app speaks no plain HTTP. `AddrPolicy` can allow it to loopback
+  IP literals, for tests and the interop peer; nothing in the app turns it on.
 - **NET-3** Byte caps: WS 2 MiB (`ready` and `auth_ok` 32 MiB); REST per route, read by streaming
   (`Content-Length` then a counting reader).
 - **NET-4** Bounded queues everywhere (section 3.3).
 - **NET-5** Checked or saturating arithmetic on every wire counter.
 - **NET-6** Server strings are plain text: control characters stripped, length
   capped, bidi isolated.
-- **NET-7** Timeouts on connect, handshake, auth reply, each REST call, each
-  download (idle and total), LiveKit connect, keychain calls.
+- **NET-7** Timeouts on connect, handshake, auth reply, each REST call (a
+  `GET` idle and total), each download (idle and total), LiveKit connect,
+  keychain calls.
 
 ### 7.3 Secrets
 
@@ -1066,7 +1067,8 @@ Requirements with stable IDs; PRs and tests cite them.
   TOTP data, identity private keys, room and frame keys, LiveKit tokens,
   unsent message text.
 - **KEY-4** No Secret Service available (D-486): default "do not remember" with an
-  explanation; an opt-in sealed-file fallback with a visible warning.
+  explanation; an opt-in sealed-file fallback with a visible warning, offered at
+  the sign-in and at the join of a call (D-516).
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the
@@ -1322,7 +1324,11 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     join was granted meanwhile, an unanswered or refused join is also taken
     back with a `voice_leave`. A grant for another channel that comes after
     its join was given up ends the held call, since the server moved the
-    user out of it, and is left too. A call held on another
+    user out of it, and is left too. A join whose socket drops before the
+    answer is given up the same way; out of a held call, a `ready` or
+    replayed `voice_state` that shows the user in its channel means the
+    server made the switch, and the client leaves and joins there once more
+    for a token. A call held on another
     session's server gets its `voice_leave` only once the new token is here.
   - `voice_disconnected` "Call moved to another device" sets
     `ElsewhereOnAccount` and never triggers a rejoin.
@@ -1346,7 +1352,9 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     followed after 1 s by one join without `user_initiated`. When a
     `voice_state` in that second shows the user in a call on another device,
     the call is there now and no join follows. A refusal of that join, or a
-    `voice_disconnected`, ends the call and tells the user.
+    `voice_disconnected`, ends the call and tells the user. After more than
+    5 min without the server, time asleep included, the call is over instead
+    (D-515).
   - A `voice_moved` rejoins the
     new channel with one ordinary `voice_join`, also when it answers the
     session's outstanding join (a join-to-create hub is answered with
@@ -1366,8 +1374,8 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_moved` from a session that neither owns the call, has a join
     outstanding nor just had its call ended by the server, are ignored for
     the call.
-- libwebrtc and audio devices initialise on first join only. Linux raises
-  `RLIMIT_RTPRIO` through `owncord-platform` before first join.
+- libwebrtc and audio devices initialise on first join only. The device
+  callbacks run at raised priority on Windows, not on Linux (D-514).
 
 ### 9.3 Signalling TLS
 
@@ -1385,7 +1393,7 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - Media (DTLS-SRTP) is not pinned; confidentiality comes from E2EE.
 - `LiveKitClients` (D-54) checks each URL before it dials: `wss`/`https`
   only to a host key with a pin; plain `ws`/`http` only to a loopback IP
-  under the developer setting (NET-2); no userinfo. The pin is read at each
+  where the policy allows it (NET-2); no userinfo. The pin is read at each
   connect, so a confirmed, changed or forgotten pin applies to the next
   one. A first-use or changed certificate fails the handshake; the prompt
   is the server connection's to raise, never the voice join's. Signalling
@@ -1491,6 +1499,9 @@ VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread 
 - Ceilings (16,384 px side, 8K) before allocating. Local previews use the
   same path, capped to tile size and 30 fps.
 - Pop-out tiles are separate GPUI windows with a view of their own.
+- How a stream goes (rate, codec, loss, what holds one of the user's own back)
+  is read from its counters once a second, and only while an `InfoWatch` of it
+  is open (UI-183).
 - The call announces the video formats libwebrtc finds a decoder for on this
   PC, out of VP8, H.264 and VP9 (D-281).
 
@@ -1907,8 +1918,8 @@ source path in a comment at the top.
 - **Local server:** `scripts/realserver.sh build` builds the OwnCord server at
   the pinned commit and `scripts/realserver.sh test` runs the scenarios against
   it, one fresh server and LiveKit per test (D-32).
-- **Plain HTTP for local work:** enable the developer setting and connect to
-  `http://127.0.0.1:<port>` (NET-2); the UI marks it unencrypted.
+- **No plain HTTP for local work:** a local server is reached over HTTPS like
+  any other (NET-2); the app asks about its own certificate once.
 - **Checks** before a push: `cargo fmt --all -- --check`, `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` (or
   `cargo test`), `cargo xtask`, `scripts/check-rules.sh` (Node) and

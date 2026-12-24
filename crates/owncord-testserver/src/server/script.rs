@@ -33,6 +33,9 @@ pub struct Script {
     pub voice_replayed_last: bool,
     /// Refuse every `chat_send` with this error code (nothing is stored).
     pub refuse_sends: Option<&'static str>,
+    /// Refuse every `presence_update` that sets a custom status with this
+    /// error code.
+    pub refuse_status: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
@@ -43,6 +46,8 @@ pub struct Script {
     pub auth_ok_patch: Option<Value>,
     /// Replace these keys of the next `ready`s, one entry each.
     pub ready_patches: VecDeque<Value>,
+    /// Hold each `ready` until `FakeServer::release_ready`.
+    pub hold_ready: bool,
     /// The patches above are wrong on purpose: patched frames go out without
     /// the check against the real server's shapes.
     pub patches_are_wrong: bool,
@@ -59,6 +64,10 @@ pub struct Script {
     pub refuse_joins: Vec<(i64, &'static str)>,
     /// Voice channels with a password: a `voice_join` needs it.
     pub voice_passwords: Vec<(i64, &'static str)>,
+    /// The next `voice_join` is taken, and the connection drops before the
+    /// client hears of it: the call is waiting for that device's next one, as
+    /// the server keeps a call over a short drop.
+    pub cut_at_join: bool,
     /// Swallow `voice_join` entirely (no seat, no answer).
     pub swallow_joins: bool,
     /// End a call without the `voice_leave` broadcast, as if it is late.

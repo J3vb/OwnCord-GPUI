@@ -210,7 +210,7 @@ impl Text {
                 Some(close) => {
                     let name = tail.get(1..close).unwrap_or("");
                     match self.args.iter().find(|(n, _)| *n == name) {
-                        Some((_, v)) => out.push_str(v),
+                        Some((_, v)) => out.push_str(&owncord_text::isolate(v)),
                         None => out.push_str(tail.get(..=close).unwrap_or("")),
                     }
                     rest = tail.get(close + 1..).unwrap_or("");
@@ -252,5 +252,8 @@ mod tests {
         let t = Text::new(Key::ComposerPlaceholder).arg("other", "x");
         assert_eq!(t.resolve().as_ref(), "Message #{channel}");
         assert_eq!(Text::new(Key::Direct).resolve().as_ref(), "Direct");
+        // A right-to-left name does not move the words around it.
+        let t = Text::new(Key::ComposerPlaceholder).arg("channel", "דנה");
+        assert_eq!(t.resolve().as_ref(), "Message #\u{2068}דנה\u{2069}");
     }
 }

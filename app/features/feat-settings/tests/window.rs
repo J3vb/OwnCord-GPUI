@@ -89,7 +89,7 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     let (view, fake, mut vcx, models) = open(cx);
     open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
     let label = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput, cx))
+        vcx.update(|_, cx| view.read(cx).device_label(DeviceKind::AudioInput))
     };
     assert_eq!(label(&mut vcx), "System default");
 
@@ -104,14 +104,11 @@ fn a_device_pick_is_saved_and_a_missing_device_says_so(cx: &mut TestAppContext) 
     );
     assert_eq!(label(&mut vcx), "Desk mic");
 
-    // A device that was unplugged keeps its pick and says so.
-    fake.store
-        .set(
-            registry::INPUT_DEVICE,
-            SettingValue::Text(Arc::from("gone")),
-        )
-        .unwrap();
-    assert_eq!(label(&mut vcx), "gone (not connected)");
+    // A device that was unplugged keeps its pick and says so. Its id says
+    // nothing to the user, so it never shows.
+    let kind = DeviceKind::AudioInput;
+    fake.store.pick_device(kind, "gone", "").unwrap();
+    assert_eq!(label(&mut vcx), "Your device (not connected)");
 
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::AudioInput, "", cx));
@@ -415,34 +412,6 @@ fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut Test
 }
 
 #[gpui::test]
-fn a_bad_name_or_a_failed_save_keeps_the_edits_and_says_why(cx: &mut TestAppContext) {
-    let (view, fake, mut vcx, models) = open(cx);
-    own_row_changes(&mut vcx, &models, owl());
-    open_tab(&mut vcx, &models, SettingsTab::Account);
-
-    type_name(&mut vcx, &"x".repeat(33));
-    click(&mut vcx, "settings-profile-save");
-    assert!(fake.profile_saves.borrow().is_empty(), "no request");
-    let problem = vcx.update(|_, cx| view.read(cx).profile(cx).field_problem(cx));
-    assert_eq!(problem, Some(owncord_ui::Key::ProfileNameTooLong));
-
-    type_name(&mut vcx, "Owlet");
-    *fake.profile_fails.borrow_mut() = Some(ProfileEditError::RateLimited);
-    click(&mut vcx, "settings-profile-save");
-    assert_eq!(fake.profile_saves.borrow().len(), 1);
-    let state = vcx.update(|_, cx| view.read(cx).profile(cx).state);
-    assert_eq!(
-        state,
-        feat_settings::profile::SaveState::Failed(owncord_ui::Key::ProfileRateLimited)
-    );
-    assert_eq!(name_value(&mut vcx, &view), "Owlet");
-    assert!(vcx.update(|_, cx| view.read(cx).profile(cx).dirty(cx)));
-    // A server change while editing does not wipe the edits.
-    own_row_changes(&mut vcx, &models, owl().with_display_name(Some("Barn Owl")));
-    assert_eq!(name_value(&mut vcx, &view), "Owlet");
-}
-
-#[gpui::test]
 fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
     own_row_changes(&mut vcx, &models, owl());
@@ -713,6 +682,21 @@ fn the_dm_switches_save_through_the_server_and_a_refusal_keeps_its_value(cx: &mu
         })
     );
     assert_eq!(state.dm_problem, Some(owncord_ui::Key::PrivacyRateLimited));
+
+    // No answer came, and the change was made (from this device or another):
+    // the switch shows what the server says now.
+    *fake.privacy_fails.borrow_mut() = Some(PrivacyError::Unconfirmed);
+    fake.dm.set(DmPrivacy {
+        allow_member_dms: true,
+        message_requests: false,
+    });
+    click(&mut vcx, "settings-allow-member-dms-on");
+    let state = vcx.update(|_, cx| view.read(cx).privacy(cx).clone());
+    let feat_settings::privacy::Load::Ready(shown) = state.dm else {
+        panic!("read again");
+    };
+    assert!(shown.allow_member_dms);
+    assert_eq!(state.dm_problem, Some(owncord_ui::Key::AccountUnconfirmed));
 }
 
 #[gpui::test]
@@ -1314,7 +1298,7 @@ fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
     assert_eq!(text(registry::VIDEO_FORMAT).as_deref(), Some("h264"));
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.pick_device(DeviceKind::Camera, "cam-1", cx));
-        let label = view.read(cx).device_label(DeviceKind::Camera, cx);
+        let label = view.read(cx).device_label(DeviceKind::Camera);
         assert_eq!(label, "Webcam");
     });
 }
@@ -1342,6 +1326,24 @@ fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-share_copy-on");
     assert_eq!(on(registry::SHARE_CURSOR), Some(false));
     assert_eq!(on(registry::SHARE_COPY), Some(true));
+}
+
+/// Another mode brings the rate that goes with it; the same one pressed
+/// again leaves the rate.
+#[gpui::test]
+fn another_share_mode_brings_its_rate(cx: &mut TestAppContext) {
+    let (_view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    for (button, rate) in [
+        ("settings-share_mode-motion", "60"),
+        ("settings-share_fps-15", "15"),
+        ("settings-share_mode-motion", "15"),
+        ("settings-share_mode-detail", "30"),
+    ] {
+        click(&mut vcx, button);
+        let value = fake.store.get(registry::SHARE_FPS).unwrap();
+        assert_eq!(value.as_text(), Some(rate), "{button}");
+    }
 }
 
 /// UI-73: the graphics card shows only where there is a choice (Windows);
@@ -1392,9 +1394,14 @@ fn an_import_from_the_open_window_moves_the_sliders(cx: &mut TestAppContext) {
     fake.store
         .set(registry::FONT_SIZE, SettingValue::Int(18))
         .unwrap();
+    fake.store
+        .set(registry::SOUND_VOLUME, SettingValue::Int(40))
+        .unwrap();
     vcx.update(|window, cx| view.update(cx, |v, cx| v.import_now(window, cx)));
     let shown = vcx.update(|_, cx| view.read(cx).slider_value(registry::FONT_SIZE, cx));
     assert_eq!(shown, Some(18));
+    let volume = vcx.update(|_, cx| view.read(cx).notifications().read(cx).volume_shown(cx));
+    assert_eq!(volume, 40);
 }
 
 #[gpui::test]
@@ -1486,3 +1493,5 @@ fn a_new_own_name_redraws_the_window(cx: &mut TestAppContext) {
     own_row_changes(&mut vcx, &models, row("night owl"));
     assert!(drawn.get() > 0);
 }
+#[path = "window/profile.rs"]
+mod profile;

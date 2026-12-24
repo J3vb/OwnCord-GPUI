@@ -1,0 +1,76 @@
+//! What the user shares now, and what they shared before it.
+
+use gpui::{Context, SharedString};
+use owncord_client::types::ScreenSource;
+
+use super::{ScreenShares, ShareChoice, Shared};
+
+impl ScreenShares {
+    /// Shares `source` from now on, also in place of another one.
+    pub(super) fn share(
+        &mut self,
+        source: ScreenSource,
+        name: SharedString,
+        choice: ShareChoice,
+        cx: &mut Context<Self>,
+    ) {
+        let share = choice.share(source, &self.actions.store());
+        let next = Shared {
+            share,
+            name,
+            choice,
+        };
+        let on = self.on(cx);
+        let before = self.shared.replace(next).filter(|_| on);
+        match before {
+            Some(before) => {
+                self.earlier
+                    .retain(|s| s.share.source != before.share.source);
+                self.earlier.push(before);
+            }
+            None => self.earlier.clear(),
+        }
+        self.actions.share_screen(Some(share), choice.sound, cx);
+        cx.notify();
+    }
+
+    /// The source `picked` does not work, and `kept` is still shared.
+    pub(super) fn go_back(
+        &mut self,
+        picked: ScreenSource,
+        kept: ScreenSource,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shared.as_ref().map(|s| s.share.source) == Some(picked)
+            && let Some(at) = self.earlier.iter().position(|s| s.share.source == kept)
+        {
+            self.shared = Some(self.earlier.remove(at));
+            cx.notify();
+        }
+    }
+
+    /// Goes on with what is shared in another way.
+    pub(super) fn set_choice(&mut self, choice: ShareChoice, cx: &mut Context<Self>) {
+        if let Some(Shared { share, name, .. }) = self.shared.clone() {
+            self.share(share.source, name, choice, cx);
+        }
+    }
+
+    /// The pointer and the small copy follow the settings while something is
+    /// shared.
+    pub(super) fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        let on = self.on(cx);
+        let Some(Shared { share, choice, .. }) = self.shared.as_ref().filter(|_| on) else {
+            return;
+        };
+        let choice = *choice;
+        if choice.share(share.source, &self.actions.store()) != *share {
+            self.set_choice(choice, cx);
+        }
+    }
+
+    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+        self.actions.share_screen(None, false, cx);
+        self.close_card(cx);
+    }
+}

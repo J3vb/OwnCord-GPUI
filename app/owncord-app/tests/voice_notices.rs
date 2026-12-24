@@ -10,7 +10,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, px};
 use owncord_app::platform::MainWindow;
 use owncord_app::voice_notices::show;
 use owncord_client::types::{
-    CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
+    CallEnd, CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, ScreenShareProblem,
     SessionId, SharedSound, SoundShareProblem, UserId, VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
@@ -36,7 +36,7 @@ fn open(cx: &mut TestAppContext) -> Entity<ViewModels> {
     })
 }
 
-/// The toast `notice` shows, if any.
+/// The toast `notice` shows, if any. One of an earlier notice may still stand.
 fn said(
     notice: &VoiceNotice,
     models: &Entity<ViewModels>,
@@ -44,8 +44,10 @@ fn said(
 ) -> Option<(ToastKind, String)> {
     cx.update(|cx| {
         owncord_ui::toast::clear(cx);
+        let before = shown(cx).len();
         show(notice, models, cx);
-        shown(cx).pop().map(|t| (t.kind, t.message))
+        let new = shown(cx).split_off(before).pop();
+        new.map(|t| (t.kind, t.message))
     })
 }
 
@@ -113,6 +115,22 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
             "You don't have permission to join that voice channel.",
         ),
         (
+            Some(WsErrorCode::TimedOut),
+            "You're timed out and can't join voice right now",
+        ),
+        (
+            Some(WsErrorCode::NewMemberWait),
+            "New members can't join voice yet",
+        ),
+        (
+            Some(WsErrorCode::VoiceError),
+            "Voice is not available on this server right now",
+        ),
+        (
+            Some(WsErrorCode::BadRequest),
+            "This voice channel was deleted or archived",
+        ),
+        (
             Some(WsErrorCode::Internal),
             "Couldn't join voice. Try again.",
         ),
@@ -137,10 +155,10 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
 fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     use ToastKind::{Error, Info};
     let models = open(cx);
-    let ended = |moved_to_other_device| VoiceNotice::Disconnected {
+    let ended = |end| VoiceNotice::Disconnected {
         session: session(1),
         channel: channel(LOUNGE),
-        moved_to_other_device,
+        end,
     };
     let failed = |error, was_connected| VoiceNotice::Failed {
         session: session(1),
@@ -151,12 +169,59 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
     let device = |kind, status| VoiceNotice::Device(DeviceReport { kind, status });
     for (notice, want) in [
         (
-            ended(false),
+            ended(CallEnd::Unsaid),
             Some((Error, "You were disconnected from voice")),
         ),
         (
-            ended(true),
-            Some((Info, "Your call moved to another device.")),
+            ended(CallEnd::Moderator),
+            Some((Error, "You were disconnected from voice by a moderator.")),
+        ),
+        (
+            ended(CallEnd::ChannelGone),
+            Some((Error, "This voice channel was deleted or archived.")),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::Forbidden)),
+            Some((
+                Error,
+                "You no longer have permission to be in that voice channel.",
+            )),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::ChannelFull)),
+            Some((
+                Error,
+                "You were disconnected from voice, and the channel is full now.",
+            )),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::PasswordRequired)),
+            Some((
+                Error,
+                "You were disconnected from voice. The channel asks for a password now: join it again.",
+            )),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::NotFound)),
+            Some((Error, "This voice channel was deleted or archived.")),
+        ),
+        (
+            ended(CallEnd::Refused(WsErrorCode::Internal)),
+            Some((Error, "You were disconnected from voice.")),
+        ),
+        (
+            ended(CallEnd::OtherDevice),
+            Some((Info, "Your call goes on on another device.")),
+        ),
+        (
+            VoiceNotice::EndedWhileAway {
+                session: session(1),
+                channel: channel(LOUNGE),
+            },
+            Some((
+                Info,
+                "You left the voice channel because you were offline for more than 5 minutes",
+            )),
         ),
         (
             failed(VoiceError::Connect, false),
@@ -222,17 +287,32 @@ fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::Camera(CameraProblem::NotAllowed),
-            "You may not show your camera in this channel.",
+            "You don't have permission to use video here.",
         ),
         (
             refused(Some(WsErrorCode::VideoLimit)),
             "This channel has reached its video limit.",
+        ),
+        (
+            refused(Some(WsErrorCode::TimedOut)),
+            "You're timed out and can't turn on your camera right now.",
+        ),
+        (
+            refused(Some(WsErrorCode::NewMemberWait)),
+            "New members can't turn on their camera yet.",
+        ),
+        (
+            refused(Some(WsErrorCode::VoiceError)),
+            "Voice is not available on this server right now.",
         ),
         (refused(None), "The server did not turn your camera on."),
     ] {
         let got = said(&notice, &models, cx);
         assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
     }
+    let text = "Couldn't use that camera. Still using the previous one.".to_owned();
+    let kept = said(&VoiceNotice::CameraKept, &models, cx);
+    assert_eq!(kept, Some((ToastKind::Warning, text)));
 }
 
 #[gpui::test]
@@ -253,8 +333,24 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
             "Couldn't start screen sharing. Try again.",
         ),
         (
+            VoiceNotice::ScreenShare(ScreenShareProblem::Stopped),
+            "Your screen share stopped",
+        ),
+        (
             refused(Some(WsErrorCode::Forbidden)),
             "You don't have permission to share your screen here.",
+        ),
+        (
+            refused(Some(WsErrorCode::TimedOut)),
+            "You're timed out and can't share your screen right now.",
+        ),
+        (
+            refused(Some(WsErrorCode::NewMemberWait)),
+            "New members can't share their screen yet.",
+        ),
+        (
+            refused(Some(WsErrorCode::VoiceError)),
+            "Voice is not available on this server right now.",
         ),
         (refused(None), "The server did not start your screen share."),
         (
@@ -273,6 +369,12 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     let quiet = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::Failed);
     let text = "Couldn't share this sound. The picture is still shared.".to_owned();
     assert_eq!(said(&quiet, &models, cx), Some((ToastKind::Warning, text)));
+    let kept = said(&VoiceNotice::ScreenShareKept, &models, cx);
+    let text = "Couldn't change what you're sharing".to_owned();
+    assert_eq!(kept, Some((ToastKind::Warning, text)));
+    // Its window goes too, and that is said.
+    let gone = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone);
+    assert_eq!(said(&gone, &models, cx), None);
 }
 
 /// A camera or share that stops says why in the call's own window; the end of
@@ -293,7 +395,7 @@ fn a_call_in_its_own_window_says_there_what_stopped(cx: &mut TestAppContext) {
     let over = VoiceNotice::Disconnected {
         session: session(1),
         channel: channel(LOUNGE),
-        moved_to_other_device: false,
+        end: CallEnd::Unsaid,
     };
     assert!(said(&over, &models, cx).is_some());
     assert_eq!(call.read_with(cx, |t, _| t.shown().len()), here.len());

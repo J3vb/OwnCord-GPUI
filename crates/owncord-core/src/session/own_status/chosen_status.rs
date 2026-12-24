@@ -173,7 +173,7 @@ mod tests {
         let t0 = Instant::now();
         let refuse = |p: &mut PresenceOut| {
             send(p, 1, t0);
-            assert!(p.refused(id(1), Some(WsErrorCode::BadRequest), t0));
+            assert!((p.refused(id(1), Some(WsErrorCode::BadRequest), t0)).is_some());
         };
         let mut p = PresenceOut::new(false, None);
         p.signed_in(Some(Online));

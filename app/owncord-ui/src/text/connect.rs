@@ -149,6 +149,14 @@ keys! {
     ErrorRateLimited = "Too many requests. Try again later.";
     /// What the user did was not sent: there is no connection.
     ErrorNotConnected = "Not connected. Try again when you're back online.";
+    /// Refused: the server's wait for new members runs.
+    ErrorNewMember = "New members wait a few minutes before they can do this.";
+    /// Refused: a moderator's timeout runs.
+    ErrorTimedOut = "You can't do this while you are timed out.";
+    /// Refused: too many mentions.
+    ErrorMentions = "Too many mentions: wait a moment.";
+    /// The server gave up on the request; nothing happened.
+    ErrorTookTooLong = "The server took too long. Try again.";
     /// The server address is empty.
     HostRequired = "Server address is required.";
     /// The server address does not parse.
@@ -318,7 +326,13 @@ keys! {
         "Couldn't keep you signed in to {server} on this PC. You will need your password at the next start.";
     /// The system keychain did not open.
     NoKeychain =
-        "Your system's password store is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again.";
+        "Your system's password store is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. If it is locked, unlock it and sign in again.";
+    /// The unsent text of the last run does not open.
+    UnsentSetAside =
+        "Messages and drafts you had not sent on {server} couldn't be read, so they are not back. OwnCord put their file aside.";
+    /// The unsent text of the last run could not be read this time.
+    UnsentNotRead =
+        "Messages and drafts you had not sent on {server} couldn't be read just now. They are still on this PC: restart OwnCord to get them back. Until then nothing you leave unsent is kept.";
     /// A log out left something behind on this PC.
     LogOutNotRemoved =
         "You are logged out of {server}, but some of what this PC saved for the account is still there. OwnCord tries to remove it again at the next start.";

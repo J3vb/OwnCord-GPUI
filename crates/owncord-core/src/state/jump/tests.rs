@@ -285,3 +285,59 @@ fn the_rows_read_around_a_target_show_their_thread_chip() {
         .unwrap();
     assert_eq!(row.thread, ChannelId::new(91));
 }
+
+/// The server's clock can be off from this device's: a poll read around a
+/// target ends at the same moment here as one read in a page.
+#[test]
+fn a_poll_read_around_a_target_ends_on_this_devices_clock() {
+    let poll = serde_json::json!({
+        "question": "Lunch?", "answers": [{"answer_id": 1, "text": "yes", "emoji": null}],
+        "expires_at": "2026-12-16T01:00:00Z", "ended": false,
+        "results": {
+            "version": 1, "total_voters": 0, "me": [],
+            "counts": [{"answer_id": 1, "count": 0}]
+        }
+    });
+    let ends = |offset| {
+        let mut s = opened();
+        s.clock_offset_ms = offset;
+        s.jump_to(w(), mid(100));
+        let t = s.begin_fetch(w()).unwrap();
+        let mut messages: Vec<_> = (50..=149).map(wire).collect();
+        messages[50].poll = Some(serde_json::from_value(poll.clone()).unwrap());
+        let page = AroundPage {
+            messages: messages.into_iter().collect(),
+            has_more_before: true,
+            has_more_after: true,
+        };
+        s.finish_around(t, &page, true, Rev(2));
+        let win = s.window(w()).unwrap();
+        let row = win.rows().find(|r| r.poll.is_some()).unwrap();
+        row.poll.as_ref().unwrap().expires_at_ms.unwrap()
+    };
+    assert_eq!(ends(0) - ends(60_000), 60_000);
+}
+
+/// Old history is left with the visit: the channel opens at its newest
+/// messages again. Edge case: a jump sent just before the reader left and
+/// came back is still owed.
+#[test]
+fn a_channel_left_in_old_history_opens_at_the_newest_messages() {
+    let mut s = opened();
+    s.jump_to(w(), mid(100));
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_around(t, &around(50..=149, true, true), true, Rev(2));
+    let left = s.mark_stale(w(), &[]);
+    let unloaded =
+        |k: &DeltaKind| matches!(k, DeltaKind::MessagesUnloaded { keys, .. } if keys.len() == 100);
+    assert!(left.iter().any(unloaded), "the view lets go of them too");
+    s.open_window(w(), false);
+    let t = s.begin_fetch(w()).unwrap();
+    assert_eq!(t.anchor, None);
+
+    let mut s = opened();
+    s.jump_to(w(), mid(100));
+    s.mark_stale(w(), &[]);
+    s.open_window(w(), false);
+    assert_eq!(s.begin_fetch(w()).unwrap().anchor, Some(mid(100)));
+}

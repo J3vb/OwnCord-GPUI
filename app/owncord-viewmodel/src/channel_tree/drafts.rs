@@ -39,6 +39,18 @@ impl ChannelTree {
             || self.groups.iter().any(|g| g.key == GroupKey::Category(id))
     }
 
+    /// The categories a channel can be put in, by name, in the server's
+    /// order: the server's list, and those the channels name. Someone who
+    /// was just let to manage them has no list yet.
+    pub fn known_categories(&self) -> Vec<(CategoryId, Arc<str>)> {
+        let named = |g: ChannelGroup| match (g.key, g.name) {
+            (GroupKey::Category(id), Some(name)) => Some((id, name)),
+            _ => None,
+        };
+        let groups = self.managed_sidebar(&SidebarPins::new());
+        groups.into_iter().filter_map(named).collect()
+    }
+
     /// The position that puts `draft` last in its group: one past the
     /// highest there, or past every channel's in an empty group.
     pub fn next_position(&self, draft: &ChannelDraft) -> i64 {
@@ -88,6 +100,8 @@ impl ChannelTree {
 
 #[cfg(test)]
 mod tests {
+    use owncord_client::types::{CategoryRow, Delta, DeltaKind, Rev, SessionId};
+
     use super::super::moves_tests::{cat, tree};
     use super::*;
 
@@ -115,6 +129,33 @@ mod tests {
         assert_eq!(place(ChannelKind::Forum, None), (loose, 1, 1));
         let voice = GroupKey::VoiceFallback;
         assert_eq!(place(ChannelKind::Voice, None), (voice, 1, 3));
+    }
+
+    /// Without the server's list the categories are the ones in use; with it
+    /// they come in its order, the empty ones too.
+    #[test]
+    fn the_categories_in_use_are_known_without_a_list() {
+        let mut t = tree();
+        let known = |t: &ChannelTree| -> Vec<i64> {
+            let ids = t.known_categories().into_iter();
+            ids.map(|(id, _)| id.get()).collect()
+        };
+        assert_eq!(known(&t), [4, 5]);
+        let row = |id, name: &str, position| {
+            Arc::new(CategoryRow {
+                id: cat(id),
+                name: name.into(),
+                position,
+            })
+        };
+        t.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(2),
+            kind: DeltaKind::CategoriesChanged {
+                categories: Arc::from([row(6, "empty", 0), row(5, "B", 1), row(4, "A", 2)]),
+            },
+        });
+        assert_eq!(known(&t), [6, 5, 4]);
     }
 
     /// On a server without a channel the groups are made up.

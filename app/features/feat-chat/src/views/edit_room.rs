@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, ChannelOp};
-use owncord_ui::dialog::{buttons, close_later, error_line, frame};
+use owncord_ui::dialog::{buttons, close_later, error_line, frame, tell_if_closed};
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
 
@@ -141,16 +141,17 @@ impl EditRoom {
         self.busy = true;
         let answer = (self.source.chat).manage_channels(self.source.session, op, cx);
         cx.spawn(async move |me, cx| {
-            let result = answer.await;
-            me.update(cx, |d, cx| {
+            let why = |e| Text::new(channel_change(e, Key::RoomUpdateFailed));
+            let why = answer.await.err().map(why);
+            let told = me.update(cx, |d, cx| {
                 d.busy = false;
-                match result {
-                    Ok(()) => d.close(cx),
-                    Err(e) => d.error = Some(Text::new(channel_change(e, Key::RoomUpdateFailed))),
+                d.error.clone_from(&why);
+                if d.error.is_none() {
+                    d.close(cx);
                 }
                 cx.notify();
-            })
-            .ok();
+            });
+            cx.update(|cx| tell_if_closed(&told, why, cx));
         })
         .detach();
     }

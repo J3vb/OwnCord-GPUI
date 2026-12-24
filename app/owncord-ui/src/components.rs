@@ -364,7 +364,10 @@ impl RenderOnce for ChannelRowView {
             .cursor_pointer()
             .map(|d| {
                 if lit {
-                    d.bg(c.bg_active).text_color(c.header_primary)
+                    // GPUI notes that the pointer left only for a row with a
+                    // hover style: without one this row would still look
+                    // hovered once another is lit.
+                    d.bg(c.bg_active).text_color(c.header_primary).hover(|s| s)
                 } else if bright {
                     d.text_color(c.header_primary)
                         .font_weight(FontWeight::SEMIBOLD)

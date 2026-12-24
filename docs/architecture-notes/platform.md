@@ -37,11 +37,12 @@ it.
 ## 2. Single instance (DL-3, DL-4; D-41)
 
 Decided in `main` before logging, the runtime, the client or GPUI start, so a
-second launch touches no file of the primary and exits in milliseconds.
+second launch touches no saved file of the primary and exits in milliseconds.
 
 | | Linux | Windows |
 | --- | --- | --- |
 | Lock | `flock(LOCK_EX \| LOCK_NB)` on `instance.lock` in the instance dir | named mutex `Local\com.owncord.native.<user SID>` |
+| Data folder | a second `flock` on `data.lock` in the data folder, taken after the first: two launches with different runtime directories (a shell without the session's variables) have different instance dirs but share their files. Busy counts as an instance that does not answer; a folder that takes no lock is ignored | none: the mutex does not depend on the environment |
 | Held | the lock fd lives until process exit (never dropped with the listener) | the mutex handle lives until process exit |
 | Instance dir | `$XDG_RUNTIME_DIR/com.owncord.native/` (0700); without `XDG_RUNTIME_DIR`, the owner-only data dir; refused unless a real directory owned by the user with mode 0700; the socket path must fit 108 bytes | none |
 | Channel | Unix socket `instance.sock`, a file-path name (never an abstract name), mode 0600; bound only by the lock holder after unlinking a stale file | pipe `\\.\pipe\com.owncord.native.<user SID>.<session id>` (pipe names are machine-wide, the mutex is per session) with an explicit DACL for the user's SID only; remote clients rejected; up to 6 instances (4 busy, 1 refused, 1 waiting) |
@@ -188,16 +189,18 @@ attention (G-261).
      message.
   2. **`channel_activity`** entries (every other readable channel). Skipped:
      the main pane's channel, unknown ids, DMs (their own `chat_message`
-     arrives), and a message id at or below the channel's unread watermark
-     or the newest loaded row. The frame has no text, so the popup is a title
-     only ("Ana in #general", or "New message in #general" when the author
-     is not known); a click opens the message.
+     arrives), a thread the reader does not follow (the server tells every
+     reader of a forum about its posts), and a message id at or below the
+     channel's unread watermark or the newest loaded row. The frame has no
+     text, so the popup is a title only ("Ana in #general", or "New message
+     in #general" when the author is not known); a click opens the message.
   3. **`mention_count` rises** on a channel that is not the main pane's and
      not a DM. A rise waits 3 s for an activity entry that carries a mention;
      each such entry answers one rise, before or after it. An unanswered rise
      alerts "You were mentioned in #general" with no body and opens the
-     channel. A lowered total takes back pending rises. Off while "Suppress
-     @everyone" is on (the total does not say which kind raised it).
+     channel; not for a thread the reader still does not follow by then. A
+     lowered total takes back pending rises. Off while "Suppress @everyone"
+     is on (the total does not say which kind raised it).
   Core offers the three to an `AlertSink` (`SessionParams.alerts`, never
   blocks) as `LiveAlert`s from the reducer: every live message; activity
   entries newer than their channel's newest known message, judged entry by
@@ -218,9 +221,9 @@ attention (G-261).
      `@everyone`/`@here`. With "Suppress @everyone" on, an alert only
      `@everyone`/`@here` caused is dropped; a direct mention still passes.
   3. Viewing: the window is focused, the surface is open (the main pane's
-     channel, or the open thread) and the main pane is at the live tail
-     (a jump back in history does not count as viewing). Viewing means no
-     alert at all.
+     channel, the DM in the popup, or the open thread) and its loaded rows
+     go up to the live tail (scrolled up still counts as viewing, a jump
+     back in history does not). Viewing means no alert at all.
   4. Level and mute: the channel's level (server `notification_default`
      until per-channel levels exist) — "nothing" silences everything,
      "mentions" needs a mention, a DM passes every level; then the mute,

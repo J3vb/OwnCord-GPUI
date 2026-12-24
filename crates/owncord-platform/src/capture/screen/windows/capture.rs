@@ -145,7 +145,6 @@ impl Capture {
             .map_err(failed("capture session"))?;
         // Windows 11; before it a yellow frame stays around the source.
         let _ = session.SetIsBorderRequired(false);
-        let _ = session.SetIsCursorCaptureEnabled(request.cursor);
         let capture = Self {
             device,
             pool,
@@ -157,6 +156,7 @@ impl Capture {
             _item: item,
         };
         capture.set_fps(request.shape.fps);
+        capture.set_cursor(request.cursor);
         capture
             .session
             .StartCapture()
@@ -173,6 +173,11 @@ impl Capture {
             // nearly all of it, one of 75 a second would give 37.
             Duration: interval / 2,
         });
+    }
+
+    /// Shows the pointer from the next picture on, or no more.
+    pub(super) fn set_cursor(&self, on: bool) {
+        let _ = self.session.SetIsCursorCaptureEnabled(on);
     }
 
     /// The size of the source.

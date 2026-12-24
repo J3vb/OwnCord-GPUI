@@ -139,6 +139,7 @@ const VOICE_VIDEO: &[Setting] = {
         share::FPS,
         share::CURSOR,
         share::COPY,
+        share::REMEMBER,
     ]
 };
 
@@ -528,6 +529,10 @@ mod tests {
         registry::CALL_STRIP,
         registry::CALL_CHAT,
         registry::CALL_CHAT_WIDTH,
+        // Saved with the device they name.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
         // The user bar's mute and deafen, and what the keys need to know.
         registry::KEYS_BOUND,
         registry::SELF_MUTED,
@@ -536,8 +541,6 @@ mod tests {
         // The forum screen's own buttons.
         registry::FORUM_LAYOUT,
         registry::FORUM_GUIDELINES,
-        // Set in the file only, for development servers.
-        registry::ALLOW_PLAIN_LOOPBACK,
         // The status menu's choice, and when it was made and ends.
         registry::STATUS,
         registry::STATUS_UNTIL,
@@ -546,6 +549,10 @@ mod tests {
         registry::UPDATE_NOTICE,
         registry::SEEN_VERSION,
         registry::FEEDBACK,
+        // Kept with the device picked in a row.
+        registry::INPUT_DEVICE_NAME,
+        registry::OUTPUT_DEVICE_NAME,
+        registry::CAMERA_DEVICE_NAME,
     ];
 
     /// A new setting needs a row on a page, or a place in `NO_ROW`.

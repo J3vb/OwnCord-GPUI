@@ -1,10 +1,13 @@
 //! The menu of a person: a right click on their row in a list.
 
+use std::rc::Rc;
+
 use gpui::{App, Bounds, WeakEntity, Window};
 use owncord_services::{Person, people_chat};
-use owncord_ui::kit::IconName;
+use owncord_ui::kit::{IconName, MenuWrap};
 use owncord_ui::{Key, MenuItem, Text, UserText, toast};
 
+use crate::home::{self, at_home};
 use crate::layer::{Profiles, is_me, member, talk_off};
 
 /// The entries for `person`; nothing for somebody not on the server's list.
@@ -21,21 +24,22 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
     let run = |f: fn(&mut Profiles, Person, &mut Window, &mut gpui::Context<Profiles>)| {
         let profiles = profiles.clone();
         move |window: &mut Window, cx: &mut App| {
-            drop(profiles.update(cx, |p, cx| f(p, person, window, cx)));
+            let p = profiles.clone();
+            at_home(&profiles, person.session, window, cx, move |window, cx| {
+                drop(p.update(cx, |p, cx| f(p, person, window, cx)));
+            });
         }
     };
+    let card = profiles.clone();
     let mut items = vec![
         MenuItem::header(
             Text::new(Key::PersonMenu),
             UserText::new(row.name.to_string()),
         ),
-        MenuItem::new(
-            Text::new(Key::PersonOpenProfile),
-            run(|p, person, window, cx| {
-                let at = Bounds::new(window.mouse_position(), gpui::Size::default());
-                p.open(person, at, window, cx);
-            }),
-        )
+        MenuItem::new(Text::new(Key::PersonOpenProfile), move |window, cx| {
+            let at = Bounds::new(window.mouse_position(), gpui::Size::default());
+            home::open(&card, person, at, window, cx);
+        })
         .icon(IconName::User),
     ];
     let chat = people_chat(cx);
@@ -75,7 +79,14 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
         }));
     }
     if !me {
-        let mut moderate = this.actions.moderate(person, &this.overlay, cx);
+        // Their dialogs open over the main window.
+        let home = profiles.clone();
+        let there: MenuWrap = Rc::new(move |run, window, cx| {
+            let run = Rc::clone(run);
+            at_home(&home, person.session, window, cx, move |w, cx| run(w, cx));
+        });
+        let moderate = this.actions.moderate(person, &this.overlay, cx);
+        let mut moderate: Vec<MenuItem> = moderate.into_iter().map(|i| i.through(&there)).collect();
         let roles = this.actions.roles(person, cx);
         if !roles.is_empty() {
             let roles = MenuItem::submenu(Text::new(Key::PersonRoles), roles);
@@ -96,13 +107,8 @@ pub(crate) fn items(profiles: &WeakEntity<Profiles>, person: Person, cx: &App) -
         );
     }
     if me {
-        let profiles = profiles.clone();
-        items.push(
-            MenuItem::new(Text::new(Key::EditProfile), move |window, cx| {
-                drop(profiles.update(cx, |p, cx| p.edit_own(window, cx)));
-            })
-            .icon(IconName::Pencil),
-        );
+        let edit = run(|p, _, window, cx| p.edit_own(window, cx));
+        items.push(MenuItem::new(Text::new(Key::EditProfile), edit).icon(IconName::Pencil));
     } else {
         let blocked = (m.blocks.read(cx)).is_blocked(person.session, person.user);
         let key = if blocked {

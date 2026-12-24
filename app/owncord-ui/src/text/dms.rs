@@ -110,6 +110,8 @@ keys! {
     GroupYou = "You";
     /// A group row's person nobody knows: "Unknown user".
     GroupUnknownUser = "Unknown user";
+    /// A group without a name that everyone else left.
+    GroupEmptyName = "Empty group";
     /// "{author} added {target} to the group".
     GroupAdd = "{author} added {target} to the group";
     /// "{author} removed {target} from the group".
@@ -230,6 +232,9 @@ keys! {
         "One of these people can't be added right now. A pending message request can cause this.";
     /// Any other failure to create a group.
     DmCreateGroupFailed = "Couldn't create the group DM. Try again.";
+    /// No answer: the group may be there.
+    DmCreateGroupUnconfirmed =
+        "The server did not confirm. Check your direct messages before you try again.";
     /// The Direct panel's "Requests" tab (UI-12, D-136).
     DmRequestsTab = "Requests";
     /// The Requests tab's first line.

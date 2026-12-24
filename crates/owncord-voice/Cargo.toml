@@ -31,6 +31,10 @@ nnnoiseless.workspace = true
 rtrb.workspace = true
 rubato.workspace = true
 
+# The device callbacks run at raised priority there. Not on Linux (D-514).
+[target.'cfg(windows)'.dependencies]
+cpal = { workspace = true, features = ["realtime"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 owncord-voice-api = { workspace = true, features = ["test-support"] }

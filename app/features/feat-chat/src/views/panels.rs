@@ -394,7 +394,7 @@ impl ServerShell {
     /// Puts the title back; the keys go to the message box.
     fn close_member_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.member_rows.close_search(window, cx);
-        self.composer.focus(window, cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 }

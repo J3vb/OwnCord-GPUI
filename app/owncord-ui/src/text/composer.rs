@@ -213,6 +213,8 @@ keys! {
     AttachServerDisabled = "Uploads are turned off on this server.";
     /// "You can't attach files in this channel.".
     AttachNotAllowed = "You can't attach files in this channel.";
+    /// While the server's wait for new members runs.
+    AttachNewMember = "New members wait a few minutes before they can attach files.";
     /// "Remove attachment {filename}".
     AttachRemove = "Remove attachment {filename}";
     /// "Mark as spoiler".

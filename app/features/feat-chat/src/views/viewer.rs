@@ -37,7 +37,7 @@ use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
 use super::gif;
-use super::messages::author_names;
+use super::messages::{Names, author_names};
 use super::picture_menu;
 use super::pictures;
 use super::shell::ServerShell;
@@ -126,10 +126,10 @@ impl Opener {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        let (host, open) = {
+        let (host, names, open) = {
             let s = shell.read(cx);
             let open = s.viewer.as_ref().and_then(WeakEntity::upgrade).is_some();
-            (s.overlay.clone(), open)
+            (s.overlay.clone(), Rc::clone(&s.names), open)
         };
         if open {
             return;
@@ -142,11 +142,10 @@ impl Opener {
         let Some(at) = list.iter().position(|i| i.target == *target) else {
             return;
         };
-        let author = (
-            author_name(&shell, &row, cx),
-            author_picture(&self.models, self.session, &row, cx),
-        );
-        let viewer = cx.new(|cx| ImageViewer::new(self, &host, author, list, at, window, cx));
+        let picture = author_picture(&self.models, self.session, &row, cx);
+        let author = (author_names(&row, &names.borrow()).0.into(), picture);
+        let viewer =
+            cx.new(|cx| ImageViewer::new(self, (&host, names), author, list, at, window, cx));
         present(&host, &viewer, window, cx);
         window.focus(&viewer.read(cx).focus.clone(), cx);
         shell.update(cx, |s, _| s.viewer = Some(viewer.downgrade()));
@@ -193,11 +192,6 @@ fn find_row(
         .iter()
         .find(|r| r.row.key == key)
         .map(|r| Arc::clone(&r.row))
-}
-
-/// The name of `row`'s author.
-fn author_name(shell: &Entity<ServerShell>, row: &MessageRow, cx: &App) -> SharedString {
-    author_names(row, &shell.read(cx).names.borrow()).0.into()
 }
 
 /// The picture of `row`'s author.
@@ -448,8 +442,8 @@ struct Held {
 /// The image viewer over the shell's overlay layer.
 pub(crate) struct ImageViewer {
     host: WeakEntity<OverlayHost>,
-    shell: WeakEntity<ServerShell>,
     models: Entity<ViewModels>,
+    names: Names,
     source: Entity<MessageWindow>,
     session: SessionId,
     key: MessageKey,
@@ -485,7 +479,7 @@ pub(crate) struct ImageViewer {
 impl ImageViewer {
     fn new(
         opener: &Opener,
-        host: &Entity<OverlayHost>,
+        (host, names): (&Entity<OverlayHost>, Names),
         (author, picture): (SharedString, Option<AvatarPicture>),
         items: Vec<Item>,
         at: usize,
@@ -505,8 +499,8 @@ impl ImageViewer {
         }
         Self {
             host: host.downgrade(),
-            shell: opener.shell.clone(),
             models: opener.models.clone(),
+            names,
             source: opener.source.clone(),
             session: opener.session,
             key: opener.key,
@@ -551,9 +545,7 @@ impl ImageViewer {
             self.drag = None;
         }
         if let Some(r) = row {
-            if let Some(shell) = self.shell.upgrade() {
-                self.author = author_name(&shell, &r, cx);
-            }
+            self.author = author_names(&r, &self.names.borrow()).0.into();
             self.picture = author_picture(&self.models, self.session, &r, cx);
         }
         self.items = list;

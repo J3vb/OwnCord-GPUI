@@ -55,8 +55,9 @@ struct Sent {
     voice: RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     log_outs: RefCell<Vec<SessionId>>,
-    /// Message actions, in order.
+    /// Message actions, in order, and how long each takes.
     actions: RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
+    action_wait: Cell<Duration>,
     /// "Message" asks: (session, user).
     message_asks: RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
     /// Stickers sent, in order.
@@ -102,6 +103,8 @@ struct Sent {
     marks_read: RefCell<Vec<Vec<ChannelId>>>,
     /// Joins with a password, in order.
     password_joins: RefCell<Vec<(ChannelId, String)>>,
+    /// How often the user chose a file for their key.
+    keys_kept: Cell<usize>,
     /// How the people whose volume was changed play.
     peer_sounds: RefCell<HashMap<owncord_client::types::UserId, owncord_client::PeerSound>>,
     /// Sessions closed, removed or read, and certificates trusted, in order.
@@ -435,15 +438,20 @@ impl ChatActions for Chat {
         channel: ChannelId,
         message: MessageId,
         action: MessageAction,
-        _: &mut App,
+        cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.actions.borrow_mut().push((channel, message, action));
-        gpui::Task::ready(Some(
-            self.0
-                .thread_outcome
-                .get()
-                .unwrap_or(owncord_client::types::ActionOutcome::Done),
-        ))
+        let outcome =
+            (self.0.thread_outcome.get()).unwrap_or(owncord_client::types::ActionOutcome::Done);
+        let wait = self.0.action_wait.get();
+        if wait.is_zero() {
+            return gpui::Task::ready(Some(outcome));
+        }
+        let timer = cx.background_executor().timer(wait);
+        cx.spawn(async move |_| {
+            timer.await;
+            Some(outcome)
+        })
     }
     fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.paging.borrow_mut().push(("older", w.0));
@@ -483,6 +491,9 @@ impl ChatActions for Chat {
         let password = password.expose_secret().to_owned();
         self.0.password_joins.borrow_mut().push((channel, password));
         true
+    }
+    fn keep_identity_key(&self, _: &mut App) {
+        self.0.keys_kept.set(self.0.keys_kept.get() + 1);
     }
     fn peer_sound(
         &self,
@@ -1389,6 +1400,8 @@ mod floating;
 mod forward;
 #[path = "shell/gifs.rs"]
 mod gifs;
+#[path = "shell/identity_ask.rs"]
+mod identity_ask;
 #[path = "shell/input.rs"]
 mod input;
 #[path = "shell/invites.rs"]
@@ -1475,6 +1488,8 @@ mod user_bar;
 mod viewer;
 #[path = "shell/voice.rs"]
 mod voice;
+#[path = "shell/voice_gate.rs"]
+mod voice_gate;
 #[path = "shell/voice_messages.rs"]
 mod voice_messages;
 #[path = "shell/voice_people.rs"]

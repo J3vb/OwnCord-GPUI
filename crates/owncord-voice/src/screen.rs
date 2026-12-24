@@ -76,6 +76,9 @@ pub trait Screens: Send + Sync + 'static {
 pub trait RunningScreen: Send + Sync {
     /// Changes the size and rate from the next picture on.
     fn set_shape(&self, shape: Shape);
+    /// Shows the mouse pointer from now on, or no more, where the system can
+    /// still change that.
+    fn set_cursor(&self, cursor: bool);
     /// How long its thread has given no sign of life.
     fn silent_for(&self) -> Duration;
 }
@@ -137,6 +140,10 @@ impl Screens for SystemScreens {
 impl RunningScreen for system::Share {
     fn set_shape(&self, shape: Shape) {
         Self::set_shape(self, shape);
+    }
+
+    fn set_cursor(&self, cursor: bool) {
+        Self::set_cursor(self, cursor);
     }
 
     fn silent_for(&self) -> Duration {

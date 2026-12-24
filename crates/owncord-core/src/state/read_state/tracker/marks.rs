@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 impl ReadTracker {
     /// Queues a mark up to `id`, keeping the higher of two.
-    fn queue(&mut self, channel: ChannelId, id: MessageId) {
+    pub(super) fn queue(&mut self, channel: ChannelId, id: MessageId) {
         let at = self.queued.entry(channel).or_insert(id);
         *at = (*at).max(id);
     }
@@ -72,13 +72,15 @@ impl ReadTracker {
     /// The viewer wants `channel` read (Mark as Read), open or not: clears
     /// its badge, queues a mark up to its newest message and ends a hold.
     pub fn mark(&mut self, channel: ChannelId) -> Option<DeltaKind> {
-        self.held.remove(&channel);
+        let held = self.held.remove(&channel).is_some();
         let row = self.rows.get(&channel).copied()?;
-        if row.unread == 0 && row.mentions == 0 {
+        if row.unread == 0 && row.mentions == 0 && !held {
             return None;
         }
         let last = row.last_message?;
-        if row.last_read < Some(last) {
+        // The answer to a Mark Unread may still be on its way: the counters
+        // do not show it, and this mark goes after it.
+        if row.last_read < Some(last) || held {
             self.queue(channel, last);
         }
         self.set(channel, read_up_to(row, last))

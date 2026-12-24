@@ -1,9 +1,8 @@
 //! What a frame from the server does.
 
 use super::{
-    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live,
-    MAX_THREAD_FOCUS_WAIT, Phase, RestartPlan, Task, VoiceSignal, bump, calls, decode, healthy,
-    new_request_id, server_frames, write,
+    AttemptCtx, AttemptEnd, ConnectionState, Inbound, JOIN_REFUSAL_CODES, Live, Phase, RestartPlan,
+    Task, VoiceSignal, bump, calls, decode, healthy, new_request_id, server_frames, write,
 };
 use crate::delta::WindowKey;
 use crate::error::TerminalReason;
@@ -57,6 +56,9 @@ impl Task {
         live: &Live,
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
+        if matches!(msg, Inbound::Activity | Inbound::Text(..)) {
+            self.note_heard(ctx);
+        }
         match msg {
             Inbound::Activity => None,
             Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
@@ -288,33 +290,6 @@ impl Task {
         self.flush_game(live);
     }
 
-    /// Tells the orchestrator when somebody watches or hears something else.
-    pub(super) fn signal_watching(&mut self) {
-        let watching = self.domain.voice_watching();
-        if watching != self.watching {
-            self.watching = Arc::clone(&watching);
-            self.voice(VoiceSignal::Watching(watching));
-        }
-    }
-
-    /// Tells the orchestrator when the server's video limit changed.
-    pub(super) fn signal_video_cap(&mut self) {
-        let cap = self.domain.server().policies().max_video_bitrate;
-        if cap != self.video_cap {
-            self.video_cap = cap;
-            self.voice(VoiceSignal::VideoCap(cap));
-        }
-    }
-
-    pub(super) fn signal_resumed(&mut self) {
-        if let Some(me) = self.domain.me().map(|m| m.id) {
-            let after_restart = std::mem::take(&mut self.restart_recovery);
-            self.domain.forget_voice_watching();
-            self.signal_watching();
-            self.voice(VoiceSignal::Resumed { me, after_restart });
-        }
-    }
-
     /// Step 8: revalidate stale windows. DMs always arrive, so after a
     /// buffer replay a DM window is fetched only when it has never been;
     /// after a full resync (`full`) every window is, DMs included, because
@@ -371,6 +346,7 @@ impl Task {
                         .map(|now| t.saturating_sub(now))
                 });
                 if let Some(offset) = offset {
+                    self.clock_measured(ctx);
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
@@ -439,6 +415,7 @@ impl Task {
                         roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
                         complete: r.voice_states.skipped() == 0,
+                        away: self.away(),
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -516,9 +493,7 @@ impl Task {
                     let w = WindowKey(e.channel_id);
                     if self.subs.is_live(w) && !self.domain.is_dm(w) {
                         self.domain.hint_activity(w, e.message_id);
-                        if self.domain.take_behind(w) {
-                            self.start_fetch(w);
-                        }
+                        self.read_if_behind(w);
                     }
                 }
                 if !fresh.is_empty() {
@@ -547,16 +522,16 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.read_if_behind(WindowKey(e.channel_id));
                 self.reread_dms();
                 self.actions.deleted(e.message_id);
             }),
             ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
                 let d = self.domain.apply_chat_bulk_deleted(&b);
                 self.emit(d);
+                self.read_if_behind(WindowKey(b.channel_id));
                 self.reread_dms();
-                for id in &b.ids {
-                    self.actions.deleted(*id);
-                }
+                b.ids.iter().for_each(|id| self.actions.deleted(*id));
             }),
             ServerMsgType::ChatPinned => decode(env).map(|p: ChatPinned| {
                 let d = self.domain.apply_chat_pinned(&p);
@@ -648,6 +623,8 @@ impl Task {
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
                 self.emit(d);
+                // At once: it may be back with the next frame.
+                self.follow_access(Some(live));
             }),
             ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
                 if self
@@ -741,7 +718,7 @@ impl Task {
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
-                    moved_to_other_device: d.is_moved_to_other_device(),
+                    end: d.end(),
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
@@ -785,6 +762,7 @@ impl Task {
                 self.hear_own_status(&b.updates);
             }),
             ServerMsgType::Pong => {
+                self.follow_clock_step(ctx);
                 for reply in self.pings.drain(..) {
                     let _ = reply.send(());
                 }
@@ -865,20 +843,17 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
-            if self.presence.refused(req, code, Instant::now()) {
+            if let Some(text_lost) = self.presence.refused(req, code, Instant::now()) {
                 self.own_status_refused();
+                if text_lost {
+                    self.alert(LiveAlert::CustomStatusRefused(code));
+                }
                 return None;
             }
             if self.game.refused(req, code) {
                 return None;
             }
-            if self.thread_focus_sent == Some(req) {
-                // Threads opened faster than the server allows: without the
-                // focus the newest one gets no messages, so it asks again.
-                if code == Some(WsErrorCode::RateLimited) {
-                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
-                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
-                }
+            if self.thread_focus_refused(req, e) {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
@@ -918,7 +893,11 @@ impl Task {
             }
             if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
-                self.voice(VoiceSignal::JoinFailed { request: req, code });
+                self.voice(VoiceSignal::JoinFailed {
+                    request: req,
+                    code,
+                    sent: true,
+                });
             }
             if let Some(at) = self.video_frames.iter().position(|(_, r, _)| *r == req) {
                 let (video, request, _) = self.video_frames.remove(at);
@@ -949,7 +928,10 @@ impl Task {
             self.voice(VoiceSignal::JoinFailed {
                 request: req,
                 code: Some(c),
+                sent: true,
             });
+        } else if code == Some(WsErrorCode::Forbidden) {
+            self.voice(VoiceSignal::Forbidden);
         }
         None
     }

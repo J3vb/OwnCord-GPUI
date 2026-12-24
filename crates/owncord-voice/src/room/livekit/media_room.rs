@@ -12,8 +12,9 @@ use owncord_voice_api::{SharedSound, VideoSource};
 use tokio::task::JoinHandle;
 
 use super::super::{
-    BoxFuture, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed, RoomCounters, VideoSpec,
-    WantedSounds, WantedVideo, receive_sound, stats, stereo, video_track::LiveKitVideo,
+    BoxFuture, LocalMic, LocalSound, LocalVideo, MediaRoom, PublishFailed, RoomCounters,
+    StreamCounters, VideoSpec, WantedSounds, WantedVideo, receive_sound, stats, stereo,
+    video_track::LiveKitVideo,
 };
 use super::{
     CLOSE_TIMEOUT, COUNTERS_TIMEOUT, Checked, LiveKitMic, LiveKitSound, Receivers, SendSlot,
@@ -145,6 +146,10 @@ impl MediaRoom for LiveKitRoom {
             all.extend(reports.subscriber_stats);
             Some(stats::read(&all))
         })
+    }
+
+    fn video_counters(&self, source: VideoSource) -> BoxFuture<Option<StreamCounters>> {
+        self.receivers.video.counters(source)
     }
 
     fn close(&self) -> BoxFuture<()> {

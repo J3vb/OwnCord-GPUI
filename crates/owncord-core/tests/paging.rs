@@ -122,3 +122,25 @@ async fn a_full_resync_reads_the_older_rows_again() {
     assert_eq!(h.older(), Some(HistoryEdge::More));
     h.finish().await;
 }
+
+/// Every row on screen is deleted: the messages above them take their place.
+#[tokio::test(start_paused = true)]
+async fn a_purge_of_all_that_is_shown_brings_the_older_messages() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    for i in 0..150 {
+        server.post(1, 2, &format!("m{i}"));
+    }
+    let all = server.message_ids(1);
+    let mut h = Harness::new(&server);
+    h.until("newest page", |h| h.ids() == all[50..]).await;
+    // Past the second read of a channel just opened.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    for id in &all[50..] {
+        server.delete(1, *id);
+    }
+    h.until("the page above", |h| h.ids() == all[..50]).await;
+    h.until("the start", |h| h.older() == Some(HistoryEdge::End))
+        .await;
+    h.finish().await;
+}

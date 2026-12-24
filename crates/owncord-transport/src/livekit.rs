@@ -5,8 +5,8 @@
 //! that pair: one client for every server, which looks up the pin by the
 //! URL's host key at each connect and refuses a host without one before any
 //! connection is made. Plain `ws`/`http` is allowed only to a loopback IP
-//! under the developer setting (NET-2). Errors never carry the URL: its
-//! query holds the access token.
+//! where the policy allows it (NET-2). Errors never carry the URL: its query
+//! holds the access token.
 
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
@@ -159,7 +159,7 @@ impl Refused {
             Self::Unparsable => "voice address is not a URL",
             Self::Scheme => "voice address has an unsupported scheme",
             Self::Credentials => "voice address must not carry credentials",
-            Self::PlainHttp => "unencrypted voice address outside the developer setting",
+            Self::PlainHttp => "unencrypted voice address",
             Self::NotPinned => "voice server certificate is not confirmed",
         }
     }

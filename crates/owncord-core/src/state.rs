@@ -17,7 +17,9 @@ mod blocks;
 mod channels;
 mod dm_requests;
 mod dms;
+mod gone;
 mod jump;
+mod loaded;
 mod members;
 mod messages;
 mod moderation;
@@ -38,6 +40,7 @@ mod windows;
 pub use blocks::{BlockRead, BlockState};
 pub use dm_requests::{RequestRead, RequestState};
 pub use dms::{DmDiff, DmState, unread_of};
+use gone::Gone;
 pub use jump::{AroundOutcome, JumpStart};
 pub use members::{Members, ReadyMembers};
 pub use pages::{PageDir, PageOutcome, PageTicket};
@@ -166,6 +169,8 @@ pub struct Window {
     unseen_changes: bool,
     /// Messages activity hints named for this window, not judged yet.
     hinted: BTreeSet<MessageId>,
+    /// Messages were deleted since `take_behind` last looked.
+    thinned: bool,
 }
 
 /// The signed-in user as the reducer needs it.
@@ -197,6 +202,7 @@ pub struct DomainState {
     server: ServerState,
     moderation: crate::rows::ModerationChanges,
     threads: crate::state::Threads,
+    gone: Gone,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,

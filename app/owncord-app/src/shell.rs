@@ -79,17 +79,19 @@ impl AppShell {
                 let server = navigator.read(cx).session();
                 let before = std::mem::replace(&mut this.shown, server);
                 if before.is_some() && before != server {
-                    // Left the server: what the toasts said was about it.
+                    // Left the server: what the toasts said was about it,
+                    // except in those that were asked to stay.
                     toast::clear(cx);
                 }
                 cx.notify();
             }),
             // Closed (to the tray, D-42): nothing is being read, whatever
-            // the last activation callback said.
+            // the last activation callback said. The next window may have
+            // the focus before its views are there.
             cx.on_release(|this: &mut Self, cx| {
                 let navigator = this.models.read(cx).navigator.clone();
                 navigator.update(cx, |n, cx| {
-                    if n.set_window_focused(false) {
+                    if n.window_closed() {
                         cx.notify();
                     }
                 });

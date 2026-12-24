@@ -242,6 +242,19 @@ fn the_picker_works_with_keys_alone(cx: &mut TestAppContext) {
     assert_eq!(c.asked(), []);
 }
 
+/// With the keyboard on a choice, Left and Right do not turn to the other
+/// list.
+#[gpui::test]
+fn the_arrows_on_a_choice_leave_the_list_alone(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    // Close, the two tabs, the screen, then the choices.
+    c.keys("tab tab tab tab tab tab right");
+    c.click("share-go");
+    let share = share(SCREEN, ShareMode::Detail, ShareQuality::High, 30);
+    assert_eq!(c.asked(), [Asked::Share(Some(share), true)]);
+}
+
 /// The pictures stay fresh while the picker is open, and only then.
 #[gpui::test]
 fn pictures_are_taken_for_as_long_as_somebody_picks(cx: &mut TestAppContext) {
@@ -544,6 +557,35 @@ fn the_card_says_what_others_get(cx: &mut TestAppContext) {
     );
 }
 
+/// The window picked on the card is gone: the card is about the one before
+/// again, so a change of its quality goes to that.
+#[gpui::test]
+fn the_card_goes_back_to_the_share_that_goes_on(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    c.click("call-screen");
+    c.keys("right enter");
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    c.click("call-screen");
+    c.click("share-change");
+    c.click("share-source-1");
+    c.click("share-go");
+    c.asked();
+    c.vcx.update(|_, cx| {
+        c.models.update(cx, |m, cx| {
+            let mut status = m.voice.read(cx).status().clone();
+            if let CallStatus::Held { media, .. } = &mut status {
+                media.share_kept = Some((NOTES, GAME));
+            }
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    });
+    c.vcx.run_until_parked();
+    c.click("call-screen");
+    c.click("share-card-mode-1");
+    let motion = share(GAME, ShareMode::Motion, ShareQuality::High, 60);
+    assert_eq!(c.asked(), [Asked::Share(Some(motion), true)]);
+}
+
 #[gpui::test]
 fn the_card_goes_with_a_click_beside_it_and_with_the_share(cx: &mut TestAppContext) {
     let mut c = Call::off(cx);
@@ -569,4 +611,35 @@ fn the_card_goes_with_a_click_beside_it_and_with_the_share(cx: &mut TestAppConte
     assert!(!c.shown("share-card"));
     c.click("call-screen");
     assert!(c.shown("share-picker"));
+}
+
+/// The settings can change while a screen is shared, and count at once.
+#[gpui::test]
+fn the_pointer_and_the_copy_follow_the_settings(cx: &mut TestAppContext) {
+    let mut c = Call::off(cx);
+    let store = Arc::clone(&c.store);
+    let set = |c: &mut Call, key, on| {
+        store.set(key, SettingValue::Bool(on)).unwrap();
+        c.vcx.run_until_parked();
+        c.asked()
+    };
+    assert_eq!(set(&mut c, registry::SHARE_COPY, true), []);
+    c.click("call-screen");
+    c.keys("enter");
+    c.sharing(ScreenShareState::On, SoundShareState::On);
+    let first = ScreenShare {
+        copy: true,
+        ..share(SCREEN, ShareMode::Detail, ShareQuality::High, 30)
+    };
+    assert_eq!(c.asked(), [Asked::Share(Some(first), true)]);
+    let hidden = ScreenShare {
+        cursor: false,
+        ..first
+    };
+    let asked = set(&mut c, registry::SHARE_CURSOR, false);
+    assert_eq!(asked, [Asked::Share(Some(hidden), true)]);
+    // What a share only begins with changes nothing.
+    assert_eq!(set(&mut c, registry::MIRROR_CAMERA, false), []);
+    c.sharing(ScreenShareState::Off, SoundShareState::Off);
+    assert_eq!(set(&mut c, registry::SHARE_CURSOR, true), []);
 }

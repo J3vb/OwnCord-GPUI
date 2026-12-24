@@ -10,6 +10,7 @@
 
 mod actions;
 pub mod card;
+mod home;
 mod layer;
 pub mod menu;
 pub mod note;

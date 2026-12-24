@@ -67,6 +67,9 @@ pub enum DmError {
     /// The viewer is timed out and may not start a new DM.
     #[error("you are timed out")]
     TimedOut,
+    /// The server's wait for new members runs.
+    #[error("new members have to wait")]
+    NewMember,
     /// The person or the DM does not exist.
     #[error("not found")]
     NotFound,
@@ -92,6 +95,9 @@ pub enum DmError {
     /// read: it joins the list on a later read.
     #[error("the request was accepted, its conversation is not open yet")]
     NotOpenYet,
+    /// No usable answer came: the change may have been made.
+    #[error("the server did not confirm")]
+    Unconfirmed,
     /// The connection failed or the reply was unusable.
     #[error("the request failed")]
     Failed,
@@ -113,11 +119,15 @@ impl From<owncord_core::ApiError> for DmError {
     fn from(e: owncord_core::ApiError) -> Self {
         use owncord_proto::RestErrorCode as Code;
         match e {
+            owncord_core::ApiError::Transport(e) if e.may_have_been_carried_out() => {
+                Self::Unconfirmed
+            }
             owncord_core::ApiError::Transport(TransportError::Http { status, api_code }) => {
                 match (status, api_code) {
                     (400, _) => Self::Rejected,
                     (409, Some(Code::GroupDmFull)) => Self::Full,
                     (403, Some(Code::TimedOut)) => Self::TimedOut,
+                    (403, Some(Code::NewMemberWait)) => Self::NewMember,
                     (403, _) => Self::Refused,
                     (404, _) => Self::NotFound,
                     (429, _) => Self::RateLimited,
@@ -147,6 +157,9 @@ pub enum PrivacyError {
     /// budget with blocking).
     #[error("too many attempts")]
     RateLimited,
+    /// No usable answer came: the change may have been made.
+    #[error("the server did not confirm")]
+    Unconfirmed,
     /// The connection failed or the reply was unusable.
     #[error("the request failed")]
     Failed,
@@ -155,6 +168,9 @@ pub enum PrivacyError {
 impl From<owncord_core::ApiError> for PrivacyError {
     fn from(e: owncord_core::ApiError) -> Self {
         match e {
+            owncord_core::ApiError::Transport(e) if e.may_have_been_carried_out() => {
+                Self::Unconfirmed
+            }
             owncord_core::ApiError::Transport(TransportError::Http { status, .. }) => {
                 match status {
                     404 | 405 => Self::Unavailable,
@@ -283,7 +299,16 @@ mod tests {
         );
         assert_eq!(DmError::from(http(404, None)), DmError::NotFound);
         assert_eq!(DmError::from(http(429, None)), DmError::RateLimited);
-        assert_eq!(DmError::from(http(500, None)), DmError::Failed);
+        assert_eq!(
+            DmError::from(http(403, Some(RestErrorCode::NewMemberWait))),
+            DmError::NewMember
+        );
+        // The server may have made the change before the answer was lost.
+        assert_eq!(DmError::from(http(502, None)), DmError::Unconfirmed);
+        let lost = owncord_core::ApiError::Transport(TransportError::Closed);
+        assert_eq!(DmError::from(lost), DmError::Unconfirmed);
+        let away = owncord_core::ApiError::Transport(TransportError::Offline);
+        assert_eq!(DmError::from(away), DmError::Failed);
         assert_eq!(DmError::from(http(400, None)), DmError::Rejected);
         assert_eq!(
             DmError::from(http(409, Some(RestErrorCode::GroupDmFull))),
@@ -306,7 +331,7 @@ mod tests {
         );
         assert_eq!(DmError::from_request(http(404, None)), DmError::Stale);
         assert_eq!(DmError::from_request(http(429, None)), DmError::RateLimited);
-        assert_eq!(DmError::from_request(http(500, None)), DmError::Failed);
+        assert_eq!(DmError::from_request(http(500, None)), DmError::Unconfirmed);
         assert_eq!(
             DmError::from_request(owncord_core::ApiError::Unavailable),
             DmError::Failed
@@ -349,7 +374,7 @@ mod tests {
             (404, PrivacyError::Unavailable),
             (405, PrivacyError::Unavailable),
             (429, PrivacyError::RateLimited),
-            (500, PrivacyError::Failed),
+            (500, PrivacyError::Unconfirmed),
         ] {
             assert_eq!(PrivacyError::from(http(status, None)), want, "{status}");
         }

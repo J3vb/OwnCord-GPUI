@@ -1,100 +1,89 @@
-//! The microphone, speakers and camera the user picked. A pick is saved by its
-//! id, which says nothing to a person, so the device's name is kept with it:
-//! that is what shows while the device is not connected.
+//! The devices the user picked: each is saved with its name, which is shown
+//! while it is not connected.
 
 use std::sync::Arc;
 
 use owncord_voice_api::DeviceKind;
 
-use super::registry::{self, MAX_DEVICE_ID_BYTES, SettingValue};
-use super::store::SettingsStore;
+use super::registry::{self, SettingValue};
+use super::store::{SettingError, SettingsStore};
 
-/// The setting that holds the picked device of `kind`.
-#[must_use]
-pub const fn device_key(kind: DeviceKind) -> &'static str {
+/// Longest name kept, in characters: one a setting always takes.
+const MAX_NAME_CHARS: usize = registry::MAX_DEVICE_ID_BYTES / 4;
+
+/// The settings that hold the id and the name of the picked device.
+fn keys(kind: DeviceKind) -> (&'static str, &'static str) {
     match kind {
-        DeviceKind::AudioInput => registry::INPUT_DEVICE,
-        DeviceKind::AudioOutput => registry::OUTPUT_DEVICE,
-        DeviceKind::Camera => registry::CAMERA_DEVICE,
+        DeviceKind::AudioInput => (registry::INPUT_DEVICE, registry::INPUT_DEVICE_NAME),
+        DeviceKind::AudioOutput => (registry::OUTPUT_DEVICE, registry::OUTPUT_DEVICE_NAME),
+        DeviceKind::Camera => (registry::CAMERA_DEVICE, registry::CAMERA_DEVICE_NAME),
     }
-}
-
-const fn name_key(kind: DeviceKind) -> &'static str {
-    match kind {
-        DeviceKind::AudioInput => registry::INPUT_DEVICE_NAME,
-        DeviceKind::AudioOutput => registry::OUTPUT_DEVICE_NAME,
-        DeviceKind::Camera => registry::CAMERA_DEVICE_NAME,
-    }
-}
-
-/// What follows a kept name: the id it belongs to. A pick made without a name
-/// then never shows the name of the one before.
-fn of(id: &str) -> String {
-    format!(" [{id}]")
 }
 
 impl SettingsStore {
-    /// Picks the device `id` for `kind` (empty: the system's default), called
-    /// `name` where that is known. An id that cannot be kept changes nothing;
-    /// the system gives none that long.
-    pub fn pick_device(&self, kind: DeviceKind, id: &str, name: Option<&str>) {
-        let kept = name.filter(|_| !id.is_empty()).map(|name| {
-            let of = of(id);
-            let room = MAX_DEVICE_ID_BYTES.saturating_sub(of.len());
-            let mut kept: String = name.chars().filter(|c| !c.is_control()).collect();
-            while kept.len() > room {
-                kept.pop();
-            }
-            if kept.is_empty() { kept } else { kept + &of }
-        });
-        let text = |value: &str| SettingValue::Text(Arc::from(value));
-        self.set_many(&[
-            (device_key(kind), text(id)),
-            (name_key(kind), text(&kept.unwrap_or_default())),
-        ])
-        .ok();
+    /// The id and the name of the device picked for `kind`; no id follows the
+    /// OS default.
+    #[must_use]
+    pub fn device(&self, kind: DeviceKind) -> (String, String) {
+        let (id, name) = keys(kind);
+        (self.text(id), self.text(name))
     }
 
-    /// What the picked device of `kind` was called when it was last seen.
-    #[must_use]
-    pub fn device_name(&self, kind: DeviceKind) -> Option<String> {
-        let kept = self.text(name_key(kind));
-        let name = kept.strip_suffix(&of(&self.text(device_key(kind))))?;
-        Some(name.to_owned())
+    /// Picks the device `id`, called `name`, for `kind` (both empty: the OS
+    /// default). Returns whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingError::Invalid`] for an id that is too long or holds control
+    /// characters.
+    pub fn pick_device(
+        &self,
+        kind: DeviceKind,
+        id: &str,
+        name: &str,
+    ) -> Result<bool, SettingError> {
+        let name: String = (name.chars().filter(|c| !c.is_control()))
+            .take(MAX_NAME_CHARS)
+            .collect();
+        let (id_key, name_key) = keys(kind);
+        self.set_many(&[
+            (id_key, SettingValue::Text(Arc::from(id))),
+            (name_key, SettingValue::Text(Arc::from(name))),
+        ])
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use owncord_voice_api::DeviceId;
+
     use super::*;
 
-    const MIC: DeviceKind = DeviceKind::AudioInput;
-
     #[test]
-    fn a_name_belongs_to_the_pick_it_was_kept_with() {
+    fn a_device_is_saved_with_a_name_that_fits() {
         let store = SettingsStore::new();
-        assert_eq!(store.device_name(MIC), None);
-        store.pick_device(MIC, "usb:1", Some("Desk [left]\n"));
-        assert_eq!(store.text(registry::INPUT_DEVICE), "usb:1");
-        assert_eq!(store.device_name(MIC).as_deref(), Some("Desk [left]"));
-        // Set without a name, as by an older version.
-        let other = SettingValue::Text("usb:2".into());
-        store.set(registry::INPUT_DEVICE, other).unwrap();
-        assert_eq!(store.device_name(MIC), None);
-        store.pick_device(MIC, "", Some("Desk"));
-        assert_eq!(store.device_name(MIC), None, "the default has no name");
-        assert_eq!(store.text(registry::INPUT_DEVICE_NAME), "");
+        let kind = DeviceKind::AudioInput;
+        store.pick_device(kind, "mic-1", "Desk\nmic").unwrap();
+        assert_eq!(store.device(kind), ("mic-1".into(), "Deskmic".into()));
+        assert_eq!(store.voice().input.map(|d| d.0), Some("mic-1".into()));
+        assert_eq!(store.device(DeviceKind::Camera), Default::default());
+
+        let long = "\u{1F3A4}".repeat(300);
+        store.pick_device(kind, "mic-2", &long).unwrap();
+        assert_eq!(store.device(kind).1.chars().count(), MAX_NAME_CHARS);
+        assert!(store.pick_device(kind, "a\nb", "x").is_err());
+        store.pick_device(kind, "", "").unwrap();
+        assert_eq!(store.device(kind), Default::default());
     }
 
     #[test]
-    fn a_long_name_is_cut_and_the_pick_still_counts() {
-        let store = SettingsStore::new();
-        store.pick_device(MIC, "usb:1", Some(&"é".repeat(400)));
-        let name = store.device_name(MIC).unwrap();
-        assert!(name.len() > 400 && name.chars().all(|c| c == 'é'));
-        let long = "x".repeat(MAX_DEVICE_ID_BYTES);
-        store.pick_device(MIC, &long, Some("Desk"));
-        assert_eq!(store.text(registry::INPUT_DEVICE), long);
-        assert_eq!(store.device_name(MIC), None);
+    fn the_camera_that_is_kept_is_not_called_like_the_one_that_failed() {
+        let (store, kind) = (SettingsStore::new(), DeviceKind::Camera);
+        let id = |id: &str| DeviceId(Arc::from(id));
+        store.pick_device(kind, "broken", "Broken camera").unwrap();
+        store.camera_kept(Some(&id("other")), Some(id("desk")));
+        assert_eq!(store.device(kind).0, "broken", "another was picked");
+        store.camera_kept(Some(&id("broken")), Some(id("desk")));
+        assert_eq!(store.device(kind), ("desk".into(), String::new()));
     }
 }
