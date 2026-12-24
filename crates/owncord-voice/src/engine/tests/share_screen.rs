@@ -155,7 +155,7 @@ const SPEC: VideoSpec = VideoSpec {
     size: FULL_HD,
     fps: 30,
     bitrate: 3_000_000,
-    copies: false,
+    copies: Copies::Off,
 };
 
 pub(super) fn share(h: &Harness, owner: VoiceOwner, share: Option<ScreenShare>) {
@@ -263,8 +263,8 @@ async fn a_screen_is_sent_and_shown_to_the_user_until_it_is_stopped() {
     h.engine.close().await;
 }
 
-/// Viewers keep the picture they watch: only another format, or a copy more
-/// or less, takes a new publication.
+/// Viewers keep the picture they watch: only another format, or a copy the user
+/// switches on or off, takes a new publication.
 #[tokio::test(start_paused = true)]
 async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
     let (mut h, a) = on_air().await;
@@ -363,7 +363,7 @@ async fn another_quality_window_or_limit_goes_on_in_the_same_publication() {
     let state = told(&mut h, a).await;
     assert_eq!(state, ["ScreenShare(Starting)", "ScreenShare(On)"]);
     let copies = VideoSpec {
-        copies: true,
+        copies: Copies::On,
         ..small
     };
     assert_eq!(asked(&h.script).last(), Some(&publish(1, copies)));

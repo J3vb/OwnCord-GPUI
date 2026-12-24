@@ -27,7 +27,7 @@ pub(super) const SPEC: VideoSpec = VideoSpec {
     size: LARGE,
     fps: 30,
     bitrate: 1_700_000,
-    copies: true,
+    copies: Copies::On,
 };
 
 /// Waits until `done`, 5 seconds at most.
@@ -370,7 +370,7 @@ async fn a_change_of_format_waits_for_the_camera_that_opens() {
             height: 2160,
         },
         bitrate: 8_000_000,
-        copies: false,
+        copies: Copies::Off,
         ..SPEC
     };
     assert_eq!(

@@ -20,7 +20,7 @@ use super::super::video::Own;
 use super::super::video_format::FormatPick;
 use super::publish_video::{CallVideo, budget, budgeted};
 use super::{Call, EngineTask};
-use crate::room::VideoSpec;
+use crate::room::{Copies, VideoSpec};
 use crate::screen::{CaptureState, ScreenCapture, ScreenProblem, Screens, bitrate, problem, rate};
 use crate::video::TrackFrames;
 
@@ -244,9 +244,13 @@ impl CallScreen {
         now: Instant,
     ) -> VideoSpec {
         let (format, hardware) = video.format(&mut self.pick, chosen, now);
-        let copy = share.copy
-            && !matches!(share.quality, ShareQuality::Low | ShareQuality::Source)
+        let room = !matches!(share.quality, ShareQuality::Low | ShareQuality::Source)
             && VideoSpec::share_copy_fits(budget);
+        let copies = match (share.copy, room) {
+            (false, _) => Copies::Off,
+            (true, false) => Copies::NoRoom,
+            (true, true) => Copies::On,
+        };
         VideoSpec {
             screen: Some(share.mode),
             format,
@@ -254,7 +258,7 @@ impl CallScreen {
             size,
             fps: rate(share),
             bitrate: budgeted(bitrate(share), budget),
-            copies: copy,
+            copies,
         }
     }
 }

@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::audio::Sound;
-use crate::room::{MediaRoom as _, SlotKey, VideoSignal, VideoSpec};
+use crate::room::{Copies, MediaRoom as _, SlotKey, VideoSignal, VideoSpec};
 
 const LIVEKIT_BIN: &str = "OWNCORD_LIVEKIT_BIN";
 const KEYS: &str = "testkey: real-server-test-secret-0123456789abcdef";
@@ -128,7 +128,7 @@ async fn send_everything(room: &LiveKitRoom) -> JoinSet<()> {
         size: CAMERA,
         fps: 15,
         bitrate: 600_000,
-        copies: false,
+        copies: Copies::Off,
     };
     let camera = room.publish_video(spec).await.unwrap();
     let music = room.publish_sound(SharedSound::Music).await.unwrap();
