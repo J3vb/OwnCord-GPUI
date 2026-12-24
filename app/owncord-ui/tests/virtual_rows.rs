@@ -215,6 +215,10 @@ impl Buttons {
 impl Render for Buttons {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (count, clicked) = (self.count, Rc::clone(&self.clicked));
+        if count == 0 {
+            self.rows.none(&self.scroll, cx);
+            return div();
+        }
         let fill = count as f32 * ROW >= BOX;
         let rows = (self.rows).in_view(fill, || (0..count).collect(), &self.scroll, window, cx);
         let list = match rows {
@@ -286,4 +290,24 @@ fn a_box_that_fills_up_keeps_its_place(cx: &mut TestAppContext) {
     assert_eq!(top(&mut vcx, "button-2"), Some(40.));
     now_has(&mut vcx, 3);
     assert_eq!(top(&mut vcx, "button-2"), Some(60.));
+}
+
+/// A box that was gone for want of rows starts at its first one.
+#[gpui::test]
+fn a_box_that_was_empty_starts_at_the_top(cx: &mut TestAppContext) {
+    let (page, mut vcx) = buttons(cx, 30);
+    let now_has = |vcx: &mut VisualTestContext, count| {
+        page.update(vcx, |p, cx| {
+            p.count = count;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    };
+    for count in [5, 30] {
+        wheel(&mut vcx, -45.);
+        assert_eq!(top(&mut vcx, "button-3"), Some(45.));
+        now_has(&mut vcx, 0);
+        now_has(&mut vcx, count);
+        assert_eq!(top(&mut vcx, "button-0"), Some(0.));
+    }
 }

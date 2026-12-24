@@ -291,6 +291,7 @@ impl Render for BannedList {
             .collect();
         let root = div().flex_none();
         if held.is_empty() {
+            self.drawn.none(&self.scroll, cx);
             return root;
         }
         let border = Theme::of(cx).colors.border;

@@ -41,6 +41,7 @@ impl YourGames {
             .map(|(at, _)| at)
             .collect();
         if shown.is_empty() {
+            drawn.none(scroll, cx);
             return Some(note(Text::new(Key::GameNoMatch), cx));
         }
         let fill = px(LEAST_ROW) * shown.len() >= px(MAX_HEIGHT);

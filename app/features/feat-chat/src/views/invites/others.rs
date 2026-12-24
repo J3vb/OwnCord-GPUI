@@ -36,6 +36,7 @@ impl Invites {
             .map(|(at, _)| at)
             .collect();
         if shown.is_empty() {
+            self.drawn.none(&self.scroll, cx);
             return None;
         }
         let t = *Theme::of(cx);

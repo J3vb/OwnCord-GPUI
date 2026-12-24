@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::hash::Hash;
 
-use gpui::{App, ListOffset, ScrollHandle, Window, point, px};
+use gpui::{App, ListOffset, Point, ScrollHandle, Window, point, px};
 
 use crate::VirtualRows;
 
@@ -59,5 +59,14 @@ impl<K: Eq + Hash> CappedRows<K> {
         }
         self.rows.follow_keyboard(window, cx);
         Some(&self.rows)
+    }
+
+    /// For a draw without rows, which has no box: the next ones start at the
+    /// first.
+    pub fn none(&self, scroll: &ScrollHandle, cx: &App) {
+        if self.filled.take().is_some() {
+            scroll.set_offset(Point::default());
+            self.rows.sync_focusable(Vec::new(), cx);
+        }
     }
 }
