@@ -36,6 +36,7 @@ rubato.workspace = true
 cpal = { workspace = true, features = ["realtime"] }
 
 [dev-dependencies]
+owncord-testutil.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 owncord-voice-api = { workspace = true, features = ["test-support"] }
 proptest.workspace = true

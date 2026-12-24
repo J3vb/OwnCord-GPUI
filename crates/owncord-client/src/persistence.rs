@@ -185,6 +185,8 @@ impl<T: owncord_persist::Document + Send + 'static> DebouncedSaver<T> {
             outbox: Arc::clone(outbox),
             stopped: AtomicBool::new(false),
         });
+        // detached: ends at the first change after `stopped`; a panic leaves the document to
+        // the flush at quit.
         tokio::spawn(debounce(Arc::clone(&saver)));
         saver
     }
@@ -425,6 +427,8 @@ impl Persistence {
         let (writer, _task) = PersistWriter::spawn();
         let outbox = Arc::new(Outbox::default());
         let (stop, stop_rx) = mpsc::channel(1);
+        // detached: ends when told to stop; after a panic changes wait in the outbox and are
+        // not saved.
         tokio::spawn(forward(Arc::clone(&outbox), stop_rx, writer.clone()));
         let mut problems = Vec::new();
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
@@ -569,7 +573,8 @@ fn remove_leftovers(paths: &AppPaths) {
     }
     let left = part_file::track_in(paths.running_downloads_dir());
     if !left.is_empty() {
-        // Nothing waits for it: the folder may be on another computer.
+        // The folder may be on another PC: the start does not wait for it.
+        // detached: ends once every part is tried; a panic leaves parts, which the next start removes.
         tokio::task::spawn_blocking(move || left.into_iter().for_each(LeftPart::remove));
     }
 }

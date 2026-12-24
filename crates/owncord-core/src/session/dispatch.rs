@@ -23,6 +23,7 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType, WsErrorCode};
 use owncord_text::is_blank;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -64,7 +65,10 @@ impl Task {
             Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
                 healthy: healthy(ctx),
             }),
-            Inbound::Text(text, _queued) => self.on_frame(&text, live, ctx),
+            Inbound::Text(text, _queued) => {
+                let read = AssertUnwindSafe(|| self.on_frame(&text, live, ctx));
+                catch_unwind(read).unwrap_or_else(|_| Some(self.frame_panicked(ctx)))
+            }
         }
     }
 
@@ -75,12 +79,7 @@ impl Task {
         ctx: &mut AttemptCtx,
     ) -> Option<AttemptEnd> {
         let Ok(env) = Envelope::parse(text) else {
-            // Unreadable: it may have been sequenced. Ask for full state.
-            if matches!(ctx.phase, Phase::Connected(_)) {
-                bump(&self.counters.decode_failures);
-                self.full_state_owed = true;
-                self.arm_gap(ctx);
-            }
+            self.on_formless(ctx);
             return None;
         };
         if ctx.phase == Phase::AwaitingAuth {
@@ -135,13 +134,14 @@ impl Task {
                     self.on_auth_ok(&ok, live, ctx);
                     None
                 }
-                Err(_) => {
+                Err(e) => {
+                    tracing::warn!(error = %e, "the answer to the sign-in could not be read");
                     bump(&self.counters.decode_failures);
                     // The server answered and took the account: the sign-in
                     // did not time out.
                     self.first_auth = None;
                     self.full_state_owed = true;
-                    Some(AttemptEnd::Unreadable)
+                    Some(AttemptEnd::Unreadable { healthy: None })
                 }
             },
             Some(ServerMsgType::AuthError) => {
@@ -290,6 +290,15 @@ impl Task {
         self.flush_game(live);
     }
 
+    /// A whole `ready` is taken in: no full state is owed any more.
+    fn ready_read(&mut self, live: &Live) {
+        self.seq.settle();
+        self.full_state_owed = false;
+        if std::mem::take(&mut self.unreadable) {
+            self.set_connected(live);
+        }
+    }
+
     /// Step 8: revalidate stale windows. DMs always arrive, so after a
     /// buffer replay a DM window is fetched only when it has never been;
     /// after a full resync (`full`) every window is, DMs included, because
@@ -332,11 +341,6 @@ impl Task {
                     self.seq.new_epoch();
                     ctx.expect_ready = true;
                 }
-                self.seq.settle();
-                self.full_state_owed = false;
-                if std::mem::take(&mut self.unreadable) {
-                    self.set_connected(live);
-                }
                 self.counters
                     .decode_failures
                     .fetch_add(u64::from(r.skipped()), Ordering::Relaxed);
@@ -350,7 +354,7 @@ impl Task {
                     self.replay.server_offset(offset);
                 }
                 let fills = self.domain.voice_identity_fills();
-                let d = self.domain.apply_ready_all(
+                let mut d = self.domain.apply_ready_all(
                     &r.channels,
                     r.capabilities,
                     &r.voice_states,
@@ -364,7 +368,6 @@ impl Task {
                     }),
                     Some(&r.dm_channels),
                 );
-                let mut d = d;
                 let wait_until = r
                     .new_member_wait_until
                     .as_deref()
@@ -383,6 +386,7 @@ impl Task {
                 d.extend(server.apply_games_supported(r.capabilities.game_activity));
                 d.extend(server.apply_pins_supported(r.capabilities.sidebar_pins));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
+                d.extend(self.catch_screen_up(next));
                 self.emit(d);
                 if !std::mem::replace(&mut self.clock_known, true) {
                     self.remint_outbox();
@@ -424,6 +428,8 @@ impl Task {
                     self.signal_resumed();
                     self.revalidate_all(true);
                 }
+                // Last: a `ready` that panics on the way was not read.
+                self.ready_read(live);
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
@@ -809,22 +815,9 @@ impl Task {
             // (section 5.5).
             _ => Ok(()),
         };
-        if decoded.is_err() {
-            // A known frame that fails typed decode: its seq is consumed by
-            // the caller, full state is owed, and a gap resume is armed.
-            bump(&self.counters.decode_failures);
-            if kind == ServerMsgType::Ready {
-                // Sent once and without a `seq`: nothing would bring it
-                // again on this socket.
-                self.full_state_owed = true;
-                return Some(AttemptEnd::Unreadable);
-            }
-            if env.seq.is_some() {
-                self.full_state_owed = true;
-                self.arm_gap(ctx);
-            }
-        }
-        None
+        decoded
+            .err()
+            .and_then(|e| self.on_unread(kind, env.seq.is_some(), &e, ctx))
     }
 
     pub(super) fn on_error(

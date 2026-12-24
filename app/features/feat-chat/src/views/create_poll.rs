@@ -109,6 +109,11 @@ fn duration(hours: u32) -> Text {
     }
 }
 
+/// "Answer 1" in the first empty field.
+fn answer_hint(at: usize) -> Text {
+    Text::new(Key::PollAnswerHint).arg("n", (at + 1).to_string())
+}
+
 /// What is wrong that the empty fields do not show by themselves.
 fn problem_text(problem: PollProblem) -> Option<Key> {
     match problem {
@@ -184,7 +189,7 @@ impl CreatePollDialog {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let field = TextField::new(Text::new(Key::PollAnswerHint), false, window, cx);
+        let field = TextField::new(answer_hint(self.answers.len()), false, window, cx);
         let events = field.subscribe(
             window,
             cx,
@@ -213,11 +218,10 @@ impl CreatePollDialog {
         cx.notify();
     }
 
-    /// "Answer 1", "Answer 2", ... in the empty fields.
+    /// Numbers the empty fields again.
     fn number(&self, window: &mut Window, cx: &mut Context<Self>) {
         for (n, a) in self.answers.iter().enumerate() {
-            let hint = Text::new(Key::PollAnswerHint).arg("n", (n + 1).to_string());
-            a.field.set_placeholder(hint, window, cx);
+            a.field.set_placeholder(answer_hint(n), window, cx);
         }
     }
 

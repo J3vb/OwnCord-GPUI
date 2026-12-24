@@ -354,11 +354,7 @@ mod tests {
 
     /// Waits (real time, the sound thread runs on its own) for `cond`.
     fn wait_until(rig: &SharedRig, what: &str, cond: impl Fn(&Rig) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !cond(&rig.lock().unwrap()) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::park_timeout(Duration::from_millis(5));
-        }
+        owncord_testutil::until_blocking(what, || cond(&rig.lock().unwrap()));
     }
 
     fn of(samples: Vec<f32>) -> SoundSamples {
@@ -426,7 +422,7 @@ mod tests {
             wait_until(&rig, "the sound", |r| r.opened.len() == n);
             out.stop(id);
             wait_until(&rig, "nothing playing", |r| r.streams.is_empty());
-            std::thread::park_timeout(Duration::from_millis(5));
+            owncord_testutil::nap(Duration::from_millis(5));
         }
         let rig = rig.lock().unwrap();
         assert_eq!((rig.hosts, rig.hosts_gone), (1, 0));

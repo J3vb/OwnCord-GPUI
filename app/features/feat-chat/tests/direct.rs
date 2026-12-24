@@ -1043,7 +1043,7 @@ fn the_plus_n_dot_leaves_out_a_muted_conversation(cx: &mut TestAppContext) {
     assert!(r.drawn("dm-tabs-more") && !news(&mut r, 0, 0));
     assert!(news(&mut r, 2, 0));
     let menu = r.dm_menu(DM);
-    let mute = menu.iter().find(|i| i.label() == "Mute Conversation");
+    let mute = menu.iter().find(|i| i.label() == "Mute conversation");
     let forever = mute.unwrap().items().last().unwrap().clone();
     r.vcx.update(|window, cx| forever.activate(window, cx));
     r.vcx.run_until_parked();

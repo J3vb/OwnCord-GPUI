@@ -73,6 +73,8 @@ impl Portal {
             bound: None,
             waiting: None,
         };
+        // detached: ends when the handle drops `commands`; a panic closes that channel,
+        // which the callers report.
         tokio::spawn(task.run());
         (Self { watched, commands }, status)
     }

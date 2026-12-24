@@ -4,6 +4,8 @@
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::Duration;
 
+use owncord_testutil::needs;
+
 use super::super::{Capture, Event, SoundProblem, Target};
 use super::*;
 
@@ -73,7 +75,7 @@ fn all_sound_but_this_app_s_is_captured() {
 
 #[test]
 fn an_app_that_ends_ends_its_capture() {
-    if !available() {
+    if needs("sound capture", available().then_some(())).is_none() {
         return;
     }
     let mut app = std::process::Command::new("ping")

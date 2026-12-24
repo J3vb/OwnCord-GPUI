@@ -233,7 +233,7 @@ fn a_post_with_files_says_when_none_may_go(cx: &mut TestAppContext) {
     f.files(PostFiles::Ready(vec!["up-1".into()]));
     f.may_attach(false);
     f.click("new-post-submit");
-    assert_eq!(f.error(), "You can't attach files in this channel");
+    assert_eq!(f.error(), "You can't attach files in this channel.");
     assert!(f.sent().is_empty());
     f.files(PostFiles::Ready(vec![]));
     f.click("new-post-submit");

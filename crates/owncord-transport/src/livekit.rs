@@ -5,8 +5,8 @@
 //! that pair: one client for every server, which looks up the pin by the
 //! URL's host key at each connect and refuses a host without one before any
 //! connection is made. Plain `ws`/`http` is allowed only to a loopback IP
-//! where the policy allows it (NET-2). Errors never carry the URL: its query
-//! holds the access token.
+//! in a test (NET-2). Errors never carry the URL: its
+//! query holds the access token.
 
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};

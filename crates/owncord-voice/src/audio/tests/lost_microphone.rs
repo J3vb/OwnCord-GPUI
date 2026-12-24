@@ -20,11 +20,11 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
         choose(&a, "mic-2");
         a.start_call(1);
         a.attach_microphone(Some(Arc::new(Frames::default())));
-        let on = |mic: &str| wait_until(mic, || open_input(&rig).as_deref() == Some(mic));
+        let on = |mic: &str| until_blocking(mic, || open_input(&rig).as_deref() == Some(mic));
         on("mic-2");
         a.set_muted(muted);
         if muted {
-            wait_until("closed", || open_input(&rig).is_none());
+            until_blocking("closed", || open_input(&rig).is_none());
         }
         let unplug = |mic: &str| rig.lock().unwrap().inputs.retain(|d| d.id != id(mic));
         unplug("mic-2");
@@ -32,7 +32,7 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
         a.set_muted(false);
         on("mic-1");
         let mut told = None;
-        wait_until("the report", || {
+        until_blocking("the report", || {
             told = events.try_recv().ok();
             told.is_some()
         });
@@ -51,7 +51,7 @@ fn an_unplugged_microphone_is_told_when_its_stream_reports_nothing() {
         unplug("mic-3");
         choose(&a, "mic-4");
         on("mic-4");
-        std::thread::park_timeout(CHECK_EVERY);
+        nap(CHECK_EVERY);
         assert!(events.try_recv().is_err(), "chosen, not lost: {muted}");
     }
 }
@@ -72,14 +72,14 @@ fn a_microphone_that_does_not_start_holds_up_neither_playout_nor_the_next_choice
     let mut events = a.take_events().unwrap();
     a.attach_microphone(Some(Arc::new(Frames::default())));
     a.start_call(1);
-    wait_until("the microphone tried", || {
+    until_blocking("the microphone tried", || {
         rig.lock().unwrap().input_hangs.is_none()
     });
     let heard = open_output(&rig);
     give_up.send(()).unwrap();
     assert_eq!(heard.as_deref(), Some("spk-1"), "meanwhile");
     let mut told = None;
-    wait_until("the report", || {
+    until_blocking("the report", || {
         told = events.try_recv().ok();
         told.is_some()
     });
@@ -94,7 +94,41 @@ fn a_microphone_that_does_not_start_holds_up_neither_playout_nor_the_next_choice
         input: Some(id("mic-2")),
         ..DeviceSelection::default()
     });
-    wait_until("the other one", || {
+    until_blocking("the other one", || {
         open_input(&rig).as_deref() == Some("mic-2")
     });
+}
+
+/// The microphone's stream broke, the user muted, and the OS default moved
+/// meanwhile: the unmute opens the new default without a word, since the
+/// old device is still there.
+#[test]
+fn a_default_that_moved_while_muted_is_not_a_switch() {
+    let rig = rig();
+    let (a, _frames) = start(&rig);
+    let mut events = a.take_events().unwrap();
+    rig.lock()
+        .unwrap()
+        .input
+        .as_ref()
+        .unwrap()
+        .health
+        .report(Fault::Fatal);
+    until_blocking("the stream closed", || open_input(&rig).is_none());
+    a.set_muted(true);
+    {
+        let mut r = rig.lock().unwrap();
+        for d in &mut r.inputs {
+            d.is_default = d.id == id("mic-2");
+        }
+    }
+    let _ = a.devices();
+    nap(CHECK_EVERY * 2);
+    a.set_muted(false);
+    until_blocking("the new default", || {
+        open_input(&rig).as_deref() == Some("mic-2")
+    });
+    while let Ok(e) = events.try_recv() {
+        assert!(!matches!(e, AudioEvent::Device { .. }), "{e:?}");
+    }
 }

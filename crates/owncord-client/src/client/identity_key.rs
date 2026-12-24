@@ -106,6 +106,8 @@ impl IdentityLoad {
         match key {
             IdentityKeyState::Ready(result) => source.set(&voice, session, result),
             IdentityKeyState::Later(mut load) => {
+                // detached: ends with the load or the client; a panic leaves the session's
+                // calls refused.
                 tokio::spawn(async move {
                     // Cancel safety: `cancelled` loses nothing, and the load
                     // is aborted when the client stops first.

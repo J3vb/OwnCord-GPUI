@@ -4,6 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use owncord_client::member_actions::MemberApi;
+use owncord_client::moderation::{Moderation, ModerationApi};
+use owncord_client::standing::StandingApi;
 use owncord_client::{Client, ClientHandle, ClientTimings, ConnectParams};
 use owncord_core::{
     ConnectionState, DeltaGroup, DeltaView, SessionHandle, VisiblePanes, WindowKey,
@@ -57,6 +60,26 @@ impl Device {
 
     pub fn session(&self) -> SessionHandle {
         self.h().session(self.sid()).unwrap()
+    }
+
+    /// What the user does as a moderator. Each of the three hides the others:
+    /// two of them have a `report` and an `appeal`.
+    pub fn mods(&self) -> impl ModerationApi + use<> {
+        self.moderation()
+    }
+
+    /// What the user does to a member as a moderator.
+    pub fn members(&self) -> impl MemberApi + use<> {
+        self.moderation()
+    }
+
+    /// What the user sees and says about their own account.
+    pub fn own(&self) -> impl StandingApi + use<> {
+        self.moderation()
+    }
+
+    fn moderation(&self) -> Moderation {
+        self.h().moderation(self.sid()).unwrap()
     }
 
     /// Connects over `t` with `token`, shows `channel` in the main pane and

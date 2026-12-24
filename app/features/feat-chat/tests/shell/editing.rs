@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(super) fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
+    vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
+}
+
 /// Up in the empty composer edits the viewer's last message in place;
 /// Enter saves the trimmed text, and unchanged text sends nothing. Up in a
 /// composer with text is the caret's (UI-28).

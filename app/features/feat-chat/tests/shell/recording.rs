@@ -339,7 +339,8 @@ fn a_microphone_that_goes_away_gives_the_box_back(cx: &mut TestAppContext) {
     mic.set(MicState::Failed(MicFault::Refused));
     click(&mut r.vcx, "voice-record");
     r.tick();
-    let refused = "Microphone access was denied — allow it in your system settings and try again";
+    let refused =
+        "OwnCord may not use the microphone. Allow it in your system settings and try again.";
     assert_eq!(r.error().as_deref(), Some(refused));
 }
 

@@ -281,7 +281,9 @@ async fn a_used_account_and_the_recorded_shapes() {
     let alone = view.dms.iter().find(|d| d.id.get() == groups[0]);
     assert!(alone.is_some_and(|d| d.peers.is_empty()), "{alone:?}");
     device.shutdown().await;
-    let rarer = frames::rarer_frames(&t, general, voice).await;
+    let mut rarer = frames::rarer_frames(&t, general, voice).await;
+    server.terminate().await;
+    rarer[0].wait("server_restart").await;
 
     let mut shapes = Shapes::default();
     for c in [&owner, &alice, &bob, &second, &late, &resumed, &full]

@@ -1352,10 +1352,6 @@ mod server_folders;
 #[path = "shell/uploads.rs"]
 mod uploads;
 
-fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
-    vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
-}
-
 #[path = "shell/age_gate.rs"]
 mod age_gate;
 #[path = "shell/avatars.rs"]
@@ -1410,6 +1406,8 @@ mod invites;
 mod jumps;
 #[path = "shell/layout.rs"]
 mod layout;
+#[path = "shell/leaks.rs"]
+mod leaks;
 #[path = "shell/leaving.rs"]
 mod leaving;
 #[path = "shell/long_lists.rs"]

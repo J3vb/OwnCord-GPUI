@@ -1,3 +1,4 @@
+// Modified for OwnCord-GPUI (see patches/README.md): `alive`.
 use crate::{App, AppContext, GpuiBorrow, VisualContext, Window, seal::Sealed};
 use anyhow::{Context as _, Result};
 use derive_more::{Deref, DerefMut};
@@ -127,6 +128,12 @@ impl EntityMap {
     #[cfg(any(test, gpui_leak_detection))]
     pub fn leak_detector_snapshot(&self) -> LeakDetectorSnapshot {
         self.ref_counts.read().leak_detector.snapshot()
+    }
+
+    /// How many entities of each type have a handle.
+    #[cfg(any(test, gpui_leak_detection))]
+    pub fn alive(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        self.ref_counts.read().leak_detector.alive()
     }
 
     /// Asserts that no entities created after `snapshot` still have alive handles.
@@ -1146,6 +1153,15 @@ impl LeakDetector {
         LeakDetectorSnapshot {
             entity_ids: self.entity_handles.keys().copied().collect(),
         }
+    }
+
+    /// How many entities of each type have a handle.
+    pub fn alive(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        let mut alive = std::collections::BTreeMap::new();
+        for data in self.entity_handles.values() {
+            *alive.entry(data.type_name).or_default() += 1;
+        }
+        alive
     }
 
     /// Asserts that no entities created after `snapshot` still have alive handles.

@@ -71,12 +71,6 @@ impl StagedWrite {
         })
     }
 
-    /// The temp file's path.
-    #[must_use]
-    pub fn temp_path(&self) -> &Path {
-        self.temp.path()
-    }
-
     /// Renames the temp file over the target and syncs the directory.
     ///
     /// # Errors

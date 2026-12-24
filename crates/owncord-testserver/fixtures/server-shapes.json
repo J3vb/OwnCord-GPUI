@@ -103,6 +103,7 @@
       "content": "string",
       "deleted": "bool",
       "edited_at": "null|stored time",
+      "forward": "absent|object",
       "group_event": "absent|object",
       "id": "number",
       "kind": "absent|string",
@@ -110,6 +111,7 @@
       "mentions": "list",
       "mentions_everyone": "bool",
       "pinned": "bool",
+      "poll": "absent|object",
       "reactions": "list",
       "referenced_message": "null|object",
       "reply_to": "null|number",
@@ -119,16 +121,50 @@
     },
     "messages[].attachments[]": {
       "filename": "string",
+      "height": "absent|number",
       "id": "string",
       "mime": "string",
       "size": "number",
-      "url": "string"
+      "url": "string",
+      "width": "absent|number"
+    },
+    "messages[].forward": {
+      "source_channel_id": "number",
+      "source_message_id": "number",
+      "source_timestamp": "stored time"
     },
     "messages[].group_event": {
       "name": "absent|string",
       "target_user_id": "absent|number"
     },
     "messages[].mentions[]": {
+      "*": "number"
+    },
+    "messages[].poll": {
+      "allow_multiselect": "bool",
+      "answers": "list",
+      "ended": "bool",
+      "ended_at": "null|rfc3339 time",
+      "expires_at": "rfc3339 time",
+      "question": "string",
+      "results": "object"
+    },
+    "messages[].poll.answers[]": {
+      "answer_id": "number",
+      "emoji": "null|string",
+      "text": "string"
+    },
+    "messages[].poll.results": {
+      "counts": "list",
+      "me": "list",
+      "total_voters": "number",
+      "version": "number"
+    },
+    "messages[].poll.results.counts[]": {
+      "answer_id": "number",
+      "count": "number"
+    },
+    "messages[].poll.results.me[]": {
       "*": "number"
     },
     "messages[].reactions[]": {
@@ -536,6 +572,22 @@
       "message_requests": "bool"
     }
   },
+  "appeal_status": {
+    "": {
+      "decision_note": "null|string",
+      "id": "string",
+      "state": "string"
+    }
+  },
+  "auth_error": {
+    "": {
+      "client_epoch": "absent|number",
+      "code": "absent|string",
+      "message": "string",
+      "min_epoch": "absent|number",
+      "server_epoch": "absent|number"
+    }
+  },
   "auth_ok": {
     "": {
       "game_activity_policy": "object",
@@ -563,10 +615,14 @@
       "voice_video_fec_enabled": "bool"
     },
     "upload_policy": {
+      "allowed_extensions": "absent|list",
       "blocked_extensions": "list",
       "max_upload_bytes": "number",
       "staged_lifetime_seconds": "number",
       "thumbnails": "bool"
+    },
+    "upload_policy.allowed_extensions[]": {
+      "*": "string"
     },
     "upload_policy.blocked_extensions[]": {
       "*": "string"
@@ -593,6 +649,20 @@
     },
     "voice_text_chat": {
       "enabled": "bool"
+    }
+  },
+  "call_declined": {
+    "": {
+      "channel_id": "number",
+      "from_user": "number",
+      "username": "string"
+    }
+  },
+  "call_incoming": {
+    "": {
+      "channel_id": "number",
+      "from_user": "number",
+      "username": "string"
     }
   },
   "channel_activity": {
@@ -659,6 +729,11 @@
       "position": "number"
     }
   },
+  "channel_delete": {
+    "": {
+      "id": "number"
+    }
+  },
   "channel_update": {
     "": {
       "afk": "bool",
@@ -693,6 +768,15 @@
       "position": "number"
     }
   },
+  "chat_bulk_deleted": {
+    "": {
+      "channel_id": "number",
+      "ids": "list"
+    },
+    "ids[]": {
+      "*": "number"
+    }
+  },
   "chat_deleted": {
     "": {
       "channel_id": "number",
@@ -714,12 +798,21 @@
       "*": "number"
     }
   },
+  "chat_forward_ok": {
+    "": {
+      "channel_id": "number",
+      "client_message_id": "string",
+      "deduplicated": "bool",
+      "message_id": "number"
+    }
+  },
   "chat_message": {
     "": {
       "attachments": "list",
       "channel_id": "number",
       "client_message_id": "absent|string",
       "content": "string",
+      "forward": "absent|object",
       "group_event": "absent|object",
       "id": "number",
       "kind": "absent|string",
@@ -728,6 +821,7 @@
       "mentions_everyone": "bool",
       "mentions_here": "bool",
       "pinned": "bool",
+      "poll": "absent|object",
       "reactions": "list",
       "referenced_message": "null|object",
       "reply_to": "null|number",
@@ -741,12 +835,41 @@
       "size": "number",
       "url": "string"
     },
+    "forward": {
+      "source_channel_id": "number",
+      "source_message_id": "number",
+      "source_timestamp": "stored time"
+    },
     "group_event": {
       "name": "absent|string",
       "target_user_id": "absent|number"
     },
     "mentions[]": {
       "*": "number"
+    },
+    "poll": {
+      "allow_multiselect": "bool",
+      "answers": "list",
+      "ended": "bool",
+      "ended_at": "null",
+      "expires_at": "rfc3339 time",
+      "question": "string",
+      "results": "object"
+    },
+    "poll.answers[]": {
+      "answer_id": "number",
+      "emoji": "null|string",
+      "text": "string"
+    },
+    "poll.results": {
+      "counts": "list",
+      "me": "list",
+      "total_voters": "number",
+      "version": "number"
+    },
+    "poll.results.counts[]": {
+      "answer_id": "number",
+      "count": "number"
     },
     "referenced_message": {
       "content": "string",
@@ -931,6 +1054,15 @@
       "*": "number"
     }
   },
+  "member_timeouts": {
+    "": {
+      "timeouts": "list"
+    },
+    "timeouts[]": {
+      "expires_at": "rfc3339 time",
+      "user_id": "number"
+    }
+  },
   "member_update": {
     "": {
       "role": "string",
@@ -960,6 +1092,21 @@
       "count": "number"
     }
   },
+  "mod_action": {
+    "": {
+      "expires_at": "null|rfc3339 time",
+      "id": "number",
+      "kind": "string",
+      "reason": "string"
+    }
+  },
+  "mod_queue": {
+    "": {
+      "appeal_id": "absent|string",
+      "report_id": "absent|string",
+      "state": "string"
+    }
+  },
   "notification_default": {
     "": {
       "level": "string"
@@ -971,15 +1118,80 @@
       "channel_id": "number"
     }
   },
+  "poll_create_ok": {
+    "": {
+      "channel_id": "number",
+      "client_message_id": "string",
+      "deduplicated": "bool",
+      "message_id": "number"
+    }
+  },
+  "poll_end_ok": {
+    "": {
+      "message_id": "number"
+    }
+  },
+  "poll_update": {
+    "": {
+      "answer_ids": "absent|list",
+      "channel_id": "number",
+      "counts": "list",
+      "ended": "bool",
+      "ended_at": "null|rfc3339 time",
+      "message_id": "number",
+      "total_voters": "number",
+      "user_id": "absent|number",
+      "version": "number"
+    },
+    "answer_ids[]": {
+      "*": "number"
+    },
+    "counts[]": {
+      "answer_id": "number",
+      "count": "number"
+    }
+  },
+  "poll_vote_ok": {
+    "": {
+      "answer_ids": "list",
+      "message_id": "number",
+      "version": "number"
+    },
+    "answer_ids[]": {
+      "*": "number"
+    }
+  },
   "pong": {},
+  "presence": {
+    "": {
+      "activity": "null|object",
+      "custom_status": "null|string",
+      "listening": "null|object",
+      "mobile": "absent|bool",
+      "status": "string",
+      "user_id": "number"
+    },
+    "activity": {
+      "name": "string",
+      "started_at": "number"
+    },
+    "listening": {
+      "artist": "string",
+      "duration_ms": "number",
+      "player": "string",
+      "started_at": "number",
+      "title": "string"
+    }
+  },
   "presence_batch": {
     "": {
       "updates": "list"
     },
     "updates[]": {
       "activity": "null",
-      "custom_status": "null",
+      "custom_status": "null|string",
       "listening": "null",
+      "mobile": "absent|bool",
       "status": "string",
       "user_id": "number"
     }
@@ -1020,6 +1232,11 @@
       "threads": "list",
       "voice_channel_sessions": "list",
       "voice_states": "list"
+    },
+    "activities[]": {
+      "name": "string",
+      "started_at": "number",
+      "user_id": "number"
     },
     "capabilities": {
       "forums": "bool",
@@ -1111,13 +1328,25 @@
       "status": "string",
       "username": "string"
     },
+    "listening[]": {
+      "artist": "string",
+      "duration_ms": "number",
+      "player": "string",
+      "started_at": "number",
+      "title": "string",
+      "user_id": "number"
+    },
+    "member_timeouts[]": {
+      "expires_at": "rfc3339 time",
+      "user_id": "number"
+    },
     "members[]": {
       "about": "null|string",
       "avatar": "null",
       "banner": "absent|string",
       "banner_color": "absent|string",
       "created_at": "rfc3339 time",
-      "custom_status": "null",
+      "custom_status": "null|string",
       "display_name": "null|string",
       "id": "number",
       "identity_public_key": "absent|string",
@@ -1128,6 +1357,12 @@
     },
     "members[].role_ids[]": {
       "*": "number"
+    },
+    "notices[]": {
+      "created_at": "stored time",
+      "id": "number",
+      "kind": "string",
+      "reason": "string"
     },
     "roles[]": {
       "color": "null|string",
@@ -1199,6 +1434,13 @@
       "name": "string",
       "permissions": "number",
       "position": "number"
+    }
+  },
+  "server_restart": {
+    "": {
+      "delay_seconds": "number",
+      "reason": "string",
+      "reconnect_spread_ms": "number"
     }
   },
   "server_settings": {
@@ -1346,6 +1588,25 @@
       "thread_id": "number"
     }
   },
+  "typing": {
+    "": {
+      "channel_id": "number",
+      "user_id": "number",
+      "username": "string"
+    }
+  },
+  "upload_policy": {
+    "": {
+      "allowed_extensions": "list",
+      "blocked_extensions": "list"
+    },
+    "allowed_extensions[]": {
+      "*": "string"
+    },
+    "blocked_extensions[]": {
+      "*": "string"
+    }
+  },
   "user_update": {
     "": {
       "about": "null|string",
@@ -1386,10 +1647,38 @@
       "reason": "string"
     }
   },
+  "voice_e2ee_announce": {
+    "": {
+      "bound_offers": "absent|bool",
+      "identity_public_key": "absent|string",
+      "key_slots": "absent|bool",
+      "public_key": "string",
+      "signature": "string",
+      "user_id": "number",
+      "video_decode": "absent|list"
+    },
+    "video_decode[]": {
+      "*": "string"
+    }
+  },
+  "voice_e2ee_offer": {
+    "": {
+      "encrypted_key": "string",
+      "from_user_id": "number",
+      "iv": "string"
+    }
+  },
   "voice_leave": {
     "": {
       "channel_id": "number",
       "user_id": "number"
+    }
+  },
+  "voice_moved": {
+    "": {
+      "by_user_id": "absent|number",
+      "reason": "absent|string",
+      "to_channel_id": "number"
     }
   },
   "voice_room_warning": {
@@ -1431,6 +1720,12 @@
       "*": "number"
     }
   },
+  "voice_speaking": {
+    "": {
+      "speaking": "bool|null",
+      "user_id": "number"
+    }
+  },
   "voice_state": {
     "": {
       "camera": "bool",
@@ -1456,6 +1751,16 @@
       "is_key_holder": "bool",
       "token": "string",
       "url": "string"
+    }
+  },
+  "voice_watching": {
+    "": {
+      "music_id": "absent|number",
+      "user_id": "number",
+      "user_ids": "list"
+    },
+    "user_ids[]": {
+      "*": "number"
     }
   }
 }

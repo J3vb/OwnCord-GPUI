@@ -85,7 +85,7 @@ keys! {
     VoiceIdentityDamaged =
         "Your saved voice key is damaged. Remove this server and add it again to get a new one.";
     /// The server ended the call.
-    VoiceKicked = "You were disconnected from voice";
+    VoiceKicked = "You were disconnected from voice.";
     /// A moderator ended the call.
     VoiceKickedByModerator = "You were disconnected from voice by a moderator.";
     /// The user lost the right to be in the channel of the call.

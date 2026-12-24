@@ -44,6 +44,7 @@ feat-profiles = { path = "app/features/feat-profiles" }
 feat-forums = { path = "app/features/feat-forums" }
 feat-voice-ui = { path = "app/features/feat-voice-ui" }
 owncord-testserver = { path = "crates/owncord-testserver" }
+owncord-testutil = { path = "crates/owncord-testutil" }
 owncord-bench = { path = "crates/owncord-bench" }
 
 # Exact pins: pre-stable UI and media stacks (D-01, D-07). `gpui` without
@@ -185,6 +186,8 @@ data-encoding = "2.11.1"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+# Set by cargo-fuzz.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 # No panics in production code (docs/architecture.md section 1). Tests may

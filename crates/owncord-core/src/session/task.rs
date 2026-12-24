@@ -97,6 +97,8 @@ impl Task {
             rev: Rev::default(),
             attempts: 0,
             full_state_owed: false,
+            screen_behind: false,
+            told: crate::session::told::Told::default(),
             unreadable: false,
             unreached: None,
             wake_next_dial: false,
@@ -159,7 +161,12 @@ impl Task {
             return;
         }
         self.rev = self.rev.next();
-        let outcome = self.sink.push(DeltaGroup::new(self.id, self.rev, kinds));
+        let group = DeltaGroup::new(self.id, self.rev, kinds);
+        let told = self.told.after(&group);
+        let outcome = self.sink.push(group);
+        if let Some(told) = told {
+            self.told = told;
+        }
         for w in outcome.overflowed {
             self.rev = self.rev.next();
             let snap = self.domain.snapshot(w, self.rev);

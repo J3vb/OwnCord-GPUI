@@ -110,6 +110,8 @@ struct State {
     presence_at: HashMap<i64, tokio::time::Instant>,
     /// The status stored per user, when not Online.
     statuses: HashMap<i64, String>,
+    /// The status lines, of the users who have one.
+    status_lines: HashMap<i64, String>,
     /// When each user's `chat_send`s of the last second came (10 a second).
     sends_at: HashMap<i64, VecDeque<tokio::time::Instant>>,
     /// Each user's last new message per slow-mode channel.
@@ -258,6 +260,7 @@ impl FakeServer {
                     auths: 0,
                     presence_at: HashMap::new(),
                     statuses: HashMap::new(),
+                    status_lines: HashMap::new(),
                     sends_at: HashMap::new(),
                     slow_at: HashMap::new(),
                     replies: Shapes::default(),

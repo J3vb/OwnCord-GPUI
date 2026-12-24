@@ -207,6 +207,7 @@ fn name_line(
         .gap(t.space.s2)
         .child(
             div()
+                .debug_selector(|| "thread-starter-author".into())
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)

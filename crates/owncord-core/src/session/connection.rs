@@ -22,6 +22,7 @@ mod dial;
 mod heard;
 mod socket;
 mod teardown;
+mod unread;
 
 pub(super) use attempt::{AttemptEnd, Phase, healthy};
 pub(super) use dial::RestartPlan;

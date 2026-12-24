@@ -13,6 +13,33 @@ impl ReadTracker {
         *at = (*at).max(id);
     }
 
+    /// `channel`, on screen, is being marked unread: until the hold ends
+    /// nothing in it is read, and a mark not sent yet is withdrawn.
+    pub fn hold(&mut self, channel: ChannelId) {
+        match self.queued.remove(&channel) {
+            Some(id) => self.withdrawn.insert(channel, id),
+            None => self.withdrawn.remove(&channel),
+        };
+        self.repeats.remove(&channel);
+        self.sent.remove(&channel);
+        if self.panes.is_live(channel) {
+            self.held.insert(channel, !self.panes.is_reading(channel));
+        }
+    }
+
+    /// Another server is on screen: the reader left every held channel.
+    pub fn release_all(&mut self) {
+        self.held.clear();
+    }
+
+    /// The mark did not happen: what is on screen counts as read again.
+    pub fn release(&mut self, channel: ChannelId) {
+        self.held.remove(&channel);
+        if let Some(id) = self.withdrawn.remove(&channel) {
+            self.queue(channel, id);
+        }
+    }
+
     /// `channel`, being read, shows rows up to `shown`: read it that far,
     /// and clear its badge when that is its newest message.
     pub fn sync(&mut self, channel: ChannelId, shown: Option<MessageId>) -> Option<DeltaKind> {

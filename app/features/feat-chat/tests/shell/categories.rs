@@ -102,13 +102,13 @@ fn a_category_is_managed_before_the_list_arrives(cx: &mut TestAppContext) {
         let at = labels(items).iter().position(|label| label == name);
         items[at.unwrap_or_else(|| panic!("no {name}"))].is_enabled()
     };
-    assert!(entry(&items, "Rename Category") && entry(&items, "Delete Category"));
-    assert!(!entry(&items, "Move Category Up") && !entry(&items, "Move Category Down"));
+    assert!(entry(&items, "Rename category") && entry(&items, "Delete category"));
+    assert!(!entry(&items, "Move category up") && !entry(&items, "Move category down"));
 
-    choose(&mut vcx, &items, &["Rename Category"]);
+    choose(&mut vcx, &items, &["Rename category"]);
     vcx.simulate_input("!");
     vcx.simulate_keystrokes("enter");
-    choose(&mut vcx, &items, &["Delete Category"]);
+    choose(&mut vcx, &items, &["Delete category"]);
     click(&mut vcx, "delete-category-confirm");
     let (category, name) = (cat(1), "Text Channels!".to_owned());
     let asked = [
@@ -119,7 +119,7 @@ fn a_category_is_managed_before_the_list_arrives(cx: &mut TestAppContext) {
 
     categories(&models, &mut vcx, 71, LIST);
     let items = menu(&shell, &mut vcx, 1);
-    assert!(entry(&items, "Move Category Down"));
+    assert!(entry(&items, "Move category down"));
 }
 
 /// A category is made and renamed in a dialog, which keeps what was typed

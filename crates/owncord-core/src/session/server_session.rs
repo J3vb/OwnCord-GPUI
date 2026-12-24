@@ -54,7 +54,7 @@ pub struct SessionParams {
     pub sink: Arc<dyn DeltaSink>,
     /// Receives alert inputs for notifications; never blocks.
     pub alerts: Option<Arc<dyn AlertSink>>,
-    /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`](super::VOICE_QUEUE)).
+    /// Voice signals to the orchestrator.
     pub voice: mpsc::Sender<VoiceSignal>,
     /// The visible panes.
     pub panes: watch::Receiver<VisiblePanes>,
@@ -112,6 +112,7 @@ impl ServerSession {
             counters: Arc::clone(&counters),
         };
         let kill = CancellationToken::new();
+        let closed = super::signals::ClosedByPanic(state_tx.clone());
         let task = Task::new(
             params,
             cmd_rx,
@@ -124,7 +125,10 @@ impl ServerSession {
             handle,
             stop,
             kill,
-            task: Some(tokio::spawn(task.run())),
+            task: Some(tokio::spawn(async move {
+                let _closed = closed;
+                task.run().await
+            })),
         }
     }
 

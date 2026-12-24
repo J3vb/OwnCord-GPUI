@@ -332,37 +332,37 @@ impl MessageRow {
     /// same change from another device, applies once); another user's is a
     /// count change. `false` when nothing changed.
     pub fn apply_reaction(&mut self, emoji: &str, action: ReactionAction, mine: bool) -> bool {
-        let at = self.reactions.iter().position(|r| &*r.emoji == emoji);
         let mut list = self.reactions.to_vec();
-        match (action, at) {
-            (ReactionAction::Add, Some(i)) => {
-                if mine && list[i].me {
+        let full = list.len() >= MAX_ROW_REACTIONS;
+        match (action, list.iter_mut().find(|r| &*r.emoji == emoji)) {
+            (ReactionAction::Add, Some(held)) => {
+                if mine && held.me {
                     return false;
                 }
-                list[i].count = list[i].count.saturating_add(1);
-                list[i].me |= mine;
+                held.count = held.count.saturating_add(1);
+                held.me |= mine;
             }
-            (ReactionAction::Add, None) if list.len() >= MAX_ROW_REACTIONS => return false,
+            (ReactionAction::Add, None) if full => return false,
             (ReactionAction::Add, None) => list.push(Reaction {
                 emoji: Arc::from(emoji),
                 count: 1,
                 me: mine,
             }),
-            (ReactionAction::Remove, Some(i)) => {
-                if mine && !list[i].me {
+            (ReactionAction::Remove, Some(held)) => {
+                if mine && !held.me {
                     return false;
                 }
                 // The viewer's own reaction is counted: another user's
                 // removal never takes the last count while `me` holds it.
-                if !mine && list[i].me && list[i].count <= 1 {
+                if !mine && held.me && held.count <= 1 {
                     return false;
                 }
-                list[i].count = list[i].count.saturating_sub(1);
+                held.count = held.count.saturating_sub(1);
                 if mine {
-                    list[i].me = false;
+                    held.me = false;
                 }
-                if list[i].count == 0 {
-                    list.remove(i);
+                if held.count == 0 {
+                    list.retain(|r| &*r.emoji != emoji);
                 }
             }
             (ReactionAction::Remove, None) => return false,

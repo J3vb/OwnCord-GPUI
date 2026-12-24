@@ -14,7 +14,7 @@
 
 mod grouping;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -515,14 +515,6 @@ impl MessageWindow {
             _ => false,
         }
     }
-}
-
-/// Index of rows by key, for tests and callers that look rows up.
-pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
-    rows.iter()
-        .enumerate()
-        .map(|(i, r)| (r.row.key, i))
-        .collect()
 }
 
 /// `ms` as the clocks in `tz` show it.

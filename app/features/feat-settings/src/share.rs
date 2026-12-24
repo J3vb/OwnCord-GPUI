@@ -64,15 +64,6 @@ const RATES: &[(&str, Key)] = &[
 ];
 
 impl SettingsWindow {
-    /// Another mode brings the rate that goes with it, as in the picker.
-    pub(crate) fn pick_share_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
-        if mode != self.text_setting(registry::SHARE_MODE) {
-            self.set_text(registry::SHARE_MODE, mode, cx);
-            let rate = if mode == "motion" { "60" } else { "30" };
-            self.set_text(registry::SHARE_FPS, rate, cx);
-        }
-    }
-
     /// The Screen share section.
     pub(crate) fn share_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.mode_choice(window, cx);
@@ -92,7 +83,7 @@ impl SettingsWindow {
         section(Key::ShareHeading, rows, cx)
     }
 
-    /// The mode brings its size and rate along, as in the share picker.
+    /// Another mode brings its size and rate along, as in the share picker.
     fn mode_choice(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
         let set: SetSegment = Rc::new(move |i, _, cx| {
@@ -102,6 +93,9 @@ impl SettingsWindow {
             };
             let text = |word: &str| SettingValue::Text(Arc::from(word));
             me.update(cx, |this, cx| {
+                if this.text_setting(registry::SHARE_MODE) == word {
+                    return;
+                }
                 let now = this.text_setting(registry::SHARE_QUALITY);
                 let now = SIZES.iter().find(|(word, _)| **word == *now);
                 let quality = mode.quality(now.map_or(ShareQuality::High, |(_, q)| *q));

@@ -10,6 +10,8 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 pub mod accumulator;
 mod affordances;
 mod api;

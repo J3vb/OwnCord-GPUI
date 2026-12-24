@@ -1,5 +1,6 @@
 //! Keys and clicks that must land in the right place.
 
+use super::editing::box_text;
 use super::*;
 
 #[gpui::test]

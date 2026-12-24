@@ -60,17 +60,20 @@ pub fn overlay_icon(count: u32) -> Option<TrayIcon> {
     let size = OVERLAY_SIZE;
     let mut px = vec![0u8; (size * size * 4) as usize];
     let centre = size as f32 / 2.0;
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x as f32 + 0.5 - centre;
-            let dy = y as f32 + 0.5 - centre;
-            // One pixel of edge coverage keeps the disc from looking jagged.
-            let alpha = (centre - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-            let i = ((y * size + x) * 4) as usize;
-            let [r, g, b] = BADGE_RED;
-            px[i..i + 4].copy_from_slice(&[r, g, b, (alpha * 255.0) as u8]);
-        }
+    let (pixels, _) = px.as_chunks_mut::<4>();
+    for (at, pixel) in (0..).zip(pixels.iter_mut()) {
+        let dx = (at % size) as f32 + 0.5 - centre;
+        let dy = (at / size) as f32 + 0.5 - centre;
+        // One pixel of edge coverage keeps the disc from looking jagged.
+        let alpha = (centre - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+        let [r, g, b] = BADGE_RED;
+        *pixel = [r, g, b, (alpha * 255.0) as u8];
     }
+    let mut white = |x, y| {
+        if let Some(pixel) = pixels.get_mut((y * size + x) as usize) {
+            *pixel = [255; 4];
+        }
+    };
     let chars = label.chars().count() as u32;
     let scale = if chars > 1 { 3 } else { 4 };
     let width = (chars * 4 - 1) * scale;
@@ -85,8 +88,7 @@ pub fn overlay_icon(count: u32) -> Option<TrayIcon> {
                 let y0 = top + row as u32 * scale;
                 for y in y0..y0 + scale {
                     for x in x0..x0 + scale {
-                        let i = ((y * size + x) * 4) as usize;
-                        px[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+                        white(x, y);
                     }
                 }
             }
@@ -109,23 +111,20 @@ pub fn with_red_dot(icon: &TrayIcon) -> TrayIcon {
     }
     let r = width.min(height) as f32 * DOT_RADIUS;
     let (cx, cy) = (width as f32 - r, r);
-    for y in 0..height {
-        for x in 0..width {
-            let dx = x as f32 + 0.5 - cx;
-            let dy = y as f32 + 0.5 - cy;
-            let cover = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
-            if cover == 0.0 {
-                continue;
-            }
-            let i = ((y * width + x) * 4) as usize;
-            let under = f32::from(px[i + 3]) / 255.0;
-            let out = cover + under * (1.0 - cover);
-            for (k, red) in BADGE_RED.into_iter().enumerate() {
-                let c = f32::from(red) * cover + f32::from(px[i + k]) * under * (1.0 - cover);
-                px[i + k] = (c / out) as u8;
-            }
-            px[i + 3] = (out * 255.0) as u8;
+    for (at, [red, green, blue, alpha]) in (0..).zip(px.as_chunks_mut::<4>().0) {
+        let dx = (at % width) as f32 + 0.5 - cx;
+        let dy = (at / width) as f32 + 0.5 - cy;
+        let cover = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+        if cover == 0.0 {
+            continue;
         }
+        let under = f32::from(*alpha) / 255.0;
+        let out = cover + under * (1.0 - cover);
+        for (colour, badge) in [red, green, blue].into_iter().zip(BADGE_RED) {
+            let c = f32::from(badge) * cover + f32::from(*colour) * under * (1.0 - cover);
+            *colour = (c / out) as u8;
+        }
+        *alpha = (out * 255.0) as u8;
     }
     TrayIcon {
         width,

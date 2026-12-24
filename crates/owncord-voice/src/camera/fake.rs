@@ -160,7 +160,8 @@ impl CameraReader for Reader {
         }
         let second = self.count / (self.request.fps / 2).max(1) % 2 == 1;
         self.count = self.count.wrapping_add(1);
-        let [y, u, v] = COLOURS[usize::from(second)];
+        let [first, other] = COLOURS;
+        let [y, u, v] = if second { other } else { first };
         let (width, height) = (self.request.width, self.request.height);
         let (half_w, half_h) = (width.div_ceil(2) as usize, height.div_ceil(2) as usize);
         take(CameraFrame {

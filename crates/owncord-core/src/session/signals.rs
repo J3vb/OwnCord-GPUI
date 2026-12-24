@@ -13,6 +13,7 @@ use secrecy::SecretString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use tokio::sync::watch;
 
 /// One connection attempt within a session (section 3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -63,6 +64,18 @@ pub enum ConnectionState {
     Terminal(TerminalReason),
     /// Torn down.
     Closed,
+}
+
+/// Says that the session is over when its task panics, so that nobody is shown
+/// a connection that does nothing any more.
+pub(super) struct ClosedByPanic(pub(super) watch::Sender<ConnectionState>);
+
+impl Drop for ClosedByPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.send_replace(ConnectionState::Closed);
+        }
+    }
 }
 
 /// Voice signalling from core to the client's voice orchestrator (section

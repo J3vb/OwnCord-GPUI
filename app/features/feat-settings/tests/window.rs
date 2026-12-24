@@ -64,6 +64,20 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     assert_eq!(open_now(&mut vcx, &models), None);
 }
 
+/// Every page is let go when the window closes (D-555).
+#[gpui::test]
+fn closing_leaves_no_page_behind(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    owncord_ui::testing::leaves_nothing_behind(cx, |_| {
+        for tab in SettingsTab::ALL {
+            open_tab(&mut vcx, &models, tab);
+        }
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert_eq!(open_now(&mut vcx, &models), None);
+    });
+}
+
 #[gpui::test]
 fn the_search_keeps_matching_tabs_only(cx: &mut TestAppContext) {
     let (view, _, mut vcx, models) = open(cx);
@@ -1303,90 +1317,6 @@ fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
     });
 }
 
-/// UI-161: what the share picker starts with.
-#[gpui::test]
-fn the_screen_share_choices_are_saved(cx: &mut TestAppContext) {
-    let (_view, fake, mut vcx, models) = open(cx);
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    for (key, button, word) in [
-        (registry::SHARE_MODE, "settings-share_mode-motion", "motion"),
-        (
-            registry::SHARE_QUALITY,
-            "settings-share_quality-source",
-            "source",
-        ),
-        (registry::SHARE_FPS, "settings-share_fps-60", "60"),
-    ] {
-        click(&mut vcx, button);
-        let value = fake.store.get(key).unwrap();
-        assert_eq!(value.as_text(), Some(word));
-    }
-    let on = |key| fake.store.get(key).and_then(|v| v.as_bool());
-    click(&mut vcx, "settings-share_cursor-off");
-    click(&mut vcx, "settings-share_copy-on");
-    assert_eq!(on(registry::SHARE_CURSOR), Some(false));
-    assert_eq!(on(registry::SHARE_COPY), Some(true));
-}
-
-/// Another mode brings the rate that goes with it; the same one pressed
-/// again leaves the rate.
-#[gpui::test]
-fn another_share_mode_brings_its_rate(cx: &mut TestAppContext) {
-    let (_view, fake, mut vcx, models) = open(cx);
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    for (button, rate) in [
-        ("settings-share_mode-motion", "60"),
-        ("settings-share_fps-15", "15"),
-        ("settings-share_mode-motion", "15"),
-        ("settings-share_mode-detail", "30"),
-    ] {
-        click(&mut vcx, button);
-        let value = fake.store.get(registry::SHARE_FPS).unwrap();
-        assert_eq!(value.as_text(), Some(rate), "{button}");
-    }
-}
-
-/// UI-73: the graphics card shows only where there is a choice (Windows);
-/// the page says so when the picked one is not in use.
-#[gpui::test]
-fn a_graphics_card_is_picked_where_there_is_one(cx: &mut TestAppContext) {
-    let (view, fake, mut vcx, models) = open(cx);
-    let row = "settings-graphics-card";
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    assert!(vcx.debug_bounds(row).is_none());
-
-    let card = |id: &str, name: &str| GraphicsCard {
-        id: id.into(),
-        name: name.into(),
-        luid: CardLuid { high: 0, low: 1 },
-    };
-    let cards = vec![card("a", "Fast card"), card("b", "Small card")];
-    *fake.cards.borrow_mut() = (cards, Some(CardProblem::Missing));
-    let gone = SettingValue::Text(Arc::from("gone"));
-    fake.store.set(registry::GRAPHICS_CARD, gone).unwrap();
-    vcx.simulate_keystrokes("escape");
-    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
-    reveal(&mut vcx, row);
-    let state = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| {
-            let v = view.read(cx);
-            (v.card_label().to_string(), v.card_note())
-        })
-    };
-    assert_eq!(
-        state(&mut vcx),
-        ("Auto".into(), owncord_ui::Key::GraphicsCardMissing)
-    );
-
-    vcx.update(|_, cx| view.update(cx, |v, cx| v.pick_card("b", cx)));
-    assert_eq!(
-        state(&mut vcx),
-        ("Small card".into(), owncord_ui::Key::GraphicsCardDesc)
-    );
-    let saved = fake.store.get(registry::GRAPHICS_CARD);
-    assert_eq!(saved.as_ref().and_then(|v| v.as_text()), Some("b"));
-}
-
 #[gpui::test]
 fn an_import_from_the_open_window_moves_the_sliders(cx: &mut TestAppContext) {
     let (view, fake, mut vcx, models) = open(cx);
@@ -1495,3 +1425,5 @@ fn a_new_own_name_redraws_the_window(cx: &mut TestAppContext) {
 }
 #[path = "window/profile.rs"]
 mod profile;
+#[path = "window/share.rs"]
+mod share;

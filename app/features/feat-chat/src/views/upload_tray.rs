@@ -293,7 +293,7 @@ impl UploadTray {
             at: None,
             buttons: Place::default(),
             was_ready: false,
-            placeholder: Text::new(Key::ComposerPlaceholder),
+            placeholder: Text::new(Key::ComposerPlaceholder).arg("channel", ""),
             had_files: false,
             policy: None,
             zone: cx.new(|_| DropZone {

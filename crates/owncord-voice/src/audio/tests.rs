@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use owncord_proto::UserId;
+use owncord_testutil::{nap, until_blocking};
 use owncord_voice_api::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     PeerVolume, Sensitivity, TalkGate,
@@ -560,15 +561,6 @@ fn audio(rig: &SharedRig) -> SystemAudio {
     )
 }
 
-/// Waits (real time, the device thread runs on its own) for `cond`.
-fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !cond() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::park_timeout(Duration::from_millis(5));
-    }
-}
-
 fn open_input(rig: &SharedRig) -> Option<String> {
     rig.lock()
         .unwrap()
@@ -602,7 +594,7 @@ fn start(rig: &SharedRig) -> (SystemAudio, Arc<Frames>) {
     let frames = Arc::new(Frames::default());
     a.start_call(1);
     a.attach_microphone(Some(frames.clone()));
-    wait_until("capture and playout open", || {
+    until_blocking("capture and playout open", || {
         open_input(rig).is_some() && open_output(rig).is_some()
     });
     (a, frames)
@@ -620,7 +612,7 @@ fn capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once() {
     for size in [100, 333, 7, 520] {
         assert!(speak(&rig, size, 0.25));
     }
-    wait_until("two frames", || frames.count() == 2);
+    until_blocking("two frames", || frames.count() == 2);
     let sent = frames.0.lock().unwrap().clone();
     assert!(sent.iter().all(|f| f.len() == FRAME));
     assert!(sent.iter().flatten().all(|s| *s == 8192));
@@ -628,14 +620,14 @@ fn capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once() {
     a.set_muted(true);
     // Whatever the device still delivers before it closes is not sent.
     speak(&rig, FRAME * 3, 0.25);
-    wait_until("capture closed", || open_input(&rig).is_none());
+    until_blocking("capture closed", || open_input(&rig).is_none());
     assert_eq!(frames.count(), 2);
     assert!(open_output(&rig).is_some(), "muting keeps playout");
 
     a.set_muted(false);
-    wait_until("capture open again", || open_input(&rig).is_some());
+    until_blocking("capture open again", || open_input(&rig).is_some());
     assert!(speak(&rig, FRAME, 0.25));
-    wait_until("a frame after the unmute", || frames.count() == 3);
+    until_blocking("a frame after the unmute", || frames.count() == 3);
 }
 
 /// G-382: what the device delivers while muted is never queued, so a sender
@@ -667,7 +659,7 @@ fn samples_delivered_while_muted_are_not_sent_after_the_unmute() {
     hold.wait();
     // Unmuted audio still flows once the sender runs.
     front.on_input(&vec![0.25; FRAME * 2], 2);
-    wait_until("the frame after the unmute", || frames.count() >= 1);
+    until_blocking("the frame after the unmute", || frames.count() >= 1);
     drop(sender);
     assert_eq!(frames.count(), 1, "nothing from the mute was sent");
 }
@@ -704,11 +696,11 @@ fn a_held_back_frame_from_before_sending_is_dropped() {
     ));
     let (sender, mut front) = Sender::start(&shared, 48_000).unwrap();
     front.on_input(&vec![0.5; FRAME * 2], 2);
-    wait_until("the frame taken", || taken.load(Ordering::SeqCst) == 1);
+    until_blocking("the frame taken", || taken.load(Ordering::SeqCst) == 1);
     let frames = Arc::new(Frames::default());
     shared.set_sink(Some(frames.clone()));
     front.on_input(&vec![0.25; FRAME * 4], 2);
-    wait_until("two frames", || frames.count() == 2);
+    until_blocking("two frames", || frames.count() == 2);
     drop(sender);
     let first: Vec<i16> = frames.0.lock().unwrap().iter().map(|f| f[0]).collect();
     assert_eq!(first, [0, 8192]);
@@ -743,14 +735,14 @@ fn a_key_released_while_muted_sends_nothing_after_the_unmute() {
         .map(|n| f32::from(n) / 512.0)
         .collect();
     front.on_input(&noisy, 2);
-    wait_until("two frames", || frames.count() == 2);
+    until_blocking("two frames", || frames.count() == 2);
     assert!(frames.0.lock().unwrap().iter().flatten().any(|s| *s != 0));
     shared.set_muted(true);
     processing.set_talk(TalkGate::Released { delay_ms: 2_000 });
     front.on_input(&noisy, 2);
     shared.set_muted(false);
     front.on_input(&noisy, 2);
-    wait_until("two frames after the unmute", || frames.count() == 4);
+    until_blocking("two frames after the unmute", || frames.count() == 4);
     drop(sender);
     let sent = frames.0.lock().unwrap();
     assert!(sent.iter().skip(2).flatten().all(|s| *s == 0));
@@ -765,10 +757,10 @@ fn the_gate_verdict_reaches_the_engine_on_change_only() {
     let frames = Arc::new(Frames::default());
     a.start_call(1);
     a.attach_microphone(Some(frames.clone()));
-    wait_until("capture open", || open_input(&rig).is_some());
+    until_blocking("capture open", || open_input(&rig).is_some());
     assert!(speak(&rig, FRAME * 2, 0.5));
     assert!(speak(&rig, FRAME, 0.0));
-    wait_until("three frames", || frames.count() == 3);
+    until_blocking("three frames", || frames.count() == 3);
     let mut seen = Vec::new();
     while let Ok(e) = events.try_recv() {
         seen.push(e);
@@ -790,7 +782,7 @@ fn a_chosen_device_is_used_and_a_missing_one_falls_back_to_the_default() {
     });
     a.start_call(1);
     a.attach_microphone(Some(Arc::new(Frames::default())));
-    wait_until("streams open", || {
+    until_blocking("streams open", || {
         open_input(&rig).is_some() && open_output(&rig).is_some()
     });
     assert_eq!(open_input(&rig).as_deref(), Some("mic-2"));
@@ -809,7 +801,7 @@ fn a_chosen_device_is_used_and_a_missing_one_falls_back_to_the_default() {
         output: Some(id("spk-2")),
         camera: None,
     });
-    wait_until("output moved", || {
+    until_blocking("output moved", || {
         open_output(&rig).as_deref() == Some("spk-2")
     });
 }
@@ -830,7 +822,7 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
     let frames = Arc::new(Frames::default());
     a.start_call(1);
     a.attach_microphone(Some(frames.clone()));
-    wait_until("streams open", || {
+    until_blocking("streams open", || {
         open_input(&rig).as_deref() == Some("mic-2")
             && open_output(&rig).as_deref() == Some("spk-2")
     });
@@ -842,19 +834,19 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
         r.input.as_ref().unwrap().health.report(Fault::Fatal);
         r.output.as_ref().unwrap().health.report(Fault::Fatal);
     }
-    wait_until("fallback streams", || {
+    until_blocking("fallback streams", || {
         open_input(&rig).as_deref() == Some("mic-1")
             && open_output(&rig).as_deref() == Some("spk-1")
     });
     assert!(speak(&rig, FRAME, 0.1));
-    wait_until("capture continues", || frames.count() == 1);
+    until_blocking("capture continues", || frames.count() == 1);
 
     // Plugged back in: the chosen device is followed again.
     rig.lock()
         .unwrap()
         .inputs
         .push(device("mic-2", DeviceKind::AudioInput, false));
-    wait_until("back on the chosen mic", || {
+    until_blocking("back on the chosen mic", || {
         open_input(&rig).as_deref() == Some("mic-2")
     });
     // Losing the chosen devices is told as a switch, once per lane; going
@@ -895,7 +887,7 @@ fn no_device_that_opens_is_reported_once_and_tried_again_after_the_expiry() {
     let mut events = a.take_events().unwrap();
     a.start_call(1);
     let started = Instant::now();
-    wait_until("a failure report", || {
+    until_blocking("a failure report", || {
         matches!(
             events.try_recv(),
             Ok(AudioEvent::Device {
@@ -916,11 +908,11 @@ fn no_device_that_opens_is_reported_once_and_tried_again_after_the_expiry() {
             .count()
     };
     assert_eq!(tries(), 2, "each device tried once");
-    std::thread::park_timeout(REFUSE_EXPIRY / 2);
+    nap(REFUSE_EXPIRY / 2);
     if started.elapsed() < REFUSE_EXPIRY {
         assert_eq!(tries(), 2, "not tried again before the expiry");
     }
-    wait_until("tried again", || tries() >= 4);
+    until_blocking("tried again", || tries() >= 4);
     assert!(started.elapsed() >= REFUSE_EXPIRY);
     assert!(open_output(&rig).is_none());
     assert!(events.try_recv().is_err(), "reported once");
@@ -942,12 +934,12 @@ fn a_brief_failure_of_every_device_at_call_start_recovers_on_its_own() {
     let frames = Arc::new(Frames::default());
     a.start_call(1);
     a.attach_microphone(Some(frames.clone()));
-    wait_until("every device tried", || {
+    until_blocking("every device tried", || {
         let r = rig.lock().unwrap();
         r.tried.len() >= 4 && r.opened.is_empty()
     });
     rig.lock().unwrap().refuse.clear();
-    wait_until("both lanes open", || {
+    until_blocking("both lanes open", || {
         open_input(&rig).is_some() && open_output(&rig).is_some()
     });
     assert_eq!(open_input(&rig).as_deref(), Some("mic-1"));
@@ -974,7 +966,7 @@ fn a_brief_failure_of_every_device_at_call_start_recovers_on_its_own() {
     );
     // Once both have run for a while, both are reported working.
     let mut working = seen.len() - 2;
-    wait_until("both reported working", || {
+    until_blocking("both reported working", || {
         while let Ok(e) = events.try_recv() {
             assert!(
                 matches!(
@@ -1008,10 +1000,10 @@ fn a_chosen_output_that_does_not_open_keeps_the_playing_stream() {
         output: Some(id("spk-2")),
         camera: None,
     });
-    wait_until("spk-2 tried", || {
+    until_blocking("spk-2 tried", || {
         rig.lock().unwrap().tried.iter().any(|(_, d)| d == "spk-2")
     });
-    std::thread::park_timeout(CHECK_EVERY * 2);
+    nap(CHECK_EVERY * 2);
     let r = rig.lock().unwrap();
     assert_eq!(r.output.as_ref().unwrap().serial, first, "same stream");
     let spk1 = r.opened.iter().filter(|(_, d)| d == "spk-1").count();
@@ -1031,23 +1023,23 @@ fn a_chosen_device_that_does_not_open_is_not_retried_every_follow_period() {
         camera: None,
     });
     a.start_call(1);
-    wait_until("the default plays", || {
+    until_blocking("the default plays", || {
         open_output(&rig).as_deref() == Some("spk-1")
     });
     let opened = rig.lock().unwrap().opened.len();
-    std::thread::park_timeout(FOLLOW_EVERY * 2 + CHECK_EVERY * 2);
+    nap(FOLLOW_EVERY * 2 + CHECK_EVERY * 2);
     assert_eq!(rig.lock().unwrap().opened.len(), opened);
     assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
     // A new choice forgives it: chosen again, it is tried again.
     rig.lock().unwrap().refuse.clear();
     a.select(&DeviceSelection::default());
-    std::thread::park_timeout(CHECK_EVERY * 2);
+    nap(CHECK_EVERY * 2);
     a.select(&DeviceSelection {
         input: None,
         output: Some(id("spk-2")),
         camera: None,
     });
-    wait_until("the chosen device", || {
+    until_blocking("the chosen device", || {
         open_output(&rig).as_deref() == Some("spk-2")
     });
 }
@@ -1068,7 +1060,7 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
     let started = Instant::now();
     let mut stops = 0;
     while stops < MAX_BREAKS {
-        wait_until("spk-2 open", || {
+        until_blocking("spk-2 open", || {
             open_output(&rig).as_deref() == Some("spk-2")
         });
         rig.lock()
@@ -1079,11 +1071,11 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
             .health
             .report(Fault::Fatal);
         stops += 1;
-        wait_until("the stream closed", || {
+        until_blocking("the stream closed", || {
             open_output(&rig).as_deref() != Some("spk-2")
         });
     }
-    wait_until("the default plays", || {
+    until_blocking("the default plays", || {
         open_output(&rig).as_deref() == Some("spk-1")
     });
     // Four reopen delays: 250 + 500 + 1000 + 2000 ms.
@@ -1092,7 +1084,7 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
     assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS);
     // The switch is reported just after the default has opened (G-720).
     let mut told = None;
-    wait_until("the switch is reported", || {
+    until_blocking("the switch is reported", || {
         told = events.try_recv().ok();
         told.is_some()
     });
@@ -1107,7 +1099,7 @@ fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
         })
     ));
     assert!(events.try_recv().is_err(), "reported once");
-    std::thread::park_timeout(FOLLOW_EVERY + CHECK_EVERY);
+    nap(FOLLOW_EVERY + CHECK_EVERY);
     assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS, "given up");
 }
 
@@ -1122,7 +1114,7 @@ fn a_missing_output_is_reported_and_then_working_once_plugged_in() {
     a.start_call(1);
     let mut next = |what: &str| {
         let mut got = None;
-        wait_until(what, || {
+        until_blocking(what, || {
             if let Ok(AudioEvent::Device { report: r, .. }) = events.try_recv() {
                 got = Some(r);
             }
@@ -1154,7 +1146,7 @@ fn a_glitch_keeps_the_stream_and_a_fatal_error_reopens_it() {
         .unwrap()
         .health
         .report(Fault::Glitch);
-    std::thread::park_timeout(CHECK_EVERY * 3);
+    nap(CHECK_EVERY * 3);
     assert_eq!(serial(&rig), first, "a glitch keeps the stream");
     rig.lock()
         .unwrap()
@@ -1163,7 +1155,7 @@ fn a_glitch_keeps_the_stream_and_a_fatal_error_reopens_it() {
         .unwrap()
         .health
         .report(Fault::Fatal);
-    wait_until("a new stream", || {
+    until_blocking("a new stream", || {
         rig.lock()
             .unwrap()
             .output
@@ -1186,7 +1178,7 @@ fn a_burst_of_selections_ends_on_the_last_one() {
             camera: None,
         });
     }
-    wait_until("the last choice", || {
+    until_blocking("the last choice", || {
         open_output(&rig).as_deref() == Some("spk-1")
     });
     a.select(&DeviceSelection {
@@ -1194,7 +1186,7 @@ fn a_burst_of_selections_ends_on_the_last_one() {
         output: Some(id("spk-2")),
         camera: None,
     });
-    wait_until("both moved", || {
+    until_blocking("both moved", || {
         open_output(&rig).as_deref() == Some("spk-2")
             && open_input(&rig).as_deref() == Some("mic-2")
     });
@@ -1206,12 +1198,12 @@ fn between_calls_a_device_list_request_is_still_answered() {
     let rig = rig();
     let a = audio(&rig);
     let _ = a.devices();
-    wait_until("the first list", || a.devices().len() == 4);
+    until_blocking("the first list", || a.devices().len() == 4);
     rig.lock()
         .unwrap()
         .inputs
         .push(device("mic-3", DeviceKind::AudioInput, false));
-    wait_until("the new device listed", || a.devices().len() == 5);
+    until_blocking("the new device listed", || a.devices().len() == 5);
     assert!(rig.lock().unwrap().opened.is_empty(), "nothing opened");
 }
 
@@ -1240,7 +1232,7 @@ fn a_device_thread_that_stopped_is_reported_and_started_again_with_the_next_call
         a.start_call(call);
         for kind in [DeviceKind::AudioOutput, DeviceKind::AudioInput] {
             let mut got = None;
-            wait_until("the report", || {
+            until_blocking("the report", || {
                 let _ = a.devices();
                 got = events.try_recv().ok();
                 got.is_some()
@@ -1254,7 +1246,7 @@ fn a_device_thread_that_stopped_is_reported_and_started_again_with_the_next_call
     }
     rig.lock().unwrap().panic_on_list = false;
     a.start_call(3);
-    wait_until("playout", || open_output(&rig).is_some());
+    until_blocking("playout", || open_output(&rig).is_some());
 }
 
 /// The sound server restarts while both devices were given up on: nothing
@@ -1273,7 +1265,7 @@ fn a_sound_server_restart_opens_both_streams_again_at_once() {
         r.input.as_ref().unwrap().health.report(Fault::Fatal);
         r.output.as_ref().unwrap().health.report(Fault::Fatal);
     }
-    wait_until("both given up", || {
+    until_blocking("both given up", || {
         let r = rig.lock().unwrap();
         r.input.is_none() && r.output.is_none() && r.tried.len() >= 6
     });
@@ -1284,7 +1276,7 @@ fn a_sound_server_restart_opens_both_streams_again_at_once() {
         r.renewed = true;
     }
     let _ = a.devices();
-    wait_until("both open", || {
+    until_blocking("both open", || {
         open_input(&rig).as_deref() == Some("mic-1")
             && open_output(&rig).as_deref() == Some("spk-1")
     });
@@ -1313,7 +1305,7 @@ fn a_chosen_device_that_does_not_open_is_told_once_as_switched() {
         output: Some(id("spk-2")),
         camera: None,
     });
-    wait_until("the report", || {
+    until_blocking("the report", || {
         events.try_recv().is_ok_and(|e| {
             e == AudioEvent::Device {
                 call: 1,
@@ -1331,44 +1323,10 @@ fn a_chosen_device_that_does_not_open_is_told_once_as_switched() {
         r.outputs.iter_mut().for_each(|d| d.is_default = false);
         r.outputs.push(spk3);
     }
-    wait_until("the new default", || {
+    until_blocking("the new default", || {
         open_output(&rig).as_deref() == Some("spk-3")
     });
     assert!(events.try_recv().is_err(), "told once");
-}
-
-/// The microphone's stream broke, the user muted, and the OS default moved
-/// meanwhile: the unmute opens the new default without a word, since the
-/// old device is still there.
-#[test]
-fn a_default_that_moved_while_muted_is_not_a_switch() {
-    let rig = rig();
-    let (a, _frames) = start(&rig);
-    let mut events = a.take_events().unwrap();
-    rig.lock()
-        .unwrap()
-        .input
-        .as_ref()
-        .unwrap()
-        .health
-        .report(Fault::Fatal);
-    wait_until("the stream closed", || open_input(&rig).is_none());
-    a.set_muted(true);
-    {
-        let mut r = rig.lock().unwrap();
-        for d in &mut r.inputs {
-            d.is_default = d.id == id("mic-2");
-        }
-    }
-    let _ = a.devices();
-    std::thread::park_timeout(CHECK_EVERY * 2);
-    a.set_muted(false);
-    wait_until("the new default", || {
-        open_input(&rig).as_deref() == Some("mic-2")
-    });
-    while let Ok(e) = events.try_recv() {
-        assert!(!matches!(e, AudioEvent::Device { .. }), "{e:?}");
-    }
 }
 
 /// A call ends and the next one starts before the device thread looks: the
@@ -1385,7 +1343,7 @@ fn a_call_boundary_the_device_thread_did_not_see_still_counts() {
     a.start_call(1);
     let mut next = || {
         let mut got = None;
-        wait_until("a report", || {
+        until_blocking("a report", || {
             got = events.try_recv().ok();
             got.is_some()
         });
@@ -1415,10 +1373,10 @@ fn capture_on_a_44_1_khz_device_sends_whole_48_khz_frames() {
     for n in 1..=100 {
         assert!(speak(&rig, 441, 0.25));
         if n % 5 == 0 {
-            wait_until("the sender to keep up", || frames.count() + 6 >= n);
+            until_blocking("the sender to keep up", || frames.count() + 6 >= n);
         }
     }
-    wait_until("about a second of frames", || frames.count() >= 95);
+    until_blocking("about a second of frames", || frames.count() >= 95);
     assert!(frames.count() <= 100);
     assert!(frames.0.lock().unwrap().iter().all(|f| f.len() == FRAME));
 }
@@ -1430,30 +1388,30 @@ fn a_watched_microphone_opens_outside_a_call_and_never_against_a_mute() {
     let rig = rig();
     let a = audio(&rig);
     a.watch_microphone(true);
-    wait_until("the watched microphone", || open_input(&rig).is_some());
+    until_blocking("the watched microphone", || open_input(&rig).is_some());
     assert!(open_output(&rig).is_none(), "nothing plays");
     // The call starts muted: no microphone, whoever watches it.
     let frames = Arc::new(Frames::default());
     a.start_call(1);
     a.set_muted(true);
     a.attach_microphone(Some(frames.clone()));
-    wait_until("closed by the mute", || {
+    until_blocking("closed by the mute", || {
         open_input(&rig).is_none() && open_output(&rig).is_some()
     });
     a.set_muted(false);
-    wait_until("open in the call", || open_input(&rig).is_some());
+    until_blocking("open in the call", || open_input(&rig).is_some());
     assert!(speak(&rig, FRAME, 0.25));
-    wait_until("a sent frame", || frames.count() == 1);
+    until_blocking("a sent frame", || frames.count() == 1);
     a.set_muted(true);
-    wait_until("muted", || open_input(&rig).is_none());
+    until_blocking("muted", || open_input(&rig).is_none());
     // The mute ends with its call; what is heard now goes nowhere.
     a.end_call();
-    wait_until("watched again", || {
+    until_blocking("watched again", || {
         open_input(&rig).is_some() && open_output(&rig).is_none()
     });
     assert!(speak(&rig, FRAME, 0.25));
     a.watch_microphone(false);
-    wait_until("closed", || open_input(&rig).is_none());
+    until_blocking("closed", || open_input(&rig).is_none());
     assert_eq!(frames.count(), 1);
 }
 
@@ -1464,7 +1422,7 @@ fn a_call_opens_its_own_microphone_stream() {
     let rig = rig();
     let a = audio(&rig);
     a.watch_microphone(true);
-    wait_until("the watched microphone", || open_input(&rig).is_some());
+    until_blocking("the watched microphone", || open_input(&rig).is_some());
     let frames = Arc::new(Frames::default());
     {
         // The scripted host waits for this lock: the thread stays in the
@@ -1476,7 +1434,7 @@ fn a_call_opens_its_own_microphone_stream() {
         a.set_muted(false);
         a.attach_microphone(Some(frames.clone()));
     }
-    wait_until("a second microphone stream", || {
+    until_blocking("a second microphone stream", || {
         let inputs = |r: &Rig| {
             r.opened
                 .iter()
@@ -1498,7 +1456,7 @@ fn processing_settings_apply_and_the_level_survives_a_muted_call() {
         Arc::new(|p| Box::new(super::process::Processor::new(p.clone()))),
     );
     let heard = |what: &str, want: &dyn Fn(&owncord_voice_api::MicLevel) -> bool| {
-        wait_until(what, || {
+        until_blocking(what, || {
             speak(&rig, FRAME, 0.25);
             a.mic_level().is_some_and(|l| want(&l))
         });
@@ -1519,7 +1477,7 @@ fn processing_settings_apply_and_the_level_survives_a_muted_call() {
     feed.push(&vec![10_000; PRIME]);
     let out = pull(a.mixer());
     assert!((out[0] - half).abs() < 1e-3, "{}", out[0]);
-    wait_until("no level while muted", || a.mic_level().is_none());
+    until_blocking("no level while muted", || a.mic_level().is_none());
     a.end_call();
     heard("a level after the muted call", &|_| true);
 }
@@ -1530,7 +1488,7 @@ fn the_call_end_closes_everything_and_forgets_volumes() {
     let (a, _frames) = start(&rig);
     a.set_volume(uid(1), Sound::Voice, PeerVolume::new(0));
     a.end_call();
-    wait_until("streams closed", || {
+    until_blocking("streams closed", || {
         open_input(&rig).is_none() && open_output(&rig).is_none()
     });
     // A track of the next call plays at unity.

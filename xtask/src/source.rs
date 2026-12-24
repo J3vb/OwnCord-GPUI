@@ -1,4 +1,4 @@
-//! Walking and parsing Rust sources of workspace members.
+//! The repository's files, as they are and at another revision.
 
 use std::process::Command;
 
@@ -12,22 +12,6 @@ pub struct SourceFile {
     pub rel: String,
     pub text: String,
     pub ast: syn::File,
-}
-
-/// Every `.rs` file of one member, without nested packages (each package is
-/// visited as its own member).
-pub fn member_sources(ws: &Workspace, member_dir: &str) -> Result<Vec<SourceFile>> {
-    let mut files = tracked(ws)?;
-    let folder = format!("{member_dir}/");
-    files.retain(|rel| rel.starts_with(&folder) && is_ours(rel));
-    let nested: Vec<String> = files
-        .iter()
-        .filter_map(|rel| rel.strip_suffix("Cargo.toml"))
-        .filter(|package| *package != folder)
-        .map(str::to_owned)
-        .collect();
-    files.retain(|rel| !nested.iter().any(|package| rel.starts_with(package)));
-    read(ws, files)
 }
 
 /// Every `.rs` file we write: all packages, the ones with their own lockfile
@@ -126,9 +110,4 @@ fn read(ws: &Workspace, mut files: Vec<String>) -> Result<Vec<SourceFile>> {
             Ok(SourceFile { rel, text, ast })
         })
         .collect()
-}
-
-/// 1-based line of a span.
-pub fn line(span: proc_macro2::Span) -> usize {
-    span.start().line
 }

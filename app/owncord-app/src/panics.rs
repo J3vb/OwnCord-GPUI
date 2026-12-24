@@ -32,12 +32,16 @@ pub fn install() {
         if stderr().is_terminal() || !tracing::dispatcher::has_been_set() {
             before(info);
         }
-        // The app may end here; the log has its own writer thread.
+        // The app may end here.
         if name == "main" {
             if let Some(run) = RUN.get() {
                 run.panicked(&format!("{why} at {at}"));
             }
-            thread::park_timeout(FLUSH);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "nothing runs on after this; the log has its own writer thread"
+            )]
+            thread::sleep(FLUSH);
         }
     }));
 }

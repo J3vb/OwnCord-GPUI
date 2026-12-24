@@ -73,7 +73,7 @@ pub enum AddrError {
     #[error("the address must not contain a path")]
     Path,
     /// `http://` where the policy does not allow it, or not to a loopback IP.
-    #[error("plain http is only allowed to a loopback address in developer mode")]
+    #[error("plain http is not supported")]
     PlainHttp,
     /// Not parseable as a host with an optional port.
     #[error("not a valid server address")]

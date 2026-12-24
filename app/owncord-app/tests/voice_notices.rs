@@ -116,19 +116,19 @@ fn a_refused_join_says_why_or_asks_for_the_password(cx: &mut TestAppContext) {
         ),
         (
             Some(WsErrorCode::TimedOut),
-            "You're timed out and can't join voice right now",
+            "You're timed out and can't join voice right now.",
         ),
         (
             Some(WsErrorCode::NewMemberWait),
-            "New members can't join voice yet",
+            "New members can't join voice yet.",
         ),
         (
             Some(WsErrorCode::VoiceError),
-            "Voice is not available on this server right now",
+            "Voice is not available on this server right now.",
         ),
         (
             Some(WsErrorCode::BadRequest),
-            "This voice channel was deleted or archived",
+            "This voice channel was deleted or archived.",
         ),
         (
             Some(WsErrorCode::Internal),
@@ -220,7 +220,7 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
             },
             Some((
                 Info,
-                "You left the voice channel because you were offline for more than 5 minutes",
+                "You left the voice channel because you were offline for more than 5 minutes.",
             )),
         ),
         (
@@ -334,7 +334,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
         ),
         (
             VoiceNotice::ScreenShare(ScreenShareProblem::Stopped),
-            "Your screen share stopped",
+            "Your screen share stopped.",
         ),
         (
             refused(Some(WsErrorCode::Forbidden)),
@@ -370,7 +370,7 @@ fn a_shared_screen_that_stopped_says_why(cx: &mut TestAppContext) {
     let text = "Couldn't share this sound. The picture is still shared.".to_owned();
     assert_eq!(said(&quiet, &models, cx), Some((ToastKind::Warning, text)));
     let kept = said(&VoiceNotice::ScreenShareKept, &models, cx);
-    let text = "Couldn't change what you're sharing".to_owned();
+    let text = "Couldn't change what you're sharing.".to_owned();
     assert_eq!(kept, Some((ToastKind::Warning, text)));
     // Its window goes too, and that is said.
     let gone = VoiceNotice::SoundShare(SharedSound::Stream, SoundShareProblem::AppGone);

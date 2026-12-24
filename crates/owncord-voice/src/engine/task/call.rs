@@ -131,6 +131,8 @@ impl Drop for LiveRoom {
         if let Some(room) = self.0.take()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
+            // detached: ends once the room said goodbye; without it the server times the
+            // user out.
             drop(runtime.spawn(room.close()));
             drop(room);
         }
