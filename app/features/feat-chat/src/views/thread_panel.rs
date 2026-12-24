@@ -457,6 +457,7 @@ impl ThreadPanel {
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.open.as_ref().map(|o| (o.session, o.thread));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -465,6 +466,10 @@ impl ThreadPanel {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.open.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);

@@ -261,6 +261,7 @@ impl DirectDock {
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.popup.as_ref().map(|p| (p.session, p.channel));
         let was_locked = self.posting.locked();
+        let moved = self.posting.moved(&self.models, target, cx);
         let reason = self.posting.refresh(
             &self.models,
             target,
@@ -269,6 +270,10 @@ impl DirectDock {
             window,
             cx,
         );
+        // What the messages take, such as a reaction, changes with it.
+        if let Some(open) = self.popup.as_ref().filter(|_| moved) {
+            open.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(reason) = reason {
             if !was_locked {
                 self.message_box.update(cx, MessageBox::close_list);
