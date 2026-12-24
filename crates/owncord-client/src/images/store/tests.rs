@@ -834,6 +834,33 @@ async fn an_animation_plays_round_until_it_is_dropped() {
     assert!(next(&mut b).await.is_some());
 }
 
+/// Emoji and profile pictures play for as long as they are on screen; a GIF
+/// starts beside them.
+#[tokio::test]
+async fn emoji_and_gifs_have_slots_of_their_own() {
+    let fake = Fake::new(gif());
+    let config = ImageStoreConfig {
+        animations: 1,
+        small_animations: 2,
+        ..ImageStoreConfig::default()
+    };
+    let s = store(&fake, config);
+    let of = |source| ImageKey {
+        source,
+        ..key(1, "x")
+    };
+    let mut emoji = s.play(&of(ImageSource::Emoji(3)));
+    let face = ImageSource::avatar("face", AvatarSize::Original).unwrap();
+    let mut face = s.play(&of(face));
+    let mut picture = s.play(&key(1, "gif"));
+    for a in [&mut emoji, &mut face, &mut picture] {
+        assert!(next(a).await.is_some());
+    }
+    let mut third = s.play(&of(ImageSource::Emoji(4)));
+    let waits = tokio::time::timeout(Duration::from_millis(100), third.next());
+    assert!(waits.await.is_err());
+}
+
 #[tokio::test]
 async fn animations_share_a_budget_of_frame_pixels() {
     let fake = Fake::new(gif());

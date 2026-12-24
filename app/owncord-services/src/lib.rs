@@ -10,6 +10,7 @@
 
 pub mod attach;
 pub mod avatars;
+mod beat;
 pub mod clips;
 pub mod downloads;
 pub mod emoji;

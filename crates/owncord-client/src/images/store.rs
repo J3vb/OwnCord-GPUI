@@ -358,6 +358,9 @@ pub struct ImageStoreConfig {
     pub decoders: usize,
     /// Animations played at once; one more waits, showing its still.
     pub animations: usize,
+    /// Emoji and profile pictures played at once, apart from `animations`:
+    /// they play as long as they are on screen, so a GIF would wait for good.
+    pub small_animations: usize,
     /// The frame pixels of the animations played at once, together: one
     /// holds a few frames of its file's full size, whatever size it shows
     /// at. An animation that does not fit waits, showing its still.
@@ -380,6 +383,7 @@ impl Default for ImageStoreConfig {
             external_global: 6,
             decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
             animations: 16,
+            small_animations: 16,
             animation_pixels: 2 * MAX_FRAME_PIXELS as u32,
             cache_bytes: 96 * 1024 * 1024,
             decode_budget: Duration::from_secs(5),
@@ -462,6 +466,7 @@ struct Inner<P> {
     external_global: Slots,
     decoders: Arc<Semaphore>,
     animations: Arc<Semaphore>,
+    small_animations: Arc<Semaphore>,
     animation_pixels: Arc<Semaphore>,
     ready: watch::Sender<u64>,
     runtime: tokio::runtime::Handle,
@@ -528,6 +533,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 external_global: Slots::new(config.external_global, config.given_up_after),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
                 animations: Arc::new(Semaphore::new(config.animations.max(1))),
+                small_animations: Arc::new(Semaphore::new(config.small_animations.max(1))),
                 animation_pixels: Arc::new(Semaphore::new(config.animation_pixels.max(1) as usize)),
                 ready: watch::channel(0).0,
                 runtime,
@@ -638,7 +644,11 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         let key = key.clone();
         self.inner.runtime.spawn(async move {
             let load = async {
-                let slot = Arc::clone(&inner.animations).acquire_owned().await.ok()?;
+                let slots = match key.source {
+                    ImageSource::Emoji(_) | ImageSource::Avatar { .. } => &inner.small_animations,
+                    _ => &inner.animations,
+                };
+                let slot = Arc::clone(slots).acquire_owned().await.ok()?;
                 let bytes = inner.bytes(&key, &permits, &wanted).await.ok()?.bytes;
                 let share = inner.animation_share(Arc::clone(&bytes)).await?;
                 Some(((slot, share), bytes))

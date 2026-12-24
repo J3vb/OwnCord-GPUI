@@ -14,6 +14,7 @@ use owncord_ui::{AvatarImages, AvatarPicture};
 use owncord_viewmodel::ViewModels;
 
 use crate::Pictures;
+use crate::beat::Pace;
 
 /// The list a picture is drawn in and the row's own id there. The one the
 /// pointer is on plays, so two rows never share a spot.
@@ -271,19 +272,22 @@ impl Moving {
     }
 }
 
-/// Plays the picture at `at` until nobody draws it any more.
+/// Plays the picture at `at` on the common beats until nobody draws it any
+/// more.
 async fn play(at: &(Spot, ImageKey), cx: &mut AsyncApp) {
     let Some(mut animation) = cx.update(|cx| Pictures::play(&at.1, cx)) else {
         return;
     };
     let clock = cx.background_executor().clone();
-    let mut due = clock.now();
+    let mut pace = cx.update(Pace::start);
     while let Some((picture, shown)) = animation.next().await {
+        let Some(stays) = pace.next(shown, clock.now()) else {
+            continue;
+        };
         if !cx.update(|cx| Moving::show(at, picture.image, cx)) {
             return;
         }
-        due = (due + shown).max(clock.now());
-        clock.timer(due - clock.now()).await;
+        clock.timer(stays).await;
         let mut looks = 0;
         while !cx.update(|cx| {
             cx.default_global::<Moving>()
