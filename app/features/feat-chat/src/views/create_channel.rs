@@ -16,7 +16,7 @@ use gpui::{
 use owncord_client::ChannelError;
 use owncord_client::types::{CategoryId, ChannelKind, ChannelOp, NewChannel, SessionId};
 use owncord_ui::components::{CategoryHeader, ChannelGlyph, ChannelRowView};
-use owncord_ui::dialog::{buttons, close_later, error_line, present};
+use owncord_ui::dialog::{buttons, close_later, error_line};
 use owncord_ui::kit::{Button, ButtonKind, IconName, MenuItem};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, UserText};
 use owncord_viewmodel::{ChannelDraft, ChannelGroup, ChannelTree, GroupKey, ViewModels};
@@ -130,7 +130,7 @@ impl CreateChannel {
             Self {
                 models: source.models.clone(),
                 chat: Rc::clone(&source.chat),
-                host: source.overlay.downgrade(),
+                host: source.overlay.clone(),
                 window: handle,
                 session: source.session,
                 kind,
@@ -143,7 +143,7 @@ impl CreateChannel {
                 _subs: subs,
             }
         });
-        present(&source.overlay, &dialog, window, cx);
+        source.show(&dialog, window, cx);
         dialog.read(cx).name.clone().focus(window, cx);
     }
 

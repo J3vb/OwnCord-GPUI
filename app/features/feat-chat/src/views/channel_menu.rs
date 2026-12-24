@@ -8,11 +8,12 @@
 
 use std::rc::Rc;
 
-use gpui::{App, ClipboardItem, Entity, SharedString};
+use gpui::{App, ClipboardItem, Entity, Render, SharedString, WeakEntity, Window};
 use owncord_client::notify::Level;
 use owncord_client::notify_choices::MUTE_LENGTHS;
 use owncord_client::platform::{DeepLink, LinkHost};
 use owncord_client::types::{ActionOutcome, ChannelId, ChannelKind, SessionId, WsErrorCode};
+use owncord_ui::dialog::present;
 use owncord_ui::errors::refusal;
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::{Key, OverlayHost, Text, Toast, ToastKind, UserText};
@@ -27,8 +28,9 @@ use crate::ChatActions;
 pub(super) struct MenuSource {
     pub models: Entity<ViewModels>,
     pub chat: Rc<dyn ChatActions>,
-    /// Where its dialogs open.
-    pub overlay: Entity<OverlayHost>,
+    /// Where its dialogs open. A dialog keeps this source and the host keeps
+    /// the dialog, so a strong one would hold both after the window closed.
+    pub overlay: WeakEntity<OverlayHost>,
     pub session: SessionId,
     pub forum_settings: Option<BuildForumSettings>,
 }
@@ -116,6 +118,13 @@ fn has_badge(models: &ViewModels, session: SessionId, channel: ChannelId, cx: &A
 }
 
 impl MenuSource {
+    /// Opens `dialog` over the window.
+    pub(super) fn show<V: Render>(&self, dialog: &Entity<V>, window: &mut Window, cx: &mut App) {
+        if let Some(host) = self.overlay.upgrade() {
+            present(&host, dialog, window, cx);
+        }
+    }
+
     /// An entry that changes the user's choices for this server.
     fn choice(
         &self,
@@ -262,11 +271,13 @@ impl MenuSource {
     fn purge(&self, channel: ChannelId, name: SharedString) -> MenuItem {
         let source = self.clone();
         MenuItem::new(Text::new(Key::MenuPurge), move |window, cx| {
-            let (overlay, session) = (&source.overlay, source.session);
-            let name = name.clone();
+            let Some(overlay) = source.overlay.upgrade() else {
+                return;
+            };
+            let (session, name) = (source.session, name.clone());
             source
                 .chat
-                .purge_messages(overlay, session, channel, name, window, cx);
+                .purge_messages(&overlay, session, channel, name, window, cx);
         })
         .icon(IconName::Trash)
         .danger()
@@ -403,10 +414,15 @@ impl ServerShell {
         MenuSource {
             models: self.models.clone(),
             chat: Rc::clone(&self.chat),
-            overlay: self.overlay.clone(),
+            overlay: self.overlay.downgrade(),
             session,
             forum_settings: self.contents.parts.forum_settings.clone(),
         }
+    }
+
+    /// Where its dialogs open (tests).
+    pub fn overlay_host(&self) -> &Entity<OverlayHost> {
+        &self.overlay
     }
 
     /// The menu of `channel`'s sidebar row (tests).

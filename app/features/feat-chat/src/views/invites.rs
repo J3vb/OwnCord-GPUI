@@ -14,7 +14,7 @@ use gpui::{
 };
 use owncord_client::invites::{Invite, InviteCall};
 use owncord_client::moderation::ModerationError;
-use owncord_ui::dialog::{card, close_later, present, title};
+use owncord_ui::dialog::{card, close_later, title};
 use owncord_ui::fonts::MONO_FONT;
 use owncord_ui::kit::{IconName, MenuItem};
 use owncord_ui::streamer;
@@ -72,7 +72,7 @@ impl MenuSource {
             dialog.load(cx);
             dialog
         });
-        present(&self.overlay, &dialog, window, cx);
+        self.show(&dialog, window, cx);
     }
 }
 
@@ -640,7 +640,7 @@ impl Invites {
 impl Render for Invites {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let (host, view, window) = (self.source.overlay.downgrade(), cx.entity_id(), self.window);
+        let (host, view, window) = (self.source.overlay.clone(), cx.entity_id(), self.window);
         let body = match &self.links {
             Links::Loading => div()
                 .debug_selector(|| "invite-loading".into())

@@ -85,11 +85,14 @@ impl MenuSource {
         if !manages || *key == GroupKey::Pinned {
             return Vec::new();
         }
+        let Some(overlay) = self.overlay.upgrade() else {
+            return Vec::new();
+        };
         let session = self.session;
         let mut items = vec![
             MenuItem::separator(),
             self.create_channel_item(Some(key)),
-            create_item(&self.overlay, &self.chat, session),
+            create_item(&overlay, &self.chat, session),
         ];
         // Only a category of the server's list: the voice group is none.
         let tree = m.shown_tree().read(cx);
@@ -99,11 +102,7 @@ impl MenuSource {
         let Some(row) = tree.categories().iter().find(|c| c.id == category) else {
             return items;
         };
-        let (host, chat, name) = (
-            self.overlay.clone(),
-            Rc::clone(&self.chat),
-            row.name.to_string(),
-        );
+        let (host, chat, name) = (overlay, Rc::clone(&self.chat), row.name.to_string());
         let rename = {
             let (host, chat, name) = (host.clone(), Rc::clone(&chat), name.clone());
             MenuItem::new(Text::new(Key::CategoryRename), move |window, cx| {
