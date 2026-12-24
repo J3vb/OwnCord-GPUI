@@ -88,7 +88,7 @@ fn page(video: &str) -> Option<String> {
         && video
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
-    id.then(|| include_str!("page.html").replace("{video}", video))
+    id.then(|| include_str!("player/page.html").replace("{video}", video))
 }
 
 /// Whether a link followed in the player may go to the user's browser.

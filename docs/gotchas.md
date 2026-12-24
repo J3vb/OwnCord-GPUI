@@ -216,14 +216,14 @@ Neutral, factual wording only: this repository is public.
 - Cause: while a member waits for its first room key, an offer from the peer it derives as holder that does not open ends the first wait at once (it announces again), and a second one ends the attempt. Offers from any other peer are only refused.
 - Fix: tests that send refused holder offers give the member its first key first.
 - Date: 2026-12-17; Status: resolved by design.
-- Refs: `crates/owncord-voice/src/e2ee/mod.rs` (`offer_failed`).
+- Refs: `crates/owncord-voice/src/e2ee.rs` (`offer_failed`).
 
 ### G-204 Room keys cannot be made deterministic in tests
 - Symptom: a test cannot script which room key or ephemeral key a machine makes.
 - Cause: `owncord_crypto::RoomKey` and `EphemeralKey` come only from the system random source (no constructor from bytes outside the crate, by design), and `RoomKey` is not `Clone`.
 - Fix: the machine takes its keys through the `KeySource` trait (used to inject a failing source); tests compare the frame key bytes the machines install instead of known keys.
 - Date: 2026-12-17; Status: resolved.
-- Refs: `crates/owncord-voice/src/e2ee/mod.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
+- Refs: `crates/owncord-voice/src/e2ee.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
 
 ## Platform
 
@@ -1425,7 +1425,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: `max_instances` counts every open instance, including the connection that is accepted only to be dropped for lack of a slot, so `slots + 1` is one short; on Unix one `EMFILE` from `accept` ends such a loop the same way.
 - Fix: `max_instances(MAX_CONNECTIONS + 2)`, and the accept loop backs off (100 ms, doubling to 1 s) and retries on any accept or create error instead of returning; test `idle_connections_past_every_slot_do_not_stop_the_listener` on both OS.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-platform/src/instance/windows.rs` (`create`), `crates/owncord-platform/src/instance/mod.rs` (`accept_loop`), Win32 `CreateNamedPipeW` (`nMaxInstances`).
+- Refs: `crates/owncord-platform/src/instance/windows.rs` (`create`), `crates/owncord-platform/src/instance.rs` (`accept_loop`), Win32 `CreateNamedPipeW` (`nMaxInstances`).
 
 ### G-266 The app cannot be clippy-checked for Windows from Linux
 - Symptom: `cargo clippy --target x86_64-pc-windows-msvc -p owncord-app` on Linux fails in `aws-lc-sys`'s build script; the Windows-only code in the app and its dependencies is then unchecked until CI.
@@ -1525,7 +1525,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the client's parser can nest a spoiler node inside another. A run holds one spoiler id, so the inner spoiler split the outer one, and `RichText::new` rejects a spoiler that is not contiguous (`BadOverlay`).
 - Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
-- Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
+- Refs: `crates/owncord-text/src/markup.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
 
 ## Settings and Log out (lane S)
 
