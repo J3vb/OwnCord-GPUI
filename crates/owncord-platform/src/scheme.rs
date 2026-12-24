@@ -58,9 +58,21 @@ mod imp {
             file::remove(&apps.join(link_file(spec)))?;
             return Ok(Registration::Unchanged);
         }
-        let written = write_link_entry(&apps, spec, &program)?;
-        if written == Registration::Written {
-            set_default_handler(spec)?;
+        register_in(&apps, spec, &program, Path::new("xdg-mime"))
+    }
+
+    /// Writes the link entry in `apps` and makes it the default with
+    /// `mime_tool`. An entry from an earlier start is looked at again: the
+    /// tool may have been missing then, or another program took the links.
+    pub(super) fn register_in(
+        apps: &Path,
+        spec: SchemeSpec<'_>,
+        program: &Path,
+        mime_tool: &Path,
+    ) -> io::Result<Registration> {
+        let written = write_link_entry(apps, spec, program)?;
+        if written == Registration::Written || !is_default_handler(spec, mime_tool) {
+            set_default_handler(spec, mime_tool)?;
         }
         Ok(written)
     }
@@ -155,10 +167,21 @@ mod imp {
         Ok(Registration::Written)
     }
 
+    /// Whether the desktop names our entry for the scheme's links.
+    fn is_default_handler(spec: SchemeSpec<'_>, mime_tool: &Path) -> bool {
+        Command::new(mime_tool)
+            .args(["query", "default"])
+            .arg(mime_type(spec))
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.stdout.trim_ascii() == link_file(spec).as_bytes())
+    }
+
     /// `xdg-mime default <file> x-scheme-handler/<scheme>`, run directly (no
     /// shell, OPN-2).
-    fn set_default_handler(spec: SchemeSpec<'_>) -> io::Result<()> {
-        let status = Command::new("xdg-mime")
+    fn set_default_handler(spec: SchemeSpec<'_>, mime_tool: &Path) -> io::Result<()> {
+        let status = Command::new(mime_tool)
             .arg("default")
             .arg(link_file(spec))
             .arg(mime_type(spec))
@@ -207,7 +230,9 @@ mod imp {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::imp::{installed_entry_links, link_entry, remove_first_entry, write_link_entry};
+    use super::imp::{
+        installed_entry_links, link_entry, register_in, remove_first_entry, write_link_entry,
+    };
     use super::*;
 
     const SPEC: SchemeSpec<'static> = SchemeSpec {
@@ -277,6 +302,50 @@ mod tests {
         std::fs::write(&path, entry).unwrap();
         assert!(installed("/usr/bin/owncord-native"));
         assert!(!installed("/home/u/OwnCord.AppImage"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stand-in for `xdg-mime` that notes what it is asked in `asked` and
+    /// names `default` as the program that opens the links.
+    fn mime_tool(dir: &Path, default: &str, works: bool) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tool = dir.join("xdg-mime");
+        let text = format!(
+            "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/asked\"\n\
+             [ \"$1\" = query ] && echo {default}\nexit {}\n",
+            i32::from(!works),
+        );
+        std::fs::write(&tool, text).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        tool
+    }
+
+    /// An entry from an earlier start is made the default once that works,
+    /// and left alone after that.
+    #[test]
+    fn a_later_start_makes_the_entry_the_default_while_it_is_not() {
+        let dir = std::env::temp_dir().join(format!("oc-scheme-mime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = |default: &str, works| {
+            let tool = mime_tool(&dir, default, works);
+            let done = register_in(&dir, SPEC, Path::new("/opt/oc"), &tool);
+            let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+            std::fs::remove_file(dir.join("asked")).unwrap();
+            let set = asked.contains(
+                "default com.owncord.native.link.desktop x-scheme-handler/owncord-next\n",
+            );
+            (done.ok(), set)
+        };
+        assert_eq!(start("", false), (None, true));
+        assert_eq!(start("", true), (Some(Registration::Unchanged), true));
+        assert_eq!(
+            start("other.desktop", true),
+            (Some(Registration::Unchanged), true)
+        );
+        let ours = "com.owncord.native.link.desktop";
+        assert_eq!(start(ours, true), (Some(Registration::Unchanged), false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
