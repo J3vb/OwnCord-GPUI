@@ -8,7 +8,7 @@
 use crate::delta::{HistoryEdge, RosterCounts, WindowKey};
 use crate::outbox::Outbox;
 use crate::rows::{ChannelRow, MessageRow};
-use owncord_proto::payloads::{Capabilities, VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching};
+use owncord_proto::payloads::{Capabilities, VoiceE2eeAnnounceIn, VoiceWatching};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -184,7 +184,7 @@ pub struct DomainState {
     channels: BTreeMap<ChannelId, Arc<ChannelRow>>,
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
-    voice: BTreeMap<UserId, VoiceStateRow>,
+    voice: voice::Roster,
     voice_counts: RosterCounts,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).

@@ -6,7 +6,35 @@ use owncord_proto::payloads::{VoiceE2eeAnnounceIn, VoiceStateRow, VoiceWatching}
 use owncord_proto::{ChannelId, UserId};
 use std::sync::Arc;
 
+/// The rows of the voice roster, by user id. They change through `edit` only,
+/// so that nobody has to look through them to know whether they did.
+#[derive(Debug, Default)]
+pub(super) struct Roster {
+    rows: BTreeMap<UserId, VoiceStateRow>,
+    edited: bool,
+}
+
+impl Roster {
+    pub(super) fn edit(&mut self) -> &mut BTreeMap<UserId, VoiceStateRow> {
+        self.edited = true;
+        &mut self.rows
+    }
+}
+
+impl std::ops::Deref for Roster {
+    type Target = BTreeMap<UserId, VoiceStateRow>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
 impl DomainState {
+    /// Whether the voice roster may have changed since the last call.
+    pub fn take_voice_edited(&mut self) -> bool {
+        std::mem::take(&mut self.voice.edited)
+    }
+
     /// The voice roster: who is in which voice channel.
     pub fn voice_roster(&self) -> Vec<VoiceStateRow> {
         self.voice_rows().cloned().collect()
@@ -104,7 +132,7 @@ impl DomainState {
         if self.voice.get(&row.user_id) == Some(row) {
             return false;
         }
-        self.voice.insert(row.user_id, row.clone());
+        self.voice.edit().insert(row.user_id, row.clone());
         self.retain_voice_keys();
         true
     }
@@ -201,7 +229,7 @@ impl DomainState {
             .get(&user)
             .is_some_and(|v| v.channel_id == channel)
         {
-            self.voice.remove(&user);
+            self.voice.edit().remove(&user);
             self.retain_voice_keys();
             true
         } else {

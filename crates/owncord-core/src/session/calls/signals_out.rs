@@ -56,10 +56,13 @@ impl Task {
         self.signal_watching();
     }
 
-    /// Runs after every frame: signals each way in which the roster differs
-    /// from what the signals so far said. A call hears of everyone who comes
-    /// or goes, whatever kind of frame it was that changed the roster.
+    /// Runs after every frame: signals each way in which a changed roster
+    /// differs from what the signals so far said. A call hears of everyone
+    /// who comes or goes, whatever kind of frame it was that changed it.
     pub(in crate::session) fn signal_roster(&mut self) {
+        if !self.domain.take_voice_edited() {
+            return;
+        }
         let gone: Vec<(UserId, ChannelId)> = (self.voice_told.iter())
             .filter(|(user, _)| self.domain.voice_channel_of(**user).is_none())
             .map(|(user, channel)| (*user, *channel))

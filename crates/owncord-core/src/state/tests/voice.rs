@@ -98,6 +98,30 @@ fn joins_elsewhere_do_not_count_in_the_users_channel() {
     }
 }
 
+/// Every way the roster changes is told once to who follows it, and a frame
+/// about something else leaves them be.
+#[test]
+fn a_changed_roster_is_looked_at_again_and_no_other() {
+    let mut s = state();
+    let [here, gone] = [10, 11].map(|id| ChannelId::new(id).unwrap());
+    let row = |user| voice_row(user, 10, false);
+    s.take_voice_edited();
+    let ways: [fn(&mut DomainState, &[VoiceStateRow]); 5] = [
+        |s, rows| assert!(s.apply_voice_state(&rows[0])),
+        |s, rows| assert!(s.list_voice_state(&rows[1])),
+        |s, rows| assert!(s.apply_voice_left(rows[0].channel_id, rows[0].user_id)),
+        |s, rows| assert!(s.forget_call(rows[1].channel_id)),
+        |s, rows| drop(s.apply_ready(&[], Capabilities::default(), rows, None)),
+    ];
+    for (at, change) in ways.into_iter().enumerate() {
+        change(&mut s, &[row(50), row(51)]);
+        assert!(s.take_voice_edited(), "{at}");
+        s.apply_voice_left(gone, UserId::new(50).unwrap());
+        s.apply_typing(here, UserId::new(50).unwrap(), Instant::now());
+        assert!(!s.take_voice_edited(), "{at}");
+    }
+}
+
 /// The roster delta goes out for a change only: a new or changed row,
 /// the leave of a user from the channel they are in, a `ready` with
 /// another roster; never for the same row again or a leave of another
