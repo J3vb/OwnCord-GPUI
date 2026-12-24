@@ -44,7 +44,7 @@ pub(super) struct Press {
 
 /// The picture blocks of a row, or `None` when it has no pictures. `previews`:
 /// the server scales big pictures. `opener` gives what opens the viewer, asked only when the row has pictures;
-/// `cover` what reveals the n-th picture while it is a covered spoiler.
+/// `cover` what reveals a picture while it is a covered spoiler.
 #[expect(clippy::too_many_arguments, reason = "one drawing helper")]
 pub(crate) fn blocks(
     session: SessionId,
@@ -52,7 +52,7 @@ pub(crate) fn blocks(
     attachments: &Arc<[Attachment]>,
     previews: bool,
     opener: &dyn Fn() -> Opener,
-    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
+    cover: &dyn Fn(&Attachment) -> Option<Reveal>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -71,7 +71,7 @@ pub(crate) fn blocks(
         .flex_col()
         .gap(px(media_layout::GAP))
         .mt(px(4.));
-    let mut next = pictures.iter().zip(&sizes).enumerate();
+    let mut next = pictures.iter().zip(&sizes);
     for (b, mosaic) in media_layout::layout(&sizes, MAX_WIDTH)
         .into_iter()
         .enumerate()
@@ -87,11 +87,11 @@ pub(crate) fn blocks(
             .rounded(Theme::of(cx).radius.md)
             .overflow_hidden();
         for (t, tile) in mosaic.tiles.iter().enumerate() {
-            let Some((n, (a, size))) = next.next() else {
+            let Some((a, size)) = next.next() else {
                 break;
             };
             let id = (row, b, t);
-            if let Some(reveal) = cover(n, a) {
+            if let Some(reveal) = cover(a) {
                 block = block.child(covered(tile, &mosaic, id, reveal, cx));
                 continue;
             }

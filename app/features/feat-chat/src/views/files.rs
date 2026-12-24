@@ -33,12 +33,12 @@ use owncord_services::clips::{ClipView, Clips};
 use owncord_services::downloads::{Download, Downloads, failure_text};
 
 /// The file cards of a row, or `None` when it has only pictures or none.
-/// `cover` gives what reveals the n-th file while it is a covered spoiler.
+/// `cover` gives what reveals a file while it is a covered spoiler.
 pub(crate) fn cards(
     session: SessionId,
     row: usize,
     attachments: &Arc<[Attachment]>,
-    cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
+    cover: &dyn Fn(&Attachment) -> Option<Reveal>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let files: Vec<&Attachment> = attachments
@@ -54,7 +54,7 @@ pub(crate) fn cards(
             voice_message::card(session, a, &clip, (row, ix), cx)
         } else if !is_video(a) {
             card(session, a, (row, ix), cx)
-        } else if let Some(reveal) = cover(ix, a) {
+        } else if let Some(reveal) = cover(a) {
             covered_poster((row, ix), reveal, cx)
         } else {
             poster(session, a, (row, ix), cx)

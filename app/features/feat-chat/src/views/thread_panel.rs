@@ -5,7 +5,6 @@
 //! chip that opens it: "<name> · N replies · last 5m ago".
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -35,6 +34,7 @@ use super::message_box::MessageBox;
 use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, follow, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
+use super::revealed::Opened;
 use super::rich::{ChatResolve, physical};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
@@ -55,7 +55,7 @@ struct OpenThread {
     _media: Vec<Subscription>,
 }
 
-type StarterOpen = Rc<RefCell<Rc<HashSet<u32>>>>;
+type StarterOpen = Rc<RefCell<Opened>>;
 
 /// The view of the thread beside the chat.
 pub struct ThreadPanel {
@@ -799,7 +799,7 @@ fn starter_view(
                 &row.mentions,
                 &resolve,
             )
-            .revealed(Rc::clone(&open.borrow()));
+            .revealed(open.borrow().in_text(&row.rich));
             let (open, shell, models, rich) = (
                 Rc::clone(open),
                 panel.shell.clone(),
@@ -808,7 +808,7 @@ fn starter_view(
             );
             let text = text.on_action(move |action, window, cx| match action {
                 RichAction::Spoiler(id) => {
-                    Rc::make_mut(&mut open.borrow_mut()).insert(id);
+                    open.borrow_mut().open_spoiler(&rich, id);
                     window.refresh();
                 }
                 other => follow(&shell, &models, &rich, other, window, cx),

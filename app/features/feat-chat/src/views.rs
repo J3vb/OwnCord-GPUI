@@ -83,6 +83,7 @@ pub(crate) mod posting;
 pub mod reaction_picker;
 pub(crate) mod reactors;
 pub(crate) mod rename_thread;
+mod revealed;
 pub(crate) mod rich;
 pub mod room_info;
 pub mod search;

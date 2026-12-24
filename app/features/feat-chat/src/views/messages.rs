@@ -3,7 +3,7 @@
 //! toolbar arrive with their lanes.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -34,6 +34,7 @@ use owncord_viewmodel::{
 use super::blocked_run::blocked_line;
 use super::memo::Memo;
 use super::reactors::{ChipTarget, WhoReacted};
+use super::revealed::Opened;
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
 
@@ -48,23 +49,13 @@ fn delivery(state: &RowState) -> Delivery {
     }
 }
 
-/// Spoilers the reader opened, per message; one open window's worth.
-pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
+/// What the reader uncovered, per message; one open window's worth.
+pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Opened>>>;
 
-/// Marks the ids of a message's pictures in [`Revealed`], apart from the
-/// spoilers in its text.
-const PICTURE_SPOILER: u32 = 1 << 31;
-/// The same for its videos.
-const VIDEO_SPOILER: u32 = PICTURE_SPOILER | 1 << 30;
-
-/// Opens spoiler `id` of message `key`.
-fn reveal(ctx: &RowContext, key: MessageKey, id: u32, window: &mut Window) {
-    let mut map = ctx.revealed.borrow_mut();
-    let set = map.entry(key).or_default();
-    if !set.contains(&id) {
-        Rc::make_mut(set).insert(id);
-        window.refresh();
-    }
+/// Uncovers something of message `key`.
+fn reveal(ctx: &RowContext, key: MessageKey, window: &mut Window, open: impl FnOnce(&mut Opened)) {
+    open(ctx.revealed.borrow_mut().entry(key).or_default());
+    window.refresh();
 }
 
 /// The side a server emoji's picture is decoded for, in points: a heading's
@@ -564,7 +555,10 @@ fn message(
         _ => time,
     };
     let key = r.row.key;
-    let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
+    let revealed = match ctx.revealed.borrow().get(&key) {
+        Some(opened) => opened.in_text(&r.row.rich),
+        None => Rc::default(),
+    };
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let shown = super::links::text(&r.row, link_cards, &ctx.plans, cx);
@@ -683,13 +677,13 @@ fn message(
     } else {
         Arc::clone(&r.row.attachments)
     };
-    let cover = |mark: u32, n: usize, a: &owncord_client::types::Attachment| {
-        let id = mark | u32::try_from(n).unwrap_or(0);
-        let open = (ctx.revealed.borrow().get(&key)).is_some_and(|set| set.contains(&id));
+    let cover = |a: &owncord_client::types::Attachment| {
+        let open = (ctx.revealed.borrow().get(&key)).is_some_and(|o| o.has_file(&a.id));
         (!open && owncord_client::uploads::is_spoiler_name(&a.filename)).then(|| {
-            let ctx = Rc::clone(ctx);
-            Rc::new(move |window: &mut Window, _: &mut App| reveal(&ctx, key, id, window))
-                as super::pictures::Reveal
+            let (ctx, id) = (Rc::clone(ctx), a.id.clone());
+            Rc::new(move |window: &mut Window, _: &mut App| {
+                reveal(&ctx, key, window, |o| o.open_file(&id));
+            }) as super::pictures::Reveal
         })
     };
     let previews = ctx.models.read(cx).picture_previews(ctx.session);
@@ -699,17 +693,11 @@ fn message(
         &stored,
         previews,
         &opener,
-        &|n, a| cover(PICTURE_SPOILER, n, a),
+        &cover,
         window,
         cx,
     );
-    let files = super::files::cards(
-        ctx.session,
-        ix,
-        &stored,
-        &|n, a| cover(VIDEO_SPOILER, n, a),
-        cx,
-    );
+    let files = super::files::cards(ctx.session, ix, &stored, &cover, cx);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
         (models.read(cx).servers.read(cx))
@@ -948,7 +936,7 @@ fn on_action(
     cx: &mut App,
 ) {
     match action {
-        RichAction::Spoiler(id) => reveal(ctx, key, id, window),
+        RichAction::Spoiler(id) => reveal(ctx, key, window, |o| o.open_spoiler(rich, id)),
         other => follow(&ctx.shell, &ctx.models, rich, other, window, cx),
     }
 }
