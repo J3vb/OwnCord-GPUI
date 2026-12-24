@@ -132,6 +132,10 @@ pub struct Script {
     pub refuse_joins: Vec<(i64, &'static str)>,
     /// Voice channels with a password: a `voice_join` needs it.
     pub voice_passwords: Vec<(i64, &'static str)>,
+    /// The next `voice_join` is taken, and the connection drops before the
+    /// client hears of it: the call is waiting for that device's next one, as
+    /// the server keeps a call over a short drop.
+    pub cut_at_join: bool,
     /// Swallow `voice_join` entirely (no seat, no answer).
     pub swallow_joins: bool,
     /// End a call without the `voice_leave` broadcast, as if it is late.
@@ -276,6 +280,9 @@ struct State {
     emoji_reads: u32,
     /// The last accepted `call_ring` per user.
     rings_at: HashMap<i64, tokio::time::Instant>,
+    /// Calls whose connection dropped, by device token
+    /// ([`Script::cut_at_join`]).
+    parked: HashMap<String, i64>,
     /// What moderators did, by user.
     moderated: HashMap<i64, calls::Moderated>,
     /// The running voice channel sessions by channel id.
@@ -413,6 +420,7 @@ impl FakeServer {
                     population: populate::Population::default(),
                     emoji_reads: 0,
                     rings_at: HashMap::new(),
+                    parked: HashMap::new(),
                     moderated: HashMap::new(),
                     voice_sessions: BTreeMap::new(),
                     voice_rev: 0,
@@ -1393,7 +1401,9 @@ impl State {
             }
         }
         let cut_after = self.script.cut_after_frames.take();
+        let parked = self.parked.remove(&token);
         if let Some(c) = self.conns.get_mut(&conn) {
+            c.call = parked;
             c.account = Some(account.clone());
             c.token = Some(token);
             c.cut_after = cut_after;
@@ -1612,6 +1622,19 @@ impl State {
                     None,
                 ),
             );
+            return;
+        }
+        if std::mem::take(&mut self.script.cut_at_join) {
+            if let Some(c) = self.conns.remove(&conn) {
+                let _ = c.tx.try_send(Out::Cut);
+                self.parked.extend(c.token.map(|token| (token, channel)));
+            }
+            if let Some(old) = seat {
+                let left = json!({"channel_id": old, "user_id": account.id});
+                self.broadcast("voice_leave", left, None);
+            }
+            let row = self.voice_row(channel, account.id, &account.name);
+            self.broadcast("voice_state", row, None);
             return;
         }
         // One call per account: move it from any other connection.

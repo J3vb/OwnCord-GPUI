@@ -1,5 +1,5 @@
 //! What becomes of a call when the connection to its server goes: how long an
-//! absence is joined again. The session reaches the fake server in memory
+//! absence is joined again, and a join whose answer went with it. The session reaches the fake server in memory
 //! under paused tokio time (G-120).
 
 #![allow(
@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_client::{CallStatus, Client, ClientHandle, ClientTimings, ConnectParams, VoiceNotice};
-use owncord_core::{ConnectionState, SessionConfig};
-use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_core::{ConnectionState, SessionConfig, VoiceSignal};
+use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector};
 use owncord_voice_api::{
     CallOwnership, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
@@ -95,6 +95,10 @@ impl Setup {
 
     fn idle(&self) -> bool {
         *self.h.call_status().borrow() == CallStatus::Idle
+    }
+
+    fn on_server(&self) -> Option<i64> {
+        self.server.call_of_token(A)
     }
 
     fn notices(&self) -> Vec<VoiceNotice> {
@@ -193,5 +197,95 @@ async fn a_call_comes_back_after_a_minute_asleep() {
     })
     .await;
     assert_eq!(s.notices(), []);
+    s.h.shutdown().await;
+}
+
+fn unanswered(session: SessionId, channel: i64) -> VoiceNotice {
+    VoiceNotice::JoinRefused {
+        session,
+        channel: ch(channel),
+        code: None,
+    }
+}
+
+/// The connection drops after the server took a join and before its token
+/// came. The user is not left in the channel without sound, and the next
+/// click joins.
+#[tokio::test(start_paused = true)]
+async fn a_join_cut_before_its_token_leaves_nobody_behind() {
+    for full in [false, true] {
+        let s = Setup::new().await;
+        s.server.script(|x| {
+            x.cut_at_join = true;
+            x.force_full = full;
+        });
+        s.h.join_voice(s.sid, ch(10)).unwrap();
+        until("back, and left", || {
+            s.server.auth_count() == 2 && s.sent("voice_leave") == 1
+        })
+        .await;
+        assert_eq!(s.on_server(), None);
+        s.h.join_voice(s.sid, ch(10)).unwrap();
+        until("held", || s.held_in() == Some(ch(10))).await;
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(s.held_in(), Some(ch(10)));
+        assert_eq!((s.on_server(), s.sent("voice_leave")), (Some(10), 1));
+        assert_eq!(s.notices(), [unanswered(s.sid, 10)]);
+        s.h.shutdown().await;
+    }
+}
+
+/// The same while a call lost with the connection is joined again.
+#[tokio::test(start_paused = true)]
+async fn a_rejoin_cut_before_its_token_leaves_nobody_behind() {
+    let s = Setup::held().await;
+    s.server.script(|x| {
+        x.cut_at_join = true;
+        x.force_full = true;
+    });
+    s.server.cut_token(A);
+    until("back, and left", || {
+        s.server.auth_count() == 3 && s.sent("voice_leave") == 1
+    })
+    .await;
+    assert!(s.idle());
+    assert_eq!(s.on_server(), None);
+    s.h.join_voice(s.sid, ch(10)).unwrap();
+    until("held", || s.held_in() == Some(ch(10))).await;
+    s.h.shutdown().await;
+}
+
+/// The same on the way to another channel: the server made the switch, so
+/// the call goes on there and is not taken for one of another device.
+#[tokio::test(start_paused = true)]
+async fn a_switch_cut_before_its_token_goes_on_in_the_new_channel() {
+    for full in [false, true] {
+        let s = Setup::held().await;
+        s.server.script(|x| {
+            x.cut_at_join = true;
+            x.force_full = full;
+        });
+        s.h.join_voice(s.sid, ch(11)).unwrap();
+        until("held in 11", || s.held_in() == Some(ch(11))).await;
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(s.held_in(), Some(ch(11)));
+        assert_eq!((s.on_server(), s.connects()), (Some(11), 2));
+        assert_eq!(s.notices(), [unanswered(s.sid, 11)]);
+        s.h.shutdown().await;
+    }
+}
+
+/// The server says the user is in a channel this client holds no token for:
+/// it leaves there, and the next click joins.
+#[tokio::test(start_paused = true)]
+async fn a_join_the_server_already_has_is_left() {
+    let s = Setup::new().await;
+    s.server.script(|x| x.swallow_joins = true);
+    let request = s.h.join_voice(s.sid, ch(10)).unwrap();
+    let code = Some(WsErrorCode::AlreadyJoined);
+    let refused = VoiceSignal::JoinFailed { request, code };
+    s.h.voice().on_signal(s.sid, refused);
+    until("left", || s.sent("voice_leave") == 1).await;
+    assert!(s.idle());
     s.h.shutdown().await;
 }
