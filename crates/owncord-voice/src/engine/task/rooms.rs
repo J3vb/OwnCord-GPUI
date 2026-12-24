@@ -363,6 +363,7 @@ impl EngineTask {
                 self.state(owner, EngineState::Connected { secured }).await;
                 self.speaking().await;
                 self.check_microphone(id);
+                self.publish_if_due(true);
                 self.restore_videos(id);
                 self.check_videos(id);
                 self.check_shares(id);

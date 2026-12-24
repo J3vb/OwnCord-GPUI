@@ -137,23 +137,55 @@ async fn a_slot_switch_during_the_publish_reaches_the_track_before_any_frame() {
     h.engine.close().await;
 }
 
+fn publishes(h: &Harness) -> usize {
+    let log = h.script.log();
+    log.iter()
+        .filter(|l| matches!(l, Log::Publish { .. }))
+        .count()
+}
+
+/// The next `count` publishes fail.
+fn fail_publishes(h: &Harness, count: u32) {
+    for _ in 0..count {
+        h.script.hold_publish().send(false).unwrap();
+    }
+}
+
+fn mute(h: &Harness, a: VoiceOwner, muted: bool) {
+    h.submit(VoiceDirective::SetMuted { owner: a, muted });
+}
+
+/// A call whose microphone failed as often as the engine tries quickly.
+async fn not_sent(more: u32) -> (Harness, VoiceOwner) {
+    let script = Arc::new(Script::default());
+    let audio = FakeAudio::new(script.clone());
+    let mut h = Harness::with_script(script, audio);
+    fail_publishes(&h, MAX_PUBLISH_TRIES + more);
+    let a = owner(1);
+    h.start(a, KeyRole::Holder);
+    for wait in [0, 1, 2, 4] {
+        h.settle().await;
+        tokio::time::advance(Duration::from_secs(wait)).await;
+    }
+    let told = h.outputs(a).await;
+    assert_eq!(
+        told[3..],
+        ["error:Microphone", "MicrophoneNotSent(true)"],
+        "{told:?}"
+    );
+    assert_eq!(publishes(&h), MAX_PUBLISH_TRIES as usize);
+    (h, a)
+}
+
 /// A failed publish is reported once and retried after 1, 2 and 4 s;
-/// after the fourth failure it waits for the next unmute.
+/// after the fourth failure the client hears that the microphone is not
+/// sent, and the tries go on slowly.
 #[tokio::test(start_paused = true)]
 async fn a_failed_publish_is_reported_once_and_retried_with_backoff() {
     let script = Arc::new(Script::default());
     let audio = FakeAudio::new(script.clone());
     let mut h = Harness::with_script(script, audio);
-    for _ in 0..MAX_PUBLISH_TRIES {
-        h.script.hold_publish().send(false).unwrap();
-    }
-    let publishes = |h: &Harness| {
-        h.script
-            .log()
-            .iter()
-            .filter(|l| matches!(l, Log::Publish { .. }))
-            .count()
-    };
+    fail_publishes(&h, MAX_PUBLISH_TRIES + 1);
     let a = owner(1);
     h.start(a, KeyRole::Holder);
     assert_eq!(
@@ -166,7 +198,9 @@ async fn a_failed_publish_is_reported_once_and_retried_with_backoff() {
         ]
     );
     assert_eq!(publishes(&h), 1);
-    for (n, wait) in [(2, 1), (3, 2), (4, 4)] {
+    for (n, wait) in [(2, 1), (3, 2), (4, 4), (5, 30), (6, 30)] {
+        let not_sent = h.outputs(a).await;
+        assert_eq!(not_sent.is_empty(), n != 5, "{n}: {not_sent:?}");
         tokio::time::advance(Duration::from_millis(wait * 1000 - 1)).await;
         h.settle().await;
         assert_eq!(publishes(&h), n - 1, "not before {wait} s");
@@ -174,21 +208,63 @@ async fn a_failed_publish_is_reported_once_and_retried_with_backoff() {
         h.settle().await;
         assert_eq!(publishes(&h), n);
     }
+    // The sixth is taken.
+    assert_eq!(h.outputs(a).await, ["MicrophoneNotSent(false)"]);
+    assert!(h.script.log().contains(&Log::Frame { room: 1 }));
     tokio::time::advance(Duration::from_secs(60)).await;
     h.settle().await;
-    assert_eq!(publishes(&h), MAX_PUBLISH_TRIES as usize, "given up");
-    assert!(h.outputs(a).await.is_empty(), "reported once");
-    // The next unmute tries again, and this one is published.
-    h.submit(VoiceDirective::SetMuted {
-        owner: a,
-        muted: true,
-    });
-    h.submit(VoiceDirective::SetMuted {
-        owner: a,
-        muted: false,
-    });
+    assert_eq!(publishes(&h), 6);
+    h.engine.close().await;
+}
+
+/// Who mutes and unmutes begins anew: a try at once, and a failure is told
+/// again. Muted, nothing is missing and nothing is tried.
+#[tokio::test(start_paused = true)]
+async fn an_unmute_starts_a_failed_microphone_anew() {
+    let (mut h, a) = not_sent(1).await;
+    mute(&h, a, true);
+    assert_eq!(h.outputs(a).await, ["MicrophoneNotSent(false)"]);
+    tokio::time::advance(Duration::from_secs(60)).await;
     h.settle().await;
+    assert_eq!(publishes(&h), 4);
+    mute(&h, a, false);
+    assert_eq!(h.outputs(a).await, ["error:Microphone"]);
+    assert_eq!(publishes(&h), 5);
+    // One second after the first failure of the new run.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    h.settle().await;
+    assert_eq!(publishes(&h), 6);
     assert!(h.script.log().contains(&Log::Frame { room: 1 }));
+    assert!(h.outputs(a).await.is_empty());
+    h.engine.close().await;
+}
+
+/// A restored connection is a reason to try at once.
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_tries_a_failed_microphone_at_once() {
+    let (mut h, a) = not_sent(0).await;
+    h.script.signal(1, RoomSignal::Reconnecting).await;
+    h.script.signal(1, RoomSignal::Reconnected).await;
+    assert_eq!(
+        h.outputs(a).await,
+        ["reconnecting", "connected:true", "MicrophoneNotSent(false)"]
+    );
+    assert_eq!(publishes(&h), 5);
+    h.engine.close().await;
+}
+
+/// In a new room the microphone still counts as not sent until it is, and
+/// the first failure there is nothing new.
+#[tokio::test(start_paused = true)]
+async fn a_microphone_that_is_not_sent_stays_so_in_the_next_room() {
+    let (mut h, a) = not_sent(1).await;
+    h.script.signal(1, RoomSignal::Lost).await;
+    assert_eq!(h.next(a).await.0, "reconnecting");
+    assert_eq!(h.next(a).await.0, "connected:true");
+    h.settle().await;
+    assert!(h.outputs(a).await.is_empty());
+    assert_eq!(publishes(&h), 5);
+    assert_eq!(h.next(a).await.0, "MicrophoneNotSent(false)");
     h.engine.close().await;
 }
 

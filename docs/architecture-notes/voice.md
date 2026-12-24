@@ -436,9 +436,11 @@ the engine's, as it needs state.
   unencrypted is withdrawn and counts as a failed publish. A failed
   publish (no publish grant, timeout) is reported once as `Error(Microphone)`
   and tried again after 1, 2 and 4 s while the microphone is unmuted (a
-  muted or deafened call waits for the unmute, which tries at once); after
-  the fourth failure in a row the call stays listen-only until the next
-  unmute tries again. See
+  muted or deafened call waits for the unmute, which tries at once). After
+  the fourth failure in a row the client hears `MicrophoneNotSent(true)`, which
+  the microphone button shows, and the tries go on every 30 s. A restored
+  connection tries at once. A mute or an unmute ends that state and counts from
+  zero, so a failure after it is reported again. See
   "Send slot on new tracks" for the key slot order.
 - Right to speak (D-257): a user who may not speak, everyone in the AFK
   channel and a user a moderator muted have no microphone right on the

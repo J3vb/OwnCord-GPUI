@@ -438,12 +438,18 @@ async fn what_the_user_cannot_send_is_shown() {
         emit(&engine, call, VoiceOutputKind::Device(report)).await;
         assert_eq!(now(), (true, none, rights), "{report:?}");
     }
+    let not_sent =
+        || matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.mic_not_sent);
+    assert!(!not_sent());
+    emit(&engine, call, VoiceOutputKind::MicrophoneNotSent(true)).await;
     let lost = VoiceOutputKind::State(EngineState::Reconnecting);
     emit(&engine, call, lost).await;
     assert_eq!(now(), (true, true, rights));
+    assert!(not_sent());
 
     h.join_voice(sid, ChannelId::new(11).unwrap()).unwrap();
     until("the next call", || owner(&h, sid) != Some(call)).await;
     assert_eq!(now(), (false, false, all));
+    assert!(!not_sent());
     h.shutdown().await;
 }

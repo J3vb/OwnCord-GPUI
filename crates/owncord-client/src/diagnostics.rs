@@ -37,6 +37,7 @@ fn voice(client: &ClientHandle) -> Value {
         out.insert("was_connected".into(), media.was_connected.into());
         out.insert("round_trip_ms".into(), media.rtt_ms.into());
         out.insert("listen_only".into(), media.listen_only.into());
+        out.insert("microphone_not_sent".into(), media.mic_not_sent.into());
         out.insert("speaking_now".into(), media.speaking.len().into());
         out.insert("sound_heard".into(), (media.heard > 0).into());
         out.insert(
