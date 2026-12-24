@@ -18,11 +18,13 @@ use gpui::{
     Window, div, img, list, prelude::FluentBuilder as _, px,
 };
 use owncord_client::channel_media::{ChannelMediaItem, MediaKind, MediaOrder};
+use owncord_client::downloads::shown_file_name;
 use owncord_client::images::ImageState;
 use owncord_client::my_uploads::StorageUsage;
-use owncord_client::types::{ChannelId, MessageId, SessionId, UserId, WindowKey};
+use owncord_client::types::{Attachment, ChannelId, MessageId, SessionId, UserId, WindowKey};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_services::Pictures;
+use owncord_ui::components::label_text;
 use owncord_ui::dialog::{close_later, present};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{
@@ -145,9 +147,11 @@ impl MediaWindow {
     }
 
     /// The names of the files shown (tests).
-    pub fn names(&self) -> Vec<&str> {
+    pub fn names(&self) -> Vec<String> {
         let items = self.pages.items().iter();
-        items.map(|i| i.attachment.filename.as_str()).collect()
+        items
+            .map(|i| file_name(&i.attachment).to_string())
+            .collect()
     }
 
     /// Takes the rows as they are now.
@@ -679,7 +683,7 @@ impl MediaWindow {
                 .into_any_element();
         }
         let named = |glyph: IconName| {
-            let name = UserText::new(&*a.filename).0;
+            let name = file_name(a);
             [
                 icon(glyph).size(px(24.)).into_any_element(),
                 div()
@@ -730,7 +734,7 @@ impl MediaWindow {
         let a = &item.attachment;
         let m = self.models.read(cx);
         let who = names.get(&item.user.id).cloned();
-        let who = UserText::new(who.unwrap_or_else(|| item.user.username.clone().into())).0;
+        let who = who.unwrap_or_else(|| label_text(&item.user.username));
         let mut meta = format!("{} \u{b7} {who}", files::size_text(a.size));
         if let Some(date) = server_date(&item.timestamp, m.times.read(cx), m.tz()) {
             meta.push_str(" \u{b7} ");
@@ -765,7 +769,7 @@ impl MediaWindow {
                         div()
                             .truncate()
                             .text_color(c.text_normal)
-                            .child(UserText::new(&*a.filename).0),
+                            .child(file_name(a)),
                     )
                     .child(
                         div()
@@ -819,6 +823,11 @@ impl MediaWindow {
                 .into_any_element(),
         )
     }
+}
+
+/// A file's name as every other place shows it.
+fn file_name(a: &Attachment) -> SharedString {
+    UserText::new(shown_file_name(&a.filename)).0
 }
 
 /// The window's width and height in a window of `w` by `h`: most of it, but
@@ -940,8 +949,7 @@ impl ServerShell {
     /// closed (tests).
     pub fn media_names(&self, cx: &App) -> Option<Vec<String>> {
         let media = self.open_media()?;
-        let names = media.read(cx).names();
-        Some(names.into_iter().map(Into::into).collect())
+        Some(media.read(cx).names())
     }
 }
 

@@ -244,3 +244,13 @@ fn another_channel_closes_the_window(cx: &mut TestAppContext) {
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
     assert!(!drawn(&mut vcx, "media-panel"));
 }
+
+/// A file's name reads as it is written, here as on its card.
+#[gpui::test]
+fn a_file_is_named_without_marks(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(800.)));
+    let files = [("photo\u{202e}gnp.exe", 9), ("SPOILER_a.png", 8)];
+    sent.media.answer(0, Some(page(&files, "")));
+    click(&mut vcx, "toggle-media");
+    assert_eq!(names(&shell, &mut vcx), ["photognp.exe", "a.png"]);
+}

@@ -8,6 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::moderation::QueueState;
+use owncord_ui::components::body_text;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 
@@ -72,12 +73,12 @@ pub(crate) fn wrong(id: &'static str, text: Text, cx: &App) -> AnyElement {
 }
 
 /// Text somebody wrote, as they wrote it: nothing in it is a link.
-pub(crate) fn written(text: SharedString, cx: &App) -> AnyElement {
+pub(crate) fn written(text: &str, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
     div()
         .text_size(t.text.sm)
         .text_color(t.colors.text_normal)
-        .child(text)
+        .child(body_text(text))
         .into_any_element()
 }
 

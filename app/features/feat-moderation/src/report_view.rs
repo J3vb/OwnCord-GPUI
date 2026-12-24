@@ -5,17 +5,18 @@ use std::rc::Rc;
 
 use gpui::InteractiveElement as _;
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::moderation::{
-    ActionKind, ActionRow, EvidenceRow, EvidenceWithheld, MAX_NOTE_CHARS, Outcome, QueueState,
-    ReportDetail, ReportEvent, ReportStep,
+    ActionKind, ActionRow, EvidenceFile, EvidenceRow, EvidenceWithheld, MAX_NOTE_CHARS, Outcome,
+    QueueState, ReportDetail, ReportEvent, ReportStep,
 };
 use owncord_client::types::{ChannelId, UserId};
 use owncord_services::{Spot, member_picture};
+use owncord_ui::components::{body_text, label_text};
 use owncord_ui::kit::IconName;
-use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme, UserText};
+use owncord_ui::{Avatar, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::{files, now_unix, parse_server_time};
 
 use crate::act_dialog::ActDialog;
@@ -23,7 +24,7 @@ use crate::center::{Missing, ModerationCenter};
 use crate::parts::{button, choices, facts, heading, hint, hint_key, title, written, wrong};
 use crate::queue::Load;
 use crate::reports::{Holder, Offers, ReportWrite, holder, offers};
-use crate::words::report_refused;
+use crate::words::{file_name, report_refused};
 use owncord_ui::moderation_words::plain_line;
 use owncord_ui::moderation_words::{kind_key, outcome_key, reason_key, report_title, state_key};
 
@@ -52,7 +53,7 @@ impl ModerationCenter {
         ];
         if !r.detail.is_empty() {
             out.push(heading(Key::ModReporterDetails, cx));
-            out.push(written(UserText::new(r.detail.clone()).0, cx));
+            out.push(written(&r.detail, cx));
         }
         out.push(heading(Key::ModEvidence, cx));
         out.push(self.evidence(&r, busy, cx));
@@ -180,15 +181,9 @@ impl ModerationCenter {
             let spot = Spot("mod-evidence", e.seq);
             member_picture(names.models.read(cx), names.session, user, spot, cx)
         });
-        let files = e.attachments.iter().map(|f| {
-            let kind = if f.mime.is_empty() { "?" } else { &f.mime };
-            let line = Text::new(Key::ModEvidenceFile)
-                .arg("name", UserText::new(f.filename.clone()).0)
-                .arg("type", UserText::new(kind.to_owned()).0)
-                .arg("size", files::size_text(f.size));
-            hint(line.resolve(), cx)
-        });
-        let files: Vec<_> = files.collect();
+        let files: Vec<_> = (e.attachments.iter())
+            .map(|f| hint(file_line(f), cx))
+            .collect();
         let seq = e.seq;
         div()
             .debug_selector(move || format!("mod-evidence-{seq}"))
@@ -228,7 +223,7 @@ impl ModerationCenter {
                     .child(if e.content.is_empty() {
                         hint_key(Key::ModEvidenceNoText, cx)
                     } else {
-                        written(UserText::new(e.content.clone()).0, cx)
+                        written(&e.content, cx)
                     })
                     .children(files),
             )
@@ -385,7 +380,7 @@ impl ModerationCenter {
                     .arg("time", names.time(&n.created_at.0, cx));
                 div()
                     .mb(t.space.s2)
-                    .child(written(UserText::new(n.body.clone()).0, cx))
+                    .child(written(&n.body, cx))
                     .child(
                         div()
                             .text_size(t.text.xs)
@@ -529,9 +524,8 @@ impl ModerationCenter {
         let what = Text::new(Key::ModHistoryAction)
             .arg("name", names.short(a.actor_id, cx))
             .arg("action", Text::new(kind_key(a.kind)).resolve());
-        let reason = (!a.reason.is_empty()).then(|| {
-            Text::new(Key::ModHistoryReason).arg("reason", UserText::new(a.reason.clone()).0)
-        });
+        let reason = (!a.reason.is_empty())
+            .then(|| Text::new(Key::ModHistoryReason).arg("reason", body_text(&a.reason)));
         let end = match (&a.lifted_at, &a.expires_at) {
             (Some(at), _) => Some((Key::ModHistoryLifted, at)),
             (None, Some(at)) => Some((Key::ModHistoryUntil, at)),
@@ -553,6 +547,16 @@ impl ModerationCenter {
             .arg("time", self.names().time(at, cx));
         hint(line.resolve(), cx)
     }
+}
+
+/// What the line about a file of the evidence says: its name, type and size.
+fn file_line(f: &EvidenceFile) -> SharedString {
+    let kind = if f.mime.is_empty() { "?" } else { &f.mime };
+    Text::new(Key::ModEvidenceFile)
+        .arg("name", file_name(&f.filename))
+        .arg("type", label_text(kind))
+        .arg("size", files::size_text(f.size))
+        .resolve()
 }
 
 fn row(cx: &App) -> gpui::Div {
@@ -597,4 +601,21 @@ fn act_button(kind: ActionKind, busy: bool, cx: &mut Cx) -> Option<AnyElement> {
     };
     let ask = ModerationCenter::on_use(cx, move |this, window, cx| this.ask_act(kind, window, cx));
     Some(button(id, style, label, Some(face), busy, ask))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name reads as it is written, with the ending it has.
+    #[test]
+    fn a_file_of_the_evidence_is_named_without_direction_marks() {
+        let line = file_line(&EvidenceFile {
+            filename: "photo\u{202e}gnp.exe".into(),
+            mime: "image/png\u{202e}".into(),
+            size: 2048,
+        });
+        assert!(line.contains("photognp.exe") && line.contains("image/png"));
+        assert!(!line.contains('\u{202e}'), "{line:?}");
+    }
 }
