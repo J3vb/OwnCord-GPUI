@@ -1,7 +1,7 @@
 //! The report the user saves and shares by hand when something is wrong
 //! (UI-129, D-354): a zip with the logs, what the app knows about itself, the
 //! settings that were changed and how the last run ended. Nothing is sent
-//! anywhere. Every text in it goes through [`redact`] first.
+//! anywhere. Every text in it goes through [`redact()`] first.
 //!
 //! After J3vb/OwnCord (AGPL-3.0) `Client/src/lib/supportBundle.ts`.
 

@@ -267,13 +267,35 @@ pub(crate) fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::SNAPSHOT_FILE;
+    use crate::unsent::UnsentFile;
 
+    /// Under another name a file is an empty one to who used the app before
+    /// (D-553).
     #[test]
     fn files_live_where_section_11_says() {
         let p = AppPaths::from_root(Path::new("/r"));
-        assert_eq!(p.pins_file(), Path::new("/r/data/pins.json"));
-        assert_eq!(p.settings_file(), Path::new("/r/config/settings.json"));
-        assert_eq!(p.profiles_file(), Path::new("/r/config/profiles.json"));
+        for (path, expected) in [
+            (p.settings_file(), "/r/config/settings.json"),
+            (p.notifications_file(), "/r/config/notifications.json"),
+            (p.layout_file(), "/r/config/layout.json"),
+            (p.profiles_file(), "/r/config/profiles.json"),
+            (p.import_state_file(), "/r/config/import.json"),
+            (p.themes_file(), "/r/config/themes.json"),
+            (p.games_file(), "/r/config/games.json"),
+            (p.peer_volumes_file(), "/r/config/peer_volumes.json"),
+            (p.trusted_sites_file(), "/r/config/trusted_sites.json"),
+            (p.pins_file(), "/r/data/pins.json"),
+            (p.identity_pins_file(), "/r/data/identity_pins.json"),
+            (p.update_state_file(), "/r/data/update_state.json"),
+            (p.graphics_card_file(), "/r/data/graphics-card.try"),
+            (p.sign_ins_dir(), "/r/data/sign-ins"),
+            (p.theme_pictures_dir(), "/r/data/themes"),
+            (Path::new("/a").join(SNAPSHOT_FILE), "/a/snapshot.json"),
+            (UnsentFile::path_in(Path::new("/a")), "/a/outbox.sealed"),
+        ] {
+            assert_eq!(path, Path::new(expected));
+        }
     }
 
     #[test]

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "certs": { "chat.example:8443": "sha256:3q2-7wEjRWeJq83v_-7erb7v3q2-7wEjRWeJq83v_-4" },
+  "web_pki": { "public.example": "sha256:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" }
+}

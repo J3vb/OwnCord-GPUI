@@ -2,7 +2,8 @@
 
 Several PRs are always open at once. Entries added at the end of one shared file
 conflict every time another PR merges, so new entries are files of their own.
-Ids come from the range a thread was given.
+Take the next free number; when another PR took it first, git shows a conflict on
+the file and you take the next.
 
 A decision, `docs/decisions/D-NNN.md`:
 
@@ -20,5 +21,8 @@ gets `Replaced by D-NNN` at its start.
 A gotcha, `docs/gotchas/G-NNN.md`: a `# G-NNN Short title` line, then the
 fields of `docs/architecture.md` section 16.
 
-A screen, `docs/design/UI-NN.md`: a `# UI-NN Short title` line, the picture,
-then the details a builder needs, as in `docs/design.md`.
+A screen, `docs/design/UI-NN.md`: a `# UI-NN Short title` line, then
+the picture if there is one and the details a builder needs, as in
+`docs/design.md`.
+
+`cargo xtask check-docs` checks the title, the `Reason:` and the fields.

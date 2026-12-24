@@ -1,3 +1,6 @@
 /target/
 /probes/*/target/
 /.claude/
+
+# jscpd and ast-grep (scripts/check-copies.sh, scripts/check-rules.sh).
+/.github/tools/node_modules/

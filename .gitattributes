@@ -3,6 +3,7 @@
 # The patched upstream crates stay byte for byte.
 patches/** -text
 *.png binary
+*.sealed binary
 # Entries added by two pull requests are both kept.
 CHANGELOG.md merge=union
 patches/*/** linguist-vendored

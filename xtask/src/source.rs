@@ -1,15 +1,10 @@
 //! Walking and parsing Rust sources of workspace members.
 
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::workspace::{Workspace, rel_string};
-
-/// Folders without our code: build output, test data, patched upstream crates
-/// and throwaway probes.
-const SKIPPED: &[&str] = &["target", "fixtures", "patches", "probes"];
+use crate::workspace::Workspace;
 
 /// A parsed source file.
 pub struct SourceFile {
@@ -22,77 +17,115 @@ pub struct SourceFile {
 /// Every `.rs` file of one member, without nested packages (each package is
 /// visited as its own member).
 pub fn member_sources(ws: &Workspace, member_dir: &str) -> Result<Vec<SourceFile>> {
-    let mut files = Vec::new();
-    collect(&ws.path(member_dir), false, &mut files)?;
+    let mut files = tracked(ws)?;
+    let folder = format!("{member_dir}/");
+    files.retain(|rel| rel.starts_with(&folder) && is_ours(rel));
+    let nested: Vec<String> = files
+        .iter()
+        .filter_map(|rel| rel.strip_suffix("Cargo.toml"))
+        .filter(|package| *package != folder)
+        .map(str::to_owned)
+        .collect();
+    files.retain(|rel| !nested.iter().any(|package| rel.starts_with(package)));
     read(ws, files)
 }
 
 /// Every `.rs` file we write: all packages, the ones with their own lockfile
 /// too, without the patched upstream crates and the throwaway probes.
 pub fn all_sources(ws: &Workspace) -> Result<Vec<SourceFile>> {
-    let mut files = Vec::new();
-    collect(&ws.root, true, &mut files)?;
+    let mut files = tracked(ws)?;
+    files.retain(|rel| is_ours(rel));
     read(ws, files)
+}
+
+/// Every file of the repository, also one git does not know yet, without what
+/// it ignores.
+pub fn tracked(ws: &Workspace) -> Result<Vec<String>> {
+    let known = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ];
+    let files = git(ws, &known)?.context("git ls-files failed")?;
+    let there = |rel: &&str| !rel.is_empty() && ws.path(rel).exists();
+    Ok(files.split('\0').filter(there).map(str::to_owned).collect())
+}
+
+/// Whether a file is our own text: no test data, and not in a patched upstream
+/// crate or a throwaway probe.
+pub fn is_ours(rel: &str) -> bool {
+    let copied = |top: &str| {
+        let below = rel.strip_prefix(top);
+        below.is_some_and(|below| below.contains('/'))
+    };
+    !copied("patches/") && !copied("probes/") && !rel.contains("/fixtures/")
+}
+
+/// What git answers, or `None` where it ends with an error.
+fn git(ws: &Workspace, args: &[&str]) -> Result<Option<String>> {
+    let mut git = Command::new("git");
+    let out = git.arg("-C").arg(&ws.root).args(args).output();
+    let out = out.context("running git")?;
+    let text = || String::from_utf8_lossy(&out.stdout).into_owned();
+    Ok(out.status.success().then(text))
 }
 
 /// A file of the repository as it was at `revision`, or `None` where it did
 /// not exist yet.
 pub fn at_revision(ws: &Workspace, revision: &str, rel: &str) -> Result<Option<String>> {
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(&ws.root)
-            .args(args)
-            .output()
-            .context("running git")
-    };
-    let known = git(&["cat-file", "-e", &format!("{revision}^{{commit}}")])?;
-    if !known.status.success() {
+    if git(ws, &["cat-file", "-e", &format!("{revision}^{{commit}}")])?.is_none() {
         bail!("git does not know the revision `{revision}`");
     }
-    let file = git(&["show", &format!("{revision}:{rel}")])?;
-    Ok(file
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&file.stdout).into_owned()))
+    git(ws, &["show", &format!("{revision}:{rel}")])
 }
 
-fn read(ws: &Workspace, mut files: Vec<PathBuf>) -> Result<Vec<SourceFile>> {
+/// The files of a folder as they were at `revision`: path and text.
+pub fn folder_at_revision(
+    ws: &Workspace,
+    revision: &str,
+    folder: &str,
+) -> Result<Vec<(String, String)>> {
+    let names = git(
+        ws,
+        &["ls-tree", "-r", "--name-only", revision, "--", folder],
+    )?;
+    let names = names.with_context(|| format!("listing {folder} at `{revision}`"))?;
+    let mut files = Vec::new();
+    for rel in names.lines() {
+        let text = at_revision(ws, revision, rel)?.unwrap_or_default();
+        files.push((rel.to_owned(), text));
+    }
+    Ok(files)
+}
+
+/// The files that differ from `revision`, also new and deleted ones.
+pub fn changed(ws: &Workspace, revision: &str) -> Result<Vec<String>> {
+    let differ = ["diff", "-z", "--name-only", "--no-renames", revision];
+    let new = ["ls-files", "-z", "--others", "--exclude-standard"];
+    let mut files = Vec::new();
+    for args in [&differ[..], &new] {
+        let names = git(ws, args)?.with_context(|| format!("git {}", args.join(" ")))?;
+        let names = names.split('\0').filter(|name| !name.is_empty());
+        files.extend(names.map(str::to_owned));
+    }
+    Ok(files)
+}
+
+/// Reads and parses the Rust files among `files`.
+fn read(ws: &Workspace, mut files: Vec<String>) -> Result<Vec<SourceFile>> {
+    files.retain(|rel| rel.ends_with(".rs"));
     files.sort();
     files
         .into_iter()
-        .map(|path| {
-            let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("reading {}", path.display()))?;
-            let ast =
-                syn::parse_file(&text).with_context(|| format!("parsing {}", path.display()))?;
-            let rel = path
-                .strip_prefix(&ws.root)
-                .map(rel_string)
-                .unwrap_or_else(|_| path.display().to_string());
+        .map(|rel| {
+            let text =
+                std::fs::read_to_string(ws.path(&rel)).with_context(|| format!("reading {rel}"))?;
+            let ast = syn::parse_file(&text).with_context(|| format!("parsing {rel}"))?;
             Ok(SourceFile { rel, text, ast })
         })
         .collect()
-}
-
-fn collect(dir: &Path, nested: bool, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = entry.file_name();
-        if entry.file_type()?.is_dir() {
-            let name = name.to_string_lossy();
-            if SKIPPED.contains(&&*name) || name.starts_with('.') {
-                continue;
-            }
-            if nested || !path.join("Cargo.toml").is_file() {
-                collect(&path, nested, out)?;
-            }
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 /// 1-based line of a span.
