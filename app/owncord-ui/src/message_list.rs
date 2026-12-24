@@ -216,7 +216,7 @@ impl MessageList {
                     top,
                     near_end: end.saturating_add(PAGE_AHEAD_ROWS) >= l.items.row_count(),
                     following,
-                    torn: l.torn(top..end),
+                    torn: l.torn(|| top..end),
                 };
                 l.check_edges(view, None, cx);
             })
@@ -658,7 +658,7 @@ impl MessageList {
             top: self.items.row(self.list.logical_scroll_top().item_ix),
             near_end: self.list.item_is_below_viewport(self.items.holding(near)) == Some(false),
             following: self.list.is_following_tail(),
-            torn: self.torn(self.rows_in_view()),
+            torn: self.torn(|| self.rows_in_view()),
         }
     }
 

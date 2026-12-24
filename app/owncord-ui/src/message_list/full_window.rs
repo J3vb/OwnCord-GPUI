@@ -15,12 +15,14 @@ const NEAR_ROWS: usize = 100 + PAGE_AHEAD_ROWS;
 
 impl MessageList {
     /// Whether the window is full, and both its ends are near the rows
-    /// `shown`.
-    pub(super) fn torn(&self, shown: Range<usize>) -> bool {
+    /// `shown`, which are worked out only when it matters.
+    pub(super) fn torn(&self, shown: impl FnOnce() -> Range<usize>) -> bool {
         let count = self.items.row_count();
-        let folded = self.items.len() < count;
-        let near = shown.start < NEAR_ROWS && shown.end + NEAR_ROWS > count;
-        folded && count >= HISTORY_ROWS && near
+        if self.items.len() == count || count < HISTORY_ROWS {
+            return false;
+        }
+        let shown = shown();
+        shown.start < NEAR_ROWS && shown.end + NEAR_ROWS > count
     }
 
     /// The rows in view (outside the scroll handler).

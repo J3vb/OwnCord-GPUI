@@ -443,10 +443,9 @@ pub(super) fn status_line(
 
 fn name_of(shell: &ServerShell, session: SessionId, user: UserId, cx: &App) -> Option<String> {
     let members = shell.models.read(cx).shown_members().read(cx);
-    (members.members().iter())
-        .filter(|_| members.session() == Some(session))
-        .find(|m| m.user == user && !m.name.is_empty())
-        .map(|m| m.name.to_string())
+    let member = members.member(user)?;
+    let known = members.session() == Some(session) && !member.name.is_empty();
+    known.then(|| member.name.to_string())
 }
 
 /// `row` of somebody in voice channel `from`, to drag when they may be.
