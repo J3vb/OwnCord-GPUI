@@ -451,6 +451,8 @@ pub enum ScreenShareProblem {
     Declined,
     /// It could not be captured for another reason.
     Failed,
+    /// It was sent, and then its capture broke for good.
+    Stopped,
     /// It could not be sent to the call.
     NotSent,
 }

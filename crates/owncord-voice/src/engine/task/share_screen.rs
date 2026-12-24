@@ -277,7 +277,14 @@ impl EngineTask {
             let failed = match capture {
                 None if share.is_some() => Some(ScreenShareProblem::NotAllowed),
                 None => None,
-                Some(CaptureState::Ended(why)) => Some(problem(why)),
+                Some(CaptureState::Ended(why)) => Some(match problem(why) {
+                    ScreenShareProblem::Failed | ScreenShareProblem::Unsupported
+                        if call.screen.told == ScreenShareState::On =>
+                    {
+                        ScreenShareProblem::Stopped
+                    }
+                    why => why,
+                }),
                 Some(_) if call.gave_up_sending(Own::Screen) => Some(ScreenShareProblem::NotSent),
                 Some(_) => None,
             };

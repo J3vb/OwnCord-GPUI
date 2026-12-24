@@ -532,7 +532,14 @@ async fn only_a_capture_that_stays_silent_is_given_up() {
     assert_eq!(after(&mut h, 3600, 2).await, [""; 0]);
     assert_eq!(after(&mut h, 0, 6).await, [""; 0]);
     let out = after(&mut h, 5, 5).await;
-    assert_eq!(out, ["error:ScreenShare(Failed)", "ScreenShare(Off)"]);
+    assert_eq!(out, off("Stopped"));
+
+    // One that never showed anything did not stop.
+    share(&h, a, Some(SHARE));
+    h.settle().await;
+    told(&mut h, a).await;
+    h.screens.tell(Event::Ended(ScreenProblem::Failed));
+    assert_eq!(told(&mut h, a).await, off("Failed"));
     h.engine.close().await;
 }
 

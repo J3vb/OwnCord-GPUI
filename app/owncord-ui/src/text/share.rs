@@ -94,6 +94,8 @@ keys! {
     ShareGone = "What you shared was closed";
     /// Why no screen is shared.
     ShareFailed = "Failed to start screen sharing";
+    /// Why no screen is shared any more.
+    ShareStopped = "Your screen share stopped";
     /// Why no screen is shared.
     ShareNotAllowed = "You don't have permission to share your screen here";
     /// Why no screen is shared.

@@ -155,6 +155,7 @@ pub fn problem_text(problem: ScreenShareProblem) -> Text {
         ScreenShareProblem::Gone => Key::ShareGone,
         ScreenShareProblem::NotAllowed => Key::ShareNotAllowed,
         ScreenShareProblem::NotSent => Key::ShareNotSent,
+        ScreenShareProblem::Stopped => Key::ShareStopped,
         _ => Key::ShareFailed,
     })
 }
