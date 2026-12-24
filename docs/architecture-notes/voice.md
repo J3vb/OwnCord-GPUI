@@ -321,7 +321,7 @@ the engine's, as it needs state.
   the server's limit (`VoiceDirective::SetVideoCap`). `dynacast` pauses sizes
   nobody watches. As for the microphone, nothing is published before the
   call is secured, and the send slot is set again on the new track.
-- **Format.** `engine/format.rs` sends the chosen format while everyone in
+- **Format.** `engine/video_format.rs` sends the chosen format while everyone in
   the call announced it, else VP8. It goes down 1.5 s after somebody who
   cannot show it joins, and up again once that has been stable for 10 s and
   30 s after the last change, so that people coming and going do not cause a

@@ -202,7 +202,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: OwnCord takes the microphone source out of the participant's permission, which makes the media server drop the publication; livekit 0.13.0 has no handler for that message, so the local publication stays. A restored permission does not bring the track back.
 - Fix: follow `RoomEvent::ParticipantPermissionChanged` of the local participant (and its permission at the join): end the publication when the microphone source goes and publish a new one when it returns. A republish the SDK makes after a full reconnect can fail too, with only a log line; compare the track with `track_publications()` once the room is back.
 - Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
-- Refs: livekit 0.13.0 `src/rtc_engine/rtc_session.rs` (signal messages), `src/room/mod.rs` (`handle_restarted`), `crates/owncord-voice/src/engine/task.rs` (`mic_permission`, `check_microphone`).
+- Refs: livekit 0.13.0 `src/rtc_engine/rtc_session.rs` (signal messages), `src/room/mod.rs` (`handle_restarted`), `crates/owncord-voice/src/engine/task/microphone.rs` (`mic_permission`, `check_microphone`).
 
 ### G-202 livekit-net's `has_ws_client()` is true for anyone's client
 - Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
@@ -668,7 +668,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: LiveKit allows one participant per identity in a room; the token's identity is the user.
 - Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once) and joins it gave up (counted for the wait of G-214, which usually but not always covers their close), and starts a join only when that count is zero. Tested with a held close and held joins.
 - Date: 2026-12-17; Status: resolved by design.
-- Refs: `crates/owncord-voice/src/engine/task.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
+- Refs: `crates/owncord-voice/src/engine/task/rooms.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
 
 ### G-214 A cancelled `Room::connect` is closed by the SDK in a task of its own
 - Symptom: a join given up (call ended, engine closed, join timed out) cannot be awaited until the room it may have made is gone.
@@ -710,7 +710,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the frozen voice API's `OutboundSignal::Speak(bool)` has no third state, though the protocol (`VoiceSpeak.speaking: Option<bool>`) has one.
 - Fix: `OutboundSignal::Speak(Option<bool>)` (D-250); the engine sends `None` once when the gate stops deciding after a report.
 - Date: 2026-12-17; Status: resolved (2026-12-22).
-- Refs: `crates/owncord-voice/src/engine/ring.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
+- Refs: `crates/owncord-voice/src/engine/own_speaking.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
 
 ### G-371 A full disk shows up as a bus error in the linker
 - Symptom: `cargo test -p feat-connect` failed with `linking with \`cc\` failed` and `signal 7 [Bus error]`; a later run failed with `No space left on device` while building an `.rlib`.
