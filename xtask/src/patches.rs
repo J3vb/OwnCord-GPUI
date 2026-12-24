@@ -28,6 +28,7 @@ impl PatchedCrate {
 pub fn parse_manifest(text: &str) -> Result<Vec<PatchedCrate>> {
     let table: toml::Table = toml::from_str(text).context("parsing patches/patches.toml")?;
     let mut crates = Vec::new();
+    let mut rows = Vec::new();
     for entry in table
         .get("crate")
         .and_then(|c| c.as_array())
@@ -45,25 +46,79 @@ pub fn parse_manifest(text: &str) -> Result<Vec<PatchedCrate>> {
         if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             anyhow::bail!("patches.toml: `{}` has a malformed sha256", field("name")?);
         }
+        let omit = entry
+            .get("omit")
+            .and_then(|o| o.as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        rows.push([
+            field("name")?,
+            field("version")?,
+            sha,
+            omit.iter()
+                .filter_map(|o| o.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+        ]);
         crates.push(PatchedCrate {
             name: field("name")?,
             version: field("version")?,
             licence: field("licence")?,
         });
     }
+    if rows != plain_rows(text) {
+        anyhow::bail!(
+            "patches.toml: write `[[crate]]` and each value on a line of its own, without a \
+             text of more lines, so that patches/verify.sh reads the same crates"
+        );
+    }
     Ok(crates)
 }
 
-/// `[patch.crates-io]` of the root manifest must list exactly the crates.
+/// Name, version, sha256 and omit of each crate as `patches/verify.sh` reads
+/// them, which looks at the lines only.
+fn plain_rows(text: &str) -> Vec<[String; 4]> {
+    let mut rows: Vec<[String; 4]> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("[[crate]]") {
+            rows.push(Default::default());
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let at = match key.trim_end_matches(' ') {
+            "name" => 0,
+            "version" => 1,
+            "sha256" => 2,
+            "omit" => 3,
+            _ => continue,
+        };
+        if let Some(row) = rows.last_mut() {
+            row[at] = value
+                .trim_start_matches(' ')
+                .replace(['"', '[', ']', ','], "");
+        }
+    }
+    rows
+}
+
+/// `[patch.crates-io]` of the root manifest must list exactly the crates, and
+/// nothing else may be patched.
 pub fn check_root_manifest(crates: &[PatchedCrate], cargo_toml: &str) -> Result<Vec<String>> {
     let table: toml::Table = toml::from_str(cargo_toml).context("parsing Cargo.toml")?;
-    let patch = table
-        .get("patch")
+    let patches = table.get("patch").and_then(|p| p.as_table());
+    let patch = patches
         .and_then(|p| p.get("crates-io"))
         .and_then(|p| p.as_table())
         .cloned()
         .unwrap_or_default();
-    let mut problems = Vec::new();
+    let mut problems: Vec<String> = patches
+        .into_iter()
+        .flat_map(toml::Table::keys)
+        .filter(|source| *source != "crates-io")
+        .map(|source| format!("Cargo.toml patches `{source}`, which no check covers"))
+        .collect();
     for c in crates {
         match patch
             .get(&c.name)
@@ -240,6 +295,23 @@ mod tests {
     }
 
     #[test]
+    fn a_crate_that_verify_sh_would_miss_is_refused() {
+        let entry = |header: &str, name: &str, reason: &str| {
+            format!(
+                "{header}\nname = \"{name}\"\nversion = \"0.3.0\"\nsha256 = \"{SHA}\"\nlicence = \"MIT\"\nreason = {reason}\nomit = [\"benches\", \"tests\"]\n"
+            )
+        };
+        let first = entry("[[crate]]", "gpui", "\"why\"");
+        let plain = first.clone() + &entry("[[crate]]", "livekit", "\"why\"");
+        assert_eq!(parse_manifest(&plain).unwrap().len(), 2);
+
+        let spaced = first + &entry("[[ crate ]]", "livekit", "\"why\"");
+        assert!(parse_manifest(&spaced).is_err());
+        let lines = entry("[[crate]]", "livekit", "\"\"\"\nname = \"gpui\"\n\"\"\"");
+        assert!(parse_manifest(&lines).is_err());
+    }
+
+    #[test]
     fn root_manifest_must_match() {
         let good = "[patch.crates-io]\ngpui_platform_linux = { path = \"patches/gpui_platform_linux-0.3.0\" }\n";
         assert!(check_root_manifest(&one(), good).unwrap().is_empty());
@@ -248,6 +320,8 @@ mod tests {
         let extra = format!("{good}gpui = {{ path = \"x\" }}\n");
         assert_eq!(check_root_manifest(&one(), &extra).unwrap().len(), 1);
         assert_eq!(check_root_manifest(&one(), "").unwrap().len(), 1);
+        let other = format!("{good}[patch.\"https://example.com/a\"]\na = {{ path = \"a\" }}\n");
+        assert_eq!(check_root_manifest(&one(), &other).unwrap().len(), 1);
     }
 
     // Edge case: upstream bumps the version, cargo silently stops using the
