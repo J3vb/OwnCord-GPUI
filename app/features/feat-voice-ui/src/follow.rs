@@ -8,6 +8,7 @@ use gpui::{App, Entity};
 use owncord_client::settings::registry;
 use owncord_client::types::{CallStatus, CameraState};
 use owncord_client::{GroupValues, SettingGroup, SettingValue, SettingsStore};
+use owncord_services::follow_settings;
 use owncord_viewmodel::{CallViewChoices, ViewModels};
 
 use crate::actions::CallActions;
@@ -27,18 +28,10 @@ fn choices(values: &GroupValues) -> CallViewChoices {
 
 /// Keeps the call grid's choices as the settings have them.
 pub(crate) fn follow_choices(store: &SettingsStore, models: &Entity<ViewModels>, cx: &mut App) {
-    let mut rx = store.subscribe(SettingGroup::Voice);
-    let first = choices(&rx.borrow());
-    models.update(cx, |m, cx| m.set_call_choices(first, cx));
     let models = models.downgrade();
-    cx.spawn(async move |cx| {
-        while rx.changed().await.is_ok() {
-            let now = choices(&rx.borrow_and_update());
-            let gone = models.update(cx, |m, cx| m.set_call_choices(now, cx));
-            if gone.is_err() {
-                return;
-            }
-        }
+    follow_settings(store, SettingGroup::Voice, cx, move |values, cx| {
+        let now = choices(&values);
+        models.update(cx, |m, cx| m.set_call_choices(now, cx)).ok();
     })
     .detach();
 }
