@@ -640,6 +640,32 @@ fn many_files_leave_the_messages_their_room(cx: &mut TestAppContext) {
     assert!(tray > tile * 2. && tray < tile * 3., "{tray}");
 }
 
+/// A file that is added below the two rows comes into view; one that is
+/// taken away moves nothing.
+#[gpui::test]
+fn an_added_file_is_in_view(cx: &mut TestAppContext) {
+    let mut r = start(cx);
+    r.vcx.simulate_resize(size(px(420.), px(720.)));
+    let names: Vec<_> = (0..9).map(|n| format!("/tmp/{n}.png")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    r.drop_on("composer", &names);
+    r.drop_on("composer", &["/tmp/last.png"]);
+    let in_view = |r: &mut Rig, tile: &'static str| {
+        let tray = bounds(&mut r.vcx, "upload-tray");
+        let tile = bounds(&mut r.vcx, tile);
+        tile.top() >= tray.top() && tile.bottom() <= tray.bottom()
+    };
+    assert!(in_view(&mut r, "upload-tile-9"));
+    assert!(!in_view(&mut r, "upload-tile-0"));
+
+    let at = bounds(&mut r.vcx, "upload-tray").center();
+    small_windows::scroll_by(&mut r.vcx, at, point(px(0.), px(800.)));
+    assert!(in_view(&mut r, "upload-tile-0"));
+    click(&mut r.vcx, "upload-remove-0");
+    assert_eq!(r.up.names(1).len(), 9);
+    assert!(in_view(&mut r, "upload-tile-0"));
+}
+
 /// Enter sends the text with the files, also while they still upload and
 /// also without text. What the outbox does not take comes back.
 #[gpui::test]

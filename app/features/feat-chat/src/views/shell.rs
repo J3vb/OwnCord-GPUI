@@ -172,8 +172,6 @@ pub struct ServerShell {
     )>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
-    /// What the viewer picked in polls (UI-99).
-    pub(crate) polls: super::poll_card::PollCards,
     pub(super) member_rows: super::member_rows::MemberRows,
     /// The channel sidebar and the member list, drawn only on change.
     sidebar_pane: Entity<CachedColumn>,
@@ -555,6 +553,7 @@ impl ServerShell {
         subs.push(
             cx.observe_global_in::<owncord_services::YouTube>(window, Self::follow_full_video),
         );
+        subs.push(cx.observe_global::<super::poll_card::PollCards>(|_, cx| cx.notify()));
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
             // The viewer's own timeout.
@@ -624,7 +623,6 @@ impl ServerShell {
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
-            polls: super::poll_card::PollCards::default(),
             member_rows,
             composer,
             own_typing: OwnTyping::default(),

@@ -360,7 +360,8 @@ time, so the current client is also the reference for any state not drawn.
 - Fills the app window over a dark backdrop.
 - Top bar: author, file name, size and dimensions; zoom out, zoom level, zoom
   in, fit; copy, save, open original in the browser, close.
-- Previous and next arrows, a thumbnail strip with "3 of 5". Wheel or +/-
+- Previous and next arrows, a thumbnail strip with "3 of 5" that scrolls where
+  it does not fit and keeps the picture on show in view. Wheel or +/-
   zooms, drag pans, arrow keys step. Esc and a click beside the picture close
   it.
 
@@ -371,7 +372,7 @@ time, so the current client is also the reference for any state not drawn.
 - Files are picked with the "+" at the left of the message box (UI-104).
 - A tray above the message box with 96 px tiles: thumbnail or file icon, name,
   a round remove button, a spoiler toggle on images, a progress bar while
-  uploading.
+  uploading. Past two rows it scrolls, to a file that is added.
 - An error bar above the tray: "<name> is too large. The limit on this server is <n> MB."
   with Remove and dismiss.
 - Dragging files over the chat shows a dashed accent drop zone, "Drop to upload

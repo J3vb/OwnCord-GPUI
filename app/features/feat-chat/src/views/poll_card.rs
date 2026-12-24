@@ -1,7 +1,7 @@
 //! A poll in the chat (UI-99): the answers to pick with a Vote button, then
 //! their results. Nothing moves before the server answers. What the viewer
 //! picked but did not send lives in [`PollCards`], so it stays while the row
-//! scrolls out and back.
+//! scrolls out and back, and while the window is closed to the tray.
 //!
 //! The rules are those of J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/messaging/message-list/pollCard.ts`.
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, InteractiveElement as _,
+    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
@@ -48,9 +48,11 @@ struct Card {
     error: Option<Key>,
 }
 
-/// The cards the viewer touched.
+/// The cards the viewer touched. A window observes them.
 #[derive(Default)]
 pub(crate) struct PollCards(HashMap<(SessionId, MessageId), Card>);
+
+impl Global for PollCards {}
 
 impl PollCards {
     fn get(&self, at: (SessionId, MessageId)) -> Card {
@@ -63,6 +65,26 @@ impl PollCards {
         }
         f(self.0.entry(at).or_default());
     }
+
+    /// Picks an answer: the only one, or one more (and off again) when the
+    /// poll takes several.
+    fn pick(&mut self, at: (SessionId, MessageId), answer: i64, multi: bool) {
+        self.change(at, |c| {
+            c.error = None;
+            if !multi {
+                c.picked = vec![answer];
+            } else if let Some(i) = c.picked.iter().position(|a| *a == answer) {
+                c.picked.remove(i);
+            } else {
+                c.picked.push(answer);
+                c.picked.sort_unstable();
+            }
+        });
+    }
+}
+
+fn show_results(at: (SessionId, MessageId), show: bool, cx: &mut App) {
+    (cx.default_global::<PollCards>()).change(at, |c| c.results = show);
 }
 
 /// The card's line for how a vote or an end went; `None` when it worked.
@@ -86,53 +108,22 @@ fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
 }
 
 impl ServerShell {
-    /// Picks an answer: the only one, or one more (and off again) when the
-    /// poll takes several.
-    fn pick_answer(
-        &mut self,
-        at: (SessionId, MessageId),
-        answer: i64,
-        multi: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.polls.change(at, |c| {
-            c.error = None;
-            if !multi {
-                c.picked = vec![answer];
-            } else if let Some(i) = c.picked.iter().position(|a| *a == answer) {
-                c.picked.remove(i);
-            } else {
-                c.picked.push(answer);
-                c.picked.sort_unstable();
-            }
-        });
-        cx.notify();
-    }
-
-    fn show_poll_results(
-        &mut self,
-        at: (SessionId, MessageId),
-        show: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.polls.change(at, |c| c.results = show);
-        cx.notify();
-    }
-
     fn poll_act(&mut self, at: (SessionId, MessageId), action: PollAction, cx: &mut Context<Self>) {
-        if self.polls.get(at).busy {
+        let cards = cx.default_global::<PollCards>();
+        if cards.get(at).busy {
             return;
         }
         let end = matches!(action, PollAction::End { .. });
-        self.polls.change(at, |c| {
+        cards.change(at, |c| {
             c.busy = true;
             c.error = None;
         });
         let answer = self.chat.poll_action(at.0, action, cx);
-        cx.spawn(async move |this, cx| {
+        // The answer counts also when the window closed meanwhile.
+        cx.spawn(async move |_, cx| {
             let error = outcome_error(answer.await);
-            let done = this.update(cx, |s, cx| {
-                s.polls.change(at, |c| {
+            cx.update(|cx| {
+                cx.default_global::<PollCards>().change(at, |c| {
                     c.busy = false;
                     c.error = error;
                     if error.is_none() {
@@ -141,12 +132,9 @@ impl ServerShell {
                         c.end_sent |= end;
                     }
                 });
-                cx.notify();
             });
-            drop(done);
         })
         .detach();
-        cx.notify();
     }
 
     /// Asks before ending the poll `at` for everyone.
@@ -213,11 +201,7 @@ pub(super) fn poll_card(
 ) -> (AnyElement, Option<Duration>) {
     let t = *Theme::of(cx);
     let at = (place.session, place.message);
-    let card = place
-        .shell
-        .upgrade()
-        .map(|s| s.read(cx).polls.get(at))
-        .unwrap_or_default();
+    let card = (cx.try_global::<PollCards>()).map_or_else(Card::default, |c| c.get(at));
     let now = now_unix_ms();
     let over = poll.over(now);
     let results = over || poll.voted() || card.results;
@@ -319,7 +303,6 @@ fn choice(
     let (ix, id, multi) = (place.ix, a.id, poll.multi);
     let at = (place.session, place.message);
     let on = may_vote && !card.busy;
-    let shell = place.shell.clone();
     let hover = t.colors.bg_hover;
     div()
         .id(ElementId::Name(format!("poll-choice-{ix}-{id}").into()))
@@ -351,9 +334,7 @@ fn choice(
             pressable(d, cx)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    drop(shell.update(cx, |s, cx| s.pick_answer(at, id, multi, cx)));
-                })
+                .on_click(move |_, _, cx| cx.default_global::<PollCards>().pick(at, id, multi))
         })
         .into_any_element()
 }
@@ -516,7 +497,7 @@ fn foot(
             Key::PollBackToVoting,
             true,
             None,
-            Box::new(move |s, _, cx| s.show_poll_results(at, false, cx)),
+            Box::new(move |_, _, cx| show_results(at, false, cx)),
         ));
     } else {
         can.push(link(
@@ -524,7 +505,7 @@ fn foot(
             Key::PollShowResults,
             true,
             None,
-            Box::new(move |s, _, cx| s.show_poll_results(at, true, cx)),
+            Box::new(move |_, _, cx| show_results(at, true, cx)),
         ));
         let (shell, answers) = (place.shell.clone(), card.picked.clone());
         let vote = Button::new(
