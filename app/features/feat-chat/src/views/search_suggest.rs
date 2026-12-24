@@ -295,7 +295,7 @@ pub(crate) fn filter_list(
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
-                .position(point(px(0.), px(32.)))
+                .position(point(px(0.), px(0.)))
                 .snap_to_window()
                 .child(
                     popup(&t)

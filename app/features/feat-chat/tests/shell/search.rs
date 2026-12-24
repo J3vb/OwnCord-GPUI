@@ -119,7 +119,9 @@ fn the_filter_list_completes_what_is_typed(cx: &mut TestAppContext) {
     script(&sent, 0, Ok(three_hits()));
     vcx.simulate_keystrokes("ctrl-f");
     vcx.run_until_parked();
-    bounds(&mut vcx, "filter-list");
+    let list = bounds(&mut vcx, "filter-list");
+    let under = bounds(&mut vcx, "search").bottom();
+    assert!(list.top() >= under, "the list covers the field: {list:?}");
     assert_eq!(filter_rows(&shell, &mut vcx).len(), 8, "the filter words");
 
     vcx.simulate_input("lobby in:gen");

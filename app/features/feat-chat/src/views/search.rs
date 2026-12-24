@@ -521,13 +521,14 @@ pub fn search_field(
                 ),
         )
         .with_priority(1);
-        // A place of its own: the field centers what stands in it, and a long
-        // list would rise over the field.
-        div().absolute().top(px(32.)).left_0().child(list)
+        list.into_any_element()
     });
     let filters = (focused && !jumping)
         .then(|| super::search_suggest::filter_list(shell, cx))
         .flatten();
+    // A place of its own: the field centers what stands in it, and a long
+    // list would rise over the field.
+    let below = |list| div().absolute().top(px(32.)).left_0().child(list);
     div()
         .id("search")
         .debug_selector(|| "search".into())
@@ -573,8 +574,7 @@ pub fn search_field(
                 .min_w_0()
                 .child(shell.search.render_plain("search-input".into())),
         )
-        .children(popup)
-        .children(filters)
+        .children(popup.or(filters).map(below))
 }
 
 #[cfg(test)]
