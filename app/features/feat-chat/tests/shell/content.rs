@@ -35,7 +35,7 @@ fn apply(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, kin
 }
 
 /// The sample's tree, with channel 2 as a forum.
-fn with_forum() -> DeltaKind {
+pub(super) fn with_forum() -> DeltaKind {
     let channels = fixtures::channels()
         .iter()
         .map(|c| {
@@ -50,7 +50,7 @@ fn with_forum() -> DeltaKind {
     DeltaKind::ChannelTreeChanged { channels }
 }
 
-fn draw_posts(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) {
+pub(super) fn draw_posts(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) {
     vcx.update(|w, cx| {
         let parts = ContentParts::default().with(
             MainContent::Forum,

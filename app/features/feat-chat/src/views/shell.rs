@@ -35,7 +35,7 @@ use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
 use super::messages::{Names, Revealed};
-use super::opened_focus::focus_opened;
+use super::opened_focus::{focus_opened, focus_shell};
 use super::own_status::OwnStatus;
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
@@ -898,9 +898,9 @@ impl ServerShell {
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
             self.tray.update(cx, |t, cx| t.show(None, window, cx));
-            if self.content(cx).is_some() && !self.under_settings(cx) {
+            if self.content(cx).is_some() {
                 // The message box is gone: the shell has the keys.
-                window.focus(&self.focus, cx);
+                focus_shell(&self.focus, &self.models, &self.overlay, window, cx);
             }
             return;
         };

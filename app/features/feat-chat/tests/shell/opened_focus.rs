@@ -47,6 +47,25 @@ fn a_channel_that_opens_by_itself_leaves_the_dialog_the_keyboard(cx: &mut TestAp
     assert_eq!(typed(&shell, &mut vcx), "hi", "the dialog closed");
 }
 
+/// The same when what opens is a forum, which has no message box.
+#[gpui::test]
+fn a_forum_that_opens_by_itself_leaves_the_dialog_the_keyboard(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    super::content::draw_posts(&shell, &mut vcx);
+    click(&mut vcx, "channel-2");
+    dialog(&models, &mut vcx);
+    apply(&models, &mut vcx, 72, super::content::with_forum());
+    assert!(vcx.debug_bounds("the-posts").is_some());
+    vcx.simulate_input("ans");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let asked = sent.managed.take();
+    let [ChannelOp::CreateChannel(new)] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(new.name, "plans");
+}
+
 /// The same under the settings window.
 #[gpui::test]
 fn a_channel_that_opens_by_itself_leaves_settings_the_keyboard(cx: &mut TestAppContext) {
