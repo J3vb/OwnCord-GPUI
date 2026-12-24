@@ -354,6 +354,14 @@ impl Task {
             bump(&self.counters.unknown_types);
             return None;
         };
+        if kind == ServerMsgType::Ready && !ctx.expect_ready && !ctx.source_unknown {
+            // The server sends it once, right after an `auth_ok` without a
+            // replay. Another one is not read: the next connection starts
+            // from a `ready` of its own.
+            bump(&self.counters.decode_failures);
+            self.full_state_owed = true;
+            return Some(AttemptEnd::Unreadable);
+        }
         let next = self.rev.next();
         let decoded = match kind {
             ServerMsgType::Ready => decode(env).map(|r: Ready| {

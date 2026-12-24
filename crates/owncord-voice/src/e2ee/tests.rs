@@ -1112,6 +1112,23 @@ fn offers_are_paced_under_the_servers_limit_from_one_shared_budget() {
 }
 
 #[test]
+fn only_somebody_the_roster_shows_is_offered_a_key() {
+    let (mut c, _) = joined_holder(1, &[1, 2]);
+    // Announced, not listed (yet): the ones listed don't wait for it.
+    let out =
+        c.m.handle(t0(), Input::Announce(FakePeer::new(3).announce(true, true)));
+    assert!(offers(&out).is_empty());
+    let out =
+        c.m.handle(t0(), Input::Announce(FakePeer::new(2).announce(true, true)));
+    assert_eq!(offer_targets(&out), vec![uid(2)]);
+    // Nor on a resume.
+    let out = c.m.handle(t0(), Input::Resumed);
+    assert_eq!(offer_targets(&out), vec![uid(2)]);
+    let out = c.m.handle(t0(), Input::PeerJoined(uid(3)));
+    assert_eq!(offer_targets(&out), vec![uid(3)]);
+}
+
+#[test]
 fn a_queued_offer_for_a_replaced_key_is_never_sent() {
     let ids: Vec<i64> = (1..=70).collect();
     let (mut c, _) = joined_holder(1, &ids);

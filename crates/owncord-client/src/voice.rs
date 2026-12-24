@@ -2411,17 +2411,15 @@ impl VoiceOrchestrator {
                     s.stays.clear();
                     s.spare = None;
                 }
+                // Without `complete`, the entry that could not be read may be
+                // the user's own: the call goes on, with the others listed.
                 if let Some(owner) = held_here
                     && !after_restart
+                    && complete
                     && !roster
                         .iter()
                         .any(|r| r.user_id == me && r.channel_id == owner.channel)
                 {
-                    if !complete {
-                        // The entry that could not be read may be the
-                        // user's own: the call goes on.
-                        return;
-                    }
                     // The server no longer has the call.
                     let elsewhere = roster.iter().any(|r| r.user_id == me);
                     if elsewhere {

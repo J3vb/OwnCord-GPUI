@@ -160,7 +160,8 @@ the engine's, as it needs state.
   announced `bound_offers`, a per-peer epoch mark (equal allowed, reset by
   a new ephemeral key). Outgoing offers queue one per peer and are wrapped
   when the pacing budget allows, so a queued offer always carries the
-  current key or is dropped.
+  current key or is dropped. One goes only to somebody the roster shows at
+  that moment; who announced earlier gets it when the roster shows them.
 - `Resumed` announces again; a holder offers every peer again, a member
   announces once more if no offer confirms its key within 5 s.
 - Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,

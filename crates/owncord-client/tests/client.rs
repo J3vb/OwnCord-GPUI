@@ -3710,6 +3710,45 @@ async fn an_incomplete_roster_does_not_end_the_call() {
     h.shutdown().await;
 }
 
+/// The engine's people are those on the screen, also after such a `ready`:
+/// it hears of the roster, and who is not in it has left.
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_roster_reaches_the_engine() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let row = |user: i64| -> VoiceStateRow {
+        serde_json::from_value(json!({"channel_id": 10, "user_id": user, "username": "u"})).unwrap()
+    };
+    h.voice().on_signal(sid, VoiceSignal::State(row(2)));
+    h.voice().on_signal(sid, VoiceSignal::State(row(9)));
+    engine.take_directives();
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Ready {
+            me: uid(7),
+            roster: vec![row(2)],
+            after_restart: false,
+            complete: false,
+        },
+    );
+    let rosters: Vec<Vec<i64>> = engine
+        .take_directives()
+        .into_iter()
+        .filter_map(|d| match d {
+            VoiceDirective::Signal {
+                event: VoiceInboundEvent::Roster { participants, .. },
+                ..
+            } => Some(participants.iter().map(|p| p.user.get()).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rosters, [vec![2]]);
+    assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+    h.shutdown().await;
+}
+
 /// The first sign-in's deadline is for a server that does not answer: one
 /// whose answer cannot be read is asked again for as long as it takes.
 #[tokio::test(start_paused = true)]
