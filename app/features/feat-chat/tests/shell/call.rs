@@ -236,6 +236,40 @@ fn the_edge_sizes_the_chat_and_the_width_is_kept(cx: &mut TestAppContext) {
     assert_eq!(chat.size.width, px(420.));
 }
 
+/// The edge also takes the arrow keys; Home and a double click put the
+/// width back.
+#[gpui::test]
+fn the_edge_takes_keys_and_a_double_click(cx: &mut TestAppContext) {
+    let mut o = in_call(cx, size(px(1440.), px(800.)));
+    o.click_voice(fixtures::LOUNGE);
+    let none = gpui::Modifiers::none();
+    let at = bounds(&mut o.vcx, "call-chat-edge").center();
+    o.vcx.simulate_click(at, none);
+    assert_eq!(o.pressed.width.get(), None, "a press alone moves nothing");
+    let mut keys = |keys: &str| {
+        o.vcx.simulate_keystrokes(keys);
+        let drawn = bounds(&mut o.vcx, "call-chat-beside").size.width;
+        (drawn, o.pressed.width.get())
+    };
+    assert_eq!(keys("left left"), (px(352.), Some(352)));
+    assert_eq!(keys("shift-left"), (px(416.), Some(416)));
+    assert_eq!(keys("right"), (px(400.), Some(400)));
+    assert_eq!(keys("home"), (px(320.), Some(320)));
+    assert_eq!(keys("left"), (px(336.), Some(336)));
+    let at = bounds(&mut o.vcx, "call-chat-edge").center();
+    for click_count in [1, 2] {
+        o.vcx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: none,
+            click_count,
+            first_mouse: false,
+        });
+        o.vcx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
+    }
+    assert_eq!(o.pressed.width.get(), Some(320));
+}
+
 #[gpui::test]
 fn a_narrow_window_has_the_chat_below(cx: &mut TestAppContext) {
     let mut o = in_call(cx, size(px(700.), px(800.)));
