@@ -22,6 +22,10 @@ use crate::virtual_rows::bring_edge;
 /// The width of the ring, which lies inside the row: a list clips its rows.
 const RING: f32 = 2.;
 
+/// How often a list scrolls to a row that Tab came to: rows on the way that
+/// turn out higher push it out again, and a list may have no room for any.
+const TRIES: u8 = 3;
+
 /// The ring around what has the keyboard, inside its bounds.
 pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
     let color = Theme::of(cx).colors.focus_ring;
@@ -72,12 +76,15 @@ struct Spot {
     drawn: Cell<bool>,
     /// The list has to scroll until the whole row shows.
     wanted: Cell<bool>,
+    /// How often it scrolled there since the keyboard came to the row.
+    tries: Cell<u8>,
 }
 
 impl Spot {
     fn drawn_at(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         self.bounds.set(bounds);
         self.drawn.set(true);
+        self.tries.set(0);
         if self.wanted.take() {
             window.request_autoscroll(bounds);
         }
@@ -278,7 +285,11 @@ impl RowFocus {
         canvas(
             move |bounds, window, cx| {
                 let (item, stop) = stop.filter(|(_, s)| !s.at.drawn.get())?;
-                if let Some(list) = list.filter(|_| stop.focus.is_focused(window)) {
+                let tries = stop.at.tries.get();
+                if !stop.focus.is_focused(window) {
+                    stop.at.tries.set(0);
+                } else if let Some(list) = list.filter(|_| tries < TRIES) {
+                    stop.at.tries.set(tries + 1);
                     bring_edge(&list, item);
                     stop.at.wanted.set(true);
                     window.defer(cx, |window, _| window.refresh());

@@ -23,6 +23,9 @@ struct Rows {
     keys: RowFocus,
     rows: VirtualRows<usize>,
     items: usize,
+    /// The list has room for its padding only.
+    flat: bool,
+    draws: usize,
     built: Rc<Cell<usize>>,
     clicked: Rc<RefCell<Vec<u64>>>,
 }
@@ -33,6 +36,8 @@ fn link(id: &'static str, cx: &App) -> impl IntoElement + use<> {
 
 impl Render for Rows {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
+        let (height, padding) = if self.flat { (8., 8.) } else { (200., 0.) };
         self.rows.sync_focusable((0..self.items).collect(), cx);
         self.keys.begin_in(self.rows.list());
         for item in 0..self.items {
@@ -62,14 +67,14 @@ impl Render for Rows {
             .child(
                 div()
                     .relative()
-                    .h(px(200.))
+                    .h(px(height))
                     .on_key_down(cx.listener(|this, ev, window, cx| {
                         if this.keys.on_key(ev, window, cx) {
                             cx.stop_propagation();
                             cx.notify();
                         }
                     }))
-                    .child(list.size_full())
+                    .child(list.size_full().pb(px(padding)))
                     .child(self.keys.entry()),
             )
             .child(link("after", cx))
@@ -151,6 +156,28 @@ fn a_row_out_of_view_keeps_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(top(&mut vcx, "row-1"), Some(20.));
     press(&mut vcx, "down enter");
     assert_eq!(vcx.read_entity(&page, |p, _| p.clicked.take()), [2]);
+}
+
+/// A list without room for a row does not go on looking for the one with the
+/// keyboard, and shows it once there is room.
+#[gpui::test]
+fn a_list_without_room_is_left_alone(cx: &mut TestAppContext) {
+    let (page, mut vcx) = rows(cx, 100);
+    let flat = |flat: bool, vcx: &mut VisualTestContext| {
+        page.update(vcx, |p, cx| {
+            p.flat = flat;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    };
+    flat(true, &mut vcx);
+    let before = vcx.read_entity(&page, |p, _| p.draws);
+    press(&mut vcx, "tab tab down");
+    assert!(vcx.debug_bounds("row-1").is_none());
+    let draws = vcx.read_entity(&page, |p, _| p.draws) - before;
+    assert!(draws < 12, "{draws}");
+    flat(false, &mut vcx);
+    assert_eq!(top(&mut vcx, "row-1"), Some(60.));
 }
 
 /// Buttons in a box of at most 100 px.
