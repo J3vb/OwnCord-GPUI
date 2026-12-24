@@ -6,7 +6,7 @@ Nearly every feature of the current client is built. Some still have gaps, and [
 
 ## Build
 
-`rustup` picks up the Rust version from `rust-toolchain.toml`. The system packages are listed under [developer setup](docs/architecture.md#18-developer-setup). Then, in a Bash shell (Git Bash on Windows):
+`rustup` picks up the Rust version from `rust-toolchain.toml`. The system packages are listed under [developer setup](docs/contributing.md#developer-setup). Then, in a Bash shell (Git Bash on Windows):
 
 ```sh
 eval "$(bash scripts/webrtc-toolchain.sh)"

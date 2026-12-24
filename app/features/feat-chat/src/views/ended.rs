@@ -1,5 +1,5 @@
 //! What stands still in a server's tab until the user decides: the page of
-//! a session that ended for good (`docs/design.md` UI-46), and the question
+//! a session that ended for good (`docs/design/UI-46.md`), and the question
 //! about a changed certificate (UI-03) while the session waits for the
 //! answer. Other servers' tabs go on.
 

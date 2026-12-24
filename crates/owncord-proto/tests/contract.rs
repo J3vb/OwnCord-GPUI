@@ -1,4 +1,4 @@
-//! Protocol contract tests (docs/architecture.md sections 5.4 and 12):
+//! Protocol contract tests (docs/architecture/ sections 5.4 and 12):
 //! fixture decode, c2s key sets, type flips, the coverage baseline, and the
 //! single pinned OwnCord commit.
 //!

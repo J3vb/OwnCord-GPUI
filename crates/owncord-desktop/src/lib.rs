@@ -6,8 +6,8 @@
 //!
 //! Never: No `unsafe`, no OS API crates, no network.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Platform
-//! integration design: `docs/architecture-notes/platform.md`.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4. Platform
+//! integration design: `docs/architecture/platform.md`.
 
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 

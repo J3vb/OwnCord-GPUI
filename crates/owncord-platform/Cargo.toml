@@ -97,7 +97,7 @@ tracing-subscriber.workspace = true
 # A stub notification server on a private peer-to-peer connection.
 zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "p2p"] }
 
-# owncord-platform is the one crate allowed `unsafe` (docs/architecture.md
+# owncord-platform is the one crate allowed `unsafe` (docs/architecture/02-crates.md
 # section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every
 # other entry must stay equal to [workspace.lints]; `cargo xtask check-unsafe`
 # fails when they drift apart.

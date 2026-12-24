@@ -13,7 +13,7 @@
 //! Never: No policy or domain logic; each adapter is a small trait
 //! implementation per OS.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 

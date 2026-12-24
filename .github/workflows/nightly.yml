@@ -1,6 +1,6 @@
 name: Nightly
 
-# Deeper and slower checks than the PR gate (docs/architecture.md sections 12
+# Deeper and slower checks than the PR gate (docs/architecture/12-testing.md sections 12
 # and 13). No golden screenshots until the first release (D-461). Nothing here
 # gates a merge; a red night is fixed like a red PR.
 

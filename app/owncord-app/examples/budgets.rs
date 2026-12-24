@@ -1,4 +1,4 @@
-//! Budgets B4, B6, B11 and B13 (docs/architecture.md section 1) on the real
+//! Budgets B4, B6, B11 and B13 (docs/architecture/01-goals.md section 1) on the real
 //! app shell. One of them per run, as `BUDGET` says:
 //!
 //! - `pictures` (B4): a channel of 10,000 messages, every tenth a picture, is

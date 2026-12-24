@@ -7,7 +7,7 @@
 //!
 //! Never: No I/O, no async, no logging of payloads.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Protocol layer:
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4. Protocol layer:
 //! section 5.
 //!
 //! The generated part (`build.rs`) comes from `schema/schema.json` at the

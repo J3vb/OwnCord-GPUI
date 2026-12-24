@@ -1,7 +1,7 @@
 name: Fuzz
 
 # The fuzz targets, each from its seeds, for 35 minutes a night
-# (docs/architecture.md section 12). Their corpus is replayed on every PR as a
+# (docs/architecture/12-testing.md section 12). Their corpus is replayed on every PR as a
 # normal test. Nothing here gates a merge.
 
 on:

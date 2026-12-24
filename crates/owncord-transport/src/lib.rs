@@ -10,7 +10,7 @@
 //! Never: Domain logic, UI, disk writes (pin persistence goes through an
 //! injected [`PinSink`]).
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Requirements:
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4. Requirements:
 //! TLS-1..13 and NET-1..7 (section 7).
 
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]

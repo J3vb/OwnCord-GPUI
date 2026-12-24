@@ -1,5 +1,5 @@
 //! The certificate prompt (TLS-2 first use, TLS-5 change), drawn as decided
-//! in `docs/design.md` UI-03: the fingerprint in groups of four with a copy
+//! in `docs/design/UI-03.md`: the fingerprint in groups of four with a copy
 //! button, an optional field that compares a pasted fingerprint, and for a
 //! changed certificate a tick box that must be ticked before Accept. The
 //! safe button (Cancel, Disconnect) has the focus. Texts come from the

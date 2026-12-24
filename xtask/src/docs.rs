@@ -22,6 +22,7 @@ use text::{File, Kind};
 /// The folders with one file per entry, and the family of its ids.
 const ENTRIES: &[(&str, &str)] = &[
     ("docs/decisions/", "D"),
+    ("docs/decisions/", "O"),
     ("docs/gotchas/", "G"),
     ("docs/design/", "UI"),
 ];
@@ -143,6 +144,7 @@ mod tests {
             ("docs/gotchas/G-1.md", good),
             ("docs/gotchas/G-2.md", &bad),
             ("docs/decisions/D-1.md", "# D-1 Title\n"),
+            ("docs/decisions/O-2.md", "# O-2 Title\n\nReason: one.\n"),
             ("docs/decisions/new.md", ""),
             ("docs/decisions/README.md", "# Entries\n"),
         ];

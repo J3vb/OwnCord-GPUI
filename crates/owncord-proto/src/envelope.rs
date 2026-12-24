@@ -1,4 +1,4 @@
-//! The frame envelope (docs/architecture.md section 5.2).
+//! The frame envelope (docs/architecture/05-protocol.md section 5.2).
 //!
 //! A server frame is parsed once into [`Envelope`], which borrows the type and
 //! keeps the payload as raw JSON; the payload is decoded by type afterwards

@@ -1,5 +1,5 @@
 //! The app's door to OS integration (D-43, design note
-//! `docs/architecture-notes/platform.md`): the `owncord-desktop` types and
+//! `docs/architecture/platform.md`): the `owncord-desktop` types and
 //! the `owncord-platform` adapters with the small policy between them. The
 //! app depends on `owncord-client` only (section 2.4).
 

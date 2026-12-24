@@ -1,4 +1,4 @@
-//! `DecodeError` (docs/architecture.md section 6.1): `{ kind, path, reason }`
+//! `DecodeError` (docs/architecture/06-errors.md section 6.1): `{ kind, path, reason }`
 //! and never any payload content. serde_json's own messages quote the value
 //! that failed ("invalid type: string \"...\""), so they are reduced to a
 //! category here and the field path is kept instead.

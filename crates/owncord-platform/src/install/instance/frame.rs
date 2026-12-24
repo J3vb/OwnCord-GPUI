@@ -1,5 +1,5 @@
 //! The single-instance frame, version 1 (design note
-//! `docs/architecture-notes/platform.md` section 2).
+//! `docs/architecture/platform.md` section 2).
 //!
 //! `u32` little-endian length, then the payload (at most [`MAX_FRAME`]):
 //! version, kind, `u16` little-endian token length, the activation token

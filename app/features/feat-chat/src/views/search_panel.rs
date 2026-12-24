@@ -1,4 +1,4 @@
-//! Message search (`docs/design.md` UI-09, UI-32): Ctrl+F puts the top
+//! Message search (`docs/design/` UI-09, UI-32): Ctrl+F puts the top
 //! field in message-search mode, Enter runs the search and the results open
 //! in the right panel, grouped by channel. The state is
 //! `owncord_viewmodel::SearchResults`; the request runs through

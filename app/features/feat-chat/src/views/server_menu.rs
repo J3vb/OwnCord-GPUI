@@ -1,5 +1,5 @@
 //! What the server tabs offer besides opening a server: the + button's menu
-//! with the "Join with an invite link" dialog (`docs/design.md` UI-47),
+//! with the "Join with an invite link" dialog (`docs/design/UI-47.md`),
 //! the menu of a right click on a tab (UI-49), and the menu under the
 //! server's name (UI-48). The texts are the current
 //! client's (J3vb/OwnCord `Client/src/i18n/`).

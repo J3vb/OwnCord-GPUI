@@ -7,11 +7,12 @@ out. No screen reader or AccessKit support.
 
 ## Where to look
 
-- Design: `docs/architecture.md`. It is large: `grep -n '^##'` it and read the
-  sections your change touches. What a crate owns is at the top of its
-  `src/lib.rs`; which crate may use which is `xtask/layers.toml`.
+- Design: `docs/architecture/`, one file per section (its `README.md` lists
+  them). Read the section files your change touches. What a crate owns is at
+  the top of its `src/lib.rs`; which crate may use which is
+  `xtask/layers.toml`.
 - Decisions (`D-nnn`) are files in `docs/decisions/`. Screens (`UI-nn`) are in
-  `docs/design.md` and `docs/design/`.
+  `docs/design/`.
 - Problems solved before (`G-nnn`): `grep -rh '^# G-' docs/gotchas` lists
   the titles. Look there before you work around something.
 
@@ -46,7 +47,7 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
   limit is listed in `xtask/limits.toml`, which only shrinks. Leave the list
   alone unless the check fails on a file you renamed; `cargo xtask
   update-lists` then writes it.
-- The checks of `docs/architecture.md` section 18 must pass; clippy and the
+- The checks of `docs/contributing.md` section 18 must pass; clippy and the
   tests on Windows and Linux both.
 - A number in `budgets.json`, an exception in `deny.toml` or a lint only gets
   stricter; to loosen one, say why in the PR and add the label
@@ -62,8 +63,8 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - Before code beyond a one-line fix, write the pre-flight of the PR template.
 - Every decision, problem and screen of a PR is a file of its own
   (`docs/decisions/README.md`), in the same PR; search the gotchas first.
-  Screens already in `docs/design.md` are edited there. Leave `docs/parity.md`
-  alone: its new row texts go under `## Parity` in the PR.
+  Leave `docs/parity.md` alone: its new row texts go under `## Parity` in the
+  PR.
 - Measurements go in `docs/measurements.md` with the PC, OS and build used.
 - While editing, run the tests of what you changed. Before you push, run
   the checks of section 18 once. A bug that is hard to reproduce or a risky

@@ -1,5 +1,5 @@
 # OwnCord-GPUI workspace. Layout, layers and dependency rules:
-# docs/architecture.md section 2. `cargo xtask check-deps` enforces the
+# docs/architecture/02-crates.md section 2. `cargo xtask check-deps` enforces the
 # allowed edges listed in xtask/layers.toml.
 [workspace]
 resolver = "3"
@@ -193,7 +193,7 @@ missing_docs = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
-# No panics in production code (docs/architecture.md section 1). Tests may
+# No panics in production code (docs/architecture/01-goals.md section 1). Tests may
 # unwrap: see clippy.toml.
 unwrap_used = "deny"
 expect_used = "deny"

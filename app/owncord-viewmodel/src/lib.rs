@@ -6,7 +6,7 @@
 //!
 //! Never: No widgets, no layout.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture/02-crates.md` section 2.3 and 2.4.
 //!
 //! Each view model is a plain struct with its own tests; [`ViewModels`]
 //! holds them as GPUI entities and routes delta groups to them, notifying

@@ -27,6 +27,6 @@ New status text per `docs/parity.md` row this changes, or "none". Leave the file
 
 ## Checks
 
-- [ ] The checks of `docs/architecture.md` section 18 passed here
+- [ ] The checks of `docs/contributing.md` section 18 passed here
 - [ ] `docs/gotchas/G-NNN.md` for every problem hit, `docs/decisions/D-NNN.md` for every decision
 - [ ] Public text is neutral: no names, no description of unfixed weaknesses
