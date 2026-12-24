@@ -2683,6 +2683,9 @@ impl VoiceOrchestrator {
         let mut me = None;
         let mut resumed = false;
         let mut switching = false;
+        if st.sessions.get(&session).and_then(|s| s.me) == Some(user) {
+            Self::lost_call_left(st, session, channel);
+        }
         if let Some(s) = st.sessions.get_mut(&session) {
             me = s.me;
             if me == Some(user) {

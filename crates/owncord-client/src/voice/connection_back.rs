@@ -36,6 +36,7 @@ impl VoiceOrchestrator {
         } = ready;
         let held_here = self.keep_after(st, held, away);
         self.keep_lost_call_after(st, session, away);
+        Self::retry_lost_call(st, session, Duration::ZERO);
         if let Some(s) = st.sessions.get_mut(&session) {
             s.server_left = None;
             // A new socket: no older `voice_leave` comes any more. A join of
@@ -91,15 +92,13 @@ impl VoiceOrchestrator {
         self.on_roster(st, session, Some(me), &roster, held_here, None);
         if let Some(owner) = held_here {
             Self::refresh_soon(st, owner);
-        } else if st.lost_call_of(session).is_some() {
-            if complete
-                && !roster.iter().any(|r| r.user_id == me)
-                && let Some(s) = st.sessions.get_mut(&session)
-            {
-                // The server did not take the last join, or left it.
-                s.cut = None;
-            }
-            Self::retry_lost_call(st, session, Duration::ZERO);
+        } else if st.lost_call_of(session).is_some()
+            && complete
+            && !roster.iter().any(|r| r.user_id == me)
+            && let Some(s) = st.sessions.get_mut(&session)
+        {
+            // The server did not take the last join, or left it.
+            s.cut = None;
         }
     }
 
@@ -146,7 +145,7 @@ impl VoiceOrchestrator {
             } else {
                 LOST_SETTLE
             };
-            Self::retry_lost_call(st, session, wait);
+            Self::resume_lost_call(st, session, wait);
         }
     }
 
