@@ -665,10 +665,7 @@ impl ChatActions for ClientChat {
     }
 
     fn set_voice_control(&self, control: VoiceControl, _cx: &mut App) {
-        match control {
-            VoiceControl::Mute(muted) => self.client.set_voice_muted(muted),
-            VoiceControl::Deafen(deafened) => self.client.set_voice_deafened(deafened),
-        }
+        crate::voice::set_control(&self.client, control);
     }
 
     fn search(

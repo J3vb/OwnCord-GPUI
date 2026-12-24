@@ -223,10 +223,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let (saved_controls, own_controls) = crate::voice::saved_controls::keep(
             handle.settings(),
             &models,
-            move |control| match control {
-                owncord_viewmodel::VoiceControl::Mute(on) => voice_client.set_voice_muted(on),
-                owncord_viewmodel::VoiceControl::Deafen(on) => voice_client.set_voice_deafened(on),
-            },
+            move |control| crate::voice::set_control(&voice_client, control),
             cx,
         );
         tasks.push(saved_controls);

@@ -95,13 +95,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {
-        let change = PresenceChange {
-            status: Some(status),
-            ..PresenceChange::default()
-        };
-        if let Err(e) = self.client.set_presence(session, change) {
-            tracing::warn!(error = %e, "status change not queued");
-        }
+        set_status(&self.client, session, status);
     }
 
     fn update_profile(
@@ -305,6 +299,17 @@ impl SettingsActions for ClientSettings {
 
     fn third_party_notices(&self) -> Option<PathBuf> {
         owncord_client::updater::third_party_notices()
+    }
+}
+
+/// Shows the user as `status` on the server of `session`.
+pub(crate) fn set_status(client: &ClientHandle, session: SessionId, status: UserStatus) {
+    let change = PresenceChange {
+        status: Some(status),
+        ..PresenceChange::default()
+    };
+    if let Err(e) = client.set_presence(session, change) {
+        tracing::warn!(error = %e, "status change not queued");
     }
 }
 
